@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Xtc.h>
+#include <XtcSeries.h>
 #include <strings.h>
 
 #include <cstring>
@@ -31,17 +32,23 @@ bool isBookCacheDirectoryName(const char* name) {
   constexpr char EPUB_PREFIX[] = "epub_";
   constexpr char TXT_PREFIX[] = "txt_";
   constexpr char XTC_PREFIX[] = "xtc_";
+  constexpr char XTC_SERIES_PREFIX[] = "xtcs_";
 
   return strncmp(name, EPUB_PREFIX, std::size(EPUB_PREFIX) - 1) == 0 ||
          strncmp(name, TXT_PREFIX, std::size(TXT_PREFIX) - 1) == 0 ||
-         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0;
+         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0 ||
+         strncmp(name, XTC_SERIES_PREFIX, std::size(XTC_SERIES_PREFIX) - 1) == 0;
 }
 
 void clearBookCache(const std::string& path) {
-  const std::string cachePath = getBookCachePath(path);
-  if (cachePath.empty()) return;
-  if (Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
-    LOG_ERR("BookCache", "Failed to clear cache: %s", cachePath.c_str());
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    Epub(path, "/.crosspoint").clearCache();
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    Xtc(path, "/.crosspoint").clearCache();
+  } else if (FsHelpers::isXtcSeriesIndex(path)) {
+    Storage.removeDir(XtcSeries::cachePathFor(path, "/.crosspoint").c_str());
+  } else {
+    return;
   }
   LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
 }
