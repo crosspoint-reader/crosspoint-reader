@@ -913,6 +913,110 @@ https://scripts.sil.org/OFL
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
+NotoSansThai
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notosansthai/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSerifThai
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifthai/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSansLao
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notosanslao/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/lao)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSerifLao
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notoseriflao/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/lao)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSansMyanmar
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notosansmyanmar/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/myanmar)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSerifMyanmar
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifmyanmar/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/myanmar)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSansKhmer
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notosanskhmer/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/khmer)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSerifKhmer
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifkhmer/OFL.txt
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/khmer)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
 Shared OFL 1.1 terms
 ========================================================================
 

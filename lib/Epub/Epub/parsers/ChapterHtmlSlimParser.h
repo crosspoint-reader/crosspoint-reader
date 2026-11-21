@@ -268,6 +268,13 @@ class ChapterHtmlSlimParser {
   void applyPendingPageBreak();
   void pushBlockStyle(const BlockStyle& accumulated);
   void flushPartWordBuffer();
+  // A zero width space or <wbr>: the words on either side stay attached, but
+  // a line may break between them.
+  void markBreakOpportunity();
+  // Flushes a word that filled partWordBuffer, keeping its tail for the next
+  // word: shaped-script text is cut between syllables. Not inlined, so its
+  // stack buffer stays out of characterData()'s frame.
+  __attribute__((noinline)) void cutFullWord();
   void breakTextLine(const BlockStyle& style);
   void fallbackTableRowToStacked();
   void closeTableCell();

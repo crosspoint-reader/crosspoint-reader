@@ -11,7 +11,7 @@ exactly.
     pip install fonttools uharfbuzz
     python3 test/complex_shaper/generate_fixtures.py <dir with NotoSans<Script>-Regular.ttf>
 
-Noto Sans Bengali, Devanagari, Tamil and Sinhala:
+Noto Sans Bengali, Devanagari, Tamil, Sinhala, Thai, Khmer and Myanmar:
 https://github.com/notofonts (SIL OFL 1.1, see data/OFL.txt).
 """
 
@@ -82,6 +82,30 @@ FIXTURES = [
         "ක්‍ෂ",            # ZWJ conjunct
         "කෝ", "කෞ",        # multi-part vowels
         "ලංකාව",           # aa-sign after anusvara
+    ]),
+    ("thai", "Thai", [
+        "ภาษาไทย",         # leading vowel, no reordering
+        "น้ำ", "ก่ำ",        # SARA AM: nikhahit moves before the tone mark
+        "ปั่น",            # above vowel and tone on a tall consonant
+        "ญี่ปุ่น",          # below vowel under a descender
+        "ฤดู",             # vowel letter
+        "๒๕๖๗",            # Thai digits
+    ]),
+    ("khmer", "Khmr", [
+        "ខ្មែរ",           # pre-base vowel before a coeng cluster
+        "ស្ត្រី",           # coeng ro moves before the base ('pref', 'cfar')
+        "ក្រុម",           # coeng ro and a below vowel
+        "កម្ពុជា",          # coeng under a final
+        "សៀវភៅ",          # split vowels
+        "ពោធិ៍",           # split vowel, toandakhiat
+    ]),
+    ("myanmar", "Mymr", [
+        "မြန်မာ",          # medial ra before the base, asat
+        "မင်္ဂလာပါ",        # kinzi
+        "ကျေးဇူး",         # e vowel before a medial ya cluster
+        "သင်္ချိုင်း",       # kinzi over a stacked medial
+        "ဖွံ့ဖြိုး",         # spacing before medial ra
+        "ပြော",            # medial ra with a two-part vowel
     ]),
 ]
 

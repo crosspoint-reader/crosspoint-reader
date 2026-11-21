@@ -113,9 +113,10 @@ families use the same file at all three UI sizes.
 
 These UI sizes only take effect if the reader-size font also matches one of
 CrossPoint's built-in fallback-detection codepoints — see `kFallbackProbes` in
-`src/SdCardFontSystem.cpp` for the current list, plus one probe per Indic
-script (`indic::SCRIPTS`). A script outside those gets no UI fallback even with
-the correct `.cpfont` sizes present.
+`src/SdCardFontSystem.cpp` for the current list, plus one probe per shaped
+script (`indic::SCRIPTS`: the Indic scripts, Thai, Lao, Myanmar and Khmer).
+A script outside those gets no UI fallback even with the correct `.cpfont`
+sizes present.
 
 For `.cpfont` families, **Settings > Reader > Font Size** lists every size the family ships,
 so a family built at 8,10,12,14,16,18 offers all six as reading sizes — the UI
@@ -205,7 +206,7 @@ Book titles and other interface text in these scripts use the selected family
 as a size-matched fallback, as described above, which is why the
 families include 8 and 10 pt.
 
-On the X3 and X4, the first time an Indic font is used its shaping tables
+On the X3 and X4, the first time a font with shaping data is used its shaping tables
 (5-80 KB per style, depending on the script) are copied once into a reserved
 area of the device's internal flash and read from there, keeping the reader's
 RAM free. The converter warns when a font's tables exceed the 128 KB that
@@ -218,6 +219,45 @@ word is shaped while the chapter is laid out. Page turns do no shaping: the
 shaped words are stored with the chapter's cached layout. If the device runs
 short of memory while a chapter is laid out, some of its words may stay
 unshaped; **Delete Book Cache** lays the chapter out again.
+
+## Southeast Asian scripts
+
+Thai, Lao, Myanmar and Khmer are shaped the same way, with HarfBuzz's Thai,
+Myanmar and Khmer rules: tone marks stack on vowel signs, Myanmar medial Ra
+(ြ) and the vowel ေ are drawn before their consonant, and Khmer subscript
+consonants (coeng) and split vowels take their place around the base.
+
+| Script | Languages (examples) | Preset | Download families |
+|---|---|---|---|
+| Thai | Thai | `thai` | `NotoSansThai`, `NotoSerifThai` |
+| Lao | Lao | `lao` | `NotoSansLao`, `NotoSerifLao` |
+| Myanmar | Burmese, Shan, Mon, Karen | `myanmar` | `NotoSansMyanmar`, `NotoSerifMyanmar` |
+| Khmer | Khmer | `khmer` | `NotoSansKhmer`, `NotoSerifKhmer` |
+
+These scripts write words without spaces between them, so a line may end
+inside a phrase:
+
+- **Between syllables.** CrossPoint finds syllables by rules, without a
+  dictionary, and ends a line between two syllables, without a hyphen, with
+  or without hyphenation turned on. A line can therefore end inside a word
+  of several syllables. In Thai, Lao and Khmer a consonant can end one
+  syllable or start the next, and the rules sometimes guess wrong, so now
+  and then a line ends inside a syllable. Myanmar syllables are found from
+  their spelling, so these breaks are nearly always correct.
+- **Marked word breaks.** A zero width space (U+200B) or `<wbr>` in the book
+  marks a word break: the words stay together when the line has room, and
+  the line may end there.
+- **Myanmar** text may break before any syllable; stacked consonants and
+  kinzi stay together.
+- Burmese text in the older Zawgyi encoding is not Unicode. CrossPoint does
+  not support or convert it, so it shows incorrectly; convert such books to
+  Unicode first.
+
+The shaping tables are 6-9 KB for Thai and Lao, 20-25 KB for Khmer and
+57-78 KB for Myanmar, so on a device with a small "spiffs" partition (see
+above) only Thai and Lao are shaped. Myanmar and Khmer text then still has
+most pre-base vowels (and Myanmar medial Ra) drawn in front (Khmer ើ ឿ ៀ ៅ
+are not), but stacked consonants and marks are not positioned.
 
 ## Available Pre-Built Fonts
 
@@ -272,6 +312,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `hebrew` | Hebrew + Alphabetic Presentation Forms |
 | `arabic` | Arabic + Supplement + Extended-A + Presentation Forms A/B (RTL, contextual shaping) |
 | `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`, `telugu`, `kannada`, `malayalam`, `sinhala` | One Indic script's block + dandas + joiners; embeds OpenType shaping data (see [Indic scripts](#indic-scripts)) |
+| `thai`, `lao`, `myanmar`, `khmer` | One script's blocks + joiners; embeds OpenType shaping data (see [Southeast Asian scripts](#southeast-asian-scripts)) |
 | `georgian` | Georgian + Georgian Supplement |
 | `armenian` | Armenian |
 | `ethiopic` | Ethiopic + Extended |

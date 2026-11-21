@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate lib/OtShaper/OtSyllableMachines.h: the syllable grammars of
-HarfBuzz's Indic and USE shapers (hb-ot-shaper-indic-machine.rl,
-hb-ot-shaper-use-machine.rl) compiled to DFA tables.
+HarfBuzz's Indic, Khmer, Myanmar and USE shapers
+(hb-ot-shaper-{indic,khmer,myanmar,use}-machine.rl) compiled to DFA tables.
 
 HarfBuzz compiles these grammars with Ragel into scanners: at each position
 the longest match of any pattern wins, and on a tie the pattern listed first.
@@ -241,6 +241,50 @@ def indic_grammar():
                              Symbol, CS, SMPst})
 
 
+def khmer_grammar():
+    C, V, H, ZWNJ, ZWJ, PLACEHOLDER, DOTTEDCIRCLE, Ra = 1, 2, 4, 5, 6, 10, 11, 15
+    VAbv, VBlw, VPre, VPst, Robatic, Xgroup, Ygroup = 20, 21, 22, 23, 25, 26, 27
+    c = Sym(C, Ra, V)
+    cn = c + opt(opt(Sym(ZWJ, ZWNJ)) + Sym(Robatic))
+    joiner = Sym(ZWJ, ZWNJ)
+    xgroup = star(star(joiner) + Sym(Xgroup))
+    ygroup = star(Sym(Ygroup))
+    matra_group = opt(Sym(VPre)) + xgroup + opt(Sym(VBlw)) + xgroup + opt(opt(joiner) + Sym(VAbv)) + xgroup + \
+        opt(Sym(VPst))
+    syllable_tail = xgroup + matra_group + xgroup + opt(Sym(H) + c) + ygroup
+    broken_cluster = opt(Sym(Robatic)) + star(Sym(H) + cn) + (Sym(H) | syllable_tail)
+    consonant_syllable = (cn | Sym(PLACEHOLDER, DOTTEDCIRCLE)) + broken_cluster
+    # Token values: khmer_syllable_type_t.
+    patterns = [(consonant_syllable, 0), (broken_cluster, 1), (ANY, 2)]
+    return patterns, sorted({C, V, H, ZWNJ, ZWJ, PLACEHOLDER, DOTTEDCIRCLE, Ra, VAbv, VBlw, VPre, VPst, Robatic,
+                             Xgroup, Ygroup})
+
+
+def myanmar_grammar():
+    C, IV, DB, H, ZWNJ, ZWJ, SM, A, GB, DOTTEDCIRCLE, Ra, CS, SMPst = 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 15, 18, 57
+    VAbv, VBlw, VPre, VPst = 20, 21, 22, 23
+    As, MH, MR, MW, MY, PT, VS, ML = 32, 35, 36, 37, 38, 39, 40, 41
+    j = Sym(ZWJ, ZWNJ)
+    k = Sym(Ra) + Sym(As) + Sym(H)
+    sm = Sym(SM, SMPst)
+    c = Sym(C, Ra)
+    db = opt(Sym(DB) + opt(Sym(As)))
+    medial_group = opt(Sym(MY)) + opt(Sym(As)) + opt(Sym(MR)) + \
+        opt(((Sym(MW) + opt(Sym(MH)) + opt(Sym(ML))) | (Sym(MH) + opt(Sym(ML))) | Sym(ML)) + opt(Sym(As)))
+    main_vowel_group = star(Sym(VPre) + opt(Sym(VS))) + star(Sym(VAbv)) + star(Sym(VBlw)) + star(Sym(A)) + db
+    post_vowel_group = Sym(VPst) + opt(Sym(MH)) + opt(Sym(ML)) + star(Sym(As)) + star(Sym(VAbv)) + star(Sym(A)) + db
+    tone_group = sm | (Sym(PT) + star(Sym(A)) + opt(Sym(DB)) + opt(Sym(As)))
+    complex_syllable_tail = star(Sym(As)) + medial_group + main_vowel_group + star(post_vowel_group) + \
+        star(tone_group) + opt(j)
+    syllable_tail = star(Sym(H) + Sym(C, Ra, IV) + opt(Sym(VS))) + (Sym(H) | complex_syllable_tail)
+    consonant_syllable = opt(k | Sym(CS)) + Sym(C, Ra, IV, GB, DOTTEDCIRCLE) + opt(Sym(VS)) + syllable_tail
+    broken_cluster = opt(k) + opt(Sym(VS)) + syllable_tail
+    # Token values: myanmar_syllable_type_t.
+    patterns = [(consonant_syllable, 0), (j | Sym(SMPst), 2), (broken_cluster, 1), (ANY, 2)]
+    return patterns, sorted({C, IV, DB, H, ZWNJ, ZWJ, SM, A, GB, DOTTEDCIRCLE, Ra, CS, SMPst, VAbv, VBlw, VPre,
+                             VPst, As, MH, MR, MW, MY, PT, VS, ML})
+
+
 def use_grammar():
     O, B, N, GB, CGJ, SUB, H, HN, ZWNJ, WJ, R, CS, IS, Sk, G, J, SB, SE, HVM, HM, HR, RK = (
         0, 1, 4, 5, 6, 11, 12, 13, 14, 16, 18, 43, 44, 48, 49, 50, 51, 52, 53, 54, 55, 56)
@@ -285,14 +329,32 @@ def use_grammar():
     return patterns, alphabet
 
 
-def used_categories(shift):
-    """Categories (Indic: shift 13, USE: shift 23) OtUnicodeData.h assigns,
-    so input classes are only spent on categories that occur."""
+def used_categories(shift, blocks):
+    """Categories (Indic: shift 13, USE: shift 23) OtUnicodeData.h assigns to
+    the codepoints in `blocks` ([(first, last)]) and to the joiners and the
+    dotted circle every run may hold, so input classes are only spent on
+    categories the machine's scripts use."""
     import re
     text = (OUTPUT.parent / "OtUnicodeData.h").read_text()
-    props = text.split("constexpr uint32_t PROPS[] = {")[1].split("struct Decomposition")[0]
+    props = text.split("constexpr uint32_t PROPS[] = {")[1].split("};")[0]
     values = [int(v, 16) for v in re.findall(r"0x[0-9A-F]{8}", props)]
-    return {(v >> shift) & 0x3F for v in values}
+    ranges = [(int(a, 16), int(b, 16), int(start)) for a, b, start in
+              re.findall(r"\{0x([0-9A-F]+), 0x([0-9A-F]+), (\d+)\}", text.split("RANGES[] = {")[1].split("};")[0])]
+    index = [int(v) for v in re.findall(r"\d+", text.split("PROPS_INDEX[] = {")[1].split("};")[0])]
+    shared = [int(v, 16) for v in re.findall(r"(?:ZWNJ|ZWJ|DOTTED_CIRCLE)_PROPS = (0x[0-9A-F]{8})", text)]
+    assert len(shared) == 3
+    used = {(v >> shift) & 0x3F for v in shared}
+    for first, last, start in ranges:
+        for cp in range(first, last + 1):
+            if any(a <= cp <= b for a, b in blocks):
+                used.add((values[index[start + cp - first]] >> shift) & 0x3F)
+    return used
+
+
+# The blocks each machine segments (lib/Utf8/IndicScripts.h).
+INDIC_BLOCKS = [(0x0900, 0x0DFF)]
+KHMER_BLOCKS = [(0x1780, 0x17FF)]
+MYANMAR_BLOCKS = [(0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F)]
 
 
 def order_scanner_states(name, table, accept):
@@ -307,9 +369,9 @@ def order_scanner_states(name, table, accept):
     return mapping, renamed, [accept[old] for old in order]
 
 
-def emit(name, patterns, alphabet, source, extra=()):
-    shift = 13 if name == "INDIC" else 23
-    alphabet = sorted((set(alphabet) & used_categories(shift)) | set(extra))
+def emit(name, patterns, alphabet, source, blocks, extra=()):
+    shift = 23 if name == "USE" else 13
+    alphabet = sorted((set(alphabet) & used_categories(shift, blocks)) | set(extra))
     class_of, nclasses, table, acc = compile_scanner(patterns, alphabet)
     _, table, acc = order_scanner_states(name, table, acc)
     classes = [0] * 64
@@ -330,8 +392,11 @@ def emit(name, patterns, alphabet, source, extra=()):
 def main():
     # Dotted circles inserted into broken clusters carry DOTTEDCIRCLE (Indic)
     # or B (USE); repha recorded after GSUB is R, pref is VPre.
-    indic = emit("INDIC", *indic_grammar(), "hb-ot-shaper-indic-machine.rl", extra=(11,))
-    use = emit("USE", *use_grammar(), "hb-ot-shaper-use-machine.rl", extra=(1, 18, 22))
+    indic = emit("INDIC", *indic_grammar(), "hb-ot-shaper-indic-machine.rl", INDIC_BLOCKS, extra=(11,))
+    khmer = emit("KHMER", *khmer_grammar(), "hb-ot-shaper-khmer-machine.rl", KHMER_BLOCKS, extra=(11,))
+    myanmar = emit("MYANMAR", *myanmar_grammar(), "hb-ot-shaper-myanmar-machine.rl", MYANMAR_BLOCKS, extra=(11,))
+    # USE shapes Sinhala and the Indic fonts with v3 script tags.
+    use = emit("USE", *use_grammar(), "hb-ot-shaper-use-machine.rl", INDIC_BLOCKS, extra=(1, 18, 22))
     OUTPUT.write_text(f"""#pragma once
 
 // Generated by scripts/gen_ot_shaper_machines.py. Do not edit.
@@ -351,6 +416,10 @@ constexpr uint8_t NO_ACCEPT = 255;
 
 // clang-format off
 {indic}
+
+{khmer}
+
+{myanmar}
 
 {use}
 // clang-format on

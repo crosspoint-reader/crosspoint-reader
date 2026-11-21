@@ -18,14 +18,20 @@ import sys
 
 import uharfbuzz as hb
 
-ISO = ["Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh"]
+ISO = ["Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh", "Thai", "Laoo"]
+# Mirrors indic::scriptOf() in lib/Utf8/IndicScripts.h past the block-indexed scripts.
+OTHER_BLOCKS = [(0x1000, 0x109F, "Mymr"), (0xA9E0, 0xA9FF, "Mymr"), (0xAA60, 0xAA7F, "Mymr"),
+                (0x1780, 0x17FF, "Khmr")]
 
 
 def script_of(text):
     for ch in text:
         cp = ord(ch)
-        if 0x0900 <= cp <= 0x0DFF and not (0x0951 <= cp <= 0x0954 or cp in (0x0964, 0x0965)):
+        if 0x0900 <= cp <= 0x0EFF and not (0x0951 <= cp <= 0x0954 or cp in (0x0964, 0x0965)):
             return ISO[(cp - 0x0900) >> 7]
+        for first, last, iso in OTHER_BLOCKS:
+            if first <= cp <= last:
+                return iso
     return "Deva"
 
 

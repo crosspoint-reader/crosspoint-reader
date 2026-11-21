@@ -90,9 +90,19 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 75
+### Version 77
 
-Version 75 shapes Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
+Version 77 keeps the binary layout and rebuilds completed and partial sections.
+Thai, Lao, Myanmar and Khmer text is shaped like Indic text, and a phrase in
+these scripts (written without spaces between words) splits between
+syllables where a line ends. A zero width space (U+200B) or `<wbr>` now joins
+the words on either side without a space and lets a line break there; before,
+U+200B was drawn as a character. All of this changes cached line breaks and
+word positions. Book metadata and reading progress are kept.
+
+### Version 76
+
+Version 76 shapes Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
 Tamil, Telugu, Kannada, Malayalam, Sinhala) in the book's language. Fonts with
 shaping data form conjuncts, reph and positioned marks from the font's
 OpenType tables (lib/OtShaper), and other fonts reorder pre-base vowel signs;
@@ -846,7 +856,7 @@ Each plan record is 14 bytes:
 
 | Field | Type | Meaning |
 |---|---|---|
-| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala) |
+| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala, 10 Thai, 11 Lao, 12 Myanmar, 13 Khmer) |
 | reserved | `u8` | 0 |
 | gsubKey, gposKey | `u32` each | the language system chosen in GSUB and GPOS: its tag, `dflt`, or 0 for the script's default |
 | offset | `u32` | from the start of `CPpl` to the plan |
@@ -856,12 +866,13 @@ A plan:
 | Field | Type | Meaning |
 |---|---|---|
 | chosenScript | `u32` | the GSUB script tag the plan follows (`dev2`, `deva`, …) |
-| shaper | `u8` | 0 default, 1 Indic, 2 USE |
+| shaper | `u8` | 0 default, 1 Indic, 2 USE, 3 Thai, 4 Khmer, 5 Myanmar |
 | reserved | `u8[3]` | 0 |
 | globalMask | `u32` | mask of the features on by default |
 | masks | `u32[10]` | glyph mask bit of `rphf pref blwf abvf half pstf init isol medi fina` (0 = absent) |
 | wouldStages | `u8[5]` | GSUB stage of `rphf pref blwf pstf vatu`; 0xFF = absent |
-| reserved | `u8[3]` | 0 |
+| cfarBit | `u8` | glyph mask bit of Khmer `cfar` + 1; 0 = absent (older firmware reads it as reserved) |
+| reserved | `u8[2]` | 0 |
 
 Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
 `stageCount` stages (`u16` lookups before the stage ends, `u8` `ot::Pause`

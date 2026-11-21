@@ -95,6 +95,8 @@ class ParsedText {
   bool hasRtlWord;
   bool hasComplexWord = false;
   bool droppedWords = false;
+  bool breakOpportunityPending = false;  // see markBreakOpportunity()
+  bool hasSoutheastAsianWord = false;    // Thai, Lao, Myanmar or Khmer: phrases split at line ends
   int linesAfterCurrent = -1;
   bool firstLineConsumed = false;
   // Separate from firstLineConsumed: a <br> line suppresses the indent but still starts a
@@ -150,6 +152,10 @@ class ParsedText {
 
   void addWord(std::string word, EpdFontFamily::Style fontStyle, bool underline = false, bool attachToPrevious = false,
                uint32_t visibleTextOffset = 0, uint8_t linkId = 0, uint8_t sizeSlot = 0, bool noSpaceBefore = false);
+  // A line may break, without a space, before the next word if it attaches
+  // to this one: a zero width space or <wbr> in the source, or a cut the
+  // parser made between syllables. A next word after a space clears it.
+  void markBreakOpportunity() { breakOpportunityPending = true; }
   uint8_t addLinkTarget(const char* href);
   bool linkTargetMatches(uint8_t linkId, const char* href) const;
   void setRubyForWordAt(size_t index, const std::string& ruby);

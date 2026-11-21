@@ -1,7 +1,8 @@
 #pragma once
 
 // Shared by the shaping pipeline (OtShaper.cpp, OtNormalize.cpp) and the
-// Indic and USE shapers (OtIndic.cpp, OtUse.cpp). Not part of the public API.
+// shapers (OtIndic.cpp, OtUse.cpp, OtThai.cpp, OtKhmer.cpp, OtMyanmar.cpp).
+// Not part of the public API.
 
 #include <cstdint>
 
@@ -80,6 +81,19 @@ void indicSetupMasks(Buffer& buffer);
 void indicSetupSyllables(Buffer& buffer);
 void indicInitialReordering(const Face& face, const Plan& plan, Buffer& buffer);
 void indicFinalReordering(const Face& face, const Plan& plan, Buffer& buffer);
+
+// The Thai and Lao shaper (hb-ot-shaper-thai.cc).
+void thaiPreprocess(Buffer& buffer);
+
+// The Khmer shaper (hb-ot-shaper-khmer.cc).
+void khmerSetupMasks(Buffer& buffer);
+void khmerSetupSyllables(Buffer& buffer);
+void khmerReorder(const Face& face, const Plan& plan, Buffer& buffer);
+
+// The Myanmar shaper (hb-ot-shaper-myanmar.cc).
+void myanmarSetupMasks(Buffer& buffer);
+void myanmarSetupSyllables(Buffer& buffer);
+void myanmarReorder(const Face& face, Buffer& buffer);
 
 // The Universal Shaping Engine (hb-ot-shaper-use.cc).
 void useSetupMasks(Buffer& buffer);

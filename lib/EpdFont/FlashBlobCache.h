@@ -19,7 +19,8 @@
 // fails, and the caller then decides whether the blob may stay in RAM.
 namespace FlashBlobCache {
 
-// Largest blob a slot holds: Noto Devanagari's layout font is ~77 KB.
+// Largest blob a slot holds: the Noto Myanmar and Devanagari layout fonts
+// are 57-78 KB.
 constexpr uint32_t MAX_BLOB_BYTES = 128 * 1024;
 
 // Fills buf with `length` bytes of the blob starting at `offset`.

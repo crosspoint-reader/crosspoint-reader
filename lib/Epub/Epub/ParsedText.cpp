@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "CjkBreaks.h"
+#include "SoutheastAsianBreaks.h"
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
@@ -455,6 +456,8 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
       },
       &sourceContext);
   if (word.empty()) return;
+  const bool breakOpportunity = breakOpportunityPending;
+  breakOpportunityPending = false;
 
   EpdFontFamily::Style baseStyle = fontStyle;
   if (underline) {
@@ -462,6 +465,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   }
   const Utf8TextScan scan = utf8ScanText(word.c_str());
   hasComplexWord = hasComplexWord || scan.complexScript;
+  hasSoutheastAsianWord = hasSoutheastAsianWord || (scan.complexScript && SoutheastAsianBreaks::contains(word));
   const bool wordStartsRtl =
       !hasRtlWord && scan.rtl && BidiUtils::startsWithRtl(word.c_str(), RTL_PER_WORD_PROBE_DEPTH);
 
@@ -507,6 +511,8 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
              CjkBreaks::hasBreakOpportunityBetween(lastCodepoint(wordStore.view(words.back())), firstCodepoint(word))) {
     effectiveAttachToPrevious = false;
     effectiveNoSpaceBefore = true;
+  } else if (attachToPrevious && !words.empty() && breakOpportunity) {
+    effectiveNoSpaceBefore = true;  // attached when unbroken, but the line may end here
   }
 
   // Bulk-reserve the per-token parallel arrays before a burst of pushes so they
@@ -847,7 +853,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
   std::vector<size_t> lineBreakIndices;
-  if (hyphenationEnabled || maxLines != SIZE_MAX) {
+  // Thai, Lao, Myanmar and Khmer phrases split where a line ends, with or
+  // without hyphenation (one word each, so they shape whole: SoutheastAsianBreaks.h).
+  if (hyphenationEnabled || maxLines != SIZE_MAX || hasSoutheastAsianWord) {
     // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
     lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
                                                    wordNoSpaceBefore, maxLines);
@@ -1283,7 +1291,8 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
       const bool allowFallbackBreaks = isFirstWord;  // Only for first word on line
 
       if (lineWidth + candidateWidth > effectivePageWidth && availableWidth > 0 &&
-          (hyphenationEnabled || isFirstWord) &&
+          (hyphenationEnabled || isFirstWord ||
+           (hasSoutheastAsianWord && SoutheastAsianBreaks::contains(wordAt(currentIndex)))) &&
           hyphenateWordAtIndex(currentIndex, availableWidth, renderer, fontId, wordWidths, allowFallbackBreaks)) {
         // Prefix now fits; append it to this line and move to next line
         ++currentIndex;
@@ -1334,16 +1343,60 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
   // Collect candidate breakpoints (byte offsets and hyphen requirements). Focus emphasis is a byte
   // annotation, so the hyphenator sees the whole word and every legal break is reachable.
   // Hangul breaks come first so they win a tie against a hyphenated break at the same width.
-  auto breakInfos = hangulLineEndBreaks(word);
-  const auto hyphenBreaks = Hyphenator::breakOffsets(word, allowFallbackBreaks);
-  breakInfos.insert(breakInfos.end(), hyphenBreaks.begin(), hyphenBreaks.end());
-  if (breakInfos.empty()) {
-    return false;
+  // Thai, Lao, Myanmar and Khmer split between syllables instead, without a hyphen.
+  const bool southeastAsian = hasSoutheastAsianWord && SoutheastAsianBreaks::contains(word);
+  std::vector<Hyphenator::BreakInfo> breakInfos;
+  if (!southeastAsian) {
+    breakInfos = hangulLineEndBreaks(word);
+    const auto hyphenBreaks = Hyphenator::breakOffsets(word, allowFallbackBreaks);
+    breakInfos.insert(breakInfos.end(), hyphenBreaks.begin(), hyphenBreaks.end());
+    if (breakInfos.empty()) {
+      return false;
+    }
   }
 
   size_t chosenOffset = 0;
   int chosenWidth = -1;
   bool chosenNeedsHyphen = true;
+
+  // A Thai, Lao, Myanmar or Khmer phrase offers a break after almost every
+  // syllable, and each candidate is shaped to be measured: binary-search the
+  // sorted breaks for the widest prefix that fits. A word that cannot fit a
+  // line otherwise may split between clusters. The trial prefixes are built
+  // in prefixBuf (no heap) and kept out of the shaping memo, so a long
+  // paragraph's trials do not fill it; the chosen prefix is measured once
+  // more into the memo, so the line draws what layout measured.
+  char prefixBuf[208];
+  if (southeastAsian) {
+    const int fontForWord = wordFontId(wordIndex, fontId);
+    const auto measurePrefix = [&](const size_t offset) {
+      memcpy(prefixBuf, word.data(), offset);
+      prefixBuf[offset] = '\0';
+      return static_cast<int>(measureWordWidth(renderer, fontForWord, std::string_view(prefixBuf, offset), style,
+                                               blockStyle.characterSpacing, wordSpacingPercent, false));
+    };
+    const auto widestFitting = [&](const std::vector<size_t>& offsets) {
+      const GfxRenderer::ShapingMemoPause trialsOnly;
+      size_t lo = 0;
+      size_t hi = offsets.size();
+      while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (offsets[mid] + 1 <= sizeof(prefixBuf) && measurePrefix(offsets[mid]) <= availableWidth) {
+          chosenOffset = offsets[mid];
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+    };
+    widestFitting(SoutheastAsianBreaks::breakByteOffsets(word));
+    if (chosenOffset == 0 && allowFallbackBreaks) widestFitting(SoutheastAsianBreaks::clusterByteOffsets(word));
+    if (chosenOffset != 0) {
+      chosenWidth = measurePrefix(chosenOffset);
+      if (chosenWidth > availableWidth) return false;  // memory ran short between the two measurements
+    }
+    chosenNeedsHyphen = false;
+  }
 
   // Iterate over each legal breakpoint and retain the widest prefix that still fits.
   for (const auto& info : breakInfos) {
@@ -1387,7 +1440,6 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
   // heap is under section-build pressure. The parser caps words at
   // MAX_WORD_SIZE (200) bytes; anything larger skips the split rather than
   // overflow (the word then breaks whole, as when no breakpoint fits).
-  char prefixBuf[208];
   if (chosenOffset + 1 > sizeof(prefixBuf)) {
     return false;
   }

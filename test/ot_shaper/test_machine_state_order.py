@@ -14,6 +14,8 @@ SPEC.loader.exec_module(machines)
 # Pin the emitted transition layout; update deliberately when the grammar changes.
 TRANSITION_HASHES = {
     "INDIC": "41ec55c746ae2c68aea3bbceafada40867a8af6c1c448f67848e49607fd27de6",
+    "KHMER": "d635a4f6bbced32c8ce5b464e6f4462a73238a8db69b62da586c3c234f811e66",
+    "MYANMAR": "0a1d33714664e593f847dde00f19d82e1e5dcde8ee43c294fef26eb3c5811ba3",
     "USE": "b052f3139901c42b3058f793d39b7eee6ddc670b74a73fbc14b58d8340790333",
 }
 
@@ -26,13 +28,15 @@ def header_array(text, name):
 class MachineStateOrderTest(unittest.TestCase):
     def test_generated_scanners(self):
         header = (ROOT / "lib/OtShaper/OtSyllableMachines.h").read_text()
-        for name, grammar, shift, extra in (
-            ("INDIC", machines.indic_grammar, 13, (11,)),
-            ("USE", machines.use_grammar, 23, (1, 18, 22)),
+        for name, grammar, shift, blocks, extra in (
+            ("INDIC", machines.indic_grammar, 13, machines.INDIC_BLOCKS, (11,)),
+            ("KHMER", machines.khmer_grammar, 13, machines.KHMER_BLOCKS, (11,)),
+            ("MYANMAR", machines.myanmar_grammar, 13, machines.MYANMAR_BLOCKS, (11,)),
+            ("USE", machines.use_grammar, 23, machines.INDIC_BLOCKS, (1, 18, 22)),
         ):
             with self.subTest(scanner=name):
                 patterns, alphabet = grammar()
-                alphabet = sorted((set(alphabet) & machines.used_categories(shift)) | set(extra))
+                alphabet = sorted((set(alphabet) & machines.used_categories(shift, blocks)) | set(extra))
                 classes, nclasses, original, accept = machines.compile_scanner(patterns, alphabet)
                 mapping, table, renamed_accept = machines.order_scanner_states(name, original, accept)
                 self.assertEqual(mapping[0], 0)

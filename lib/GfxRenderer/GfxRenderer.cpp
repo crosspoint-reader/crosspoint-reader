@@ -2379,6 +2379,9 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
   if (enabled) ComplexShaper::endMemo();
 }
 
+GfxRenderer::ShapingMemoPause::ShapingMemoPause() { ComplexShaper::pauseMemo(); }
+GfxRenderer::ShapingMemoPause::~ShapingMemoPause() { ComplexShaper::resumeMemo(); }
+
 bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
                                       int32_t& advanceFP, int& top) const {
   const auto fontIt = fontMap.find(fontId);

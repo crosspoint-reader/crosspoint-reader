@@ -278,6 +278,39 @@ void collectUseFeatures(FeatureBuilder& b) {
   }
 }
 
+// collect_features_khmer(): the basic features in one stage after reordering.
+void collectKhmerFeatures(FeatureBuilder& b) {
+  b.pause(GSUB, Pause::KhmerSetupSyllables);
+  b.pause(GSUB, Pause::KhmerReorder);
+  b.enable(tag("locl"), ff::PER_SYLLABLE);
+  b.enable(tag("ccmp"), ff::PER_SYLLABLE);
+  for (const uint32_t t : {tag("pref"), tag("blwf"), tag("abvf"), tag("pstf"), tag("cfar")}) {
+    b.add(t, ff::MANUAL_JOINERS | ff::PER_SYLLABLE);
+  }
+  b.pause(GSUB, Pause::None);  // HarfBuzz frees the syllable data here
+  for (const uint32_t t : {tag("pres"), tag("abvs"), tag("blws"), tag("psts")}) b.add(t, ff::GLOBAL_MANUAL_JOINERS);
+}
+
+// override_features_khmer(): 'clig' is required, 'liga' is not applied.
+void overrideKhmerFeatures(FeatureBuilder& b) {
+  b.enable(tag("clig"));
+  b.disable(tag("liga"));
+}
+
+// collect_features_myanmar(): each basic feature in its own stage.
+void collectMyanmarFeatures(FeatureBuilder& b) {
+  b.pause(GSUB, Pause::MyanmarSetupSyllables);
+  b.enable(tag("locl"), ff::PER_SYLLABLE);
+  b.enable(tag("ccmp"), ff::PER_SYLLABLE);
+  b.pause(GSUB, Pause::MyanmarReorder);
+  for (const uint32_t t : {tag("rphf"), tag("pref"), tag("blwf"), tag("pstf")}) {
+    b.enable(t, ff::MANUAL_ZWJ | ff::PER_SYLLABLE);
+    b.pause(GSUB, Pause::None);
+  }
+  b.pause(GSUB, Pause::None);  // HarfBuzz frees the syllable data here
+  for (const uint32_t t : {tag("pres"), tag("abvs"), tag("blws"), tag("psts")}) b.enable(t, ff::MANUAL_ZWJ);
+}
+
 }  // namespace
 
 // hb_ot_map_builder_t::compile() for one script and language: which
@@ -305,9 +338,16 @@ class PlanBuilder {
     } else if (plan_.shaper == ShaperKind::Use) {
       b.isSimple = false;
       collectUseFeatures(b);
+    } else if (plan_.shaper == ShaperKind::Khmer) {
+      b.isSimple = false;
+      collectKhmerFeatures(b);
+    } else if (plan_.shaper == ShaperKind::Myanmar) {
+      b.isSimple = false;
+      collectMyanmarFeatures(b);
     }
     collectCommonFeatures(b);
     if (plan_.shaper == ShaperKind::Indic) overrideIndicFeatures(b);
+    if (plan_.shaper == ShaperKind::Khmer) overrideKhmerFeatures(b);
     b.sortAndMerge();
 
     unsigned requiredStage[2] = {0, 0};
@@ -322,6 +362,7 @@ class PlanBuilder {
     static constexpr uint32_t WOULD_TAGS[Plan::WS_COUNT] = {tag("rphf"), tag("pref"), tag("blwf"), tag("pstf"),
                                                             tag("vatu")};
     for (int i = 0; i < Plan::WS_COUNT; i++) plan_.wouldStage[i] = gsubStage(WOULD_TAGS[i]);
+    plan_.khmerCfarMask = oneMask(tag("cfar"));
     plan_.finish(face_);
     return true;
   }
@@ -344,7 +385,23 @@ class PlanBuilder {
   // hb_ot_shaper_categorize().
   void chooseShaper() {
     const uint32_t chosen = plan_.chosenScript;
-    if (chosen == tag("DFLT") || chosen == tag("latn")) {
+    const bool designedForDefault = chosen == tag("DFLT") || chosen == tag("latn");
+    switch (plan_.script) {
+      case Script::Thai:
+      case Script::Lao:
+        plan_.shaper = ShaperKind::Thai;
+        return;
+      case Script::Khmer:
+        plan_.shaper = ShaperKind::Khmer;
+        return;
+      case Script::Myanmar:
+        // 'mymr' predates the Myanmar shaping spec: such fonts expect no reordering.
+        plan_.shaper = designedForDefault || chosen == tag("mymr") ? ShaperKind::Default : ShaperKind::Myanmar;
+        return;
+      default:
+        break;
+    }
+    if (designedForDefault) {
       plan_.shaper = ShaperKind::Default;
     } else if (plan_.script == Script::Sinhala || (chosen & 0xFF) == '3') {
       plan_.shaper = ShaperKind::Use;

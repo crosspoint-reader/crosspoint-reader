@@ -6,15 +6,26 @@ namespace {
 
 constexpr unsigned NOT_FOUND = 0xFFFF;
 
-// OpenType script tags tried in order: Indic v3 (shaped by USE), v2, v1.
-// Sinhala has one.
+// OpenType script tags tried in order (hb_ot_all_tags_from_script): Indic
+// v3 (shaped by USE), v2, v1; Myanmar v2, v1. The other scripts have one.
 constexpr uint32_t SCRIPT_TAGS[][3] = {
-    {tag("dev3"), tag("dev2"), tag("deva")}, {tag("bng3"), tag("bng2"), tag("beng")},
-    {tag("gur3"), tag("gur2"), tag("guru")}, {tag("gjr3"), tag("gjr2"), tag("gujr")},
-    {tag("ory3"), tag("ory2"), tag("orya")}, {tag("tml3"), tag("tml2"), tag("taml")},
-    {tag("tel3"), tag("tel2"), tag("telu")}, {tag("knd3"), tag("knd2"), tag("knda")},
-    {tag("mlm3"), tag("mlm2"), tag("mlym")}, {tag("sinh"), 0, 0},
+    {tag("dev3"), tag("dev2"), tag("deva")},
+    {tag("bng3"), tag("bng2"), tag("beng")},
+    {tag("gur3"), tag("gur2"), tag("guru")},
+    {tag("gjr3"), tag("gjr2"), tag("gujr")},
+    {tag("ory3"), tag("ory2"), tag("orya")},
+    {tag("tml3"), tag("tml2"), tag("taml")},
+    {tag("tel3"), tag("tel2"), tag("telu")},
+    {tag("knd3"), tag("knd2"), tag("knda")},
+    {tag("mlm3"), tag("mlm2"), tag("mlym")},
+    {tag("sinh"), 0, 0},
+    {tag("thai"), 0, 0},
+    {tag("lao "), 0, 0},
+    {tag("mym2"), tag("mymr"), 0},
+    {tag("khmr"), 0, 0},
 };
+static_assert(sizeof(SCRIPT_TAGS) / sizeof(SCRIPT_TAGS[0]) == static_cast<size_t>(Script::Khmer) + 1,
+              "one tag list per ot::Script");
 
 // Binary search in a RecordList (count, then tag + offset records), as
 // HarfBuzz's bfind; NOT_FOUND when absent.
@@ -73,19 +84,36 @@ constexpr uint32_t HEADER_BYTES = 4;
 constexpr uint32_t RECORD_BYTES = 14;  // script u8, reserved u8, GSUB key u32, GPOS key u32, offset u32
 constexpr uint32_t MASKS = 12;         // after chosenScript u32, shaper u8, reserved u8[3], globalMask u32
 constexpr uint32_t WOULD_STAGES = MASKS + 4 * MF_COUNT;
-constexpr uint32_t TABLES = WOULD_STAGES + 8;  // wouldStage u8[5], reserved u8[3]
-constexpr uint32_t STAGE_BYTES = 4;            // lastLookup u16, pause u8, reserved u8
-constexpr uint32_t LOOKUP_BYTES = 8;           // index u16, flags u8, reserved u8, mask u32
-constexpr uint8_t MAX_PAUSE = static_cast<uint8_t>(Pause::UseReorder);
-
-// Whether a stage may run `pause`: as the planner emits them, Indic pauses
-// only in Indic plans and USE pauses only in USE plans, both after GSUB
-// stages. Other pauses would run a shaper's code without its data.
+constexpr uint32_t CFAR_BIT = WOULD_STAGES + 5;  // u8: Khmer 'cfar' mask bit + 1, 0 = absent
+constexpr uint32_t TABLES = WOULD_STAGES + 8;    // wouldStage u8[5], cfarBit u8, reserved u8[2]
+constexpr uint32_t STAGE_BYTES = 4;              // lastLookup u16, pause u8, reserved u8
+constexpr uint32_t LOOKUP_BYTES = 8;             // index u16, flags u8, reserved u8, mask u32
+// Whether a stage may run `pause`: as the planner emits them, each shaper's
+// pauses only in its own plans, after GSUB stages. Other pauses would run a
+// shaper's code without its data.
 bool pauseAllowed(const ShaperKind shaper, const int table, const uint8_t pause) {
   if (pause == static_cast<uint8_t>(Pause::None)) return true;
-  if (table != GSUB || pause > MAX_PAUSE) return false;
-  return pause <= static_cast<uint8_t>(Pause::IndicFinalReordering) ? shaper == ShaperKind::Indic
-                                                                    : shaper == ShaperKind::Use;
+  if (table != GSUB) return false;
+  switch (static_cast<Pause>(pause)) {
+    case Pause::IndicSetupSyllables:
+    case Pause::IndicInitialReordering:
+    case Pause::IndicFinalReordering:
+      return shaper == ShaperKind::Indic;
+    case Pause::UseSetupSyllables:
+    case Pause::UseClearSubstitutionFlags:
+    case Pause::UseRecordRphf:
+    case Pause::UseRecordPref:
+    case Pause::UseReorder:
+      return shaper == ShaperKind::Use;
+    case Pause::KhmerSetupSyllables:
+    case Pause::KhmerReorder:
+      return shaper == ShaperKind::Khmer;
+    case Pause::MyanmarSetupSyllables:
+    case Pause::MyanmarReorder:
+      return shaper == ShaperKind::Myanmar;
+    default:
+      return false;
+  }
 }
 }  // namespace cppl
 
@@ -117,10 +145,8 @@ bool Plan::read(const Face& face, const Script s, const uint32_t* languageTags) 
       body = compiled.at(compiled.u32(record + 10));
     }
   }
-  if (body.empty() || body.u8(4) > static_cast<uint8_t>(ShaperKind::Use)) return false;
-  // INDIC_CONFIGS has no entry for Sinhala, which shapes with USE.
-  if (body.u8(4) == static_cast<uint8_t>(ShaperKind::Indic) &&
-      static_cast<unsigned>(s) >= sizeof(INDIC_CONFIGS) / sizeof(INDIC_CONFIGS[0])) {
+  if (body.empty() || body.u8(4) > static_cast<uint8_t>(ShaperKind::Myanmar) ||
+      !shaperAllowed(s, static_cast<ShaperKind>(body.u8(4)))) {
     return false;
   }
 
@@ -132,6 +158,9 @@ bool Plan::read(const Face& face, const Script s, const uint32_t* languageTags) 
   for (int i = 0; i < MF_COUNT; i++) masks[i] = body.u32(cppl::MASKS + 4 * i);
   setFeatureMasks(masks);
   for (int i = 0; i < WS_COUNT; i++) wouldStage[i] = body.u8(cppl::WOULD_STAGES + i);
+  const uint8_t cfarBit = body.u8(cppl::CFAR_BIT);
+  if (cfarBit > 32) return false;
+  khmerCfarMask = cfarBit ? 1u << (cfarBit - 1) : 0;
 
   uint32_t at = cppl::TABLES;
   for (int t = GSUB; t <= GPOS; t++) {
@@ -174,10 +203,30 @@ void Plan::setFeatureMasks(const uint32_t* masks) {
   }
 }
 
+bool shaperAllowed(const Script script, const ShaperKind shaper) {
+  switch (shaper) {
+    case ShaperKind::Default:
+      return true;
+    case ShaperKind::Indic:
+      // INDIC_CONFIGS has no entry for Sinhala, which shapes with USE.
+      return script < Script::Sinhala;
+    case ShaperKind::Use:
+      return script <= Script::Sinhala;
+    case ShaperKind::Thai:
+      return script == Script::Thai || script == Script::Lao;
+    case ShaperKind::Khmer:
+      return script == Script::Khmer;
+    case ShaperKind::Myanmar:
+      return script == Script::Myanmar;
+  }
+  return false;
+}
+
 void Plan::finish(const Face& face) {
   applyGpos = !face.layout(GPOS).empty();
   fallbackGlyphClasses = !face.hasGlyphClasses();
-  zeroMarks = shaper != ShaperKind::Indic;
+  // HB_OT_SHAPE_ZERO_WIDTH_MARKS_NONE for the Indic and Khmer shapers.
+  zeroMarks = shaper != ShaperKind::Indic && shaper != ShaperKind::Khmer;
   adjustMarkPositioningWhenZeroing = !applyGpos;
   buildFilters(face);
   if (shaper == ShaperKind::Indic) {

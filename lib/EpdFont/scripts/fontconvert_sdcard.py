@@ -88,11 +88,12 @@ INTERVAL_PRESETS = {
                     (0xFB00, 0xFB06)],
 }
 
-# Indic script presets: the script's block plus the dandas and joiners its text
-# uses. Fonts with GSUB also get a shaping section (conjuncts, reph,
-# positioned marks) — see shaping_blob.py.
+# Shaped-script presets (devanagari .. sinhala, thai, lao, myanmar, khmer):
+# the script's blocks plus the dandas and joiners its text uses. Fonts with
+# GSUB also get a shaping section (conjuncts, reph, positioned marks) — see
+# shaping_blob.py.
 INTERVAL_PRESETS.update({
-    name: [(script.first, script.first + 0x7F), *shaping_blob.SHARED_INTERVALS]
+    name: [*script.blocks, *shaping_blob.SHARED_INTERVALS]
     for name, script in shaping_blob.SCRIPTS.items()
 })
 

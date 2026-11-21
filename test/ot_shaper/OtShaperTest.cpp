@@ -64,6 +64,9 @@ const std::vector<Fixture>& fixtures() {
        {"हिन्दी", "प्रार्थना", "र्‍य", "संस्कृतम्", "क़िला", "द्ध्र्य"}},
       {"NotoSansTamil-Regular.layout", ot::Script::Tamil, {"பொன்னியின்", "ஸ்ரீ", "க்ஷ"}},
       {"NotoSansSinhala-Regular.layout", ot::Script::Sinhala, {"ශ්‍රී", "ක්‍ෂ", "කෞ", "සිංහල"}},
+      {"NotoSansThai-Regular.layout", ot::Script::Thai, {"น้ำ", "ก่ำ", "ปั่น", "ญี่ปุ่น"}},
+      {"NotoSansKhmer-Regular.layout", ot::Script::Khmer, {"ស្ត្រី", "ខ្មែរ", "សៀវភៅ", "ពោធិ៍"}},
+      {"NotoSansMyanmar-Regular.layout", ot::Script::Myanmar, {"မင်္ဂလာပါ", "သင်္ချိုင်း", "ဖွံ့ဖြိုး", "ပြော"}},
   };
   return all;
 }
@@ -179,6 +182,7 @@ void expectSamePlan(const ot::Plan& built, const ot::Plan& loaded, const std::st
   EXPECT_EQ(0, std::memcmp(built.indicMasks, loaded.indicMasks, sizeof(built.indicMasks)));
   EXPECT_EQ(0, std::memcmp(built.wouldStage, loaded.wouldStage, sizeof(built.wouldStage)));
   EXPECT_EQ(built.useRphfMask, loaded.useRphfMask);
+  EXPECT_EQ(built.khmerCfarMask, loaded.khmerCfarMask);
   EXPECT_EQ(
       0, std::memcmp(built.useTopographicalMasks, loaded.useTopographicalMasks, sizeof(built.useTopographicalMasks)));
 }
@@ -316,6 +320,30 @@ TEST(OtPlanCompiled, RejectsPlansInconsistentWithTheirShaper) {
     ASSERT_GT(plan.stageCount[1], 0);
     plan.stages[1][2] = static_cast<uint8_t>(ot::Pause::IndicSetupSyllables);
   }));
+  // Khmer and Myanmar plans load as they are; each other's pauses, or theirs
+  // in an Indic plan, are refused.
+  const char* khmer = "NotoSansKhmer-Regular.layout";
+  const char* myanmar = "NotoSansMyanmar-Regular.layout";
+  ASSERT_TRUE(loads(khmer, ot::Script::Khmer, [](const CompiledPlanEdit&) {}));
+  ASSERT_TRUE(loads(myanmar, ot::Script::Myanmar, [](const CompiledPlanEdit&) {}));
+  EXPECT_FALSE(loads(khmer, ot::Script::Khmer, [](const CompiledPlanEdit& plan) {
+    for (uint16_t i = 0; i < plan.stageCount[0]; i++) {
+      if (plan.stages[0][4 * i + 2] != 0) plan.stages[0][4 * i + 2] = static_cast<uint8_t>(ot::Pause::MyanmarReorder);
+    }
+  }));
+  EXPECT_FALSE(loads(tamil, ot::Script::Tamil, [](const CompiledPlanEdit& plan) {
+    for (uint16_t i = 0; i < plan.stageCount[0]; i++) {
+      if (plan.stages[0][4 * i + 2] != 0) plan.stages[0][4 * i + 2] = static_cast<uint8_t>(ot::Pause::KhmerReorder);
+    }
+  }));
+  // A shaper the script cannot have: Khmer for Myanmar text.
+  EXPECT_FALSE(loads(myanmar, ot::Script::Myanmar, [](const CompiledPlanEdit& plan) {
+    *plan.shaper = static_cast<uint8_t>(ot::ShaperKind::Khmer);
+    for (int t = 0; t < 2; t++) {
+      for (uint16_t i = 0; i < plan.stageCount[t]; i++) plan.stages[t][4 * i + 2] = 0;
+    }
+  }));
+
   // The Indic shaper for Sinhala, which has no Indic config, even without pauses.
   EXPECT_FALSE(loads(sinhala, ot::Script::Sinhala, [](const CompiledPlanEdit& plan) {
     *plan.shaper = static_cast<uint8_t>(ot::ShaperKind::Indic);
@@ -323,6 +351,32 @@ TEST(OtPlanCompiled, RejectsPlansInconsistentWithTheirShaper) {
       for (uint16_t i = 0; i < plan.stageCount[t]; i++) plan.stages[t][4 * i + 2] = 0;
     }
   }));
+}
+
+// The Khmer 'cfar' mask travels in a plan's cfarBit byte (bit + 1, 0 =
+// absent): 53 bytes after the shaper byte. Noto Khmer has no 'cfar', so the
+// byte is set here.
+TEST(OtPlanCompiled, LoadsTheKhmerCfarBit) {
+  const auto loadWithCfarBit = [](const uint8_t value, ot::Plan& plan) {
+    static uint8_t gValue;
+    gValue = value;
+    const std::vector<uint8_t> font = readFixture("NotoSansKhmer-Regular.layout");
+    ot::FaceTables tables = tablesOf(font);
+    const std::vector<uint8_t> plans =
+        editCompiledPlans(tables[ot::FaceTables::CPPL], [](const CompiledPlanEdit& edit) { edit.shaper[53] = gValue; });
+    tables[ot::FaceTables::CPPL] = ot::Table(plans.data(), static_cast<uint32_t>(plans.size()));
+    ot::Face face;
+    EXPECT_TRUE(face.init(tables));
+    return plan.load(face, ot::Script::Khmer, ot::languageTagsFor(""));
+  };
+  ot::Plan plan;
+  ASSERT_TRUE(loadWithCfarBit(0, plan));
+  EXPECT_EQ(plan.khmerCfarMask, 0u);
+  ASSERT_TRUE(loadWithCfarBit(5, plan));
+  EXPECT_EQ(plan.khmerCfarMask, 1u << 4);
+  ASSERT_TRUE(loadWithCfarBit(32, plan));
+  EXPECT_EQ(plan.khmerCfarMask, 1u << 31);
+  EXPECT_FALSE(loadWithCfarBit(33, plan));
 }
 
 // Truncated and corrupted fonts must shape to something or fail cleanly,
