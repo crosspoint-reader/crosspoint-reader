@@ -12,15 +12,18 @@ All POD fields are written in the ESP32 little-endian representation used by
 The current firmware writes this version from `BookMetadataCache`.
 
 Version 11 stores TOC titles without soft hyphens. Version 12 adds `sourceSize`
-and `sourceModified` to the header: the size and FAT modification time
-(`date << 16 | time`, 0 when unknown) of the book file the cache was built from. When the size differs on open, or both times are known and
-differ, the book's cache directory is rebuilt and only `progress.bin` is kept.
-While the directory is removed, `progress.bin` is moved next to it as
-`<cacheDir>.progress.bin` and moved back afterwards; a rebuild cut short by a
-power loss is finished on the next open (the rest of the directory is removed,
-then `progress.bin` is moved back). If it cannot be moved back, the book does
-not open and the parked file is kept. A saved chapter past the rebuilt book's
-last chapter starts the book over.
+and `sourceModified` to the header: the size and FAT modification time (`date <<
+16 | time`, 0 when unknown) of the book file the cache was built from. When the
+size differs on open, or both times are known and differ, the book's cache
+directory is rebuilt and only `progress.bin` is kept. While the directory is
+removed, `progress.bin` is moved next to it as `<cacheDir>.progress.bin` and
+moved back afterwards; a rebuild cut short by a power loss is finished on the
+next open (the rest of the directory is removed, then `progress.bin` is moved
+back). If it cannot be moved back, the book does not open and the parked file is
+kept. A saved chapter past the rebuilt book's last chapter starts the book over.
+Whenever `book.bin` is rebuilt, `sections/` is removed with it: section files
+are keyed by spine index only, so ones left from an older index (for example a
+book replaced before the update to version 12) would show the old text.
 
 ImHex pattern:
 
