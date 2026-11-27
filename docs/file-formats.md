@@ -88,6 +88,25 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## `source.bin`
+
+Records the book file the cache was built from (`lib/Epub/Epub/SourceStamp.cpp`). 16 bytes, little-endian:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u32 | magic `0x31435253` ("SRC1") |
+| 4 | u64 | book file size |
+| 12 | u32 | book modification time, as the SD card reports it |
+
+`Epub::load()` and `Epub::loadMetadata()` compare it with the book file. When either field differs, the book was
+replaced at the same path: `book.bin`, `.items.bin`, `sections/`, `html/`, the CSS caches, `img_*`, covers, and
+thumbnails are removed and rebuilt, and reading state such as `progress.bin` and `links.bin` is kept. A cache
+without `source.bin` is adopted as current, and opening a book with no cache writes it before the cache is built.
+
+When a stamp mismatch is found but a derived entry cannot be removed, `source.bin` keeps the old values and the
+load fails rather than use the stale cache, so the cleanup is retried on the next open. A short `source.bin` (a
+torn write) counts as absent; one that exists but cannot be opened or read counts as a change.
+
 ## `section.bin`
 
 ### Version 77

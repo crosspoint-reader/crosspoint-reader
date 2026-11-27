@@ -2,6 +2,7 @@
 
 #include <BlePageTurner.h>
 #include <Epub/Page.h>
+#include <Epub/SourceStamp.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -272,6 +273,8 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
 
+  // A book replaced at the same path loses its cache here, so it gets the indexing popup and scratch.
+  SourceStamp::refresh(bookPath, loadedEpub->getCachePath(), false);
   const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
   if (uncached) {
     disableFastInitialRefresh();
