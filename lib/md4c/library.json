@@ -1,0 +1,15 @@
+{
+  "name": "md4c",
+  "version": "0.6.0",
+  "description": "Vendored md4c Markdown parser (src/md4c.c and src/md4c.h, unmodified, tag v0.6.0)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mity/md4c.git"
+  },
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  }
+}

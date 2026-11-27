@@ -131,9 +131,10 @@ namespace SourceStamp {
 // links.bin, plugin state) is the reader's and stays.
 bool isDerived(const std::string_view name, const bool isDirectory) {
   if (isDirectory) return name == "sections" || name == "html";
+  // md_retry.bin counts Markdown low-memory retries for this version of the file (Txt.cpp).
   return name == "book.bin" || name == ".items.bin" || name == ".tmp.css" || name == "css_fonts.cache" ||
-         startsWith(name, "css_rules.cache") || startsWith(name, "img_") || startsWith(name, "thumb_") ||
-         startsWith(name, "cover") || startsWith(name, ".cover");
+         name == "md_retry.bin" || startsWith(name, "css_rules.cache") || startsWith(name, "img_") ||
+         startsWith(name, "thumb_") || startsWith(name, "cover") || startsWith(name, ".cover");
 }
 
 bool refresh(const std::string& bookPath, const std::string& cachePath, const bool create) {

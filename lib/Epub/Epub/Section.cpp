@@ -3,6 +3,7 @@
 #include <BufferedFile.h>
 #include <ComplexShaper.h>
 #include <FontCacheManager.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -457,9 +458,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     }
   }
 
-  // Collect TOC anchors for this spine so the parser can insert page breaks at chapter boundaries
+  // Collect TOC anchors for this spine so the parser can insert page breaks at chapter boundaries.
+  // Markdown headings are TOC entries too, but a document's sections run on without breaks.
   std::vector<std::string> tocAnchors;
-  const int startTocIndex = epub->getTocIndexForSpineIndex(spineIndex);
+  const int startTocIndex =
+      FsHelpers::hasMarkdownExtension(epub->getPath()) ? -1 : epub->getTocIndexForSpineIndex(spineIndex);
   if (startTocIndex >= 0) {
     for (int i = startTocIndex; i < epub->getTocItemsCount(); i++) {
       auto entry = epub->getTocItem(i);

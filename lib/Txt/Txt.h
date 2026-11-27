@@ -11,7 +11,10 @@ class BookMetadataCache;
 class Txt {
  public:
   static bool isTxtOrMd(std::string_view path);
-  static bool validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize);
+  // `allowRetry`: the caller rebuilds the cache when this returns false (a real
+  // open), so a Markdown low-memory retry may start; quick metadata loads pass false.
+  static bool validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize,
+                            bool allowRetry = false);
   static void invalidateCache(const std::string& cachePath);
   static bool streamTxtToHtml(const std::string& filepath, Print& out);
   static std::string findCompanionCoverImage(const std::string& filepath);

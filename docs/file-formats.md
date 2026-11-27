@@ -103,6 +103,19 @@ replaced at the same path: `book.bin`, `.items.bin`, `sections/`, `html/`, the C
 thumbnails are removed and rebuilt, and reading state such as `progress.bin` and `links.bin` is kept. A cache
 without `source.bin` is adopted as current, and opening a book with no cache writes it before the cache is built.
 
+## Markdown HTML cache
+
+A `.md` book stores one generated XHTML document, `html/0.html`, like a `.txt` book. Its second line is
+`<!-- MD_CACHE_VERSION: 3 -->` (`MarkdownToHtml::CACHE_VERSION_TAG`). Version 3 is formatted Markdown, or plain
+text when the file is over the board's fixed size cap (4 MB with PSRAM, 48 KB without) or free memory was short;
+versions 1 and 2 were always plain text (2 added UTF-8 repair). A different tag rebuilds the HTML and sections.
+
+When free memory was the reason (plain text, or formatting that stopped part way and ends in `[…]`), the file ends
+with `<!-- MD_RETRY_WHEN_FREE: N -->` after `</html>`. `Txt::validateCache` reads the last 64 bytes and rebuilds
+once `MarkdownFile`'s free-memory figure reaches N. N is the file size, or an eighth more than the figure at the
+failed attempt. Free memory at that check and at the later section build can differ, so `md_retry.bin` (one byte)
+counts the retries and stops them after three; `SourceStamp` removes it when the book file changes.
+
 When a stamp mismatch is found but a derived entry cannot be removed, `source.bin` keeps the old values and the
 load fails rather than use the stale cache, so the cleanup is retried on the next open. A short `source.bin` (a
 torn write) counts as absent; one that exists but cannot be opened or read counts as a change.

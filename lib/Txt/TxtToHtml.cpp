@@ -2,13 +2,17 @@
 
 #include <FsHelpers.h>
 #include <Logging.h>
+#include <MarkdownToHtml.h>
 #include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
 
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
-  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
+  // A .md file shown as plain text (too large to format) shares the formatted
+  // version, so either output stays cached until the format changes.
+  return FsHelpers::hasMarkdownExtension(filename) ? MarkdownToHtml::CACHE_VERSION_TAG
+                                                   : "<!-- TXT_CACHE_VERSION: 2 -->";
 }
 
 size_t TxtToHtml::escapedHtmlSize(const std::string_view text) {

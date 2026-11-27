@@ -88,6 +88,7 @@ add_subdirectory(xtc_parser)
 add_subdirectory(fs_helpers)
 add_subdirectory(http_header)
 add_subdirectory(txt_to_html)
+add_subdirectory(markdown_to_html)
 add_subdirectory(source_stamp)
 
 add_subdirectory(absolute_grayscale)

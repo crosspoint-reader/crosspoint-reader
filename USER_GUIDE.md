@@ -136,6 +136,10 @@ The Library indexes up to 4,096 supported books on the SD card and shows their t
 
 `My Clippings.txt` and `crash_report.txt` are not listed in the Library. They remain available in the file browser.
 
+Text (`.txt`) and Markdown (`.md`) files are listed by file name under **Unknown Author**. Files with the same name in different folders appear as separate books.
+
+Markdown files are formatted as GitHub shows them: headings, bold, italic, strikethrough, lists, task lists, block quotes, code blocks, tables, footnotes, alerts such as `> [!NOTE]`, and horizontal rules. Headings appear in the table of contents. Images stored on the card are shown, with paths relative to the Markdown file; images on the web are shown as their description in brackets. Links within the document work; web links show as text. Simple HTML tags such as `<br>`, `<b>`, and `<img>` are understood and others are ignored. A file too large for the free memory is shown as plain text.
+
 On a button-only device:
 
 - Use **Up/Down** or **Left/Right** to move one row at a time. Hold a direction to move a page at a time.

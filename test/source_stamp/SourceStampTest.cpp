@@ -169,7 +169,7 @@ TEST_F(SourceStampTest, ManyExtractedImagesAreAllRemoved) {
 TEST_F(SourceStampTest, DerivedNames) {
   for (const char* name :
        {"book.bin", ".items.bin", ".tmp.css", "css_fonts.cache", "css_rules.cache", "css_rules.cache.tmp",
-        "img_0_1.png", "thumb_400.bmp", "cover_original_crop.bmp", ".cover.png"}) {
+        "img_0_1.png", "thumb_400.bmp", "cover_original_crop.bmp", ".cover.png", "md_retry.bin"}) {
     EXPECT_TRUE(SourceStamp::isDerived(name, false)) << name;
   }
   EXPECT_TRUE(SourceStamp::isDerived("sections", true));

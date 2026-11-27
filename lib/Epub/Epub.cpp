@@ -26,6 +26,35 @@
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 
+namespace {
+
+// A Markdown document names its images by card path (MarkdownToHtml resolves
+// them); every other href of a TXT/MD book is its single content item.
+std::string markdownAssetPath(const std::string& bookPath, const std::string& itemHref) {
+  if (!FsHelpers::hasMarkdownExtension(bookPath) || itemHref == "content.html") return {};
+  const std::string path = FsHelpers::normalisePath(itemHref);
+  return path.empty() ? std::string() : "/" + path;
+}
+
+bool streamCardFile(const std::string& path, Print& out, const size_t chunkSize, const bool allowEarlyStop) {
+  HalFile file;
+  if (!Storage.openFileForRead("EBP", path, file)) return false;
+  const size_t bufSize = chunkSize > 0 ? chunkSize : 1024;
+  auto buf = makeUniqueNoThrow<uint8_t[]>(bufSize);
+  if (!buf) {
+    LOG_ERR("EBP", "OOM: %u-byte read buffer for %s", static_cast<unsigned>(bufSize), path.c_str());
+    return false;
+  }
+  int n;
+  while ((n = file.read(buf.get(), bufSize)) > 0) {
+    // A sink that has seen enough (an image header probe) stops taking bytes.
+    if (out.write(buf.get(), static_cast<size_t>(n)) != static_cast<size_t>(n)) return allowEarlyStop;
+  }
+  return n == 0;
+}
+
+}  // namespace
+
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
   cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
 }
@@ -505,7 +534,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Try to load existing cache first
   if (bookMetadataCache->load()) {
     if (Txt::isTxtOrMd(filepath)) {
-      if (!Txt::validateCache(filepath, cachePath, bookMetadataCache->getCumulativeSize(0))) {
+      if (!Txt::validateCache(filepath, cachePath, bookMetadataCache->getCumulativeSize(0), buildIfMissing)) {
         LOG_DBG("EBP", "TXT/MD cache invalid or outdated: %s", filepath.c_str());
         if (!buildIfMissing) {
           return false;
@@ -1162,6 +1191,8 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
+    const std::string asset = markdownAssetPath(filepath, itemHref);
+    if (!asset.empty()) return streamCardFile(asset, out, chunkSize, allowEarlyStop);
     return Txt::streamTxtToHtml(filepath, out);
   }
 
@@ -1199,8 +1230,9 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   if (Txt::isTxtOrMd(filepath)) {
+    const std::string asset = markdownAssetPath(filepath, itemHref);
     HalFile f;
-    if (Storage.openFileForRead("EBP", filepath, f)) {
+    if (Storage.openFileForRead("EBP", asset.empty() ? filepath : asset, f)) {
       if (size) *size = f.size();
       return true;
     }

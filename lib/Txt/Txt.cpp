@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
+#include <MarkdownFile.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
 #include <Serialization.h>
@@ -95,6 +96,17 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
 }
 
 bool Txt::streamTxtToHtml(const std::string& filepath, Print& out) {
+  // A Markdown file that cannot be formatted is shown as plain text. When only
+  // free memory was short, a marker lets validateCache() try again later.
+  size_t retryWhenFree = 0;
+  if (FsHelpers::hasMarkdownExtension(filepath)) {
+    using R = MarkdownFile::StreamResult;
+    const R md = MarkdownFile::streamHtml(filepath, out, &retryWhenFree);
+    if (md == R::Formatted) return true;
+    if (md == R::Failed) return false;
+    if (md != R::LowMemory) retryWhenFree = 0;
+  }
+
   const uint32_t t0 = millis();
   HalFile src;
   if (!Storage.openFileForRead("TXT", filepath, src)) {
@@ -108,17 +120,43 @@ bool Txt::streamTxtToHtml(const std::string& filepath, Print& out) {
   const bool ok = TxtToHtml::stream(
       filepath, &src, [](void* ctx, uint8_t* buf, size_t size) { return static_cast<HalFile*>(ctx)->read(buf, size); },
       out);
+  // Without its marker, the plain text would be cached as final.
+  const bool marked = !ok || retryWhenFree == 0 || MarkdownFile::appendRetryMarker(out, retryWhenFree);
 
   LOG_DBG("TXT", "Converted TXT/MD to HTML in %lu ms (%zu bytes in)", millis() - t0, srcSize);
-  return ok;
+  return ok && marked;
 }
+
+namespace {
+
+// Counts low-memory retries of one Markdown file. Free memory when the cache is
+// checked and when the section is built can differ, so the marker's threshold
+// alone cannot rule out rebuilding on every open; this caps it. The file is
+// listed in SourceStamp's derived files, so a changed book starts again at 0.
+bool takeMarkdownRetry(const std::string& cachePath) {
+  constexpr uint8_t MAX_RETRIES = 3;
+  const std::string path = cachePath + "/md_retry.bin";
+  uint8_t tries = 0;
+  {
+    HalFile f;
+    if (Storage.exists(path.c_str()) && Storage.openFileForRead("TXT", path, f) && f.read(&tries, 1) != 1) tries = 0;
+  }
+  if (tries >= MAX_RETRIES) return false;
+  tries++;
+  HalFile f;
+  // If the count cannot be saved, do not retry: an unsaved count could not stop a loop.
+  return Storage.openFileForWrite("TXT", path, f) && f.write(&tries, 1) == 1 && f.close();
+}
+
+}  // namespace
 
 void Txt::invalidateCache(const std::string& cachePath) {
   Storage.removeDir((cachePath + "/html").c_str());
   Storage.removeDir((cachePath + "/sections").c_str());
 }
 
-bool Txt::validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize) {
+bool Txt::validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize,
+                        const bool allowRetry) {
   bool valid = true;
 
   // 1. If html/0.html exists, check its embedded version comment
@@ -133,6 +171,11 @@ bool Txt::validateCache(const std::string& filepath, const std::string& cachePat
         if (strstr(header, TxtToHtml::cacheVersionTag(filepath)) == nullptr) {
           LOG_DBG("TXT", "HTML cache version mismatch or missing, invalidating: %s", htmlPath.c_str());
           valid = false;
+        } else if (allowRetry && FsHelpers::hasMarkdownExtension(filepath)) {
+          htmlFile.close();
+          // Plain or cut-short output from a low-memory open, now that more is free.
+          // Only on a real open: it rebuilds book.bin too, so the TOC gains the headings.
+          if (MarkdownFile::shouldRetry(htmlPath) && takeMarkdownRetry(cachePath)) valid = false;
         }
       } else {
         valid = false;
@@ -198,6 +241,14 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
 
   std::string title = FsHelpers::getFileNameWithoutExtension(filepath);
   bookMetadataCache->createTocEntry(title, "content.html", "", 0);
+  if (FsHelpers::hasMarkdownExtension(filepath)) {
+    MarkdownFile::forEachTocHeading(
+        filepath,
+        [](void* ctx, const std::string& heading, const std::string& anchor, const uint8_t level) {
+          static_cast<BookMetadataCache*>(ctx)->createTocEntry(heading, "content.html", anchor, level);
+        },
+        bookMetadataCache.get());
+  }
 
   if (!bookMetadataCache->endTocPass()) {
     LOG_ERR("TXT", "Could not end writing toc pass");
