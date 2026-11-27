@@ -27,6 +27,7 @@ inline int failRename = -1;
 inline int failAlloc = -1;
 inline std::string failClosePath;
 inline std::string failWritePath;
+inline std::string failRemovePath;  // remove()/removeDir() of this exact path keep it
 inline unsigned parses = 0;
 inline unsigned reads = 0;
 inline unsigned seeks = 0;
@@ -59,6 +60,7 @@ inline void reset() {
   failAlloc = -1;
   failClosePath.clear();
   failWritePath.clear();
+  failRemovePath.clear();
   parses = 0;
   reads = 0;
   seeks = 0;
@@ -242,7 +244,21 @@ class HalStorage {
   bool openFileForWrite(const char* module, const std::string& path, HalFile& file) {
     return openFileForWrite(module, path.c_str(), file);
   }
-  bool remove(const char* path) { return fake::files.erase(path) != 0; }
+  bool remove(const char* path) { return path != fake::failRemovePath && fake::files.erase(path) != 0; }
+  bool removeDir(const char* path) {
+    if (path == fake::failRemovePath) return false;
+    const std::string prefix = std::string(path) + "/";
+    bool found = false;
+    for (auto it = fake::files.begin(); it != fake::files.end();) {
+      if (it->first == path || it->first.starts_with(prefix)) {
+        it = fake::files.erase(it);
+        found = true;
+      } else {
+        ++it;
+      }
+    }
+    return found;
+  }
   bool rename(const char* from, const char* to) {
     if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;

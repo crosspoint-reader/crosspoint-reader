@@ -2,6 +2,7 @@
 
 #include <Bitmap.h>
 #include <Epub.h>
+#include <Epub/SourceStamp.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
@@ -98,9 +99,26 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
 }
 
+// A book replaced at the same path drops its old thumbnails here, before the
+// first frame could draw them.
+void HomeActivity::refreshReplacedBooks() {
+  coverUnusable.assign(recentBooks.size(), false);
+  for (size_t i = 0; i < recentBooks.size(); i++) {
+    RecentBook& book = recentBooks[i];
+    if (!FsHelpers::hasReflowableBookExtension(book.path)) continue;
+    // Without the check (out of memory) the cached cover cannot be trusted either.
+    auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+    if (!epub || !SourceStamp::refresh(book.path, epub->getCachePath(), false)) {
+      coverUnusable[i] = true;
+      book.coverBmpPath.clear();
+    }
+  }
+}
+
 void HomeActivity::resolveGridCoverPaths() {
-  for (auto& book : recentBooks) {
-    if (!book.coverBmpPath.empty()) continue;
+  for (size_t i = 0; i < recentBooks.size(); i++) {
+    auto& book = recentBooks[i];
+    if (!book.coverBmpPath.empty() || coverUnusable[i]) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
     if (FsHelpers::hasReflowableBookExtension(book.path)) {
@@ -167,7 +185,12 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
   Rect popupRect;
 
   int progress = 0;
-  for (RecentBook& book : recentBooks) {
+  for (size_t i = 0; i < recentBooks.size(); i++) {
+    RecentBook& book = recentBooks[i];
+    if (i < coverUnusable.size() && coverUnusable[i]) {
+      ++progress;
+      continue;
+    }
     // The cover grid shares one slot size; generating at any other height
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
@@ -247,8 +270,9 @@ void HomeActivity::onEnter() {
   }
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
+  if (coverGridUi) fillCoverGridFromLibrary();
+  refreshReplacedBooks();
   if (coverGridUi) {
-    fillCoverGridFromLibrary();
     resolveGridCoverPaths();
     const HomeMenuItem slot = slotItem();
     coverGridUi->begin(recentBooks,

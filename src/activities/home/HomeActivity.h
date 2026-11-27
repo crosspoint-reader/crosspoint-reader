@@ -42,6 +42,8 @@ class HomeActivity final : public Activity {
   int coverRectW = 0;
   int coverRectH = 0;
   std::vector<RecentBook> recentBooks;
+  // Per recentBooks entry: replaced at the same path and its stale cache could not be cleared, so no cover is shown.
+  std::vector<bool> coverUnusable;
   const HomeMenuItem initialMenuItem;
   const bool cleanInitialRefresh;
 
@@ -87,6 +89,7 @@ class HomeActivity final : public Activity {
   void loadRecentBooks(int maxBooks);
   void loadRecentCovers(int coverHeight);
   void fillCoverGridFromLibrary();
+  void refreshReplacedBooks();
   void resolveGridCoverPaths();
   void loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect);
 
