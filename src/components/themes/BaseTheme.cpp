@@ -28,6 +28,9 @@
 #include "components/icons/clipActionIcons.h"
 #include "components/icons/cover.h"
 #include "components/icons/headerIcons.h"
+#include "components/icons/libraryMenuIcons.h"
+#include "components/icons/libraryMenuTablerIcons.h"
+#include "components/icons/search32.h"
 #include "fontIds.h"
 
 void BaseTheme::setCheckboxRow(freeink::ui::ListItem& item, const bool checked) {
@@ -573,6 +576,67 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
 
 void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                            const bool backButton, const int underline) const {
+  drawHeaderBand(renderer, rect, title, subtitle, backButton, underline, false, nullptr);
+}
+
+void BaseTheme::drawMenuHeader(const GfxRenderer& renderer, const Rect rect, const char* title, const bool backButton,
+                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused) const {
+  MenuHeaderHits local;
+  drawHeaderBand(renderer, rect, title, nullptr, backButton, -1, titleFocused, hits ? hits : &local, filesFocused);
+}
+
+// The Cover Grid theme draws Tabler outlines, like its tab bar; the others Lucide, like their headers.
+const freeink::Icon& BaseTheme::menuFolderIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_folder_32 : icon_menu_folder_32;
+}
+
+const freeink::Icon& BaseTheme::menuSearchIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_search_32 : icon_search_32;
+}
+
+freeink::ui::Rect BaseTheme::drawTitleMenu(freeink::ui::DrawTarget& target, const freeink::ui::Rect band,
+                                           const freeink::ui::HeaderProps& props, const bool draw) {
+  namespace fui = freeink::ui;
+  // Same geometry as the header's left-aligned title, after the leading button when there is one.
+  int titleX = band.x + props.sidePadding;
+  const int btn = props.leadingSize > 0 ? props.leadingSize : band.height - 8;
+  if (props.leadingIcon && props.leadingAction != fui::NO_ACTION) {
+    titleX = std::max(titleX, band.x + 4 + (btn + props.leadingIcon.width) / 2 + 6);
+  }
+  const int titleW = target.measureText(props.titleText.font, props.title, props.titleText).width;
+  const int lineH = target.lineHeight(props.titleText.font);
+  const int titleY = band.y + props.titleOffsetY + (band.height - lineH) / 2;
+  const freeink::Icon& chevron = UITheme::hasCoverGridHome() ? icon_tabler_menu_chevron_24 : icon_menu_chevron_24;
+  const int chevronX = titleX + titleW + 6;
+  // Centred on the lowercase letters: centring on the line box sat it above them.
+  const fui::Rect xInk = target.inkBounds(props.titleText.font, "x", props.titleText);
+  const int chevronY = titleY + xInk.y + xInk.height / 2 - chevron.h / 2;
+  if (draw) {
+    fui::drawBitmap(target,
+                    fui::Rect{static_cast<int16_t>(chevronX), static_cast<int16_t>(chevronY),
+                              static_cast<int16_t>(chevron.w), static_cast<int16_t>(chevron.h)},
+                    fui::bitmapFromIcon(chevron), fui::BitmapMode::Center);
+  }
+  constexpr int pad = 8;
+  return fui::Rect{static_cast<int16_t>(titleX - pad), static_cast<int16_t>(band.y + 4 + props.actionOffsetY),
+                   static_cast<int16_t>(chevronX + chevron.w + 2 * pad - titleX), static_cast<int16_t>(btn)};
+}
+
+freeink::ui::Rect BaseTheme::headerTrailingRect(const freeink::ui::Rect band, const freeink::ui::HeaderProps& props) {
+  // Same geometry as fui::header's trailing slot.
+  const int btn = props.trailingSize > 0 ? props.trailingSize : band.height - 8;
+  return freeink::ui::Rect{static_cast<int16_t>(band.right() - 12 - btn),
+                           static_cast<int16_t>(band.y + 4 + props.actionOffsetY), static_cast<int16_t>(btn),
+                           static_cast<int16_t>(btn)};
+}
+
+void BaseTheme::drawHeaderFocus(const GfxRenderer& renderer, const Rect box) {
+  renderer.fillRoundedRect(box.x, box.y, box.width, box.height, UITheme::FOCUS_RING_RADIUS, Color::LightGray);
+}
+
+void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
+                               const bool backButton, const int underline, const bool titleFocused,
+                               MenuHeaderHits* menu, const bool filesFocused) {
   // Every activity header renders through the FreeInkUI header + battery
   // indicator components, styled by the active theme's tokens (padding,
   // centering, underline). Non-interactive frame: no hit rects registered.
@@ -674,7 +738,26 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   props.styles.normal.border = fui::Paint::none();
   props.styles.normal.borderWidth = 0;
   props.borderEdges = fui::EdgesNone;
+  if (menu) {
+    props.titleText.align = fui::TextAlign::Left;
+    props.trailingIcon = fui::bitmapFromIcon(menuFolderIcon());
+    props.trailingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via `menu`
+    props.trailingSize = props.leadingSize;
+    // No button background, so the focus fill under it stays visible.
+    props.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
+  }
+  if (menu && title) {
+    const fui::Rect files = headerTrailingRect(band, props);
+    menu->files = Rect{files.x, files.y, files.width, files.height};
+    const fui::Rect hit = drawTitleMenu(ui.target, band, props, /*draw=*/false);
+    menu->title = Rect{hit.x, hit.y, hit.width, hit.height};
+    // The focus fill goes under the header, so the band must not paint over it.
+    props.styles.normal.background = fui::Paint::none();
+    if (titleFocused) drawHeaderFocus(renderer, menu->title);
+    if (filesFocused) drawHeaderFocus(renderer, menu->files);
+  }
   fui::header(ui.frame, band, props);
+  if (menu && title) drawTitleMenu(ui.target, band, props);
   if (rule > 0) {
     ui.target.fill(fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y + rect.height - rule),
                              static_cast<int16_t>(rect.width), static_cast<int16_t>(rule)},

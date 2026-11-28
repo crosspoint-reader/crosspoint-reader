@@ -90,9 +90,10 @@ void formatFileExtension(const std::string& filename, char* buffer, const size_t
 }
 
 FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                         std::string initialPath, const Mode mode)
+                                         std::string initialPath, const Mode mode, const bool fromLibrary)
     : UiListActivity("FileBrowser", renderer, mappedInput, /*wantsTouchLongPress=*/true),
       mode(mode),
+      fromLibrary(fromLibrary),
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
 
 void FileBrowserActivity::loadFiles() {
@@ -260,9 +261,7 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
 }
 
 void FileBrowserActivity::onEnter() {
-  // Entered as the Library's Files tab: the cursor carries on from the band the previous screen
-  // left it on, so Confirm keeps stepping the same ring instead of opening the first row.
-  topBandFocused = showsLibraryTabs();
+  topBandFocused = false;
   UiListActivity::onEnter();
 
   fileNameBuffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
@@ -652,8 +651,8 @@ bool FileBrowserActivity::handleButtons() {
         res.isCancelled = true;
         setResult(std::move(res));
         finish();
-      } else if (showsLibraryTabs()) {
-        // This view is the Library's Files tab, so its root belongs to the Library, not Home.
+      } else if (isLibraryFiles()) {
+        // Opened from the Library, so its root returns there, not Home.
         LibraryTabs::activate(LibraryTabs::Books);
       } else {
         onGoHome();
@@ -682,16 +681,12 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints -- or above the tab bar that
   // replaces them in the Cover Grid theme, so the last row clears it instead of hiding behind it.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
-  // The Library's own band, with Files marked: this screen is that tab, so leaving it for Books
-  // or Shelves is a tab switch rather than a trip back through Home.
-  if (showsLibraryTabs()) {
-    LibraryTabs::buildBand(screen, renderer, LibraryTabs::filesTab(), topBandFocused, mappedInput.hasTouch(),
-                           ACTION_TAB);
-  } else {
-    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-  }
+  screen.setContentMarginFromScreen(
+      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                  static_cast<int16_t>(hasTabBar() ? HomeTabBar::bottomInset()
+                                                   : UITheme::getInstance().getMetrics().buttonHintsHeight),
+                  0});
+  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
@@ -770,7 +765,7 @@ void FileBrowserActivity::drawChrome() {
   // indicator; the rest of the screen renders through the app.
   // Back still means "up a folder" below the root; at the root the tab bar covers it.
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str(), nullptr,
-                 HomeTabBar::showsBackButton(hasTabBar() && basepath == "/"));
+                 HomeTabBar::showsBackButton(hasTabBar() && basepath == "/" && !isLibraryFiles()));
 }
 
 void FileBrowserActivity::drawFooter() {
@@ -778,7 +773,9 @@ void FileBrowserActivity::drawFooter() {
     UiListActivity::drawFooter();
     return;
   }
-  const char* backLabel = (basepath == "/") ? (mode == Mode::PickFirmware ? tr(STR_BACK) : tr(STR_HOME)) : tr(STR_BACK);
+  // Home only where Back really goes Home: the card root of a browse not opened from the Library.
+  const bool backGoesHome = basepath == "/" && mode == Mode::Books && !fromLibrary;
+  const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   // In PickFirmware mode, Confirm on a .bin returns the path to the caller (not "open"); show
   // STR_SELECT instead. Directories in the same picker still descend, so keep STR_OPEN there.
   const bool selectingFirmwareFile = mode == Mode::PickFirmware && !files.empty() && nav.selected >= 0 &&

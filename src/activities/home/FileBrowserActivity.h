@@ -24,6 +24,8 @@ class FileBrowserActivity final : public UiListActivity {
   void deleteSelected();
 
   Mode mode = Mode::Books;
+  // Opened from the Library's Files button or menu: Back at the root returns there.
+  bool fromLibrary = false;
 
   // Files state
   std::string basepath = "/";
@@ -52,16 +54,12 @@ class FileBrowserActivity final : public UiListActivity {
   void prewarmRowGlyphs(int start);
 
   int listCount() const override { return static_cast<int>(files.size()); }
-  // The Library's tab band belongs on this screen only while it IS the Library's Files tab: at
-  // the root of an ordinary browse, never in the firmware picker or inside a folder, where the
-  // header's Back means "up" and the band would claim you are somewhere you are not.
-  bool showsLibraryTabs() const { return (hasTabBar() || LibraryTabs::listView()) && basepath == "/"; }
-  // The browser is the Library's Files tab, so the bottom bar marks Library while it is up.
-  // The firmware picker is a modal errand and carries no bar at all.
-  HomeTab tabBarTab() const override { return mode == Mode::Books ? HomeTab::Library : HomeTab::Count; }
-  // The Library band above the list is the ring's top tabs while it is drawn; selecting another
-  // switches to that view's screen.
-  int ringTopTabCount() const override { return showsLibraryTabs() ? LibraryTabs::count() : 0; }
+  // Back means "up" inside a folder; only at the root does it return to the Library.
+  bool isLibraryFiles() const { return fromLibrary && basepath == "/"; }
+  // Full screen, like any screen opened from another: no bottom bar. Back leaves it.
+  HomeTab tabBarTab() const override { return HomeTab::Count; }
+  // No top tabs: the Library switches views from its header menu.
+  int ringTopTabCount() const override { return 0; }
   int ringActiveTopTab() const override { return LibraryTabs::filesTab(); }
   void ringSelectTopTab(int index) override { LibraryTabs::activate(index); }
   void buildScreen(UiScreen& screen) override;
@@ -87,7 +85,7 @@ class FileBrowserActivity final : public UiListActivity {
 
  public:
   explicit FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialPath = "/",
-                               Mode mode = Mode::Books);
+                               Mode mode = Mode::Books, bool fromLibrary = false);
   void onEnter() override;
   void onExit() override;
   void render(RenderLock&& lock) override;

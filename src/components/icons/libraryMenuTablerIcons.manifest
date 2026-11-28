@@ -1,0 +1,11 @@
+# Manifest for src/components/icons/libraryMenuTablerIcons.h — regenerate with:
+#   python3 freeink-sdk/libs/assets/Icons/tools/gen_icons.py \
+#     --manifest src/components/icons/libraryMenuTablerIcons.manifest \
+#     --svgdir assets/icons/tabler --sizes 24,32 --out src/components/icons/libraryMenuTablerIcons.h
+# then ./bin/clang-format-fix -g. Needs rsvg-convert and Pillow.
+#
+# The Library header in the Cover Grid theme: the title's menu chevron (24px), and the Files and
+# search buttons (32px).
+tabler_menu_chevron = chevron-down
+tabler_menu_folder = folder
+tabler_menu_search = search

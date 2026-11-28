@@ -42,7 +42,7 @@ UiTabBand::Options bandOptions(const bool focused, const bool hasTouch, const fr
   options.action = action;
   options.focused = focused;
   options.hasTouch = hasTouch;
-  // Two tabs in equal slots (themes other than Cover Grid): keep the pill near its label.
+  // Keep each pill near its label.
   options.pillMaxPad = 16;
   options.reserveIndicator = listView();
   return options;
@@ -57,9 +57,8 @@ void buildBand(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const i
 
 void activate(const int tab) {
   if (tab == filesTab()) {
-    // Explicitly the card root: the default argument is an empty path, which lists nothing and
-    // also fails showsLibraryTabs(), so the browser came up blank and without the band.
-    activityManager.goToFileBrowser("/");
+    // Explicitly the card root: the default argument is an empty path, which lists nothing.
+    activityManager.goToFileBrowser("/", /*fromLibrary=*/true);
     return;
   }
   activityManager.goToLibrary(tab);

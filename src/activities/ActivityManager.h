@@ -122,7 +122,8 @@ class ActivityManager {
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
-  void goToFileBrowser(std::string path = {});
+  // fromLibrary: Back at the card root returns to the Library instead of Home.
+  void goToFileBrowser(std::string path = {}, bool fromLibrary = false);
   // initialTab selects the library's tab: Books / Shelves in the cover library, Recent / Title /
   // Author in the list view (LibraryTabs).
   void goToLibrary(int initialTab = 0);
