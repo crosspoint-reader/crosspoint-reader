@@ -564,6 +564,12 @@ void KeyboardEntryActivity::loop() {
       syncSelectionToValue(result.event.value);
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
+        // E-paper repaints are slow and coalesced: a tap can press and
+        // release between renders, so the touch-down highlight never reaches
+        // a frame. Arm the buffer's tap flash so the repaint that shows the
+        // typed character also grays the key it came from.
+        interactions.setFlash(result.event.action, result.event.value);
+        flashTicks = 2;
         requestUpdate();
       }
       return;
@@ -726,6 +732,10 @@ void KeyboardEntryActivity::loop() {
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
+  // FreeInkApp's flash bookkeeping: the repaint showing the tap's result
+  // paints the armed key gray; this clears it for the frame after.
+  if (flashTicks > 0 && --flashTicks == 0) interactions.clearFlash();
+
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -1006,7 +1016,9 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
-  renderer.displayBuffer();
+  // Deferred: the pass runs off the input loop, so touch and haptics stay
+  // responsive while the panel drives the frame.
+  renderer.displayBufferAsync();
 }
 
 void KeyboardEntryActivity::onComplete(std::string text) {

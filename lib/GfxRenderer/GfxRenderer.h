@@ -166,7 +166,7 @@ class GfxRenderer {
   mutable bool grayFrameActive_ = false;
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
-  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode) const;
+  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode, bool asyncOk = false) const;
   // Record the 8-bit gray copy stored after a thumbnail's 1-bit bitmap, if any.
   void recordBitmapGray(const Bitmap& bitmap, int x, int y, float scale, bool isScaled, int cropPixX,
                         int cropPixY) const;

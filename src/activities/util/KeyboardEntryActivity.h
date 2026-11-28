@@ -62,6 +62,9 @@ class KeyboardEntryActivity : public Activity {
   // the headroom. Two generations of 16-byte entries: 256 bytes for the eight
   // extra slots, no heap.
   freeink::ui::InteractionBuffer<56> interactions;
+  // Tap-flash countdown, mirroring FreeInkApp's: armed on key activation,
+  // the next render paints the key gray, the one after clears it.
+  std::atomic<uint8_t> flashTicks{0};
 
   // GPIO selection over the current layout grid (row/col in layout terms;
   // the bottom action row is just the last row).

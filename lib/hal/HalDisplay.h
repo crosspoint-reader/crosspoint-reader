@@ -172,6 +172,9 @@ class HalDisplay {
   bool displayGray16Image(const uint8_t* levels, bool fast) {
     return einkDisplay.displayGray16Image(levels, true, fast);
   }
+  bool displayGray16ImageAsync(const uint8_t* levels, bool fast) {
+    return einkDisplay.displayGray16ImageAsync(levels, true, fast);
+  }
 #endif
 #if CROSSPOINT_GRAY_UI
   // Three numbers per level (0 = white .. 15 = darkest) that say how the panel
