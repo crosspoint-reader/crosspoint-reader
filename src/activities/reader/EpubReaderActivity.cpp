@@ -6457,15 +6457,15 @@ void EpubReaderActivity::renderStatusBar() const {
                                                   ? CrossPointSettings::CHAR_COUNT_CHAPTER
                                                   : CrossPointSettings::CHAR_COUNT_BOOK);
     if (left.visible()) timeLeftSeconds = readingPace.secondsForChars(static_cast<uint32_t>(left.total - left.read));
-    if (timeLeftSeconds >= 0) {
-      // measured in characters
-    } else if (here >= 0.0f) {
-      const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? chapterEndProgress : 1.0f;
-      timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, end - here) * 10000.0f);
-    } else if (sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER) {
-      timeLeftSeconds = readingPace.secondsForPages(std::max(1, pageCount - currentPage + 1));
-    } else {
-      timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, 10000.0f - bookProgress * 100.0f));
+    if (timeLeftSeconds < 0) {
+      if (here >= 0.0f) {
+        const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? chapterEndProgress : 1.0f;
+        timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, end - here) * 10000.0f);
+      } else if (sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER) {
+        timeLeftSeconds = readingPace.secondsForPages(std::max(1, pageCount - currentPage + 1));
+      } else {
+        timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, 10000.0f - bookProgress * 100.0f));
+      }
     }
   }
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,

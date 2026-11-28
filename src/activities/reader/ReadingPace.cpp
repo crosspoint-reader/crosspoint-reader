@@ -72,7 +72,10 @@ void ReadingPace::load(const std::string& path) {
   memcpy(&pages_, data + 4, 4);
   memcpy(&seconds_, data + 8, 4);
   memcpy(&progressBp_, data + 12, 4);
-  if (!v2) return;
+  if (!v2) {
+    rawSeconds_ = seconds_;  // no untrimmed time known: start with no correction
+    return;
+  }
   memcpy(&charPages_, data + 16, 4);
   memcpy(&charSeconds_, data + 20, 4);
   memcpy(&chars_, data + 24, 4);
