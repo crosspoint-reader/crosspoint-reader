@@ -73,12 +73,16 @@ void ReaderActivity::markPageRendered() {
     paceHasAnchor = false;
     return;
   }
+  const int32_t chars = charsReadInBook();
   if (forwardTurn && paceHasAnchor) {
     const uint32_t seconds = (now - paceAnchorMs) / 1000;
-    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp);
+    const int32_t charsDelta =
+        chars >= 0 && paceAnchorChars >= 0 && chars >= paceAnchorChars ? chars - paceAnchorChars : -1;
+    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp, charsDelta);
   }
   paceAnchorMs = now;
   paceAnchorBp = progressBp;
+  paceAnchorChars = chars;
   paceHasAnchor = true;
 }
 

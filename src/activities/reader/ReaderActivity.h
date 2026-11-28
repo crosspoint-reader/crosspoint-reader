@@ -27,6 +27,7 @@ class ReaderActivity : public Activity {
   std::atomic<bool> paceForwardPending{false};
   uint32_t paceAnchorMs = 0;
   int paceAnchorBp = 0;
+  int32_t paceAnchorChars = -1;
   bool paceHasAnchor = false;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
@@ -83,6 +84,8 @@ class ReaderActivity : public Activity {
   // False while getProgressBasisPoints() is only a page-count stand-in; the reading speed then
   // takes no sample rather than a skewed one.
   virtual bool hasTextProgress() const { return true; }
+  // Characters read in the book up to the page on screen; -1 where the book has no count.
+  virtual int32_t charsReadInBook() const { return -1; }
 
   // Entry points for a Bluetooth remote. A reader without them ignores the remote's turns.
   virtual bool pageTurn(bool /*isForward*/) { return false; }

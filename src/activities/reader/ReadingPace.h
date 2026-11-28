@@ -4,16 +4,24 @@
 #include <string>
 
 // Reading speed for the status bar's time left: the forward pages read in a book, with the seconds
-// and the book progress (basis points) they took. Kept per book in its cache, so an estimate is
-// there from the first page of the next session. Totals are halved once they grow large, so recent
-// reading weighs more than last month's. Progress is a share of the book's text, so the estimate
-// holds when the font size or margins change how much fits on a page.
+// and the text they covered. Kept per book in its cache, so an estimate is there from the first
+// page of the next session. Totals are halved once they grow large, so recent reading weighs more
+// than last month's. Both measures hold when the font size or margins change how much fits on a
+// page.
+//
+// Text is measured two ways. Characters (furigana and whitespace not counted) are what the reader
+// actually reads; book progress (basis points) is a share of the chapter files' bytes, markup
+// included, so a chapter thick with ruby or styling looks longer than it reads. Characters are
+// used where the book has them; progress is the fallback.
 class ReadingPace {
  public:
-  void addPage(uint32_t seconds, int progressDeltaBp);
-  // Estimated seconds for `pages` more pages / `bp` more book progress; -1 until enough is known.
+  // charsDelta < 0: the characters on the page are not known.
+  void addPage(uint32_t seconds, int progressDeltaBp, int32_t charsDelta = -1);
+  // Estimated seconds for `pages` more pages / `bp` more book progress / `chars` more characters;
+  // -1 until enough is known.
   int secondsForPages(int pages) const;
   int secondsForProgress(float bp) const;
+  int secondsForChars(uint32_t chars) const;
 
   void load(const std::string& path);
   void save(const std::string& path) const;
@@ -28,4 +36,8 @@ class ReadingPace {
   uint32_t pages_ = 0;
   uint32_t seconds_ = 0;
   uint32_t progressBp_ = 0;
+  // The pages whose characters were known, kept apart so each speed has its own sample.
+  uint32_t charPages_ = 0;
+  uint32_t charSeconds_ = 0;
+  uint32_t chars_ = 0;
 };

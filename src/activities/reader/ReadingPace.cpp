@@ -8,10 +8,11 @@
 #include <cstring>
 
 namespace {
-constexpr char MAGIC[4] = {'P', 'A', 'C', '1'};
+constexpr char MAGIC_V1[4] = {'P', 'A', 'C', '1'};
+constexpr char MAGIC[4] = {'P', 'A', 'C', '2'};
 }  // namespace
 
-void ReadingPace::addPage(uint32_t seconds, const int progressDeltaBp) {
+void ReadingPace::addPage(uint32_t seconds, const int progressDeltaBp, const int32_t charsDelta) {
   if (pages_ >= MIN_PAGES) seconds = std::min(seconds, MAX_PAGE_FACTOR * seconds_ / pages_);
   pages_++;
   seconds_ += seconds;
@@ -20,6 +21,15 @@ void ReadingPace::addPage(uint32_t seconds, const int progressDeltaBp) {
     pages_ /= 2;
     seconds_ /= 2;
     progressBp_ /= 2;
+  }
+  if (charsDelta < 0) return;
+  charPages_++;
+  charSeconds_ += seconds;
+  chars_ += static_cast<uint32_t>(charsDelta);
+  if (charPages_ >= DECAY_AT_PAGES) {
+    charPages_ /= 2;
+    charSeconds_ /= 2;
+    chars_ /= 2;
   }
 }
 
@@ -34,14 +44,28 @@ int ReadingPace::secondsForProgress(const float bp) const {
   return static_cast<int>(std::min(seconds, static_cast<float>(INT32_MAX / 2)) + 0.5f);
 }
 
+int ReadingPace::secondsForChars(const uint32_t chars) const {
+  if (charPages_ < MIN_PAGES || chars_ == 0) return -1;
+  const float seconds = static_cast<float>(charSeconds_) * static_cast<float>(chars) / static_cast<float>(chars_);
+  return static_cast<int>(std::min(seconds, static_cast<float>(INT32_MAX / 2)) + 0.5f);
+}
+
 void ReadingPace::load(const std::string& path) {
   HalFile f;
   if (!Storage.openFileForRead("PACE", path.c_str(), f)) return;
-  uint8_t data[16];
-  if (f.read(data, sizeof(data)) != static_cast<int>(sizeof(data)) || memcmp(data, MAGIC, sizeof(MAGIC)) != 0) return;
+  // Version 1 has no character totals; they start from nothing.
+  uint8_t data[28];
+  const int got = f.read(data, sizeof(data));
+  const bool v2 = got == static_cast<int>(sizeof(data)) && memcmp(data, MAGIC, sizeof(MAGIC)) == 0;
+  const bool v1 = got >= 16 && memcmp(data, MAGIC_V1, sizeof(MAGIC_V1)) == 0;
+  if (!v1 && !v2) return;
   memcpy(&pages_, data + 4, 4);
   memcpy(&seconds_, data + 8, 4);
   memcpy(&progressBp_, data + 12, 4);
+  if (!v2) return;
+  memcpy(&charPages_, data + 16, 4);
+  memcpy(&charSeconds_, data + 20, 4);
+  memcpy(&chars_, data + 24, 4);
 }
 
 void ReadingPace::save(const std::string& path) const {
@@ -51,10 +75,13 @@ void ReadingPace::save(const std::string& path) const {
     LOG_ERR("PACE", "Cannot save reading pace");
     return;
   }
-  uint8_t data[16];
+  uint8_t data[28];
   memcpy(data, MAGIC, sizeof(MAGIC));
   memcpy(data + 4, &pages_, 4);
   memcpy(data + 8, &seconds_, 4);
   memcpy(data + 12, &progressBp_, 4);
+  memcpy(data + 16, &charPages_, 4);
+  memcpy(data + 20, &charSeconds_, 4);
+  memcpy(data + 24, &chars_, 4);
   f.write(data, sizeof(data));
 }
