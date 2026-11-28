@@ -302,8 +302,8 @@ class BaseTheme {
     Rect title;
     Rect files;
   };
-  void drawMenuHeader(const GfxRenderer& renderer, Rect rect, const char* title, bool backButton, bool titleFocused,
-                      MenuHeaderHits* hits, bool filesFocused = false) const;
+  static void drawMenuHeader(const GfxRenderer& renderer, Rect rect, const char* title, bool backButton,
+                             bool titleFocused, MenuHeaderHits* hits, bool filesFocused = false);
   // The pieces of that header for screens that build their own FreeInkUI header: the Files icon
   // for the trailing slot, and the chevron drawn after a left-aligned title, which returns the
   // title's tap target.

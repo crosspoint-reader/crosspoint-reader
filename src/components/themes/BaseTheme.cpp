@@ -580,7 +580,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
 }
 
 void BaseTheme::drawMenuHeader(const GfxRenderer& renderer, const Rect rect, const char* title, const bool backButton,
-                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused) const {
+                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused) {
   MenuHeaderHits local;
   drawHeaderBand(renderer, rect, title, nullptr, backButton, -1, titleFocused, hits ? hits : &local, filesFocused);
 }
