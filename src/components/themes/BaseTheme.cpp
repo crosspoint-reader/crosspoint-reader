@@ -636,7 +636,7 @@ void BaseTheme::drawHeaderFocus(const GfxRenderer& renderer, const Rect box) {
 
 void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                                const bool backButton, const int underline, const bool titleFocused,
-                               MenuHeaderHits* menu, const bool filesFocused) const {
+                               MenuHeaderHits* menu, const bool filesFocused) {
   // Every activity header renders through the FreeInkUI header + battery
   // indicator components, styled by the active theme's tokens (padding,
   // centering, underline). Non-interactive frame: no hit rects registered.

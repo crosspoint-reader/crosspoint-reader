@@ -978,7 +978,8 @@ void CoverLibraryActivity::openShelfMenu() {
   std::vector<std::string> options;
   options.reserve(shelves.size() + 1);
   options.emplace_back(tr(STR_LIBRARY_ALL_BOOKS));
-  for (const auto& shelf : shelves) options.push_back(shelf.folderName);
+  std::transform(shelves.begin(), shelves.end(), std::back_inserter(options),
+                 [](const auto& shelf) { return shelf.folderName; });
   const int current = openShelfIndex >= 0 ? openShelfIndex + 1 : 0;
   optionPopup.show(StrId::STR_TAB_SHELVES, std::move(options), current, [this](const int choice) {
     if (choice == 0) {
@@ -1720,7 +1721,6 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
-  auto* fcm = renderer.getFontCacheManager();
 
   if (detailOpen()) {
     // Shelf-books grid: pure cell-to-cell move within the rendered scroll window.

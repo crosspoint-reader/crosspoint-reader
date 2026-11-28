@@ -325,8 +325,9 @@ class BaseTheme {
   static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
 
  private:
-  void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle, bool backButton,
-                      int underline, bool titleFocused, MenuHeaderHits* menu, bool filesFocused = false) const;
+  static void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
+                             bool backButton, int underline, bool titleFocused, MenuHeaderHits* menu,
+                             bool filesFocused = false);
 
  public:
   // The header band every screen draws in: the caller's full-width rect inset
