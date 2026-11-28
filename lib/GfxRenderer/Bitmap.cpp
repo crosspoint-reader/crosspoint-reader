@@ -94,6 +94,7 @@ BmpReaderError Bitmap::parseHeaders() {
   atkinsonDitherer = nullptr;
   delete fsDitherer;
   fsDitherer = nullptr;
+  rowWindow_.invalidate();  // this parse seeks the file; the window no longer matches it
   if (!file) return BmpReaderError::FileInvalid;
   if (!file.seek(0)) return BmpReaderError::SeekStartFailed;
 
@@ -205,7 +206,24 @@ BmpReaderError Bitmap::parseHeaders() {
 // packed 2bpp output, 0 = black, 1 = dark gray, 2 = light gray, 3 = white
 BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
   // Note: rowBuffer should be pre-allocated by the caller to size 'rowBytes'
-  if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+  const size_t rowBytesSz = static_cast<size_t>(rowBytes);
+  if (!rowWindowFailed && !rowWindow_.allocated()) {
+    // ~128 rows per refill, clamped so tiny rows stay cheap and huge rows
+    // (wider than the clamp) get one row per read, no worse than unbuffered.
+    const size_t window = rowBytesSz * 128 < 8192 ? rowBytesSz * 128 : 8192;
+    const size_t cap = rowBytesSz > window ? rowBytesSz : window;
+    if (!rowWindow_.allocate(cap)) {
+      LOG_ERR("BMP", "OOM: row window (%u bytes), falling back to per-row reads", static_cast<unsigned>(cap));
+      rowWindowFailed = true;  // sticky per-bitmap: don't retry the allocation
+    }
+  }
+  if (rowWindowFailed) {
+    if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+  } else if (!rowWindow_.serveRow(rowBuffer, rowBytesSz, [this](uint8_t* dst, size_t want) {
+               return file.read(dst, static_cast<int>(want));
+             })) {
+    return BmpReaderError::ShortReadRow;
+  }
 
   prevRowY += 1;
 
@@ -308,6 +326,7 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
 }
 
 BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffer) const {
+  rowWindow_.invalidate();  // the seek below moves the file; drop the window first
   const uint32_t fileRow = topDown ? y : height - 1 - y;
   if (!file.seek(bfOffBits + fileRow * rowBytes)) return BmpReaderError::SeekPixelDataFailed;
   if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
@@ -340,6 +359,7 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
 }
 
 BmpReaderError Bitmap::rewindToData() const {
+  rowWindow_.invalidate();  // the seek below moves the file; drop the window first
   if (!file.seek(bfOffBits)) {
     return BmpReaderError::SeekPixelDataFailed;
   }
