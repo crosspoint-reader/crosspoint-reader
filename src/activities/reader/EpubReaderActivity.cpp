@@ -514,9 +514,9 @@ void EpubReaderActivity::clearPreparedPages() {
 bool EpubReaderActivity::lookaheadDue() const {
   constexpr unsigned long LOOKAHEAD_IDLE_MS = 150;
   return !lookaheadHeapBackoff && nextLookaheadPage > lookaheadShownPage &&
-         nextLookaheadPage <= lookaheadShownPage + lookaheadDepth() &&
-         section && !section->isBuilding() && !section->isPartial() && nextLookaheadPage < section->pageCount &&
-         lookaheadSpine == currentSpineIndex && lookaheadShownPage == section->currentPage && !pageBufferStale &&
+         nextLookaheadPage <= lookaheadShownPage + lookaheadDepth() && section && !section->isBuilding() &&
+         !section->isPartial() && nextLookaheadPage < section->pageCount && lookaheadSpine == currentSpineIndex &&
+         lookaheadShownPage == section->currentPage && !pageBufferStale &&
          renderer.getRenderMode() == GfxRenderer::BW && lookaheadLayout.orientation == renderer.getOrientation() &&
          millis() - lastRenderCompleteMs >= LOOKAHEAD_IDLE_MS;
 }
