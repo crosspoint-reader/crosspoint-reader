@@ -26,7 +26,6 @@
 #include "components/UITheme.h"
 #include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
-#include "components/icons/search32.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -99,7 +98,7 @@ void LibraryListActivity::onEnter() {
   RenderLock lock(*this);
   UiTabListActivity::onEnter();
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
-  app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
+  app.on(ACTION_FILES, &LibraryListActivity::filesActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
 
   // Recent is backed by the resident store. Prune before opening the index so
@@ -491,7 +490,8 @@ void LibraryListActivity::openSearch() {
 }
 
 void LibraryListActivity::stepTab(const int direction) {
-  const int next = (activeTab() + (direction > 0 ? 1 : TAB_SLOTS - 1)) % TAB_SLOTS;
+  const int count = tabCount();
+  const int next = (activeTab() + (direction > 0 ? 1 : count - 1)) % count;
   selectTab(next, false);
 }
 
@@ -526,7 +526,8 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
 
 void LibraryListActivity::toggleSortDirection() { selectTab(activeTab(), true); }
 
-int LibraryListActivity::tabCount() const { return TAB_SLOTS; }
+// On touch boards Files is the header's folder button; button boards keep it as the last tab.
+int LibraryListActivity::tabCount() const { return mappedInput.hasTouch() ? FILES_TAB : TAB_SLOTS; }
 
 int LibraryListActivity::activeTab() const { return activeTabIndex; }
 
@@ -728,8 +729,8 @@ void LibraryListActivity::backActionTrampoline(const fui::ActionEvent&, void* us
   static_cast<LibraryListActivity*>(user)->handleBackAction();
 }
 
-void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void* user) {
-  static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
+void LibraryListActivity::filesActionTrampoline(const fui::ActionEvent&, void* /*user*/) {
+  LibraryTabs::activate(LibraryTabs::filesTab());
 }
 
 // Title and author for one entry, read straight from the index. Only ever
@@ -1016,11 +1017,14 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   if (!degraded) {
     // Keep both touch actions together on the right; button boards reach
     // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
+    header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
     header.trailingAction = ACTION_SEARCH;
     if (mappedInput.hasTouch()) {
-      header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);
-      header.trailingAdjacentAction = ACTION_REBUILD;
+      // Files replaces the rebuild button; rebuild stays in the row options menu.
+      header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuFolderIcon());
+      header.trailingAction = ACTION_FILES;
+      header.trailingAdjacentIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
+      header.trailingAdjacentAction = ACTION_SEARCH;
     }
     // Vertical placement comes from applyHeaderStatus: buttons center on the
     // unified band.

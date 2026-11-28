@@ -67,8 +67,8 @@ class LibraryListActivity final : public UiTabListActivity {
  private:
   // The screen's own actions, after the base's ACTION_ROW / ACTION_TAB.
   static constexpr freeink::ui::ActionId ACTION_SEARCH = ACTION_TAB_USER;
-  static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_SEARCH + 1;
-  static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_REBUILD + 1;
+  static constexpr freeink::ui::ActionId ACTION_FILES = ACTION_SEARCH + 1;
+  static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_FILES + 1;
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
@@ -102,7 +102,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // Staged back-out shared by Button::Back and the header back arrow.
   void handleBackAction();
   static void searchActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
-  static void rebuildActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  static void filesActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data

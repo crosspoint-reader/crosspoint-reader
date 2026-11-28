@@ -215,7 +215,7 @@ On a touch device, tap a tab.
 On a device with buttons only, the cursor moves in one loop through the whole screen: the screen's own tabs at the top (if it has any), then its list or covers, then the bottom tabs, and back to the top.
 
 * **Up / Side Up** and **Down / Side Down** move the cursor around the loop.
-* **Confirm** on a top tab moves to the next one, e.g. **Books**, **Shelves** and **Files** in the Library, or the languages in Insights. After the last top tab, the cursor moves to the bottom tabs.
+* **Confirm** on a top tab moves to the next one, e.g. the languages in Insights. In the cover Library the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
 * **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between Home, Library, File Transfer, Insights and Settings.
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
@@ -239,7 +239,7 @@ Files and folders whose names start with a dot are hidden. To show them, turn on
 * **Go back:** Press **Back** to go up one folder. Hold **Back** to jump to the top of the card.
 * **Delete or rename:** Hold **Confirm** on a file or folder for one second. A menu offers **Open**, **Delete** and **Rename**. The device asks before it deletes anything. Deleting a folder deletes everything in it.
 
-In the **Cover Grid** theme, Browse Files is the **Files** tab of the Library, not a separate Home entry. It keeps the **Books / Shelves / Files** tabs at the top and the tab row at the bottom. The back arrow in the header only appears inside a folder. At the top of the card, use the tabs to leave, or press **Back** to return to **Books**. All other themes keep **Browse Files** as its own entry on Home. With **Library View** set to **CrossPoint List**, Browse Files is also the list's **Files** tab, in every theme (see [3.4](#34-library-screen)).
+In the cover Library (**Matcha Covers**), Browse Files opens from the folder button at the top right, or from **Files** at the end of the title menu. Press **Back** at the top of the card to return to the Library. Themes other than **Cover Grid** also keep **Browse Files** as its own entry on Home. With **Library View** set to **CrossPoint List**, the folder button opens Browse Files on touch devices; on devices with buttons only, **Files** is the list's last tab (see [3.4](#34-library-screen)).
 
 ### 3.4 Library Screen
 
@@ -248,15 +248,17 @@ Matcha has two Library screens. Choose one in **Settings → Library → Library
 * **Matcha Covers** (the default) shows a grid of book covers. The README describes it.
 * **CrossPoint List** shows a list of titles and authors. The rest of this section is about the list.
 
-In **Matcha Covers**, books from the same series show as one stack on the **Books** tab. The front cover is the volume with the lowest series number, and the badge shows how many books the stack has. Tap the stack or press **Confirm** to see its books in series order, and press **Back** to return. A series with only one book on the card shows as a normal cover. Series come from the book's metadata (calibre or EPUB 3 series, or a manga's series). The Library reads it in the background while you are not pressing buttons, so new books join their stack after a short time.
+In **Matcha Covers**, the header title says **All books ▾**. Tap it, or press **Confirm** on it, to open a menu with **All books**, each folder on the card as a shelf, and **Files**. Pick a shelf to show only its books; the title then shows the shelf name. Pick **All books** or press **Back** to show every book again. The folder button at the top right opens **Files**.
 
-The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has four tabs. An arrow next to a sorted tab shows the sort direction.
+In **Matcha Covers**, books from the same series show as one stack. The front cover is the volume with the lowest series number, and the badge shows how many books the stack has. Tap the stack or press **Confirm** to see its books in series order, and press **Back** to return. A series with only one book on the card shows as a normal cover. Series come from the book's metadata (calibre or EPUB 3 series, or a manga's series). The Library reads it in the background while you are not pressing buttons, so new books join their stack after a short time.
+
+The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has three tabs: **Recent**, **Title** and **Author**. Devices with buttons only also have a **Files** tab. An arrow next to a sorted tab shows the sort direction.
 
 * **Recent** shows the ten books you opened most recently first, then the rest of your books by file date. Turn on
   **Hide New Files in Recent** in **Settings → Library** to show only the books you opened.
 * **Title** groups books by the first letter of the title. Titles that start with a number or a symbol go under `#`. Other alphabets, such as Hebrew, get their own groups.
 * **Author** groups books by author.
-* **Files** opens Browse Files. At the top of the card it keeps the same four tabs, so **Recent**, **Title** or **Author** take you back to the list. Press **Back** there to return to **Recent**.
+* **Files** opens Browse Files. On touch devices it is the folder button at the top right instead of a tab. Press **Back** at the top of the card to return to the list.
 
 `My Clippings.txt` and `crash_report.txt` are not listed. They stay in **Browse Files**.
 
@@ -269,7 +271,7 @@ On a device with buttons only:
 * In **Recent**, hold **Confirm** on a book for a menu with **Open**, **Delete**, **Refresh Library** and an option to remove it from the recent books.
 * In **Title** or **Author**, hold **Confirm** on a book to fold the list into its letter or author groups. The group you were in stays selected. Press **Confirm** to open a group, or **Back** to return to the exact book you came from.
 
-On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Recent** for the book menu. Long-press a book in **Title** or **Author** to fold the list into groups, then tap a group to open it. The refresh icon in the header rebuilds the index.
+On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Recent** for the book menu. Long-press a book in **Title** or **Author** to fold the list into groups, then tap a group to open it. The folder icon in the header opens **Files**. To rebuild the index, long-press a book in **Recent** and choose **Refresh Library**.
 
 The device builds the index the first time you open the list. If you add or change books later, use **Settings → Library → Refresh Library**. The **Use Book Metadata** setting in the same place decides whether the index uses the title and author stored inside each book.
 

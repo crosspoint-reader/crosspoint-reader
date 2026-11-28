@@ -1,0 +1,9 @@
+# Manifest for src/components/icons/libraryMenuIcons.h — regenerate with:
+#   python3 freeink-sdk/libs/assets/Icons/tools/gen_icons.py \
+#     --manifest src/components/icons/libraryMenuIcons.manifest \
+#     --svgdir freeink-sdk/libs/assets/Icons/lucide/icons --sizes 24,32 --out src/components/icons/libraryMenuIcons.h
+# then ./bin/clang-format-fix -g. Needs rsvg-convert and Pillow.
+#
+# The Library header in the other themes: the title's menu chevron and the Files button.
+menu_chevron = chevron-down
+menu_folder = folder

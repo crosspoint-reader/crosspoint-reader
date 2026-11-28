@@ -8,16 +8,12 @@
 #include "components/UiTabBand.h"
 #include "components/themes/BaseTheme.h"
 
-// The Library's tab band, shared by the activities that draw it. In the Cover Grid theme it
-// carries one more tab, Files (the SD browser): it is one of the library's views there rather
-// than its own destination in the bottom bar. Selecting it switches activity -- the browser keeps
-// its own screen, navigation and long-press actions -- and draws this same band with its tab
-// marked, so the switch reads as a tab change.
+// The Library's views and the switch between them. The cover Library draws no band: its header
+// title menu picks a shelf, and Files opens from the header's folder button or that menu.
+// activate() is how either Library reaches Files (the SD browser) or comes back.
 //
-// Every other theme keeps the two tabs it always had; Browse Files stays a separate entry on
-// their home menu.
-//
-// With Library View = List the band is the list's own: Recent, Title, Author, then Files.
+// With Library View = List the list draws its own band: Recent, Title, Author, then Files on
+// devices with buttons only (touch devices get the header's folder button instead).
 namespace LibraryTabs {
 
 enum Tab : int { Books = 0, Shelves = 1, Files = 2 };
