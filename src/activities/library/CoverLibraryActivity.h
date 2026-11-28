@@ -44,7 +44,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   int ringTopTabCount() const override;
   int ringActiveTopTab() const override { return 0; }
   // The Files button follows the title (the one top stop) in the header.
-  int ringHeaderButtonCount() const override { return detailOpen() ? 0 : 1; }
+  // A series view draws a plain header; the Library and an open shelf have the title menu.
+  int ringHeaderButtonCount() const override { return openSeriesName.empty() ? 1 : 0; }
   int ringHeaderButton() const override { return ringFocus() == TabRing::Focus::TopTabs ? headerButton : -1; }
   void ringSetHeaderButton(int index) override { headerButton = index; }
   void ringActivateHeaderButton(int /*index*/) override { LibraryTabs::activate(LibraryTabs::Files); }
@@ -112,6 +113,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // Series opened from a stack in the Books grid; shown in the same detail view as a shelf.
   std::string openSeriesName;
   bool detailOpen() const { return openShelfIndex >= 0 || !openSeriesName.empty(); }
+  // In an open shelf the cursor is on its header (title or Files button), not on a book.
+  bool shelfHeaderFocus = false;
   void closeDetail();
   int shelfContentIndex = 0;
   int shelfScrollRow = 0;

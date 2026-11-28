@@ -877,6 +877,7 @@ void CoverLibraryActivity::openSeries(const std::string& seriesName) {
 }
 
 void CoverLibraryActivity::closeDetail() {
+  shelfHeaderFocus = false;
   openShelfIndex = -1;
   openSeriesName.clear();
   tabFocus = -1;
@@ -956,7 +957,7 @@ void CoverLibraryActivity::onExit() {
   openSeriesName.clear();
 }
 
-int CoverLibraryActivity::ringTopTabCount() const { return detailOpen() ? 0 : 1; }
+int CoverLibraryActivity::ringTopTabCount() const { return openSeriesName.empty() ? 1 : 0; }
 
 bool CoverLibraryActivity::ringHasContent() const {
   return detailOpen() ? !shelfBooks.empty() : getContentItemCount() > 0;
@@ -966,6 +967,7 @@ void CoverLibraryActivity::openShelf(const int index) {
   LOG_DBG("RBA", "Opening shelf: %s", shelves[index].folderPath.c_str());
   openSeriesName.clear();
   openShelfIndex = index;
+  shelfHeaderFocus = false;
   shelfConfirmPressSeen = false;
   shelfContentIndex = 0;
   shelfScrollRow = 0;
@@ -1022,7 +1024,8 @@ void CoverLibraryActivity::ringSelectTopTab(const int index) {
 
 TabRing::Focus CoverLibraryActivity::ringFocus() const {
   if (tabFocus >= 0) return TabRing::Focus::BottomBar;
-  if (detailOpen()) return TabRing::Focus::Content;
+  if (detailOpen())
+    return shelfHeaderFocus && openSeriesName.empty() ? TabRing::Focus::TopTabs : TabRing::Focus::Content;
   return contentIndex == 0 ? TabRing::Focus::TopTabs : TabRing::Focus::Content;
 }
 
@@ -1031,7 +1034,9 @@ void CoverLibraryActivity::ringSetFocus(const TabRing::Focus focus, const bool a
   selectorVisible = true;
   if (focus == TabRing::Focus::BottomBar) return;
   if (detailOpen()) {
-    shelfContentIndex = atEnd && !shelfBooks.empty() ? static_cast<int>(shelfBooks.size()) - 1 : 0;
+    shelfHeaderFocus = focus == TabRing::Focus::TopTabs && openSeriesName.empty();
+    if (!shelfHeaderFocus)
+      shelfContentIndex = atEnd && !shelfBooks.empty() ? static_cast<int>(shelfBooks.size()) - 1 : 0;
     return;
   }
   if (focus == TabRing::Focus::TopTabs) {
@@ -1048,7 +1053,7 @@ void CoverLibraryActivity::loop() {
   if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
   // Confirm on the title opens its menu, on the release: the menu would otherwise take the
   // release as its own Confirm and close at once. The Files button is TabRing's.
-  if (!detailOpen() && tabFocus < 0 && contentIndex == 0 && ringHeaderButton() < 0) {
+  if (tabFocus < 0 && ringFocus() == TabRing::Focus::TopTabs && ringHeaderButton() < 0) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       openShelfMenu();
@@ -1102,6 +1107,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction(/*longPress=*/true);
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         showBookActions(shelfBooks[hit].path, shelfBooks[hit].title,
                         hit < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[hit].percent : -1);
       }
@@ -1112,6 +1118,7 @@ void CoverLibraryActivity::loop() {
       hideSelector();
       if (hit >= 0 && hit != shelfContentIndex) {
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         requestUpdate();
       }
       return;
@@ -1122,6 +1129,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction();
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         LOG_DBG("RBA", "Tapped shelf book: %s", shelfBooks[hit].path.c_str());
         onSelectBook(shelfBooks[hit].path);
       }
@@ -1148,7 +1156,8 @@ void CoverLibraryActivity::loop() {
     // its release opens the focused book the instant the shelf appears (see shelfConfirmPressSeen).
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) shelfConfirmPressSeen = true;
 
-    if (tabFocus < 0 && shelfConfirmPressSeen && shelfContentIndex < static_cast<int>(shelfBooks.size())) {
+    if (tabFocus < 0 && !shelfHeaderFocus && shelfConfirmPressSeen &&
+        shelfContentIndex < static_cast<int>(shelfBooks.size())) {
       // Shelves are where manga folders are browsed; without this they had no route to stats.
       // Same menu and same release handling as the Books grid below.
       if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
@@ -1672,7 +1681,8 @@ void CoverLibraryActivity::renderShelfBooksView(int contentTop, int contentHeigh
     const int cellY = contentTop + row * rowStride;
     const int pct = idx < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[idx].percent : -1;
     drawGridCell(cellX, cellY, cellWidth, cellHeight, shelfBooks[idx].coverBmpPath, shelfBooks[idx].title, pct,
-                 contentCursorShown() && idx == shelfContentIndex, /*drawTitle=*/idx <= titledLastIdx);
+                 contentCursorShown() && !shelfHeaderFocus && idx == shelfContentIndex,
+                 /*drawTitle=*/idx <= titledLastIdx);
   }
 
   // Release the page slots claimed by the prewarm above -- see the matching comment in
@@ -1791,8 +1801,9 @@ void CoverLibraryActivity::render(RenderLock&&) {
   if (shelfOpen || !openSeriesName.empty()) {
     if (shelfOpen) {
       GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                         shelves[openShelfIndex].folderName.c_str(), HomeTabBar::showsBackButton(true), false,
-                         &headerHits);
+                         shelves[openShelfIndex].folderName.c_str(), HomeTabBar::showsBackButton(true),
+                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
+                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
     } else {
       headerHits = BaseTheme::MenuHeaderHits();
       GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, openSeriesName.c_str());
