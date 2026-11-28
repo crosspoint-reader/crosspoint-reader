@@ -78,11 +78,13 @@ const char* eventBook(JsonVariantConst vars) {
 
 namespace pluginevents {
 
-void refreshSubscriptions() {
+void refreshSubscriptions() { refreshSubscriptions(PluginLocations::scanPlugins()); }
+
+void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered) {
   for (auto& sub : subscribers) sub = Subscriber{};
 
   size_t slot = 0;
-  for (const auto& entry : PluginLocations::scanPlugins()) {
+  for (const auto& entry : discovered) {
     if (!entry.hasDevice) continue;
     if (slot >= MAX_EVENT_PLUGINS) {
       LOG_ERR("PEVT", "subscription table full; ignoring %s", entry.name.c_str());
