@@ -1047,18 +1047,18 @@ void CoverLibraryActivity::loop() {
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
   if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
   // Confirm on the header: the title opens its menu, the Files button opens Files.
-  // Files opens on the release: the next screen must not receive it as its own Confirm.
-  if (!detailOpen() && tabFocus < 0 && contentIndex == 0 && headerFocus == 1) {
+  // Both header controls act on the release: the menu would otherwise take the release as its
+  // own Confirm and close at once, and Files would pass it on to the next screen.
+  if (!detailOpen() && tabFocus < 0 && contentIndex == 0) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      LibraryTabs::activate(LibraryTabs::Files);
+      if (headerFocus == 1) {
+        LibraryTabs::activate(LibraryTabs::Files);
+      } else {
+        openShelfMenu();
+      }
       return;
     }
-  }
-  if (!detailOpen() && tabFocus < 0 && contentIndex == 0 &&
-      mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-    openShelfMenu();
-    return;
   }
   if (handleHeaderTap()) return;
   if (TabRing::handleInput(*this, mappedInput, renderer) != TabRing::Result::None) {
