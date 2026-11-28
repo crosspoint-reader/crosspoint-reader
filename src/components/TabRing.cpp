@@ -9,7 +9,18 @@ bool TabRing::hasBottomBar(const Host& host) { return host.ringBottomTab() != Ho
 
 void TabRing::focus(Host& host, const Focus target, const bool atEnd) {
   host.ringSetFocus(target, atEnd);
+  if (host.ringHeaderButtonCount() > 0) host.ringSetHeaderButton(-1);
   host.ringChanged();
+}
+
+bool TabRing::stepHeaderButton(Host& host, const int direction) {
+  const int buttons = host.ringHeaderButtonCount();
+  const int at = host.ringHeaderButton();
+  const int next = at + direction;
+  if (buttons <= 0 || next < -1 || next >= buttons) return false;
+  host.ringSetHeaderButton(next);
+  host.ringChanged();
+  return true;
 }
 
 // The stops in ring order, skipping any the screen does not have. Content without anything to
@@ -19,6 +30,7 @@ void TabRing::step(Host& host, const int direction) {
   const bool bar = hasBottomBar(host);
   const bool content = host.ringHasContent();
   const Focus from = host.ringFocus();
+  if (from == Focus::TopTabs && stepHeaderButton(host, direction)) return;
   if (direction > 0) {
     if (from == Focus::TopTabs) {
       if (content) return focus(host, Focus::Content, false);
@@ -53,7 +65,13 @@ void TabRing::leaveContent(Host& host, const int direction) {
     if (tabs) return focus(host, Focus::TopTabs, false);
     return focus(host, Focus::Content, false);  // nothing else on the ring: wrap
   }
-  if (tabs) return focus(host, Focus::TopTabs, false);
+  if (tabs) {
+    focus(host, Focus::TopTabs, false);
+    // Coming up from the content lands on the last header button, the stop next to it.
+    const int buttons = host.ringHeaderButtonCount();
+    if (buttons > 0) host.ringSetHeaderButton(buttons - 1);
+    return;
+  }
   if (bar) return focus(host, Focus::BottomBar, false);
   focus(host, Focus::Content, true);
 }
@@ -110,6 +128,20 @@ TabRing::Result TabRing::handleInput(Host& host, const MappedInputManager& input
 
   if (at == Focus::TopTabs) {
     const int count = host.ringTopTabCount();
+    const int button = host.ringHeaderButton();
+    if (button >= 0) {
+      // Past the last button the key is left to the screen, where it may also mean Next.
+      if ((left || right) && stepHeaderButton(host, right ? 1 : -1)) return Result::Handled;
+      // On the release, so the screen it opens does not receive it as its own Confirm.
+      if (input.wasPressed(Button::Confirm)) return Result::Handled;
+      if (input.wasReleased(Button::Confirm)) {
+        host.ringActivateHeaderButton(button);
+        return Result::Handled;
+      }
+      return Result::None;
+    }
+    // Right past the last tab reaches the header buttons.
+    if (right && host.ringActiveTopTab() >= count - 1 && stepHeaderButton(host, 1)) return Result::Handled;
     if ((left || right) && count > 1 && host.ringTopTabsLeftRightStep()) {
       host.ringSelectTopTab((host.ringActiveTopTab() + (right ? 1 : count - 1)) % count);
       host.ringChanged();

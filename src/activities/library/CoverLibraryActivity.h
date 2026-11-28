@@ -13,6 +13,7 @@
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/CoverWorker.h"
+#include "components/LibraryTabs.h"
 #include "components/OptionPopup.h"
 #include "components/TabRing.h"
 #include "components/UITheme.h"  // TabInfo, Rect
@@ -41,7 +42,12 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // TabRing::Host. The header is the one top stop; an open shelf has none, only its grid and the
   // bar.
   int ringTopTabCount() const override;
-  int ringActiveTopTab() const override { return headerFocus; }
+  int ringActiveTopTab() const override { return 0; }
+  // The Files button follows the title (the one top stop) in the header.
+  int ringHeaderButtonCount() const override { return detailOpen() ? 0 : 1; }
+  int ringHeaderButton() const override { return ringFocus() == TabRing::Focus::TopTabs ? headerButton : -1; }
+  void ringSetHeaderButton(int index) override { headerButton = index; }
+  void ringActivateHeaderButton(int /*index*/) override { LibraryTabs::activate(LibraryTabs::Files); }
   void ringSelectTopTab(int index) override;
   HomeTab ringBottomTab() const override { return HomeTab::Library; }
   // As on every list with tabs (UiTabListActivity): Left/Right step the tabs only beside the
@@ -164,8 +170,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // A tap on the header's title or Files button; true when it took the tap.
   bool handleHeaderTap();
   BaseTheme::MenuHeaderHits headerHits;
-  // The header's two key stops: 0 the title (its menu), 1 the Files button.
-  int headerFocus = 0;
+  // The header button under the cursor; -1 for the title.
+  int headerButton = -1;
   // The furthest of this device's progress and the progress elsewhere (remoteProgress).
   int readProgressPercent(const std::string& bookPath) const;
   int readLocalProgressPercent(const std::string& bookPath) const;
