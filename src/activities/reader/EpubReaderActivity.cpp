@@ -6472,9 +6472,16 @@ void EpubReaderActivity::renderStatusBar() const {
                     building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
 }
 
-int32_t EpubReaderActivity::charsReadInBook() const {
-  const CharCount count = statusBarCharCount(CrossPointSettings::CHAR_COUNT_BOOK);
-  return count.visible() ? count.read : -1;
+int32_t EpubReaderActivity::charsReadInFile(int& file) const {
+  file = -1;
+  if (!section && !verticalSection) return -1;
+  // Zero until the file is laid out to its end.
+  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
+  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const auto pageOffset = visibleOffsetForPage(shownPage(-1));
+  if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return -1;
+  file = currentSpineIndex;
+  return static_cast<int32_t>(CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars));
 }
 
 CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
