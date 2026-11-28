@@ -401,9 +401,9 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     static constexpr fui::Rect underlines[] = {{4, 29, 24, 3}, {29, 4, 3, 24}, {4, 0, 24, 3}, {0, 4, 3, 24}};
     // The panel inherits the current screen rotation until the reader resumes.
     constexpr int orientationCount = CrossPointSettings::ORIENTATION_COUNT;
-    const int preview = (CrossPointSettings::invertRotation(SETTINGS.orientation) + orientationCount -
-                         renderer.getOrientation()) %
-                        orientationCount;
+    const int preview =
+        (CrossPointSettings::invertRotation(SETTINGS.orientation) + orientationCount - renderer.getOrientation()) %
+        orientationCount;
     const fui::Rect row = screen.takeTop(kQuickControlSize);
     const fui::Paint ink = fui::Paint::solid(fui::Color::Black);
     for (int id = 0; id < tileCount; ++id) {
