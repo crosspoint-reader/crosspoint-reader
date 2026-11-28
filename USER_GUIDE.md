@@ -271,7 +271,7 @@ On a device with buttons only:
 * In **Recent**, hold **Confirm** on a book for a menu with **Open**, **Delete**, **Refresh Library** and an option to remove it from the recent books.
 * In **Title** or **Author**, hold **Confirm** on a book to fold the list into its letter or author groups. The group you were in stays selected. Press **Confirm** to open a group, or **Back** to return to the exact book you came from.
 
-On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Recent** for the book menu. Long-press a book in **Title** or **Author** to fold the list into groups, then tap a group to open it. The folder icon in the header opens **Files**. To rebuild the index, long-press a book in **Recent** and choose **Refresh Library**.
+On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Recent** for the book menu. Long-press a book in **Title** or **Author** to fold the list into groups, then tap a group to open it. The header icons are, from the right: the folder opens **Files**, the magnifier opens Search, and the arrows rebuild the index (**Refresh Library**). You can also rebuild it by long-pressing a book in **Recent** and choosing **Refresh Library**.
 
 The device builds the index the first time you open the list. If you add or change books later, use **Settings → Library → Refresh Library**. The **Use Book Metadata** setting in the same place decides whether the index uses the title and author stored inside each book.
 
