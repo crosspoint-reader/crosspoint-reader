@@ -99,6 +99,7 @@ void LibraryListActivity::onEnter() {
   UiTabListActivity::onEnter();
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
   app.on(ACTION_FILES, &LibraryListActivity::filesActionTrampoline, this);
+  app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
 
   // Recent is backed by the resident store. Prune before opening the index so
@@ -731,6 +732,10 @@ void LibraryListActivity::backActionTrampoline(const fui::ActionEvent&, void* us
 
 void LibraryListActivity::ringActivateHeaderButton(int /*index*/) { LibraryTabs::activate(LibraryTabs::filesTab()); }
 
+void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void* user) {
+  static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
+}
+
 void LibraryListActivity::filesActionTrampoline(const fui::ActionEvent&, void* /*user*/) {
   LibraryTabs::activate(LibraryTabs::filesTab());
 }
@@ -1036,9 +1041,6 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.leadingAction = ACTION_BACK;
   }
   if (!degraded) {
-    // Keep both touch actions together on the right; button boards reach
-    // rebuild through the row options menu.
-    // Files takes the rebuild button's place; rebuild stays in the row options menu.
     header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuFolderIcon());
     header.trailingAction = ACTION_FILES;
     header.trailingAdjacentIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
@@ -1058,7 +1060,22 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     const fui::Rect r = BaseTheme::headerTrailingRect(band, header);
     BaseTheme::drawHeaderFocus(renderer, Rect{r.x, r.y, r.width, r.height});
   }
+  // The header holds two trailing buttons; rebuild, touch only (button boards reach it through the
+  // row options menu), is a third just left of them, with its room taken from the title.
+  const bool rebuildButton = !degraded && mappedInput.hasTouch();
+  fui::Rect rebuildRect{};
+  if (rebuildButton) {
+    const fui::Rect files = BaseTheme::headerTrailingRect(band, header);
+    // Same spacing as the header between its two trailing buttons.
+    rebuildRect = fui::Rect{static_cast<int16_t>(files.x - 2 * (files.width + 4)), files.y, files.width, files.height};
+    header.rightReserve = static_cast<int16_t>(files.width + 4);
+  }
   fui::header(screen.frame(), band, header);
+  if (rebuildButton) {
+    const freeink::Icon& icon = BaseTheme::menuRefreshIcon();
+    fui::drawBitmap(screen.frame().target(), rebuildRect, fui::bitmapFromIcon(icon), fui::BitmapMode::Center);
+    screen.frame().hit(rebuildRect, ACTION_REBUILD);
+  }
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {

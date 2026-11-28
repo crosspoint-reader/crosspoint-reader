@@ -30,6 +30,7 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/libraryMenuIcons.h"
 #include "components/icons/libraryMenuTablerIcons.h"
+#include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
 #include "fontIds.h"
 
@@ -592,6 +593,10 @@ const freeink::Icon& BaseTheme::menuFolderIcon() {
 
 const freeink::Icon& BaseTheme::menuSearchIcon() {
   return UITheme::hasCoverGridHome() ? icon_tabler_menu_search_32 : icon_search_32;
+}
+
+const freeink::Icon& BaseTheme::menuRefreshIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_refresh_32 : icon_refresh_cw_32;
 }
 
 freeink::ui::Rect BaseTheme::drawTitleMenu(freeink::ui::DrawTarget& target, const freeink::ui::Rect band,
