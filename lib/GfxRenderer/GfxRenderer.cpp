@@ -2158,10 +2158,29 @@ void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int sr
     return (((bits[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) == inkIsZero;
   };
   const bool exact = width == srcWidth && height == srcHeight;
+  if (exact) {
+    // At native size every ink pixel is full coverage, which draws as solid —
+    // exactly what fillRect writes. One fillRect per ink run keeps identical
+    // pixels (same framebuffer bits, same GRAY_FOLLOWS_FB level records) with
+    // far fewer calls.
+    for (int row = 0; row < height; ++row) {
+      int col = 0;
+      while (col < width) {
+        if (!inkAt(col, row)) {
+          ++col;
+          continue;
+        }
+        int runEnd = col;
+        while (runEnd + 1 < width && inkAt(runEnd + 1, row)) ++runEnd;
+        fillRect(x + col, y + row, runEnd - col + 1, 1, black);
+        col = runEnd + 1;
+      }
+    }
+    return;
+  }
   for (int row = 0; row < height; ++row) {
     for (int col = 0; col < width; ++col) {
-      const int coverage =
-          exact ? (inkAt(col, row) ? 256 : 0) : smoothCoverage(inkAt, srcWidth, srcHeight, col, row, width, height);
+      const int coverage = smoothCoverage(inkAt, srcWidth, srcHeight, col, row, width, height);
       if (coverage > 0) plotCoverage(x + col, y + row, black, coverage);
     }
   }
