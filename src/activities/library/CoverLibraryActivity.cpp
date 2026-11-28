@@ -15,6 +15,7 @@
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <iterator>
 #include <memory>
@@ -798,8 +799,14 @@ void CoverLibraryActivity::loadShelves() {
     }
   }
 
-  std::sort(shelves.begin(), shelves.end(),
-            [](const ShelfInfo& a, const ShelfInfo& b) { return a.folderName < b.folderName; });
+  // Alphabetical regardless of case: plain byte order put every capitalised name first.
+  std::sort(shelves.begin(), shelves.end(), [](const ShelfInfo& a, const ShelfInfo& b) {
+    return std::lexicographical_compare(a.folderName.begin(), a.folderName.end(), b.folderName.begin(),
+                                        b.folderName.end(), [](const char x, const char y) {
+                                          return std::tolower(static_cast<unsigned char>(x)) <
+                                                 std::tolower(static_cast<unsigned char>(y));
+                                        });
+  });
 
   // The idle thumbnail pass creates this size. Merely resolving the path keeps shelf loading
   // free of SD reads and image decoding.
