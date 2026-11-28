@@ -51,7 +51,12 @@ class LibraryListActivity final : public UiTabListActivity {
   int activeTab() const override;
   const char* tabLabel(int index) const override;
   freeink::ui::TabIndicator tabIndicator(int index) const override;
-  bool tabFocusElsewhere() const override { return filesButtonFocused(); }
+  bool tabFocusElsewhere() const override { return ringHeaderButton() >= 0; }
+  // Button boards reach the header's Files button after the tabs; touch boards tap it.
+  int ringHeaderButtonCount() const override { return mappedInput.hasTouch() || degraded ? 0 : 1; }
+  int ringHeaderButton() const override { return tabsFocused() ? headerButton : -1; }
+  void ringSetHeaderButton(int index) override { headerButton = index; }
+  void ringActivateHeaderButton(int index) override;
   void onTabAction(int index) override;
   void stepTab(int direction) override;
   bool handleCustomInput() override;
@@ -105,8 +110,7 @@ class LibraryListActivity final : public UiTabListActivity {
   static void searchActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void filesActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   // Button boards: the header's Files button is a key stop to the right of the tabs.
-  bool filesFocused = false;
-  bool filesButtonFocused() const { return filesFocused && tabsFocused() && !mappedInput.hasTouch(); }
+  int headerButton = -1;  // the header button under the cursor, -1 for the tabs
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data

@@ -956,7 +956,7 @@ void CoverLibraryActivity::onExit() {
   openSeriesName.clear();
 }
 
-int CoverLibraryActivity::ringTopTabCount() const { return detailOpen() ? 0 : 2; }
+int CoverLibraryActivity::ringTopTabCount() const { return detailOpen() ? 0 : 1; }
 
 bool CoverLibraryActivity::ringHasContent() const {
   return detailOpen() ? !shelfBooks.empty() : getContentItemCount() > 0;
@@ -1015,7 +1015,6 @@ void CoverLibraryActivity::ringSelectTopTab(const int index) {
   // TabRing took this key before loop() could snapshot the press: a hold that follows must not
   // restore the snapshot of some earlier press.
   holdStartContentIndex_ = -1;
-  headerFocus = index;
   contentIndex = 0;
   scrollRow = 0;
   selectorVisible = true;
@@ -1047,17 +1046,12 @@ void CoverLibraryActivity::loop() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
   if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
-  // Confirm on the header: the title opens its menu, the Files button opens Files.
-  // Both header controls act on the release: the menu would otherwise take the release as its
-  // own Confirm and close at once, and Files would pass it on to the next screen.
-  if (!detailOpen() && tabFocus < 0 && contentIndex == 0) {
+  // Confirm on the title opens its menu, on the release: the menu would otherwise take the
+  // release as its own Confirm and close at once. The Files button is TabRing's.
+  if (!detailOpen() && tabFocus < 0 && contentIndex == 0 && ringHeaderButton() < 0) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      if (headerFocus == 1) {
-        LibraryTabs::activate(LibraryTabs::Files);
-      } else {
-        openShelfMenu();
-      }
+      openShelfMenu();
       return;
     }
   }
@@ -1346,17 +1340,8 @@ void CoverLibraryActivity::loop() {
   };
 
   const int itemCount = getContentItemCount();
-  // The header is two stops in reading order: the title, then the Files button.
   buttonNavigator.onNextPress([this, itemCount] {
-    const auto focus = ringFocus();
-    if (focus == TabRing::Focus::TopTabs && headerFocus == 0) {
-      headerFocus = 1;
-      selectorVisible = true;
-      requestUpdate();
-      return;
-    }
-    if (focus == TabRing::Focus::BottomBar) headerFocus = 0;
-    if (focus != TabRing::Focus::Content) return TabRing::step(*this, 1);
+    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, 1);
     if (contentIndex >= itemCount) return TabRing::leaveContent(*this, 1);
     contentIndex++;
     selectorVisible = true;
@@ -1364,18 +1349,8 @@ void CoverLibraryActivity::loop() {
   });
 
   buttonNavigator.onPreviousPress([this] {
-    const auto focus = ringFocus();
-    if (focus == TabRing::Focus::TopTabs && headerFocus == 1) {
-      headerFocus = 0;
-      selectorVisible = true;
-      requestUpdate();
-      return;
-    }
-    if (focus != TabRing::Focus::Content) return TabRing::step(*this, -1);
-    if (contentIndex <= 1) {
-      headerFocus = 1;
-      return TabRing::leaveContent(*this, -1);
-    }
+    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, -1);
+    if (contentIndex <= 1) return TabRing::leaveContent(*this, -1);
     contentIndex--;
     selectorVisible = true;
     requestUpdate();
@@ -1842,8 +1817,8 @@ void CoverLibraryActivity::render(RenderLock&&) {
 
   GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
                      HomeTabBar::showsBackButton(true),
-                     contentIndex == 0 && tabFocus < 0 && selectorVisible && headerFocus == 0, &headerHits,
-                     contentIndex == 0 && tabFocus < 0 && selectorVisible && headerFocus == 1);
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
   const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 

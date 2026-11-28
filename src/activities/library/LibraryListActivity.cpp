@@ -729,6 +729,8 @@ void LibraryListActivity::backActionTrampoline(const fui::ActionEvent&, void* us
   static_cast<LibraryListActivity*>(user)->handleBackAction();
 }
 
+void LibraryListActivity::ringActivateHeaderButton(int /*index*/) { LibraryTabs::activate(LibraryTabs::filesTab()); }
+
 void LibraryListActivity::filesActionTrampoline(const fui::ActionEvent&, void* /*user*/) {
   LibraryTabs::activate(LibraryTabs::filesTab());
 }
@@ -767,47 +769,19 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 bool LibraryListActivity::handleCustomInput() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
-  // Button boards: Left/Right step the tabs, and Right past the last tab (or Next) reaches the
-  // header's Files button.
-  if (!filesButtonFocused()) filesFocused = false;
-  if (tabsFocused() && !degraded && !mappedInput.hasTouch()) {
+  // Button boards: Left/Right step the tabs. TabRing takes Right past the last tab to the
+  // header's Files button; on the first tab Left keeps opening search.
+  if (tabsFocused() && !degraded && !mappedInput.hasTouch() && ringHeaderButton() < 0) {
     using Button = MappedInputManager::Button;
-    const int last = tabCount() - 1;
-    if (!filesFocused && mappedInput.wasPressed(Button::ScreenRight) && activeTab() < last) {
+    if (mappedInput.wasPressed(Button::ScreenRight) && activeTab() < tabCount() - 1) {
       navigationStartedOnTabs = false;
       stepTab(1);
       return true;
     }
-    // On the first tab Left keeps opening search.
-    if (!filesFocused && mappedInput.wasPressed(Button::ScreenLeft) && activeTab() > 0) {
+    if (mappedInput.wasPressed(Button::ScreenLeft) && activeTab() > 0) {
       navigationStartedOnTabs = false;  // the release must not open search
       stepTab(-1);
       return true;
-    }
-    if (!filesFocused && (mappedInput.wasPressed(Button::ScreenRight) || mappedInput.wasPressed(Button::NavNext))) {
-      filesFocused = true;
-      navigationStartedOnTabs = false;  // a held Next must not go on stepping tabs
-      requestUpdate();
-      return true;
-    }
-    if (filesFocused) {
-      if (mappedInput.wasPressed(Button::ScreenLeft) || mappedInput.wasPressed(Button::NavPrevious)) {
-        filesFocused = false;
-        navigationStartedOnTabs = false;  // the release must not open search
-        requestUpdate();
-        return true;
-      }
-      if (mappedInput.wasPressed(Button::NavNext)) {
-        // On into the rows, as Next from the tabs used to go.
-        filesFocused = false;
-        TabRing::step(*this, 1);
-        requestUpdate();
-        return true;
-      }
-      if (mappedInput.wasReleased(Button::Confirm)) {
-        LibraryTabs::activate(LibraryTabs::filesTab());
-        return true;
-      }
     }
   }
 
@@ -865,7 +839,7 @@ void LibraryListActivity::navigateButtons() {
   const int count = listCount();
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
-    navigationStartedOnTabs = tabsFocused();
+    navigationStartedOnTabs = tabsFocused() && ringHeaderButton() < 0;
   }
   // One ring, through TabRing: tabs, rows, bottom bar. Previous on the tabs is the exception:
   // it opens search on release (below), so it does not walk the ring from there.
@@ -878,7 +852,8 @@ void LibraryListActivity::navigateButtons() {
     const auto focus = ringFocus();
     if (focus == TabRing::Focus::BottomBar) return TabRing::step(*this, -1);
     if (focus == TabRing::Focus::TopTabs) {
-      if (degraded) TabRing::step(*this, -1);
+      // From the header button back to the tabs; on the tabs Previous opens search (below).
+      if (degraded || ringHeaderButton() >= 0) TabRing::step(*this, -1);
       return;
     }
     if (ringPos() <= 1) return TabRing::leaveContent(*this, -1);
@@ -892,6 +867,7 @@ void LibraryListActivity::navigateButtons() {
   // Settings keeps) and page-jumps once the selection is down in the rows,
   // where fast travel through a long shelf is what a hold means.
   buttonNavigator.onNextContinuous([this, count] {
+    if (ringHeaderButton() >= 0) return;  // a hold that reached the Files button stops there
     if (navigationStartedOnTabs) {
       // Back onto the tabs first: the press may have carried the cursor into the rows or, on an
       // empty list, into the bottom bar.
@@ -1076,7 +1052,7 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
-  if (filesButtonFocused()) {
+  if (ringHeaderButton() == 0) {
     // The fill goes under the header.
     header.styles.normal.background = fui::Paint::none();
     const fui::Rect r = BaseTheme::headerTrailingRect(band, header);

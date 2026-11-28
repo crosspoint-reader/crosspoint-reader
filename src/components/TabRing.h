@@ -13,7 +13,8 @@ class MappedInputManager;
 // between the three parts is made here, so the screens cannot drift apart again.
 //
 // The ring:
-//   Next:     top tabs -> content (first) -> ... -> content (last) -> bottom bar -> top tabs
+//   Next:     top tabs -> header buttons -> content (first) -> ... -> content (last) -> bottom bar
+//             -> top tabs
 //   Confirm on the top tabs: the next tab; past the last one, the bottom bar
 //   Confirm on the bottom bar's own tab: the FIRST top tab, with the top tabs focused
 // A screen without top tabs or without the bar simply skips that stop.
@@ -50,6 +51,13 @@ class TabRing {
     virtual int& ringBarSlot() = 0;
     // Something changed that needs drawing.
     virtual void ringChanged() = 0;
+    // Buttons in the header after the top tabs (a Files button), each a stop of its own while the
+    // focus is on the top tabs. ringHeaderButton() is the one under the cursor, -1 for the tabs.
+    // 0 buttons by default, so screens without them need nothing.
+    virtual int ringHeaderButtonCount() const { return 0; }
+    virtual int ringHeaderButton() const { return -1; }
+    virtual void ringSetHeaderButton(int /*index*/) {}
+    virtual void ringActivateHeaderButton(int /*index*/) {}
 
    protected:
     ~Host() = default;
@@ -79,4 +87,6 @@ class TabRing {
 
  private:
   static void focus(Host& host, Focus target, bool atEnd);
+  // Moves between the tabs (-1) and the header buttons; false when there is nothing that way.
+  static bool stepHeaderButton(Host& host, int direction);
 };
