@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -490,6 +491,103 @@ bool EpubReaderActivity::backgroundBuildTick() {
   return false;
 }
 
+#ifdef BOARD_HAS_PSRAM
+int EpubReaderActivity::lookaheadDepth() const {
+  // Each slot reserves a B/W frame and both gray planes, even with AA off.
+  const size_t slotBytes = 3 * renderer.getBufferSize();
+  if (!slotBytes) return 0;
+  return static_cast<int>(std::min(preparedPages.size(), MAX_LOOKAHEAD_PIXEL_BYTES / slotBytes));
+}
+
+bool EpubReaderActivity::canPreparePages() const {
+  return section && !section->isBuilding() && !section->isPartial() && !inputOverPage() && !CLIPPINGS.hasClippings() &&
+         !lookaheadAllocationFailed && lookaheadDepth() > 0;
+}
+
+void EpubReaderActivity::clearPreparedPages() {
+  for (auto& prepared : preparedPages) prepared.page.reset();
+  lookaheadShownPage = -1;
+  nextLookaheadPage = -1;
+}
+
+bool EpubReaderActivity::lookaheadDue() const {
+  constexpr unsigned long LOOKAHEAD_IDLE_MS = 150;
+  return nextLookaheadPage > lookaheadShownPage && nextLookaheadPage <= lookaheadShownPage + lookaheadDepth() &&
+         section && !section->isBuilding() && !section->isPartial() && nextLookaheadPage < section->pageCount &&
+         lookaheadSpine == currentSpineIndex && lookaheadShownPage == section->currentPage && !pageBufferStale &&
+         renderer.getRenderMode() == GfxRenderer::BW && lookaheadLayout.orientation == renderer.getOrientation() &&
+         millis() - lastRenderCompleteMs >= LOOKAHEAD_IDLE_MS;
+}
+
+void EpubReaderActivity::renderIdle() {
+  if (!lookaheadDue() || !renderer.hasFrameBuffer()) return;
+  const auto heap = HalMemory::getInternalHeap();
+  if (heap.freeBytes <= RENDER_MIN_FREE_HEAP || heap.largestBlockBytes <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    // Leave any ready frames available. The loop can use its ordinary font prewarm again.
+    nextLookaheadPage = lookaheadShownPage + lookaheadDepth() + 1;
+    return;
+  }
+
+  auto* const fonts = renderer.getFontCacheManager();
+  if (!fonts) return;
+
+  const auto started = millis();
+  const int targetPage = nextLookaheadPage++;
+  auto page = section->loadPage(targetPage);
+  if (!page || page->hasImages()) return;
+
+  auto& prepared = preparedPages[targetPage % lookaheadDepth()];
+  prepared.page.reset();
+  const int rows = renderer.getDisplayHeight();
+  const size_t frameBytes = renderer.getBufferSize();
+  if (!prepared.pixels) {
+    prepared.pixels = HalMemory::allocatePsram(3 * frameBytes);
+    if (!prepared.pixels) {
+      lookaheadAllocationFailed = true;
+      clearPreparedPages();
+      for (auto& slot : preparedPages) slot.pixels.reset();
+      LOG_DBG("ERS", "Page lookahead allocation failed");
+      return;
+    }
+  }
+
+  auto scope = fonts->createPrewarmScope();
+  const auto draw = [&] { page->render(renderer, lookaheadLayout.fontId, lookaheadLayout.left, lookaheadLayout.top); };
+
+  // Rules and box backgrounds can paint during the font scan.
+  auto* const bw = prepared.pixels.get();
+  renderer.beginStripTarget(bw, 0, rows);
+  draw();
+  const bool warmed = scope.endScanAndPrewarm();
+  if (!warmed) {
+    renderer.endStripTarget();
+    return;
+  }
+
+  bool glyphBitmapFailed = false;
+  renderer.setGlyphBitmapFailureFlag(&glyphBitmapFailed);
+  renderer.clearScreen();
+  draw();
+  renderer.endStripTarget();
+  if (lookaheadLayout.antialiasing && !glyphBitmapFailed) {
+    renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+    renderer.beginGrayPairTarget(bw + frameBytes, bw + 2 * frameBytes, rows);
+    renderer.clearScreen(0);
+    draw();
+    renderer.endStripTarget();
+    renderer.setRenderMode(GfxRenderer::BW);
+  }
+  renderer.setGlyphBitmapFailureFlag(nullptr);
+  if (glyphBitmapFailed) return;
+
+  // The turn needs the links, footnotes and text offset, but the pixels replace the elements.
+  decltype(page->elements)().swap(page->elements);
+  prepared.page = std::move(page);
+  prepared.index = targetPage;
+  LOG_DBG("ERS", "Prepared page %d in %lums", targetPage, millis() - started);
+}
+#endif
+
 void EpubReaderActivity::idlePrewarmTick() {
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
@@ -506,13 +604,19 @@ void EpubReaderActivity::idlePrewarmTick() {
   auto* fcm = renderer.getFontCacheManager();
   if (!fcm) return;
   const int maxLookahead = fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId());
-  if (idlePrewarmOffset >= maxLookahead) return;
+#ifdef BOARD_HAS_PSRAM
+  const bool lookaheadPending =
+      lookaheadDue() && canPreparePages() && lookaheadLayout.fontId == SETTINGS.getReaderFontId();
+#else
+  constexpr bool lookaheadPending = false;
+#endif
+  if (!lookaheadPending && idlePrewarmOffset >= maxLookahead) return;
 
   // Single-page SD (.cpfont) reader fonts use a 400ms post-render debounce to protect
   // the SD card and avoid bus contention during rapid page turns (especially backward).
   // Multi-page TTF vector fonts on PSRAM prewarm immediately (0ms).
   const unsigned long debounceMs = (maxLookahead > 1) ? 0UL : 400UL;
-  if (debounceMs > 0 && millis() - lastRenderCompleteMs <= debounceMs) {
+  if (!lookaheadPending && debounceMs > 0 && millis() - lastRenderCompleteMs <= debounceMs) {
     return;
   }
 
@@ -527,7 +631,22 @@ void EpubReaderActivity::idlePrewarmTick() {
     return;
   }
 
+#ifdef BOARD_HAS_PSRAM
+  if (lookaheadPending) {
+    activityManager.requestIdleRender();
+    return;
+  }
+#endif
+
   const int targetPage = section->currentPage + idlePrewarmOffset + 1;
+#ifdef BOARD_HAS_PSRAM
+  if (lookaheadSpine == currentSpineIndex &&
+      std::any_of(preparedPages.begin(), preparedPages.end(),
+                  [targetPage](const PreparedPage& slot) { return slot.page && slot.index == targetPage; })) {
+    ++idlePrewarmOffset;
+    return;
+  }
+#endif
   if (targetPage >= static_cast<int>(section->pageCount)) {
     idlePrewarmOffset = maxLookahead;
     return;
@@ -1542,20 +1661,17 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 }
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
+  RenderLock lock;
   if (!section) return false;
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
-  {
-    RenderLock lock;
-    clearDeferredReposition();
-  }
+  clearDeferredReposition();
   if (isForwardTurn) {
     if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
       section->currentPage++;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
-      RenderLock lock;
       nextPageNumber = 0;
       currentSpineIndex++;
       section.reset();
@@ -1572,7 +1688,6 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex > 0) {
-      RenderLock lock;
       nextPageNumber = 0;
       pendingPageJump = std::numeric_limits<uint16_t>::max();
       currentSpineIndex--;
@@ -1585,10 +1700,10 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 }
 
 bool EpubReaderActivity::skipPages(int amount) {
+  RenderLock lock;
   if (!section) return false;
   bleturner::acknowledgeLinkNote();
   if (amount > 0) {
-    RenderLock lock;
     nextPageNumber = 0;
     currentSpineIndex++;
     section.reset();
@@ -1598,7 +1713,6 @@ bool EpubReaderActivity::skipPages(int amount) {
       section->currentPage = 0;
       return true;
     } else if (currentSpineIndex > 0) {
-      RenderLock lock;
       nextPageNumber = 0;
       currentSpineIndex--;
       section.reset();
@@ -1784,6 +1898,9 @@ void EpubReaderActivity::renderBook() {
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
 
   if (!section) {
+#ifdef BOARD_HAS_PSRAM
+    clearPreparedPages();
+#endif
     idlePrewarmOffset = 0;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
@@ -2020,7 +2137,30 @@ void EpubReaderActivity::renderBook() {
   updateBookmarkFlag();
 
   {
+#ifdef BOARD_HAS_PSRAM
+    std::unique_ptr<Page> p;
+    const LookaheadLayout layout{readerRenderSpecSignature(renderSpec),
+                                 renderSpec.fontId,
+                                 orientedMarginTop,
+                                 orientedMarginLeft,
+                                 renderer.getOrientation(),
+                                 SETTINGS.textAntiAliasing};
+    uint8_t* preparedPixels = nullptr;
+    const int pageIndex = section->currentPage;
+    const bool sameLayout = canPreparePages() && lookaheadSpine == currentSpineIndex && lookaheadLayout == layout;
+    if (sameLayout && lookaheadShownPage + 1 == pageIndex) {
+      auto& slot = preparedPages[pageIndex % lookaheadDepth()];
+      if (slot.page && slot.index == pageIndex) {
+        p = std::move(slot.page);
+        preparedPixels = slot.pixels.get();
+      }
+    } else if (!sameLayout || lookaheadShownPage != pageIndex) {
+      clearPreparedPages();
+    }
+    if (!p) p = section->loadPage(pageIndex);
+#else
     auto p = section->loadPage(section->currentPage);
+#endif
     if (!p) {
       LOG_ERR("ERS", "Failed to load page from SD - clearing section cache");
       automaticPageTurnActive = false;
@@ -2050,7 +2190,18 @@ void EpubReaderActivity::renderBook() {
     currentPageLinkMarginTop = orientedMarginTop;
 
     const auto start = millis();
+#ifdef BOARD_HAS_PSRAM
+    renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft,
+                   preparedPixels);
+    if (canPreparePages()) {
+      lookaheadLayout = layout;
+      lookaheadSpine = currentSpineIndex;
+      lookaheadShownPage = pageIndex;
+      nextLookaheadPage = std::max(nextLookaheadPage, pageIndex + 1);
+    }
+#else
     renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
+#endif
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
     markPageRendered();
@@ -2176,7 +2327,12 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
 
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
-                                        const int orientedMarginLeft) {
+                                        const int orientedMarginLeft
+#ifdef BOARD_HAS_PSRAM
+                                        ,
+                                        uint8_t* preparedPixels
+#endif
+) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
@@ -2188,7 +2344,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+#ifdef BOARD_HAS_PSRAM
+  if (!preparedPixels)
+#endif
+    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
@@ -2251,9 +2410,17 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     renderer.clearScreen();
   }
 
-  [[maybe_unused]] const bool drewClippingHighlights =
-      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  [[maybe_unused]] bool drewClippingHighlights = false;
+#ifdef BOARD_HAS_PSRAM
+  if (preparedPixels) {
+    memcpy(renderer.getFrameBuffer(), preparedPixels, renderer.getBufferSize());
+    LOG_DBG("ERS", "Prepared page hit: %d", section->currentPage);
+  } else
+#endif
+  {
+    drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  }
   renderStatusBar();
   const auto tBwRender = millis();
 
@@ -2301,7 +2468,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     const size_t planeBytes = static_cast<size_t>(gwBytes) * gh;
 
 #ifdef BOARD_HAS_PSRAM
-    if (!grayPlanes || grayPlaneCapacity < planeBytes) {
+    if (!preparedPixels && (!grayPlanes || grayPlaneCapacity < planeBytes)) {
       grayPlanes.reset();
       grayPlaneCapacity = 0;
       grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
@@ -2334,7 +2501,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     uint8_t* lsbPlaneBuf = nullptr;
     uint8_t* msbPlaneBuf = nullptr;
 #ifdef BOARD_HAS_PSRAM
-    if (grayPlanes) {
+    if (preparedPixels) {
+      lsbPlaneBuf = preparedPixels + renderer.getBufferSize();
+      msbPlaneBuf = lsbPlaneBuf + renderer.getBufferSize();
+    } else if (grayPlanes) {
       lsbPlaneBuf = grayPlanes.get();
       msbPlaneBuf = grayPlanes.get() + planeBytes;
     }
@@ -2349,8 +2519,16 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     if (lsbPlaneBuf) {
 #ifdef BOARD_HAS_PSRAM
-      // Images and EEGO A4 clipping highlights need separate plane passes.
-      if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
+      if (preparedPixels) {
+        if (BoardConfig::isEegoA4()) {
+          // A4 replaces the entire frame, including the live status bar.
+          renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+          renderer.beginGrayPairTarget(lsbPlaneBuf, msbPlaneBuf, gh);
+          renderStatusBar();
+          renderer.endStripTarget();
+        }
+      } else if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
+        // Images and EEGO A4 clipping highlights need separate plane passes.
         renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
         renderer.beginGrayPairTarget(lsbPlaneBuf, msbPlaneBuf, gh);
         renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
@@ -2447,6 +2625,18 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     }
   } else {
     if (needsAnyGrayscale) {
+#ifdef BOARD_HAS_PSRAM
+      if (preparedPixels) {
+        const size_t frameBytes = renderer.getBufferSize();
+        display.copyGrayscaleLsbBuffers(preparedPixels + frameBytes);
+        display.copyGrayscaleMsbBuffers(preparedPixels + 2 * frameBytes);
+        renderer.displayGrayBuffer();
+        renderer.cleanupGrayscaleWithFrameBuffer();
+        LOG_DBG("ERS", "Prepared page render: prewarm=%lums bw_copy=%lums display=%lums gray=%lums", tPrewarm - t0,
+                tBwRender - tPrewarm, tDisplay - tBwRender, millis() - tDisplay);
+        return;
+      }
+#endif
       if (!renderer.storeBwBuffer()) {
         LOG_ERR("ERS", "Failed to store BW buffer for grayscale render; skipping grayscale this page");
         if (absoluteImageGrayscale) {

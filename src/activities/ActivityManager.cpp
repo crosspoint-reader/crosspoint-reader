@@ -37,6 +37,12 @@
 #include "util/FullScreenMessageActivity.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
+#ifdef BOARD_HAS_PSRAM
+namespace {
+constexpr uint32_t FOREGROUND_RENDER = 1;
+constexpr uint32_t IDLE_RENDER = 2;
+}  // namespace
+#endif
 
 ActivityManager::ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : renderer(renderer), mappedInput(mappedInput), renderingMutex(xSemaphoreCreateMutex()) {
@@ -79,10 +85,29 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 
 void ActivityManager::renderTaskLoop() {
   while (true) {
+#ifdef BOARD_HAS_PSRAM
+    constexpr uint32_t RENDER_REQUESTS = FOREGROUND_RENDER | IDLE_RENDER;
+    uint32_t requests = 0;
+    xTaskNotifyWait(0, RENDER_REQUESTS, &requests, portMAX_DELAY);
+#else
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+#endif
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
+#ifdef BOARD_HAS_PSRAM
+    // Include foreground work queued while the render lock was occupied.
+    uint32_t pending = 0;
+    if (xTaskNotifyWait(0, RENDER_REQUESTS, &pending, 0) == pdTRUE) requests |= pending;
+    if ((requests & FOREGROUND_RENDER) == 0) {
+      if ((requests & IDLE_RENDER) && currentActivity && paintedVisit.load(std::memory_order_acquire) == screenVisit &&
+          !requestedUpdate.load()) {
+        HalPowerManager::Lock powerLock;
+        currentActivity->renderIdle();
+      }
+      continue;
+    }
+#endif
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
       // Night mode is a global output polarity applied to every activity.
@@ -123,7 +148,7 @@ void ActivityManager::loop() {
     // processing a pending action here could re-enable filesystem users while
     // the USB host still owns the raw SD card.
     if (requestedUpdate.exchange(false) && renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
+      notifyRenderTask();
     }
     return;
   }
@@ -249,10 +274,9 @@ void ActivityManager::loop() {
   }
 
   if (requestedUpdate.exchange(false)) {
-    // Using direct notification to signal the render task to update
-    // Increment counter so multiple rapid calls won't be lost
+    // Signal the render task once for this loop's pending updates.
     if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
+      notifyRenderTask();
     }
   }
 }
@@ -488,10 +512,24 @@ void ActivityManager::prepareForSleep() {
   if (currentActivity) currentActivity->prepareForSleep();
 }
 
+void ActivityManager::notifyRenderTask() {
+#ifdef BOARD_HAS_PSRAM
+  xTaskNotify(renderTaskHandle, FOREGROUND_RENDER, eSetBits);
+#else
+  xTaskNotify(renderTaskHandle, 1, eIncrement);
+#endif
+}
+
+#ifdef BOARD_HAS_PSRAM
+void ActivityManager::requestIdleRender() {
+  if (renderTaskHandle && !requestedUpdate.load()) xTaskNotify(renderTaskHandle, IDLE_RENDER, eSetBits);
+}
+#endif
+
 void ActivityManager::requestUpdate(bool immediate) {
   if (immediate) {
     if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
+      notifyRenderTask();
     }
   } else {
     // Deferring the update until current loop is finished
@@ -525,7 +563,7 @@ void ActivityManager::requestUpdateAndWait() {
   // Cannot call while holding RenderLock or it will cause a deadlock
   assert(!holdingRenderLock && "Cannot call requestUpdateAndWait() while holding RenderLock");
 
-  xTaskNotify(renderTaskHandle, 1, eIncrement);
+  notifyRenderTask();
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
