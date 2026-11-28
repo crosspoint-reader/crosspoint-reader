@@ -687,7 +687,7 @@ void EpubReaderActivity::stepCharScan() {
   constexpr int SAVE_EVERY = 8;
   // Decompressing a file needs a 32 KB window plus chunk buffers in one block.
   constexpr size_t CHAR_SCAN_MIN_MAX_ALLOC = 34 * 1024;
-  if (SETTINGS.statusBarCharCount == CrossPointSettings::CHAR_COUNT_HIDE || !epub) return;
+  if (!wantCharCounts() || !epub) return;
   if (storedCharsLoadFailed) return;
   if (!storedChars.loaded()) {
     if (!storedChars.load(*epub)) {
@@ -5197,7 +5197,7 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
   // builds in one pass, so its pageCount is already the total.
   const int liveTotalPages = chapterPageTotal(0);
   const bool vertical = useVerticalText();
-  const bool wantChars = SETTINGS.statusBarCharCount != CrossPointSettings::CHAR_COUNT_HIDE;
+  const bool wantChars = wantCharCounts();
   if (chapterSpanSpine == currentSpineIndex && chapterSpanLivePages == livePages && chapterSpanVertical == vertical &&
       chapterSpanBuildActive == buildActive && chapterSpanChars == wantChars &&
       !storedCharsChanged.exchange(false, std::memory_order_relaxed)) {
@@ -6447,23 +6447,41 @@ void EpubReaderActivity::renderStatusBar() const {
   // section is null in vertical mode (verticalSection owns the chapter there), and null again
   // between chapters -- upstream can't hit either case, so its call was unguarded.
   const bool building = section && section->isBuilding();
-  // Time left is measured in the same unit the pace learns from: the share of the book's text,
-  // from the top of the page on screen (it is still to be read). Pages are the fallback while the
-  // position is unknown.
+  // Time left is measured in the unit the pace learns from, from the top of the page on screen (it
+  // is still to be read): characters where the book has a count, else the share of the book's
+  // bytes. Pages are the fallback while the position is unknown.
   int timeLeftSeconds = -1;
   if (sb.timeLeftMode != CrossPointSettings::TIME_LEFT_HIDE) {
     const float here = textProgress();
-    if (here >= 0.0f) {
-      const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? chapterEndProgress : 1.0f;
-      timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, end - here) * 10000.0f);
-    } else if (sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER) {
-      timeLeftSeconds = readingPace.secondsForPages(std::max(1, pageCount - currentPage + 1));
-    } else {
-      timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, 10000.0f - bookProgress * 100.0f));
+    const CharCount left = statusBarCharCount(sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER
+                                                  ? CrossPointSettings::CHAR_COUNT_CHAPTER
+                                                  : CrossPointSettings::CHAR_COUNT_BOOK);
+    if (left.visible()) timeLeftSeconds = readingPace.secondsForChars(static_cast<uint32_t>(left.total - left.read));
+    if (timeLeftSeconds < 0) {
+      if (here >= 0.0f) {
+        const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? chapterEndProgress : 1.0f;
+        timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, end - here) * 10000.0f);
+      } else if (sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER) {
+        timeLeftSeconds = readingPace.secondsForPages(std::max(1, pageCount - currentPage + 1));
+      } else {
+        timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, 10000.0f - bookProgress * 100.0f));
+      }
     }
   }
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
+}
+
+int32_t EpubReaderActivity::charsReadInFile(int& file) const {
+  file = -1;
+  if (!section && !verticalSection) return -1;
+  // Zero until the file is laid out to its end.
+  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
+  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const auto pageOffset = visibleOffsetForPage(shownPage(-1));
+  if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return -1;
+  file = currentSpineIndex;
+  return static_cast<int32_t>(CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars));
 }
 
 CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {

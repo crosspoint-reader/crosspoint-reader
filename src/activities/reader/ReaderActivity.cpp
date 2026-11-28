@@ -73,12 +73,21 @@ void ReaderActivity::markPageRendered() {
     paceHasAnchor = false;
     return;
   }
+  int file = -1;
+  const int32_t chars = charsReadInFile(file);
   if (forwardTurn && paceHasAnchor) {
     const uint32_t seconds = (now - paceAnchorMs) / 1000;
-    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp);
+    // A turn into the next file has no measurable span: its page counts toward the progress speed
+    // only.
+    const bool sameFile = file >= 0 && file == paceAnchorFile;
+    const int32_t charsDelta =
+        sameFile && chars >= 0 && paceAnchorChars >= 0 && chars >= paceAnchorChars ? chars - paceAnchorChars : -1;
+    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp, charsDelta);
   }
   paceAnchorMs = now;
   paceAnchorBp = progressBp;
+  paceAnchorChars = chars;
+  paceAnchorFile = file;
   paceHasAnchor = true;
 }
 
