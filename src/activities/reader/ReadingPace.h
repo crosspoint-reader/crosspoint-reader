@@ -13,6 +13,10 @@
 // actually reads; book progress (basis points) is a share of the chapter files' bytes, markup
 // included, so a chapter thick with ruby or styling looks longer than it reads. Characters are
 // used where the book has them; progress is the fallback.
+//
+// Long pages are trimmed so one break does not skew the speed, but a slow page is often a real one
+// (a lookup, a hard sentence). The time trimmed off is kept: estimates are scaled by untrimmed over
+// trimmed time, so the total matches how long this book actually takes to read.
 class ReadingPace {
  public:
   // charsDelta < 0: the characters on the page are not known.
@@ -32,6 +36,14 @@ class ReadingPace {
   // A page held longer than this many times the average counts as that long: the reader was
   // looking something up or looked away, not reading slower.
   static constexpr uint32_t MAX_PAGE_FACTOR = 3;
+  // The correction needs this much reading behind it, and stays within these bounds (percent).
+  static constexpr uint32_t CALIBRATE_AFTER_SECONDS = 30 * 60;
+  static constexpr uint32_t MAX_CORRECTION_PCT = 250;
+  // Untrimmed time still stops here per page: up to 10 min is lookups and thinking, beyond is a break.
+  static constexpr uint32_t MAX_READING_PAGE_SECONDS = 10 * 60;
+
+  float correction() const;
+  int scaled(float seconds) const;
 
   uint32_t pages_ = 0;
   uint32_t seconds_ = 0;
@@ -40,4 +52,6 @@ class ReadingPace {
   uint32_t charPages_ = 0;
   uint32_t charSeconds_ = 0;
   uint32_t chars_ = 0;
+  // Page time before trimming, for the same pages as seconds_.
+  uint32_t rawSeconds_ = 0;
 };

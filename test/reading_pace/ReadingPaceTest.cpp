@@ -57,6 +57,29 @@ TEST(ReadingPace, CharactersIgnoreMarkupHeavyChapters) {
   EXPECT_EQ(pace.secondsForChars(3000), 600);
 }
 
+TEST(ReadingPace, CalibratesTrimmedTimeBackAfterHalfAnHour) {
+  ReadingPace pace;
+  for (int i = 0; i < 5; i++) pace.addPage(60, 10, 300);
+  pace.addPage(600, 10, 300);  // trimmed to 3 x 60 = 180
+  // 15 min of reading: below the threshold, so the trimmed speed alone (480 s over 1800 chars).
+  EXPECT_EQ(pace.secondsForChars(1800), 480);
+  for (int i = 0; i < 25; i++) pace.addPage(60, 10, 300);
+  pace.addPage(600, 10, 300);  // trimmed to 191
+  pace.addPage(600, 10, 300);  // trimmed to 203
+  // 60 min untrimmed over 33 pages of 300 chars: the correction brings the estimate back to the
+  // time actually spent, 3600 s per 9900 chars.
+  EXPECT_EQ(pace.secondsForChars(300), 109);
+}
+
+TEST(ReadingPace, CorrectionIsCappedAtTwoAndAHalf) {
+  ReadingPace pace;
+  for (int i = 0; i < 5; i++) pace.addPage(10, 10, 100);
+  for (int i = 0; i < 6; i++) pace.addPage(1800, 10, 100);  // trimmed to 30, 40, 51, 64, 78, 93
+  // 406 s trimmed against 3650 s untrimmed (each long page counted as 10 min): the correction stops
+  // at 2.5.
+  EXPECT_EQ(pace.secondsForChars(1100), 1015);
+}
+
 class ReadingPaceFile : public ::testing::Test {
  protected:
   void SetUp() override {
