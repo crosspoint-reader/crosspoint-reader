@@ -757,14 +757,24 @@ void GfxRenderer::grayFill(const int phyX0, const int phyY0, const int phyX1, co
 // pixels in that last half-step, which the spans left alone, get part ink.
 void GfxRenderer::grayArcEdge(const int radius, const int innerRadius, const int cx, const int cy, const int xDir,
                               const int yDir, const int ink) const {
+  // The qualifying pixels sit in thin rings -- (radius, radius+1) and, for
+  // strokes, (innerRadius-1, innerRadius) -- so test the squared distance
+  // first and sqrtf only the few ring pixels that need a coverage value.
+  // The scan still visits every pixel of the corner box, but only ring
+  // pixels pay the sqrtf, which is what made gray-frame UI composition
+  // slow (~3ms per keypress with every key corner re-rendering).
+  const int radiusSq = radius * radius;
+  const int outerSq = (radius + 1) * (radius + 1);
   for (int dy = 0; dy <= radius; ++dy) {
     for (int dx = 0; dx <= radius; ++dx) {
-      const float d = sqrtf(static_cast<float>(dx * dx + dy * dy));
+      const int distSq = dx * dx + dy * dy;
       int coverage = 0;
-      if (d > radius) {
-        coverage = static_cast<int>((radius + 1 - d) * 256);
-      } else if (innerRadius > 0 && d < innerRadius) {
-        coverage = static_cast<int>((d - innerRadius + 1) * 256);
+      if (distSq > radiusSq) {
+        if (distSq >= outerSq) continue;
+        coverage = static_cast<int>((radius + 1 - sqrtf(static_cast<float>(distSq))) * 256);
+      } else if (innerRadius > 0 && distSq < innerRadius * innerRadius) {
+        if (distSq <= (innerRadius - 1) * (innerRadius - 1)) continue;
+        coverage = static_cast<int>((sqrtf(static_cast<float>(distSq)) - innerRadius + 1) * 256);
       }
       if (coverage > 0) grayBlend(cx + xDir * dx, cy + yDir * dy, ink, coverage);
     }
