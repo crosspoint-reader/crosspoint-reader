@@ -131,7 +131,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   }
   UiTabBand::Options options;
   options.action = ACTION_TAB;
-  options.focused = ringFocus() == TabRing::Focus::TopTabs;
+  options.focused = ringFocus() == TabRing::Focus::TopTabs && !tabFocusElsewhere();
   options.hasTouch = mappedInput.hasTouch();
   options.pillMaxPad = tabPillMaxPad;
   UiTabBand::build(screen, renderer, tabs, count, options);

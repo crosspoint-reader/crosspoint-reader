@@ -526,8 +526,8 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
 
 void LibraryListActivity::toggleSortDirection() { selectTab(activeTab(), true); }
 
-// On touch boards Files is the header's folder button; button boards keep it as the last tab.
-int LibraryListActivity::tabCount() const { return mappedInput.hasTouch() ? FILES_TAB : TAB_SLOTS; }
+// Files is the header's folder button, not a tab.
+int LibraryListActivity::tabCount() const { return FILES_TAB; }
 
 int LibraryListActivity::activeTab() const { return activeTabIndex; }
 
@@ -767,6 +767,37 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 bool LibraryListActivity::handleCustomInput() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
+  // Button boards reach the header's Files button with Right from the tabs.
+  if (!filesButtonFocused()) filesFocused = false;
+  if (tabsFocused() && !degraded && !mappedInput.hasTouch()) {
+    using Button = MappedInputManager::Button;
+    if (!filesFocused && (mappedInput.wasPressed(Button::ScreenRight) || mappedInput.wasPressed(Button::NavNext))) {
+      filesFocused = true;
+      navigationStartedOnTabs = false;  // a held Next must not go on stepping tabs
+      requestUpdate();
+      return true;
+    }
+    if (filesFocused) {
+      if (mappedInput.wasPressed(Button::ScreenLeft) || mappedInput.wasPressed(Button::NavPrevious)) {
+        filesFocused = false;
+        navigationStartedOnTabs = false;  // the release must not open search
+        requestUpdate();
+        return true;
+      }
+      if (mappedInput.wasPressed(Button::NavNext)) {
+        // On into the rows, as Next from the tabs used to go.
+        filesFocused = false;
+        TabRing::step(*this, 1);
+        requestUpdate();
+        return true;
+      }
+      if (mappedInput.wasReleased(Button::Confirm)) {
+        LibraryTabs::activate(LibraryTabs::filesTab());
+        return true;
+      }
+    }
+  }
+
   if (lockNextConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     lockNextConfirmRelease = false;
     return true;
@@ -1004,7 +1035,8 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.styles.normal.borderWidth = theme.headerUnderline;
   }
   header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-  header.borderEdges = fui::EdgeBottom;
+  // Cover Grid draws no rule under any header (see BaseTheme::drawHeader); the tab band follows.
+  header.borderEdges = UITheme::hasCoverGridHome() ? fui::EdgesNone : fui::EdgeBottom;
   // Same battery/clock band as every GUI.drawHeader screen; the header
   // heights are unified across themes, so the buttons derive from the band.
   GUI.applyHeaderStatus(renderer, header);
@@ -1017,15 +1049,11 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   if (!degraded) {
     // Keep both touch actions together on the right; button boards reach
     // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
-    header.trailingAction = ACTION_SEARCH;
-    if (mappedInput.hasTouch()) {
-      // Files replaces the rebuild button; rebuild stays in the row options menu.
-      header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuFolderIcon());
-      header.trailingAction = ACTION_FILES;
-      header.trailingAdjacentIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
-      header.trailingAdjacentAction = ACTION_SEARCH;
-    }
+    // Files takes the rebuild button's place; rebuild stays in the row options menu.
+    header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuFolderIcon());
+    header.trailingAction = ACTION_FILES;
+    header.trailingAdjacentIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
+    header.trailingAdjacentAction = ACTION_SEARCH;
     // Vertical placement comes from applyHeaderStatus: buttons center on the
     // unified band.
   }
@@ -1035,6 +1063,12 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
+  if (filesButtonFocused()) {
+    // The fill goes under the header.
+    header.styles.normal.background = fui::Paint::none();
+    const fui::Rect r = BaseTheme::headerTrailingRect(band, header);
+    BaseTheme::drawHeaderFocus(renderer, Rect{r.x, r.y, r.width, r.height});
+  }
   fui::header(screen.frame(), band, header);
 }
 

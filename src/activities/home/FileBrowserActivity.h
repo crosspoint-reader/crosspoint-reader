@@ -56,9 +56,8 @@ class FileBrowserActivity final : public UiListActivity {
   int listCount() const override { return static_cast<int>(files.size()); }
   // Back means "up" inside a folder; only at the root does it return to the Library.
   bool isLibraryFiles() const { return fromLibrary && basepath == "/"; }
-  // The browser is the Library's Files tab, so the bottom bar marks Library while it is up.
-  // The firmware picker is a modal errand and carries no bar at all.
-  HomeTab tabBarTab() const override { return mode == Mode::Books ? HomeTab::Library : HomeTab::Count; }
+  // Full screen, like any screen opened from another: no bottom bar. Back leaves it.
+  HomeTab tabBarTab() const override { return HomeTab::Count; }
   // No top tabs: the Library switches views from its header menu.
   int ringTopTabCount() const override { return 0; }
   int ringActiveTopTab() const override { return LibraryTabs::filesTab(); }

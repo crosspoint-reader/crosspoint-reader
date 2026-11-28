@@ -41,7 +41,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // TabRing::Host. The header is the one top stop; an open shelf has none, only its grid and the
   // bar.
   int ringTopTabCount() const override;
-  int ringActiveTopTab() const override { return 0; }
+  int ringActiveTopTab() const override { return headerFocus; }
   void ringSelectTopTab(int index) override;
   HomeTab ringBottomTab() const override { return HomeTab::Library; }
   // As on every list with tabs (UiTabListActivity): Left/Right step the tabs only beside the
@@ -164,6 +164,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // A tap on the header's title or Files button; true when it took the tap.
   bool handleHeaderTap();
   BaseTheme::MenuHeaderHits headerHits;
+  // The header's two key stops: 0 the title (its menu), 1 the Files button.
+  int headerFocus = 0;
   // The furthest of this device's progress and the progress elsewhere (remoteProgress).
   int readProgressPercent(const std::string& bookPath) const;
   int readLocalProgressPercent(const std::string& bookPath) const;

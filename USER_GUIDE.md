@@ -239,7 +239,7 @@ Files and folders whose names start with a dot are hidden. To show them, turn on
 * **Go back:** Press **Back** to go up one folder. Hold **Back** to jump to the top of the card.
 * **Delete or rename:** Hold **Confirm** on a file or folder for one second. A menu offers **Open**, **Delete** and **Rename**. The device asks before it deletes anything. Deleting a folder deletes everything in it.
 
-In the cover Library (**Matcha Covers**), Browse Files opens from the folder button at the top right, or from **Files** at the end of the title menu. Press **Back** at the top of the card to return to the Library. Themes other than **Cover Grid** also keep **Browse Files** as its own entry on Home. With **Library View** set to **CrossPoint List**, the folder button opens Browse Files on touch devices; on devices with buttons only, **Files** is the list's last tab (see [3.4](#34-library-screen)).
+In the cover Library (**Matcha Covers**), Browse Files opens from the folder button at the top right. On devices with buttons only, go up to the title and press **Right** to select the folder button, then **Confirm**. Press **Back** at the top of the card to return to the Library. Themes other than **Cover Grid** also keep **Browse Files** as its own entry on Home. The **CrossPoint List** Library has the same folder button (see [3.4](#34-library-screen)).
 
 ### 3.4 Library Screen
 
@@ -248,17 +248,17 @@ Matcha has two Library screens. Choose one in **Settings → Library → Library
 * **Matcha Covers** (the default) shows a grid of book covers. The README describes it.
 * **CrossPoint List** shows a list of titles and authors. The rest of this section is about the list.
 
-In **Matcha Covers**, the header title says **All books ▾**. Tap it, or press **Confirm** on it, to open a menu with **All books**, each folder on the card as a shelf, and **Files**. Pick a shelf to show only its books; the title then shows the shelf name. Pick **All books** or press **Back** to show every book again. The folder button at the top right opens **Files**.
+In **Matcha Covers**, the header title says **All books ▾**. Tap it, or press **Confirm** on it, to open a menu with **All books** and each folder on the card as a shelf. Pick a shelf to show only its books; the title then shows the shelf name. Pick **All books** or press **Back** to show every book again. The folder button at the top right opens **Files**.
 
 In **Matcha Covers**, books from the same series show as one stack. The front cover is the volume with the lowest series number, and the badge shows how many books the stack has. Tap the stack or press **Confirm** to see its books in series order, and press **Back** to return. A series with only one book on the card shows as a normal cover. Series come from the book's metadata (calibre or EPUB 3 series, or a manga's series). The Library reads it in the background while you are not pressing buttons, so new books join their stack after a short time.
 
-The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has three tabs: **Recent**, **Title** and **Author**. Devices with buttons only also have a **Files** tab. An arrow next to a sorted tab shows the sort direction.
+The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has three tabs: **Recent**, **Title** and **Author**. An arrow next to a sorted tab shows the sort direction.
 
 * **Recent** shows the ten books you opened most recently first, then the rest of your books by file date. Turn on
   **Hide New Files in Recent** in **Settings → Library** to show only the books you opened.
 * **Title** groups books by the first letter of the title. Titles that start with a number or a symbol go under `#`. Other alphabets, such as Hebrew, get their own groups.
 * **Author** groups books by author.
-* **Files** opens Browse Files. On touch devices it is the folder button at the top right instead of a tab. Press **Back** at the top of the card to return to the list.
+* The folder button at the top right opens Browse Files. With buttons, press **Right** on the tabs to select it, then **Confirm**. Press **Back** at the top of the card to return to the list.
 
 `My Clippings.txt` and `crash_report.txt` are not listed. They stay in **Browse Files**.
 

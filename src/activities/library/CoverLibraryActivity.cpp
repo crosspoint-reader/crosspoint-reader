@@ -100,9 +100,15 @@ int CoverLibraryActivity::getVisibleRows(int cellHeight, int contentHeight) cons
   return std::max(1, (contentHeight + GRID_ROW_GAP) / (cellHeight + GRID_ROW_GAP));
 }
 
+// Where content starts under the header. Cover Grid draws no rule under its header, so the gap
+// that cleared the rule would only push the grid down.
+static int contentTopFor(const ThemeMetrics& m) {
+  return m.topPadding + m.headerHeight + (UITheme::hasCoverGridHome() ? 0 : m.verticalSpacing);
+}
+
 int CoverLibraryActivity::gridContentHeight() const {
   const auto& m = UITheme::getInstance().getMetrics();
-  const int gridTop = m.topPadding + m.headerHeight + m.verticalSpacing;
+  const int gridTop = contentTopFor(m);
   return renderer.getScreenHeight() - gridTop - m.buttonHintsHeight - m.verticalSpacing;
 }
 
@@ -950,7 +956,7 @@ void CoverLibraryActivity::onExit() {
   openSeriesName.clear();
 }
 
-int CoverLibraryActivity::ringTopTabCount() const { return detailOpen() ? 0 : 1; }
+int CoverLibraryActivity::ringTopTabCount() const { return detailOpen() ? 0 : 2; }
 
 bool CoverLibraryActivity::ringHasContent() const {
   return detailOpen() ? !shelfBooks.empty() : getContentItemCount() > 0;
@@ -970,16 +976,12 @@ void CoverLibraryActivity::openShelf(const int index) {
 void CoverLibraryActivity::openShelfMenu() {
   if (!shelvesLoaded) loadShelves();
   std::vector<std::string> options;
-  options.reserve(shelves.size() + 2);
+  options.reserve(shelves.size() + 1);
   options.emplace_back(tr(STR_LIBRARY_ALL_BOOKS));
   for (const auto& shelf : shelves) options.push_back(shelf.folderName);
-  options.emplace_back(tr(STR_TAB_FILES));
   const int current = openShelfIndex >= 0 ? openShelfIndex + 1 : 0;
   optionPopup.show(StrId::STR_TAB_SHELVES, std::move(options), current, [this](const int choice) {
-    const int shelfCount = static_cast<int>(shelves.size());
-    if (choice == shelfCount + 1) {
-      LibraryTabs::activate(LibraryTabs::Files);
-    } else if (choice == 0) {
+    if (choice == 0) {
       if (detailOpen()) closeDetail();
     } else if (choice - 1 != openShelfIndex) {
       openShelf(choice - 1);
@@ -1008,10 +1010,11 @@ bool CoverLibraryActivity::handleHeaderTap() {
   return false;
 }
 
-void CoverLibraryActivity::ringSelectTopTab(int /*index*/) {
+void CoverLibraryActivity::ringSelectTopTab(const int index) {
   // TabRing took this key before loop() could snapshot the press: a hold that follows must not
   // restore the snapshot of some earlier press.
   holdStartContentIndex_ = -1;
+  headerFocus = index;
   contentIndex = 0;
   scrollRow = 0;
   selectorVisible = true;
@@ -1043,7 +1046,15 @@ void CoverLibraryActivity::loop() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
   if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
-  // The header title is the Library's one top stop: Confirm there opens its menu.
+  // Confirm on the header: the title opens its menu, the Files button opens Files.
+  // Files opens on the release: the next screen must not receive it as its own Confirm.
+  if (!detailOpen() && tabFocus < 0 && contentIndex == 0 && headerFocus == 1) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      LibraryTabs::activate(LibraryTabs::Files);
+      return;
+    }
+  }
   if (!detailOpen() && tabFocus < 0 && contentIndex == 0 &&
       mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
     openShelfMenu();
@@ -1066,7 +1077,7 @@ void CoverLibraryActivity::loop() {
   const int pageItems =
       UITheme::getInstance().getNumberOfItemsPerPage(renderer, true, false, true, true, HomeTabBar::extraPageReserve());
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight =
       renderer.getScreenHeight() - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
 
@@ -1245,7 +1256,7 @@ void CoverLibraryActivity::loop() {
   // front buttons leaves selecting a book to next/prev plus a remapped power click (#129).
   {
     const auto& m = UITheme::getInstance().getMetrics();
-    const int gridTop = m.topPadding + m.headerHeight + m.verticalSpacing;
+    const int gridTop = contentTopFor(m);
     const int gridHeight = gridContentHeight();
     const int itemCount = getContentItemCount();
 
@@ -1334,8 +1345,17 @@ void CoverLibraryActivity::loop() {
   };
 
   const int itemCount = getContentItemCount();
+  // The header is two stops in reading order: the title, then the Files button.
   buttonNavigator.onNextPress([this, itemCount] {
-    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, 1);
+    const auto focus = ringFocus();
+    if (focus == TabRing::Focus::TopTabs && headerFocus == 0) {
+      headerFocus = 1;
+      selectorVisible = true;
+      requestUpdate();
+      return;
+    }
+    if (focus == TabRing::Focus::BottomBar) headerFocus = 0;
+    if (focus != TabRing::Focus::Content) return TabRing::step(*this, 1);
     if (contentIndex >= itemCount) return TabRing::leaveContent(*this, 1);
     contentIndex++;
     selectorVisible = true;
@@ -1343,8 +1363,18 @@ void CoverLibraryActivity::loop() {
   });
 
   buttonNavigator.onPreviousPress([this] {
-    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, -1);
-    if (contentIndex <= 1) return TabRing::leaveContent(*this, -1);
+    const auto focus = ringFocus();
+    if (focus == TabRing::Focus::TopTabs && headerFocus == 1) {
+      headerFocus = 0;
+      selectorVisible = true;
+      requestUpdate();
+      return;
+    }
+    if (focus != TabRing::Focus::Content) return TabRing::step(*this, -1);
+    if (contentIndex <= 1) {
+      headerFocus = 1;
+      return TabRing::leaveContent(*this, -1);
+    }
     contentIndex--;
     selectorVisible = true;
     requestUpdate();
@@ -1700,7 +1730,7 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     if (oldIdx == newIdx || oldIdx < 0 || newIdx < 0) return false;
     if (newIdx >= static_cast<int>(shelfBooks.size()) || oldIdx >= static_cast<int>(shelfBooks.size())) return false;
 
-    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+    const int contentTop = contentTopFor(metrics);
     const int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
     const int gridWidth = pageWidth - 2 * metrics.contentSidePadding;
     const int cellWidth = gridWidth / GRID_COLS;
@@ -1729,7 +1759,7 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
   const int newIdx = contentIndex;
   if (oldIdx == newIdx || oldIdx < 1 || newIdx < 1) return false;
 
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
 
   if (newIdx > static_cast<int>(gridItems.size()) || oldIdx > static_cast<int>(gridItems.size())) return false;
@@ -1793,7 +1823,7 @@ void CoverLibraryActivity::render(RenderLock&&) {
       GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, openSeriesName.c_str());
     }
 
-    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+    const int contentTop = contentTopFor(metrics);
     const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 
     renderShelfBooksView(contentTop, contentHeight);
@@ -1811,9 +1841,10 @@ void CoverLibraryActivity::render(RenderLock&&) {
   }
 
   GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
-                     HomeTabBar::showsBackButton(true), contentIndex == 0 && tabFocus < 0 && selectorVisible,
-                     &headerHits);
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+                     HomeTabBar::showsBackButton(true),
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && headerFocus == 0, &headerHits,
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && headerFocus == 1);
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 
   renderBooksTab(contentTop, contentHeight);

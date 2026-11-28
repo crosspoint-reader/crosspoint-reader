@@ -303,14 +303,19 @@ class BaseTheme {
     Rect files;
   };
   void drawMenuHeader(const GfxRenderer& renderer, Rect rect, const char* title, bool backButton, bool titleFocused,
-                      MenuHeaderHits* hits) const;
+                      MenuHeaderHits* hits, bool filesFocused = false) const;
   // The pieces of that header for screens that build their own FreeInkUI header: the Files icon
   // for the trailing slot, and the chevron drawn after a left-aligned title, which returns the
   // title's tap target.
   static const freeink::Icon& menuFolderIcon();
   static const freeink::Icon& menuSearchIcon();
+  // draw=false only measures, so a focus fill can go down before the header.
   static freeink::ui::Rect drawTitleMenu(freeink::ui::DrawTarget& target, freeink::ui::Rect band,
-                                         const freeink::ui::HeaderProps& props);
+                                         const freeink::ui::HeaderProps& props, bool draw = true);
+  // The key focus on a header control: a light grey fill under it, the same as a selected row.
+  static void drawHeaderFocus(const GfxRenderer& renderer, Rect box);
+  // Where the header draws its icon-only trailing button.
+  static freeink::ui::Rect headerTrailingRect(freeink::ui::Rect band, const freeink::ui::HeaderProps& props);
   // Fill the battery/clock status chrome (settings + theme metrics) into
   // header props, so FUI-native screens drawing their own interactive header
   // carry the same band as drawHeader. Status text is styled with the
@@ -320,8 +325,8 @@ class BaseTheme {
   static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
 
  private:
-  void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
-                      bool backButton, int underline, bool titleFocused, MenuHeaderHits* menu) const;
+  void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle, bool backButton,
+                      int underline, bool titleFocused, MenuHeaderHits* menu, bool filesFocused = false) const;
 
  public:
   // The header band every screen draws in: the caller's full-width rect inset
