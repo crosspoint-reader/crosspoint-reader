@@ -572,16 +572,19 @@ void EpubReaderActivity::renderIdle() {
   renderer.clearScreen();
   draw();
   renderer.endStripTarget();
-  if (lookaheadLayout.antialiasing && !glyphBitmapFailed) {
+  renderer.setGlyphBitmapFailureFlag(nullptr);
+  if (glyphBitmapFailed) return;
+  if (lookaheadLayout.antialiasing) {
+    renderer.setGlyphBitmapFailureFlag(&glyphBitmapFailed);
     renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
     renderer.beginGrayPairTarget(bw + frameBytes, bw + 2 * frameBytes, rows);
     renderer.clearScreen(0);
     draw();
     renderer.endStripTarget();
     renderer.setRenderMode(GfxRenderer::BW);
+    renderer.setGlyphBitmapFailureFlag(nullptr);
+    if (glyphBitmapFailed) return;
   }
-  renderer.setGlyphBitmapFailureFlag(nullptr);
-  if (glyphBitmapFailed) return;
 
   // The turn needs the links, footnotes and text offset, but the pixels replace the elements.
   decltype(page->elements)().swap(page->elements);

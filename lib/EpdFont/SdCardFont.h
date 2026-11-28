@@ -157,10 +157,19 @@ class SdCardFont {
   // Used to generate deterministic font IDs for section cache invalidation.
   uint32_t contentHash() const { return contentHash_; }
 
+#ifdef BOARD_HAS_PSRAM
+  bool consumeGlyphMissFailed() {
+    const bool failed = glyphMissFailed_;
+    glyphMissFailed_ = false;
+    return failed;
+  }
+#endif
+
  private:
 #ifdef BOARD_HAS_PSRAM
   static constexpr size_t BITMAP_READ_BYTES = 16 * 1024;
   HalMemory::PsramBuffer bitmapReadBuffer_;
+  bool glyphMissFailed_ = false;
 #endif
   // Per-style metadata (parsed from file header/TOC)
   struct CpFontHeader {

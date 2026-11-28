@@ -277,6 +277,7 @@ void SdCardFont::releaseResidentCaches() {
 void SdCardFont::freeAll() {
 #ifdef BOARD_HAS_PSRAM
   bitmapReadBuffer_.reset();
+  glyphMissFailed_ = false;
 #endif
   clearOverflow();
   clearPersistentCache();
@@ -2112,11 +2113,18 @@ const EpdGlyph* SdCardFont::onGlyphMiss(void* ctx, uint32_t codepoint) {
   uint32_t slot = self->overflowNext_;
   bool wasAtCapacity = (self->overflowCount_ == OVERFLOW_CAPACITY);
 
+  const auto fail = [&]() -> const EpdGlyph* {
+#ifdef BOARD_HAS_PSRAM
+    self->glyphMissFailed_ = true;
+#endif
+    return nullptr;
+  };
+
   // Read glyph metadata into temporary
   HalFile file;
   if (!Storage.openFileForRead("SDCF", self->filePath_, file)) {
     LOG_ERR("SDCF", "Overflow: failed to open .cpfont");
-    return nullptr;
+    return fail();
   }
 
   EpdGlyph tempGlyph = {};
@@ -2124,11 +2132,11 @@ const EpdGlyph* SdCardFont::onGlyphMiss(void* ctx, uint32_t codepoint) {
   if (!file.seekSet(glyphFileOff)) {
     LOG_ERR("SDCF", "Overflow: failed to seek to glyph for U+%04X style %u", codepoint, styleIdx);
     file.close();
-    return nullptr;
+    return fail();
   }
   if (file.read(reinterpret_cast<uint8_t*>(&tempGlyph), sizeof(EpdGlyph)) != sizeof(EpdGlyph)) {
     LOG_ERR("SDCF", "Overflow: failed to read glyph metadata for U+%04X style %u", codepoint, styleIdx);
-    return nullptr;
+    return fail();
   }
   if (!self->glyphEntryValid(s, tempGlyph, codepoint)) tempGlyph = EpdGlyph{};
 
@@ -2138,18 +2146,18 @@ const EpdGlyph* SdCardFont::onGlyphMiss(void* ctx, uint32_t codepoint) {
     tempBitmap = psramNewArray<uint8_t>(tempGlyph.dataLength);
     if (!tempBitmap) {
       LOG_ERR("SDCF", "Overflow: failed to allocate %u bytes for U+%04X bitmap", tempGlyph.dataLength, codepoint);
-      return nullptr;
+      return fail();
     }
     if (!file.seekSet(s.bitmapFileOffset + tempGlyph.dataOffset)) {
       LOG_ERR("SDCF", "Overflow: failed to seek to bitmap for U+%04X", codepoint);
       psramDeleteArray(tempBitmap);
       file.close();
-      return nullptr;
+      return fail();
     }
     if (file.read(tempBitmap, tempGlyph.dataLength) != static_cast<int>(tempGlyph.dataLength)) {
       LOG_ERR("SDCF", "Overflow: failed to read bitmap for U+%04X", codepoint);
       psramDeleteArray(tempBitmap);
-      return nullptr;
+      return fail();
     }
   }
 
