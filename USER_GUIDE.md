@@ -296,9 +296,9 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 - **Reading Orientation**: Set the screen orientation for reading EPUB files:
   
   - "Portrait" (default) - Standard portrait orientation
-  - "Landscape CW" - Landscape, rotated clockwise
+  - "Landscape CW" - Landscape, rotate the text clockwise
   - "Inverted" - Portrait, upside down
-  - "Landscape CCW" - Landscape, rotated counter-clockwise
+  - "Landscape CCW" - Landscape, rotate the text counter-clockwise
 
 - **Extra Paragraph Spacing**: Set how to handle paragraph breaks:
   

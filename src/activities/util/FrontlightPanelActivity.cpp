@@ -160,7 +160,7 @@ void FrontlightPanelActivity::runTile(const int idx) {
       renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
       close();
       break;
-    case 2:  // Cycle the reading orientation
+    case 2:  // Cycle the reading orientation, turning the text clockwise each tap
       SETTINGS.orientation = static_cast<uint8_t>((SETTINGS.orientation + 1) % CrossPointSettings::ORIENTATION_COUNT);
       SETTINGS.saveToFile();
       // Only the setting changes: turning the renderer cropped the portrait-only
@@ -401,7 +401,9 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     static constexpr fui::Rect underlines[] = {{4, 29, 24, 3}, {29, 4, 3, 24}, {4, 0, 24, 3}, {0, 4, 3, 24}};
     // The panel inherits the current screen rotation until the reader resumes.
     constexpr int orientationCount = CrossPointSettings::ORIENTATION_COUNT;
-    const int preview = (SETTINGS.orientation + orientationCount - renderer.getOrientation()) % orientationCount;
+    const int preview = (CrossPointSettings::invertRotation(SETTINGS.orientation) + orientationCount -
+                         renderer.getOrientation()) %
+                        orientationCount;
     const fui::Rect row = screen.takeTop(kQuickControlSize);
     const fui::Paint ink = fui::Paint::solid(fui::Color::Black);
     for (int id = 0; id < tileCount; ++id) {
