@@ -8,6 +8,7 @@
 #include <HiddenItems.h>
 #include <I18n.h>
 #include <JpegToBmpConverter.h>
+#include <LibraryBuilder.h>
 #include <MangaPanel.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
@@ -662,6 +663,8 @@ void CoverLibraryActivity::scanDirectoryEntry() {
   fullPath += name;
 
   if (file.isDirectory()) {
+    // The same folders the list Library leaves out: fonts, dictionaries, plugins, sleep images.
+    if (library::isLibrarySkippedFolder(fullPath)) return;
     if (!Storage.exists((fullPath + "/panels.idx").c_str())) {
       scan_.dirStack.push_back(std::move(fullPath));
       return;

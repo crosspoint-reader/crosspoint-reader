@@ -80,4 +80,8 @@ bool isLibraryIndexDirty();
 // book extension, and no hidden or system folder or file name.
 bool isLibraryBookFile(std::string_view path);
 
+// Whether `path` lies in a folder the Library never lists (fonts, dictionaries, plugins, sleep
+// images): files there stay reachable from the file browser only.
+bool isLibrarySkippedFolder(std::string_view path);
+
 }  // namespace library

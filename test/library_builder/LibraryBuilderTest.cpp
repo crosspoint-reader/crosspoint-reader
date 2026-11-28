@@ -59,6 +59,18 @@ TEST(LibraryBookFileTest, AcceptsBookFilesTheWalkLists) {
   EXPECT_TRUE(isLibraryBookFile("/Manga/volume.matcha"));
 }
 
+TEST(LibraryBookFileTest, SkippedFoldersAreTheLibraryOnlyRoots) {
+  EXPECT_TRUE(isLibrarySkippedFolder("/plugins"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/plugins/plugin hub"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/Plugins"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/fonts"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/dictionaries"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/sleep"));
+  EXPECT_FALSE(isLibrarySkippedFolder("/Books"));
+  EXPECT_FALSE(isLibrarySkippedFolder("/Books/plugins"));
+  EXPECT_FALSE(isLibrarySkippedFolder("/"));
+}
+
 TEST(LibraryBookFileTest, RejectsOtherFilesAndHiddenNames) {
   EXPECT_FALSE(isLibraryBookFile(""));
   EXPECT_FALSE(isLibraryBookFile("/Books/book.pdf"));
