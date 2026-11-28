@@ -75,6 +75,10 @@ class GfxRenderer {
   // recording to the (non-const) FontCacheManager. Same pragmatic compromise
   // as before, concentrated in a single pointer instead of four fields.
   mutable FontCacheManager* fontCacheManager_ = nullptr;
+  const uint8_t* loadGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const;
+#ifdef BOARD_HAS_PSRAM
+  mutable bool* glyphBitmapFailureFlag_ = nullptr;
+#endif
 
   // One-shot refresh promotion (see promoteNextRefresh). Mutable because
   // Display entry points are const but must consume the flag.
@@ -153,10 +157,7 @@ class GfxRenderer {
   // Clears both the flash-font map and any SD-font registration for fontId.
   // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
   // the underlying SdCardFont and forget the SD-side unregister.
-  void removeFont(int fontId) {
-    fontMap.erase(fontId);
-    sdCardFonts_.erase(fontId);
-  }
+  void removeFont(int fontId);
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
   // Batch-prewarm CJK fallback glyphs for a screenful of static strings in ONE
@@ -270,6 +271,7 @@ class GfxRenderer {
 #ifdef BOARD_HAS_PSRAM
   // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
   void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
+  void setGlyphBitmapFailureFlag(bool* flag) const;
 #endif
   void endStripTarget() const;
 

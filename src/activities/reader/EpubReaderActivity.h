@@ -2,10 +2,14 @@
 
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
+#ifdef BOARD_HAS_PSRAM
+#include <Epub/Page.h>
+#endif
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
 #include <HalMemory.h>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -26,6 +30,37 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reused for this reader's lifetime; never consumes internal RAM.
   HalMemory::PsramBuffer grayPlanes;
   size_t grayPlaneCapacity = 0;
+
+  struct LookaheadLayout {
+    uint32_t signature = 0;
+    int fontId = 0;
+    int top = 0;
+    int left = 0;
+    GfxRenderer::Orientation orientation = GfxRenderer::Portrait;
+    bool antialiasing = false;
+    bool operator==(const LookaheadLayout&) const = default;
+  };
+
+  struct PreparedPage {
+    HalMemory::PsramBuffer pixels;
+    std::unique_ptr<Page> page;
+    int index = -1;
+  };
+
+  static constexpr size_t MAX_LOOKAHEAD_PIXEL_BYTES = 500 * 1024;
+  std::array<PreparedPage, 2> preparedPages;
+  LookaheadLayout lookaheadLayout;
+  int lookaheadSpine = -1;
+  int lookaheadShownPage = -1;
+  int nextLookaheadPage = -1;
+  bool lookaheadHeapBackoff = false;
+  bool lookaheadAllocationFailed = false;
+
+  int lookaheadDepth() const;
+  bool canPreparePages() const;
+  void clearPreparedPages();
+  bool lookaheadDue() const;
+  void renderIdle() override;
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
@@ -228,8 +263,14 @@ class EpubReaderActivity final : public ReaderActivity {
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();
 
+  // On a lookahead hit the page carries metadata, with its rendered body in preparedPixels.
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
-                      int orientedMarginBottom, int orientedMarginLeft);
+                      int orientedMarginBottom, int orientedMarginLeft
+#ifdef BOARD_HAS_PSRAM
+                      ,
+                      uint8_t* preparedPixels
+#endif
+  );
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
   void applyOrientation(uint8_t orientation);

@@ -1,9 +1,22 @@
 #pragma once
 
-// Host-test stub. The real header self-gates on VectorFontSupport.h's
-// CROSSPOINT_VECTOR_FONTS (PSRAM boards only); host tests build with the
-// gate off, so FontCacheManager.cpp compiles none of its TTF dispatch and
-// only needs the macro and the forward-declared pointer type.
-#define CROSSPOINT_VECTOR_FONTS 0
+#include <cstdint>
 
-class TtfEpdFont;
+#define CROSSPOINT_VECTOR_FONTS 1
+
+class TtfEpdFont {
+ public:
+  int buildCalls = 0;
+  int incrementalCalls = 0;
+
+  void clearCache() {}
+  void releaseResidentCaches() {}
+  bool build(const char*, uint8_t) {
+    ++buildCalls;
+    return true;
+  }
+  bool addCoverage(const char*, uint8_t) {
+    ++incrementalCalls;
+    return false;
+  }
+};

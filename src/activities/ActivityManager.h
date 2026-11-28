@@ -17,6 +17,11 @@
 
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
+#ifdef BOARD_HAS_PSRAM
+namespace bleturner {
+struct Scene;
+}
+#endif
 
 enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
 
@@ -54,6 +59,10 @@ class ActivityManager {
   TaskHandle_t renderTaskHandle = nullptr;
   static void renderTaskTrampoline(void* param);
   [[noreturn]] virtual void renderTaskLoop();
+  void notifyRenderTask();
+#ifdef BOARD_HAS_PSRAM
+  std::atomic_flag idleRenderOrRemoteInput{};
+#endif
 
   // Set by requestUpdateAndWait(); read and cleared by the render task after render completes.
   // Note: only one waiting task is supported at a time
@@ -129,6 +138,10 @@ class ActivityManager {
   // If immediate is true, the update will be triggered immediately.
   // Otherwise, it will be deferred until the end of the current loop iteration.
   void requestUpdate(bool immediate = false);
+#ifdef BOARD_HAS_PSRAM
+  void requestIdleRender();
+  bool tickPageTurner(const bleturner::Scene& scene);
+#endif
 
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.

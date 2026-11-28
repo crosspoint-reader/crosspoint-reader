@@ -667,6 +667,50 @@ TEST(SdCardFontTest, ACorruptGlyphEntryDrawsAsMissing) {
 }
 
 #ifdef BOARD_HAS_PSRAM
+TEST(SdCardFontTest, OnDemandGlyphLoadFailureDistinguishedFromAbsentGlyph) {
+  makeFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  const std::string warm = page(FIRST, 1) + "\xEF\xBF\xBD";
+  ASSERT_EQ(0, font.prewarm(warm.c_str(), 1, false, false, false));
+  const EpdFont* epdFont = font.getEpdFont();
+  ASSERT_NE(nullptr, epdFont);
+  const EpdGlyph* residentReplacement = epdFont->getGlyph(0xFFFD);
+  ASSERT_NE(nullptr, residentReplacement);
+
+  // SD open failure on a glyph the font contains records failure.
+  sdFontFailOpen = true;
+  EXPECT_EQ(residentReplacement, epdFont->getGlyph(FIRST + 1));
+  EXPECT_TRUE(font.consumeGlyphMissFailed());
+  EXPECT_FALSE(font.consumeGlyphMissFailed());
+
+  // Absent codepoints keep U+FFFD fallback without recording failure.
+  EXPECT_EQ(residentReplacement, epdFont->getGlyph('Z'));
+  EXPECT_FALSE(font.consumeGlyphMissFailed());
+
+  // Missing solid block symbols keep solidFallback without recording failure.
+  EpdGlyph solidFallback{};
+  EXPECT_EQ(&solidFallback, epdFont->getGlyphMetrics(0x2588, solidFallback));
+  EXPECT_FALSE(font.consumeGlyphMissFailed());
+  sdFontFailOpen = false;
+
+  // Bitmap allocation failure during on-demand load records failure.
+  failNextArraySize = BITMAP_BYTES;
+  EXPECT_EQ(residentReplacement, epdFont->getGlyph(FIRST + 2));
+  EXPECT_TRUE(font.consumeGlyphMissFailed());
+  failNextArraySize = 0;
+
+  // Absent glyph falling back to an uncached U+FFFD whose own load fails records failure.
+  SdCardFont coldFont;
+  ASSERT_TRUE(coldFont.load("fixture"));
+  const EpdFont* coldEpd = coldFont.getEpdFont();
+  ASSERT_NE(nullptr, coldEpd);
+  sdFontFailOpen = true;
+  EXPECT_EQ(nullptr, coldEpd->getGlyph('Z'));
+  EXPECT_TRUE(coldFont.consumeGlyphMissFailed());
+  sdFontFailOpen = false;
+}
+
 TEST(SdCardFontTest, BitmapBatchesReduceReadsAndKeepTheSamePixels) {
   makeFont();
   size_t batchedReads = 0;

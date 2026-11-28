@@ -121,7 +121,7 @@ void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
 }
 }  // namespace
 
-const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const {
+const uint8_t* GfxRenderer::loadGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const {
   // Vector (TTF) fonts: the glyph bitmap lives in the font's own cache, keyed by
   // the EpdGlyph the miss handler returned. Checked first so it never reaches the
   // SdCardFont overflow cast below. nullptr = zero-width glyph (e.g. space).
@@ -153,6 +153,39 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const Ep
     }
   }
   return &fontData->bitmap[glyph->dataOffset];
+}
+
+void GfxRenderer::removeFont(int fontId) {
+  fontMap.erase(fontId);
+#ifdef BOARD_HAS_PSRAM
+  if (glyphBitmapFailureFlag_) {
+    const auto it = sdCardFonts_.find(fontId);
+    if (it != sdCardFonts_.end() && it->second->consumeGlyphMissFailed()) *glyphBitmapFailureFlag_ = true;
+  }
+#endif
+  sdCardFonts_.erase(fontId);
+}
+
+#ifdef BOARD_HAS_PSRAM
+void GfxRenderer::setGlyphBitmapFailureFlag(bool* flag) const {
+  if (glyphBitmapFailureFlag_) {
+    for (const auto& entry : sdCardFonts_) {
+      if (entry.second->consumeGlyphMissFailed()) *glyphBitmapFailureFlag_ = true;
+    }
+  }
+  if (flag) {
+    for (const auto& entry : sdCardFonts_) entry.second->consumeGlyphMissFailed();
+  }
+  glyphBitmapFailureFlag_ = flag;
+}
+#endif
+
+const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const {
+  const auto* bitmap = loadGlyphBitmap(fontData, glyph);
+#ifdef BOARD_HAS_PSRAM
+  if (!bitmap && glyphBitmapFailureFlag_ && glyph->width && glyph->height) *glyphBitmapFailureFlag_ = true;
+#endif
+  return bitmap;
 }
 
 void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask) const {

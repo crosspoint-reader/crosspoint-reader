@@ -35,6 +35,10 @@ class Activity {
   virtual void loop() {}
 
   virtual void render(RenderLock&&) {}
+#ifdef BOARD_HAS_PSRAM
+  // Optional work on the render task, with the render lock held.
+  virtual void renderIdle() {}
+#endif
 
   // If immediate is true, the update will be triggered immediately.
   // Otherwise, it will be deferred until the end of the current loop iteration.
