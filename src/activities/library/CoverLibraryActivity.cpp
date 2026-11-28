@@ -1107,6 +1107,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction(/*longPress=*/true);
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         showBookActions(shelfBooks[hit].path, shelfBooks[hit].title,
                         hit < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[hit].percent : -1);
       }
@@ -1117,6 +1118,7 @@ void CoverLibraryActivity::loop() {
       hideSelector();
       if (hit >= 0 && hit != shelfContentIndex) {
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         requestUpdate();
       }
       return;
@@ -1127,6 +1129,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction();
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         LOG_DBG("RBA", "Tapped shelf book: %s", shelfBooks[hit].path.c_str());
         onSelectBook(shelfBooks[hit].path);
       }
