@@ -42,7 +42,8 @@ void FontCacheManager::releaseSdFontCaches() {
 #endif
 }
 
-bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask, bool accumulate) {
+bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask, PrewarmMode mode) {
+  const bool incremental = mode == PrewarmMode::Incremental;
   // TTF (vector) font prewarm path. This is the single dispatch every draw path
   // funnels through (reader endScanAndPrewarm, the settings preview, UI text),
   // so building here covers them all. For TTF, build() maintains an accumulating
@@ -54,7 +55,7 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     bool ok = true;
     for (uint8_t i = 0; i < 4; ++i) {
       if (styleMask & (1 << i)) {
-        const bool stepOk = accumulate ? tit->second->addCoverage(utf8Text, i) : tit->second->build(utf8Text, i);
+        const bool stepOk = incremental ? tit->second->addCoverage(utf8Text, i) : tit->second->build(utf8Text, i);
         ok = ok && stepOk;
       }
     }
@@ -65,6 +66,11 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
   // SD card font prewarm path: prewarm all requested styles in one call
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
+#ifdef BOARD_HAS_PSRAM
+    const bool accumulate = incremental || mode == PrewarmMode::PageWithSdAccumulation;
+#else
+    const bool accumulate = incremental;
+#endif
     int missed = it->second->prewarm(utf8Text, styleMask, /*metadataOnly=*/false, /*loadKernLig=*/true, accumulate);
     if (missed > 0) {
       LOG_DBG("FCM", "prewarmCache(SD): %d glyph(s) not found (styleMask=0x%02X)", missed, styleMask);
@@ -174,10 +180,10 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
 // --- PrewarmScope implementation ---
 
-FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, const bool accumulate)
-    : manager_(&manager), accumulate_(accumulate) {
+FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, PrewarmMode mode)
+    : manager_(&manager), mode_(mode) {
   manager_->scanMode_ = ScanMode::Scanning;
-  if (!accumulate_) {
+  if (mode_ != PrewarmMode::Incremental) {
     manager_->clearCache();
     manager_->resetStats();
   }
@@ -218,7 +224,7 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
     const uint8_t fontSlot = static_cast<uint8_t>(group) / 4;
     const uint8_t style = static_cast<uint8_t>(group) & 0x03;
     // This group is the complete glyph set for one font/style in this render.
-    const bool stepOk = manager_->prewarmCache(manager_->scanFontIds_[fontSlot], utf8Text, 1 << style, accumulate_);
+    const bool stepOk = manager_->prewarmCache(manager_->scanFontIds_[fontSlot], utf8Text, 1 << style, mode_);
     ok = ok && stepOk;
   }
 
@@ -231,15 +237,15 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
 FontCacheManager::PrewarmScope::~PrewarmScope() {
   if (active_) {
     endScanAndPrewarm();  // no-op if already called
-    if (!accumulate_) manager_->clearCache();
+    if (mode_ != PrewarmMode::Incremental) manager_->clearCache();
   }
 }
 
 FontCacheManager::PrewarmScope::PrewarmScope(PrewarmScope&& other) noexcept
-    : manager_(other.manager_), active_(other.active_), accumulate_(other.accumulate_) {
+    : manager_(other.manager_), active_(other.active_), mode_(other.mode_) {
   other.active_ = false;
 }
 
-FontCacheManager::PrewarmScope FontCacheManager::createPrewarmScope(const bool accumulate) {
-  return PrewarmScope(*this, accumulate);
+FontCacheManager::PrewarmScope FontCacheManager::createPrewarmScope(PrewarmMode mode) {
+  return PrewarmScope(*this, mode);
 }

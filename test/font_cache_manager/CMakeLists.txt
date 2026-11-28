@@ -9,6 +9,7 @@ target_include_directories(FontCacheManagerTest PRIVATE
   ${REPO_ROOT}/lib/GfxRenderer
   ${REPO_ROOT}/lib/Utf8
 )
+target_compile_definitions(FontCacheManagerTest PRIVATE BOARD_HAS_PSRAM)
 
 target_link_libraries(FontCacheManagerTest PRIVATE
   crosspoint_test_common

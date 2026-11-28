@@ -88,7 +88,10 @@ void ActivityManager::renderTaskLoop() {
 #ifdef BOARD_HAS_PSRAM
     constexpr uint32_t RENDER_REQUESTS = FOREGROUND_RENDER | IDLE_RENDER;
     uint32_t requests = 0;
-    xTaskNotifyWait(0, RENDER_REQUESTS, &requests, portMAX_DELAY);
+    if (xTaskNotifyWait(0, RENDER_REQUESTS, &requests, portMAX_DELAY) != pdTRUE) continue;
+    const bool idleOnly = (requests & FOREGROUND_RENDER) == 0;
+    // Claim before taking RenderLock, which the Bluetooth handlers use to reject input.
+    if (idleOnly && idleRenderOrRemoteInput.test_and_set(std::memory_order_acquire)) continue;
 #else
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 #endif
@@ -105,8 +108,11 @@ void ActivityManager::renderTaskLoop() {
         HalPowerManager::Lock powerLock;
         currentActivity->renderIdle();
       }
+      lock.unlock();
+      idleRenderOrRemoteInput.clear(std::memory_order_release);
       continue;
     }
+    if (idleOnly) idleRenderOrRemoteInput.clear(std::memory_order_release);
 #endif
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
@@ -523,6 +529,15 @@ void ActivityManager::notifyRenderTask() {
 #ifdef BOARD_HAS_PSRAM
 void ActivityManager::requestIdleRender() {
   if (renderTaskHandle && !requestedUpdate.load()) xTaskNotify(renderTaskHandle, IDLE_RENDER, eSetBits);
+}
+
+bool ActivityManager::tickPageTurner(const bleturner::Scene& scene) {
+  if (scene.where != bleturner::Where::Reader) return bleturner::tick(scene);
+  // Leave input queued in the radio while speculative drawing owns the renderer.
+  if (idleRenderOrRemoteInput.test_and_set(std::memory_order_acquire)) return false;
+  const bool acted = bleturner::tick(scene);
+  idleRenderOrRemoteInput.clear(std::memory_order_release);
+  return acted;
 }
 #endif
 

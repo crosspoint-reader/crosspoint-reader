@@ -53,6 +53,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int lookaheadSpine = -1;
   int lookaheadShownPage = -1;
   int nextLookaheadPage = -1;
+  bool lookaheadHeapBackoff = false;
   bool lookaheadAllocationFailed = false;
 
   int lookaheadDepth() const;

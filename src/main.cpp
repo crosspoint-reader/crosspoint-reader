@@ -989,7 +989,11 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+#ifdef BOARD_HAS_PSRAM
+  const bool remoteActed = activityManager.tickPageTurner(scene);
+#else
   const bool remoteActed = bleturner::tick(scene);
+#endif
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,

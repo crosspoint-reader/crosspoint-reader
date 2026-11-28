@@ -30,7 +30,15 @@ class FontCacheManager {
     releaseCtx_ = ctx;
   }
   void releaseSdFontCaches();
-  bool prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F, bool accumulate = true);
+  enum class PrewarmMode : uint8_t {
+    Page,
+    Incremental,
+#ifdef BOARD_HAS_PSRAM
+    PageWithSdAccumulation,
+#endif
+  };
+  bool prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F,
+                    PrewarmMode mode = PrewarmMode::Incremental);
   // Recommended lookahead depth for idle prewarming. TTF fonts on PSRAM
   // accumulate glyphs across multiple pages; single-page SD fonts use 1.
   int getIdleLookaheadPages(int fontId) const;
@@ -46,7 +54,7 @@ class FontCacheManager {
   // RAII scope for two-pass prewarm pattern
   class PrewarmScope {
    public:
-    explicit PrewarmScope(FontCacheManager& manager, bool accumulate = false);
+    explicit PrewarmScope(FontCacheManager& manager, PrewarmMode mode);
     ~PrewarmScope();
     bool endScanAndPrewarm();
     PrewarmScope(PrewarmScope&& other) noexcept;
@@ -57,9 +65,9 @@ class FontCacheManager {
    private:
     FontCacheManager* manager_;
     bool active_ = true;
-    bool accumulate_ = false;
+    PrewarmMode mode_;
   };
-  PrewarmScope createPrewarmScope(bool accumulate = false);
+  PrewarmScope createPrewarmScope(PrewarmMode mode = PrewarmMode::Page);
 
  private:
   ReleaseCallback releaseCb_ = nullptr;

@@ -7,14 +7,13 @@
 #include "FontCacheManager.h"
 #include "FontDecompressor.h"
 #include "SdCardFont.h"
+#include "TtfEpdFont.h"
 
 namespace {
 
 bool countHeapAllocations = false;
 size_t heapAllocationCount = 0;
 
-// TTF fonts are PSRAM-gated and stubbed out on the host (see stubs/TtfEpdFont.h);
-// every manager gets an empty map for that slot.
 const std::map<int, TtfEpdFont*> kNoTtfFonts;
 
 const SdCardFont::PrewarmCall* findCall(const SdCardFont& font, const uint8_t styleMask) {
@@ -144,6 +143,35 @@ TEST(FontCacheManagerTest, IncrementalPrewarmRequestsAccumulation) {
   manager.prewarmCache(7, "title", 1);
   ASSERT_EQ(1, font.prewarmCallCount);
   EXPECT_TRUE(font.prewarmCalls[0].accumulate);
+}
+
+TEST(FontCacheManagerTest, LookaheadAccumulatesOnlySdGlyphsOnAMixedFontPage) {
+  EpdFontData builtinData{reinterpret_cast<const void*>(1)};
+  const EpdFontFamily builtin(&builtinData, nullptr, nullptr, nullptr);
+  const std::map<int, EpdFontFamily> builtinFonts{{5, builtin}};
+  SdCardFont sdFont;
+  const std::map<int, SdCardFont*> sdFonts{{7, &sdFont}};
+  TtfEpdFont ttfFont;
+  const std::map<int, TtfEpdFont*> ttfFonts{{9, &ttfFont}};
+  FontDecompressor decompressor;
+  FontCacheManager manager(builtinFonts, sdFonts, ttfFonts);
+  manager.setFontDecompressor(&decompressor);
+
+  {
+    auto scope = manager.createPrewarmScope(FontCacheManager::PrewarmMode::PageWithSdAccumulation);
+    EXPECT_EQ(1, decompressor.clearCacheCalls);
+    manager.recordText("A", 5, EpdFontFamily::REGULAR);
+    manager.recordText("B", 7, EpdFontFamily::REGULAR);
+    manager.recordText("C", 9, EpdFontFamily::REGULAR);
+    ASSERT_TRUE(scope.endScanAndPrewarm());
+  }
+
+  ASSERT_EQ(1, sdFont.prewarmCallCount);
+  EXPECT_TRUE(sdFont.prewarmCalls[0].accumulate);
+  EXPECT_EQ(1, ttfFont.buildCalls);
+  EXPECT_EQ(0, ttfFont.incrementalCalls);
+  EXPECT_EQ(1, decompressor.prewarmCallCount);
+  EXPECT_EQ(2, decompressor.clearCacheCalls);
 }
 
 TEST(FontCacheManagerTest, ReleaseCallbackFiresOnReleaseSdFontCaches) {

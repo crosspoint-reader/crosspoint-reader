@@ -508,11 +508,13 @@ void EpubReaderActivity::clearPreparedPages() {
   for (auto& prepared : preparedPages) prepared.page.reset();
   lookaheadShownPage = -1;
   nextLookaheadPage = -1;
+  lookaheadHeapBackoff = false;
 }
 
 bool EpubReaderActivity::lookaheadDue() const {
   constexpr unsigned long LOOKAHEAD_IDLE_MS = 150;
-  return nextLookaheadPage > lookaheadShownPage && nextLookaheadPage <= lookaheadShownPage + lookaheadDepth() &&
+  return !lookaheadHeapBackoff && nextLookaheadPage > lookaheadShownPage &&
+         nextLookaheadPage <= lookaheadShownPage + lookaheadDepth() &&
          section && !section->isBuilding() && !section->isPartial() && nextLookaheadPage < section->pageCount &&
          lookaheadSpine == currentSpineIndex && lookaheadShownPage == section->currentPage && !pageBufferStale &&
          renderer.getRenderMode() == GfxRenderer::BW && lookaheadLayout.orientation == renderer.getOrientation() &&
@@ -523,8 +525,8 @@ void EpubReaderActivity::renderIdle() {
   if (!lookaheadDue() || !renderer.hasFrameBuffer()) return;
   const auto heap = HalMemory::getInternalHeap();
   if (heap.freeBytes <= RENDER_MIN_FREE_HEAP || heap.largestBlockBytes <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
-    // Leave any ready frames available. The loop can use its ordinary font prewarm again.
-    nextLookaheadPage = lookaheadShownPage + lookaheadDepth() + 1;
+    // Retry the same candidate after a turn if the reader has enough heap then.
+    lookaheadHeapBackoff = true;
     return;
   }
 
@@ -551,7 +553,8 @@ void EpubReaderActivity::renderIdle() {
     }
   }
 
-  auto scope = fonts->createPrewarmScope();
+  // Keep nearby pages' glyphs resident for turns in either direction.
+  auto scope = fonts->createPrewarmScope(FontCacheManager::PrewarmMode::PageWithSdAccumulation);
   const auto draw = [&] { page->render(renderer, lookaheadLayout.fontId, lookaheadLayout.left, lookaheadLayout.top); };
 
   // Rules and box backgrounds can paint during the font scan.
@@ -655,7 +658,7 @@ void EpubReaderActivity::idlePrewarmTick() {
   HalPowerManager::Lock powerLock;
   if (const auto p = section->loadPage(targetPage)) {
     const auto t0 = millis();
-    auto scope = fcm->createPrewarmScope(true);
+    auto scope = fcm->createPrewarmScope(FontCacheManager::PrewarmMode::Incremental);
     p->render(renderer, SETTINGS.getReaderFontId(), 0, 0);
     if (!scope.endScanAndPrewarm()) {
       idlePrewarmOffset = maxLookahead;
@@ -2196,6 +2199,7 @@ void EpubReaderActivity::renderBook() {
     if (canPreparePages()) {
       lookaheadLayout = layout;
       lookaheadSpine = currentSpineIndex;
+      if (lookaheadShownPage != pageIndex) lookaheadHeapBackoff = false;
       lookaheadShownPage = pageIndex;
       nextLookaheadPage = std::max(nextLookaheadPage, pageIndex + 1);
     }
