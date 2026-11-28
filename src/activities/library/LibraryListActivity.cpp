@@ -767,10 +767,23 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 bool LibraryListActivity::handleCustomInput() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
-  // Button boards reach the header's Files button with Right from the tabs.
+  // Button boards: Left/Right step the tabs, and Right past the last tab (or Next) reaches the
+  // header's Files button.
   if (!filesButtonFocused()) filesFocused = false;
   if (tabsFocused() && !degraded && !mappedInput.hasTouch()) {
     using Button = MappedInputManager::Button;
+    const int last = tabCount() - 1;
+    if (!filesFocused && mappedInput.wasPressed(Button::ScreenRight) && activeTab() < last) {
+      navigationStartedOnTabs = false;
+      stepTab(1);
+      return true;
+    }
+    // On the first tab Left keeps opening search.
+    if (!filesFocused && mappedInput.wasPressed(Button::ScreenLeft) && activeTab() > 0) {
+      navigationStartedOnTabs = false;  // the release must not open search
+      stepTab(-1);
+      return true;
+    }
     if (!filesFocused && (mappedInput.wasPressed(Button::ScreenRight) || mappedInput.wasPressed(Button::NavNext))) {
       filesFocused = true;
       navigationStartedOnTabs = false;  // a held Next must not go on stepping tabs
