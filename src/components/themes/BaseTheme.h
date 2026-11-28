@@ -309,6 +309,7 @@ class BaseTheme {
   // title's tap target.
   static const freeink::Icon& menuFolderIcon();
   static const freeink::Icon& menuSearchIcon();
+  static const freeink::Icon& menuRefreshIcon();
   // draw=false only measures, so a focus fill can go down before the header.
   static freeink::ui::Rect drawTitleMenu(freeink::ui::DrawTarget& target, freeink::ui::Rect band,
                                          const freeink::ui::HeaderProps& props, bool draw = true);

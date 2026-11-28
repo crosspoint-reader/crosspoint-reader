@@ -4,8 +4,9 @@
 #     --svgdir assets/icons/tabler --sizes 24,32 --out src/components/icons/libraryMenuTablerIcons.h
 # then ./bin/clang-format-fix -g. Needs rsvg-convert and Pillow.
 #
-# The Library header in the Cover Grid theme: the title's menu chevron (24px), and the Files and
-# search buttons (32px).
+# The Library header in the Cover Grid theme: the title's menu chevron (24px), and the Files,
+# search and refresh buttons (32px).
 tabler_menu_chevron = chevron-down
 tabler_menu_folder = folder
 tabler_menu_search = search
+tabler_menu_refresh = refresh
