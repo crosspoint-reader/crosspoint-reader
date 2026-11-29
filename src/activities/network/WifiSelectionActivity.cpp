@@ -629,6 +629,12 @@ void WifiSelectionActivity::loop() {
         showNetworkListFromAutoConnect();
         return;
       }
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+      // Stops a connect to the chosen network and goes back to the list, as a failed one does.
+      WiFi.disconnect();
+      state = WifiSelectionState::NETWORK_LIST;
+      requestUpdate();
+      return;
     }
     checkConnectionStatus();
     return;
