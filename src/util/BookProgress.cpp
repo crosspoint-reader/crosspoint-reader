@@ -172,6 +172,9 @@ bool markBookUnread(const std::string& path) {
   syncedPosition::dismiss(path);
   removeLinkStack(cachePath);
   const std::string progressPath = cachePath + "/progress.bin";
+  // The copy a power cut can leave mid-save goes too, or reading the book would put it back.
+  const std::string backupPath = progressPath + ".bak";
+  if (Storage.exists(backupPath.c_str()) && !Storage.remove(backupPath.c_str())) return false;
   // Absent already counts as unread, so a book that was never opened is not an error.
   if (!Storage.exists(progressPath.c_str())) return true;
   return Storage.remove(progressPath.c_str());
