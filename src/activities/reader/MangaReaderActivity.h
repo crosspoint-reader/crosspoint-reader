@@ -76,6 +76,8 @@ class MangaReaderActivity final : public PagedReaderActivity {
   // Per-book preference persisted as progress.bin byte 7. Books that physically omit page images
   // still enter their crops regardless of this preference.
   bool panelsOnlyMode = false;
+  // Opened as finished (progress past the last page): staying on the last page keeps it finished.
+  bool openedFinished = false;
 
   // Prefetch state flags below are written from the render task (renderFullPage/renderPanelZoom)
   // and read/updated from the loop task (loop/loadCurrentPagePanels). They're word-sized and only

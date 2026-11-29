@@ -1741,7 +1741,10 @@ void MangaReaderActivity::saveProgress() const {
     Storage.mkdir(cachePath.c_str());
   }
 
-  const uint32_t savedPage = book->getPageCount() > 0 ? std::min(currentPage, book->getPageCount() - 1) : 0;
+  // The end-of-book screen saves one past the last page, which every progress reader shows as 100%.
+  const uint32_t count = book->getPageCount();
+  const bool finished = currentPage >= count || (openedFinished && count > 0 && currentPage == count - 1);
+  const uint32_t savedPage = finished ? count : currentPage;
   uint8_t data[7];
   data[0] = savedPage & 0xFF;
   data[1] = (savedPage >> 8) & 0xFF;
@@ -1770,8 +1773,9 @@ void MangaReaderActivity::loadProgress() {
       // Six-byte progress files predate this setting and default to normal full-page mode.
       panelsOnlyMode = bytesRead >= 7 && data[6] != 0;
 
-      // A page past the end is a book marked as finished: open on its last page.
-      if (currentPage >= book->getPageCount()) {
+      // A page past the end is a finished book: open on its last page.
+      openedFinished = currentPage >= book->getPageCount();
+      if (openedFinished) {
         currentPage = book->getPageCount() > 0 ? book->getPageCount() - 1 : 0;
         currentPanel = -1;
       }
