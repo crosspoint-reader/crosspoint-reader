@@ -94,6 +94,8 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
     int error = 0;
     const int outXBase = ctx.config->x;
     const bool useDithering = ctx.config->useDithering;
+    const bool whiten = ctx.config->whitenPaper;
+    const uint8_t lightenBy = ctx.config->lightenBy;
 
     for (int dstX = 0; dstX < ctx.dstWidth; ++dstX) {
       const int outX = outXBase + dstX;
@@ -101,7 +103,7 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
         const uint8_t gray = grayRow[srcX];
         uint8_t ditheredGray;
         if (useDithering) {
-          ditheredGray = applyBayerDither4Level(gray, outX, outY);
+          ditheredGray = applyBayerDither4Level(toneGray(gray, whiten, lightenBy), outX, outY);
         } else {
           ditheredGray = gray / 85;
           if (ditheredGray > 3) ditheredGray = 3;

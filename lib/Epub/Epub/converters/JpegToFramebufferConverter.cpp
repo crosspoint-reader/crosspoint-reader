@@ -20,15 +20,6 @@
 
 namespace {
 
-// Tone adjustments applied before the Bayer screen; see RenderConfig::lightenBy and
-// RenderConfig::whitenPaper.
-inline uint8_t toneGray(uint8_t gray, const RenderConfig& config) {
-  if (config.whitenPaper) gray = whitenPaper(gray);
-  if (config.lightenBy == 0) return gray;
-  const int lifted = gray + config.lightenBy;
-  return lifted > 255 ? 255 : static_cast<uint8_t>(lifted);
-}
-
 // Context struct passed through JPEGDEC callbacks to avoid global mutable state.
 // The draw callback receives this via pDraw->pUser (set by setUserPointer()).
 // The file I/O callbacks receive the HalFile* via pFile->fHandle (set by jpegOpen()).
@@ -299,7 +290,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         uint8_t gray = row[dstX - blockX];
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(toneGray(gray, *ctx->config), outX, outY);
+          dithered =
+              applyBayerDither4Level(toneGray(gray, ctx->config->whitenPaper, ctx->config->lightenBy), outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -358,7 +350,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(toneGray(gray, *ctx->config), outX, outY);
+          dithered =
+              applyBayerDither4Level(toneGray(gray, ctx->config->whitenPaper, ctx->config->lightenBy), outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -381,7 +374,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(toneGray(gray, *ctx->config), outX, outY);
+          dithered =
+              applyBayerDither4Level(toneGray(gray, ctx->config->whitenPaper, ctx->config->lightenBy), outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -407,7 +401,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(toneGray(gray, *ctx->config), outX, outY);
+          dithered =
+              applyBayerDither4Level(toneGray(gray, ctx->config->whitenPaper, ctx->config->lightenBy), outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -440,7 +435,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 
       uint8_t dithered;
       if (useDithering) {
-        dithered = applyBayerDither4Level(toneGray(gray, *ctx->config), outX, outY);
+        dithered = applyBayerDither4Level(toneGray(gray, ctx->config->whitenPaper, ctx->config->lightenBy), outX, outY);
       } else {
         dithered = gray / 85;
         if (dithered > 3) dithered = 3;
