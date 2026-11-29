@@ -295,9 +295,12 @@ std::string MangaWordLookupActivity::buildLookupText(size_t startIdx) const {
   if (startIdx >= scan.selectToAllIdx.size()) return text;
 
   const size_t allStart = scan.selectToAllIdx[startIdx];
+  // One speech bubble is one paragraph: a lookup never runs into the next bubble.
+  const uint32_t paraIdx = scan.allGlyphs[allStart].paragraphIndex;
   int charCount = 0;
   const int limit = scan.lookupCharLimit(startIdx);
   for (size_t i = allStart; i < scan.allGlyphs.size() && charCount < limit; i++) {
+    if (scan.allGlyphs[i].paragraphIndex != paraIdx) break;
     WordSelectionScan::encodeUtf8(scan.allGlyphs[i].codepoint, text);
     charCount++;
   }
@@ -459,14 +462,19 @@ void MangaWordLookupActivity::performLookupImpl() {
   } else if (Storage.exists(DictIndex::grammarIdxPath()) &&
              cursorIndex < static_cast<int>(scan.selectToAllIdx.size())) {
     const size_t allStart = scan.selectToAllIdx[cursorIndex];
+    const uint32_t paraIdx = scan.allGlyphs[allStart].paragraphIndex;
 
     for (int backoff = 3; backoff >= 0; backoff--) {
       size_t scanStart = allStart;
-      for (int b2 = 0; b2 < backoff && scanStart > 0; b2++) scanStart--;
+      for (int b2 = 0; b2 < backoff && scanStart > 0; b2++) {
+        if (scan.allGlyphs[scanStart - 1].paragraphIndex != paraIdx) break;
+        scanStart--;
+      }
 
       std::string gramText;
       int gCharCount = 0;
       for (size_t j = scanStart; j < scan.allGlyphs.size() && gCharCount < 12; j++) {
+        if (scan.allGlyphs[j].paragraphIndex != paraIdx) break;
         WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, gramText);
         gCharCount++;
       }
