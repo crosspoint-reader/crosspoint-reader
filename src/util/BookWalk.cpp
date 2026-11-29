@@ -1,15 +1,15 @@
 #include "BookWalk.h"
 
 #include <HalStorage.h>
+#include <LibraryBuilder.h>
 #include <MangaPanel.h>
 
 namespace bookwalk {
 
 namespace {
-// Deepest folder nesting this will walk. A card organised into series/volume folders is two or
-// three levels; the bound exists so a malformed tree cannot recurse without end on a device whose
-// stack is measured in kilobytes.
-constexpr int MAX_DEPTH = 8;
+// Deepest folder nesting this will walk: the Library's, so a whole-card walk finds the same
+// books. The bound exists so a malformed tree cannot recurse without end.
+constexpr int MAX_DEPTH = library::LIBRARY_MAX_DEPTH;
 }  // namespace
 
 bool forEachBook(const std::string& path, const int depth, const std::function<bool(const std::string&)>& fn) {
