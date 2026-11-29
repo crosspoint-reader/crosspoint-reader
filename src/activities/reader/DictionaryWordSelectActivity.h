@@ -107,6 +107,7 @@ class DictionaryWordSelectActivity final : public Activity {
   void moveVertical(int direction);
   void stepWord(int delta);
   void performLookup();
+  void markSelectionForLookup();
   bool drawHighlightWithSnapshot();
   void drawHints() const;
 

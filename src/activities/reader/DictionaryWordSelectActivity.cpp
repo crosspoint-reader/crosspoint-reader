@@ -362,7 +362,30 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
   return sentencemining::sentenceHtml(before, surface, after);
 }
 
+void DictionaryWordSelectActivity::markSelectionForLookup() {
+  if (!lookupText.empty() || selected < 0 || static_cast<size_t>(selected) >= words.size()) return;
+  if (selected == snapshotIdx) return;  // the framebuffer already shows this highlight
+  // A tap selects and looks up within one touch, before the render task draws the new highlight.
+  // The definition opens over the framebuffer, so it must show this word, not the last drawn one.
+  RenderLock lock(*this);
+  if (snapshotIdx >= 0) {
+    renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
+  } else {
+    renderer.clearScreen();
+    auto scope = renderer.getFontCacheManager()->createPrewarmScope();
+    page->render(renderer, fontId, marginLeft, marginTop);
+    scope.endScanAndPrewarm();
+    page->render(renderer, fontId, marginLeft, marginTop);
+  }
+  const WordBox& word = words[selected];
+  renderer.getFontCacheManager()->prewarmCache(word.fontId, word.text,
+                                               static_cast<uint8_t>(1u << (static_cast<uint8_t>(word.style) & 0x03)));
+  drawHighlightWithSnapshot();
+  drawHints();
+}
+
 void DictionaryWordSelectActivity::performLookup() {
+  markSelectionForLookup();
   for (size_t d = 0; d < dictCount; d++) {
     auto& slot = dicts[d];
     if (slot.openAttempted) continue;
@@ -427,6 +450,8 @@ void DictionaryWordSelectActivity::performLookup() {
       handles.set(wordRect, wordRect, /*isVertical=*/false);
       definitionView->setClipHandles(handles);
     }
+    // The panel covers the page, so the saved highlight region no longer matches the framebuffer.
+    snapshotIdx = -1;
     startActivityForResult(std::move(definitionView), [this](const ActivityResult& result) {
       // A drag on the word's handles: the reader opens clip selection on it.
       if (std::holds_alternative<ClipStartResult>(result.data)) {
