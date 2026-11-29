@@ -4,6 +4,7 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
+#include <strings.h>
 
 #include <string>
 
@@ -29,6 +30,11 @@ void applyAuthHeaders(freeink::SecureHttpClient& http) {
   http.addHeader("Accept", "application/vnd.koreader.v1+json");
   http.addHeader("x-auth-user", KOREADER_STORE.getUsername());
   http.addHeader("x-auth-key", KOREADER_STORE.getMd5Password());
+  // addHeader() appends: a configured Authorization header replaces Basic auth instead of
+  // being sent next to it.
+  for (const auto& header : KOREADER_STORE.getCustomHeaders()) {
+    if (strcasecmp(header.name.c_str(), "Authorization") == 0) return;
+  }
   http.addHeader("Authorization", KOREADER_STORE.getBasicAuthorization());
 }
 
