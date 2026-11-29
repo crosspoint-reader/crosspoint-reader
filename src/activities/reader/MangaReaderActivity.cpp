@@ -1770,8 +1770,9 @@ void MangaReaderActivity::loadProgress() {
       // Six-byte progress files predate this setting and default to normal full-page mode.
       panelsOnlyMode = bytesRead >= 7 && data[6] != 0;
 
+      // A page past the end is a book marked as finished: open on its last page.
       if (currentPage >= book->getPageCount()) {
-        currentPage = 0;
+        currentPage = book->getPageCount() > 0 ? book->getPageCount() - 1 : 0;
         currentPanel = -1;
       }
 

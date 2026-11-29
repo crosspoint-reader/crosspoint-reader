@@ -112,9 +112,8 @@ bool writeFinishedProgress(const std::string& path, const std::string& cachePath
     if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return false;
     const uint32_t totalPages = readLe32(header + 4);
     if (totalPages == 0) return false;
-    uint8_t data[4];
-    writeLe32(data, totalPages);
-    return ProgressFile::writeAtomic(cachePath, data, sizeof(data));
+    // One past the last page: the grids read it as 100%, and the reader opens on the last page.
+    return writePageProgress(path, totalPages);
   }
 
   if (FsHelpers::hasReflowableBookExtension(path)) {
