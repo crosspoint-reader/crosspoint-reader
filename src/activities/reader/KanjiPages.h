@@ -26,10 +26,6 @@ struct Page {
   std::string definition;
 };
 
-inline bool isHan(const uint32_t cp) {
-  return (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x3FFFF);
-}
-
 // Fills `pages` in headword order and returns how many hold an entry. A page is skipped when the
 // heap cannot hold it beside what is already kept.
 inline int collect(const std::string& headword, std::array<Page, kMaxPages>& pages) {
@@ -41,7 +37,7 @@ inline int collect(const std::string& headword, std::array<Page, kMaxPages>& pag
     if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     char ch[5] = {};
     std::memcpy(ch, headword.data() + start, i - start);
-    if (!isHan(cp)) continue;
+    if (!utf8IsKanji(cp)) continue;
     bool repeat = false;
     for (int k = 0; k < count; k++) repeat = repeat || std::strcmp(pages[k].character, ch) == 0;
     if (repeat) continue;

@@ -27,7 +27,7 @@ void writeU32(std::string& out, uint32_t v) {
 }
 
 // Records keep their given order within a headword, as the converter writes them.
-void buildDictionary(const std::filesystem::path& dir, std::vector<Rec> recs) {
+void buildDictionary(const std::filesystem::path& dir, std::vector<Rec> recs, const std::string& base = "vocab") {
   std::stable_sort(recs.begin(), recs.end(),
                    [](const Rec& a, const Rec& b) { return std::strcmp(a.headword, b.headword) < 0; });
   std::string idx, dat;
@@ -50,8 +50,8 @@ void buildDictionary(const std::filesystem::path& dir, std::vector<Rec> recs) {
     ASSERT_EQ(std::fwrite(bytes.data(), 1, bytes.size(), f), bytes.size());
     std::fclose(f);
   };
-  write("vocab.idx", idx);
-  write("vocab.dat", dat);
+  write((base + ".idx").c_str(), idx);
+  write((base + ".dat").c_str(), dat);
 }
 
 class WordLookupRanking : public ::testing::Test {
@@ -159,3 +159,28 @@ TEST_F(WordLookupAll, FindsAnEightCharacterWordOnlyWithTheFullWindow) {
 }
 
 }  // namespace
+
+// A name written only in kanji outside the basic plane still reaches the names dictionary.
+class WordLookupNames : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    root_ = std::filesystem::temp_directory_path() / ("cp_word_lookup_names_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root_);
+    constexpr uint8_t OTHER = DictIndexRecord::POS_OTHER;
+    buildDictionary(root_, {{"日", 255, OTHER, "【ひ】\n\n[noun] \n• day"}});
+    buildDictionary(root_, {{"\xF0\xA0\xAE\xB7", 128, OTHER, "【よし】\n\n[surname] \n• Yoshi"}}, "names");
+    testRoot() = root_.string();
+    DictIndex::releaseCaches();
+  }
+  void TearDown() override {
+    DictIndex::releaseCaches();
+    std::filesystem::remove_all(root_);
+  }
+  std::filesystem::path root_;
+};
+
+TEST_F(WordLookupNames, KanjiOutsideTheBasicPlaneReachesTheNamesDictionary) {
+  WordLookupResult r;
+  ASSERT_TRUE(WordLookup::lookup("\xF0\xA0\xAE\xB7\xE3\x81\x8C", 0, r));  // 𠮷が
+  EXPECT_EQ(r.entry.headword, "\xF0\xA0\xAE\xB7");
+}

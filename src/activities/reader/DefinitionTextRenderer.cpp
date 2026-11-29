@@ -56,7 +56,7 @@ bool isKanaOnly(const std::string& text) {
   bool hasKana = false;
   for (size_t i = 0; i < text.size();) {
     const uint32_t cp = utf8DecodeAt(text, i);
-    if (cp < 0x3040 || cp > 0x30FF) return false;
+    if (!utf8IsKana(cp)) return false;
     hasKana = true;
   }
   return hasKana;
@@ -315,7 +315,7 @@ bool containsJapanese(const std::string& text, const size_t startOffset = 0, siz
   const std::string_view range = std::string_view(text).substr(0, std::min(end, text.size()));
   for (size_t i = startOffset; i < range.size();) {
     const uint32_t cp = utf8DecodeAt(range, i);
-    if ((cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xFF66 && cp <= 0xFF9F)) return true;
+    if (utf8IsKana(cp) || utf8IsKanji(cp) || (cp >= 0xFF66 && cp <= 0xFF9F)) return true;
   }
   return false;
 }
@@ -413,7 +413,7 @@ void drawPitchAccent(const GfxRenderer& renderer, const int fontId, const uint16
   bounds[0] = 0;
   for (size_t i = 0; i < reading.size();) {
     const uint32_t cp = utf8DecodeAt(reading, i);
-    const bool kana = (cp >= 0x3041 && cp <= 0x309F) || (cp >= 0x30A0 && cp <= 0x30FF);
+    const bool kana = utf8IsKana(cp);
     if (!kana) return;
     static constexpr uint32_t kSmall[] = {0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3083, 0x3085, 0x3087, 0x308E,
                                           0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30E3, 0x30E5, 0x30E7, 0x30EE};

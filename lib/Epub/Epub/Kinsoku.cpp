@@ -1,5 +1,7 @@
 #include "Kinsoku.h"
 
+#include <Utf8.h>
+
 namespace Kinsoku {
 
 namespace {
@@ -8,7 +10,7 @@ bool g_centredPunctuation = false;
 
 // Most of a Japanese page: the CJK ideographs, none of which is punctuation, a bracket, a small kana
 // or Latin. Every rule below answers "no" for them, so they skip the lookups.
-constexpr bool isIdeograph(const uint32_t cp) { return cp >= 0x4E00 && cp <= 0x9FFF; }
+bool isIdeograph(const uint32_t cp) { return utf8IsKanji(cp); }
 // Kana up to ヺ: no brackets, dashes, marks or Latin among them (small kana still count for kinsoku).
 constexpr bool isKana(const uint32_t cp) { return cp >= 0x3041 && cp <= 0x30FA; }
 
@@ -152,20 +154,18 @@ bool isAlwaysUpright(uint32_t codepoint) {
   // CJK ideographs, hiragana, katakana, and ideographic punctuation are
   // always drawn upright in tategaki, regardless of the kinsoku rules
   // above (kinsoku only governs *position*, not orientation).
-  if (codepoint >= 0x3040 && codepoint <= 0x30FF) return true;    // Hiragana + Katakana
-  if (codepoint >= 0x3400 && codepoint <= 0x9FFF) return true;    // CJK Unified + Ext A
-  if (codepoint >= 0xF900 && codepoint <= 0xFAFF) return true;    // CJK Compat Ideographs
-  if (codepoint >= 0x20000 && codepoint <= 0x3134F) return true;  // CJK Ext B-G (rare hanzi)
-  if (codepoint >= 0xFE30 && codepoint <= 0xFE4F) return true;    // vertical forms ﹁﹂﹃﹄
-  if (codepoint >= 0x3000 && codepoint <= 0x303F) return true;    // CJK punctuation
-  if (codepoint >= 0xFF00 && codepoint <= 0xFFEF) return true;    // Fullwidth forms
-  if (codepoint >= 0x2460 && codepoint <= 0x24FF) return true;    // Enclosed Alphanumerics ①②③
-  if (codepoint >= 0x2500 && codepoint <= 0x257F) return true;    // Box Drawing
-  if (codepoint >= 0x25A0 && codepoint <= 0x25FF) return true;    // Geometric Shapes ■●▲
-  if (codepoint >= 0x2600 && codepoint <= 0x26FF) return true;    // Miscellaneous Symbols ☀☁☂
-  if (codepoint >= 0x2700 && codepoint <= 0x27BF) return true;    // Dingbats ✓✗✠
-  if (codepoint >= 0x3200 && codepoint <= 0x32FF) return true;    // Enclosed CJK ㈠㊀
-  if (codepoint >= 0x3300 && codepoint <= 0x33FF) return true;    // CJK Compatibility ㌀㍻
+  if (utf8IsKana(codepoint) || utf8IsKanji(codepoint)) return true;
+  if (codepoint >= 0x4DC0 && codepoint <= 0x4DFF) return true;  // Yijing hexagram symbols
+  if (codepoint >= 0xFE30 && codepoint <= 0xFE4F) return true;  // vertical forms ﹁﹂﹃﹄
+  if (codepoint >= 0x3000 && codepoint <= 0x303F) return true;  // CJK punctuation
+  if (codepoint >= 0xFF00 && codepoint <= 0xFFEF) return true;  // Fullwidth forms
+  if (codepoint >= 0x2460 && codepoint <= 0x24FF) return true;  // Enclosed Alphanumerics ①②③
+  if (codepoint >= 0x2500 && codepoint <= 0x257F) return true;  // Box Drawing
+  if (codepoint >= 0x25A0 && codepoint <= 0x25FF) return true;  // Geometric Shapes ■●▲
+  if (codepoint >= 0x2600 && codepoint <= 0x26FF) return true;  // Miscellaneous Symbols ☀☁☂
+  if (codepoint >= 0x2700 && codepoint <= 0x27BF) return true;  // Dingbats ✓✗✠
+  if (codepoint >= 0x3200 && codepoint <= 0x32FF) return true;  // Enclosed CJK ㈠㊀
+  if (codepoint >= 0x3300 && codepoint <= 0x33FF) return true;  // CJK Compatibility ㌀㍻
   return false;
 }
 

@@ -404,7 +404,7 @@ void MangaWordLookupActivity::performLookupImpl() {
       bool allHiragana = true;
       for (size_t b = 0; b < result.matchLength && b < text.size();) {
         const uint32_t cp2 = utf8DecodeAt(text, b);
-        if (cp2 < 0x3040 || cp2 > 0x309F) {
+        if (!utf8IsHiragana(cp2)) {
           allHiragana = false;
           break;
         }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -79,13 +81,8 @@ inline bool isUnscriptedChinese(std::string_view tag) {
   return true;
 }
 
-// A Han ideograph: 〇 (the ideographic zero of 二〇〇八年), CJK Unified, Extension A, the
-// compatibility block and Extensions B-G (rare hanzi, common in traditional Chinese names). The one definition the
-// scan, the sniff and the font coverage probe share.
-inline bool isHan(const uint32_t cp) {
-  return cp == 0x3007 || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
-         (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x3134F);
-}
+// A Han ideograph: utf8IsKanji() plus 〇, the ideographic zero of 二〇〇八年.
+inline bool isHan(const uint32_t cp) { return cp == 0x3007 || utf8IsKanji(cp); }
 
 inline bool isChinese(const CjkScript s) {
   return s == CjkScript::SimplifiedChinese || s == CjkScript::TraditionalChinese;
@@ -276,7 +273,7 @@ struct ScriptSniff {
     if (skipping) return;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= 0x00C0 && cp <= 0x024F)) {
       latin++;
-    } else if ((cp >= 0x3040 && cp <= 0x30FF)) {
+    } else if (utf8IsKana(cp)) {
       kana++;
     } else if (isHan(cp)) {
       han++;
