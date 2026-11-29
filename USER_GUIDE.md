@@ -769,7 +769,7 @@ The rows are grouped by the control they change. Each one is described further d
   opens the file browser and a long press goes Home, instead of the other way round.
 #### 3.6.8 Connectivity
 
-- **Wi-Fi Networks**: Save and connect to Wi-Fi networks. You need Wi-Fi for file transfers, sync, font downloads and firmware updates.
+- **Wi-Fi Networks**: Save and connect to Wi-Fi networks. You need Wi-Fi for file transfers, sync, font downloads and firmware updates. While the reader connects to a network you picked, Back stops it and returns to the list.
 
 - **Bluetooth Page Turner** (only on boards built with Bluetooth): Use a Bluetooth remote to turn pages.
   1. Switch **Bluetooth Page Turner** on.
@@ -1524,7 +1524,10 @@ save its name, for example `gemini-flash-lite-latest`, in a text file named `gem
 2. "Translating..." shows while it works.
 3. The translation opens in a panel over the page. A long one is split into pages: turn them with any arrow or
    page button (pressed or held), a swipe up or down, or your usual page-turn gesture.
-4. Press Back, or tap outside the panel, to return to the book.
+4. Press Back, or tap outside the panel, to return to the book. The power click and a side button set to
+   Word Lookup close it too. This also works while the reader connects or translates, so a translation started
+   by mistake can be stopped straight away. Once Wi-Fi was on, the reader restarts into the book when you close
+   the panel, which takes a few seconds.
 
 <p align="center"><img src="docs/images/screenshots/translate-page.png" width="260" alt="A page translation in the floating panel"></p>
 

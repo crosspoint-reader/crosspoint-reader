@@ -51,7 +51,10 @@ class HalClock {
   //
   // Debouncing (skip if already synced once) is enforced by the caller, not here,
   // so the HAL stays free of any app-layer settings dependency.
-  bool syncFromNTP();
+  //
+  // `shouldAbort`, when given, is polled while waiting for the answer; true stops the wait and the
+  // sync reports failure.
+  bool syncFromNTP(bool (*shouldAbort)(void* ctx) = nullptr, void* ctx = nullptr);
 
   // --- System-time keeping for devices WITHOUT the DS3231 (X4) ---
   // The ESP32's internal RTC timer keeps time(nullptr) ticking across deep sleep and software

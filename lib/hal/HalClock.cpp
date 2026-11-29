@@ -122,7 +122,7 @@ bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
   return true;
 }
 
-bool HalClock::syncFromNTP() {
+bool HalClock::syncFromNTP(bool (*shouldAbort)(void* ctx), void* ctx) {
   if (WiFi.status() != WL_CONNECTED) {
     LOG_ERR("CLK", "WiFi not connected, cannot sync NTP");
     return false;
@@ -174,6 +174,11 @@ bool HalClock::syncFromNTP() {
       // Deliberately not `ok`: a board with no RTC to write is still synced, and
       // WifiSelectionActivity latches clockHasBeenSynced on this result.
       return true;
+    }
+    if (shouldAbort && shouldAbort(ctx)) {
+      LOG_INF("CLK", "NTP sync cancelled");
+      setTimezone(savedTz);
+      return false;
     }
     delay(100);
   }

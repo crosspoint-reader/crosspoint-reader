@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include "PanelInput.h"
 #include "activities/Activity.h"
 #include "components/PanelTextPages.h"
 
@@ -73,6 +74,12 @@ class EpubReaderTranslationActivity final : public Activity {
   void startWifiSelection();
   void stepPage(int direction);
   void cancel();
+  // Back, a tap outside the panel, the power click or the side Word Lookup button: the panel closes.
+  static bool isCloseEvent(PanelInput::Event event);
+  // Polled while the request blocks: reads the input once and latches a close.
+  bool closeRequestedDuringRequest();
+  bool closeRequested = false;
+  uint32_t lastCloseCheckMs = 0;
 
   bool readApiKey(std::string& keyOut);
   bool callGeminiApi(const std::string& apiKey);

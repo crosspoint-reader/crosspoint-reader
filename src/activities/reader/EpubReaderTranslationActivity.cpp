@@ -203,10 +203,17 @@ void EpubReaderTranslationActivity::pollQuickConnect() {
     // Same clock rule as the Wi-Fi list: any connection is a chance to correct the time, which
     // TLS certificate checks and the reading stats both depend on.
     if (!SETTINGS.clockHasBeenSynced || !HalClock::systemTimeValid() || !halClock.isAvailable()) {
-      if (halClock.syncFromNTP() && !SETTINGS.clockHasBeenSynced) {
+      const auto abortSync = [](void* self) {
+        return static_cast<EpubReaderTranslationActivity*>(self)->closeRequestedDuringRequest();
+      };
+      if (halClock.syncFromNTP(abortSync, this) && !SETTINGS.clockHasBeenSynced) {
         SETTINGS.clockHasBeenSynced = 1;
         SETTINGS.saveToFile();
       }
+    }
+    if (closeRequested) {
+      cancel();
+      return;
     }
     onWifiComplete(true);
     return;
@@ -319,8 +326,16 @@ int EpubReaderTranslationActivity::postToModel(const std::string& apiKey, const 
   }
   http.addHeader("Content-Type", "application/json");
 
-  const int httpCode = http.POST(body);
-  response = http.getString();
+  // Through the abort callback so Back or a tap outside the panel stops the connection, the
+  // handshake or the wait for the answer, not only the reading of it.
+  response.clear();
+  const int httpCode = http.sendRequest(
+      "POST", reinterpret_cast<const uint8_t*>(body.data()), body.size(),
+      [&response](const uint8_t* data, const size_t len) {
+        response.append(reinterpret_cast<const char*>(data), len);
+        return true;
+      },
+      [this] { return closeRequestedDuringRequest(); });
   http.end();
 
   LOG_DBG("XLAT", "%s: HTTP %d (%u bytes)", model.c_str(), httpCode, static_cast<unsigned>(response.size()));
@@ -371,7 +386,7 @@ bool EpubReaderTranslationActivity::callGeminiApi(const std::string& apiKey) {
   }
   int httpCode = 0;
   std::string response;
-  for (int i = 0; i < modelCount; ++i) {
+  for (int i = 0; i < modelCount && !closeRequested; ++i) {
     httpCode = postToModel(apiKey, models[i], response);
     if (httpCode == 200 && !response.empty()) break;
     if (httpCode != 503 && httpCode != 429 && httpCode != 404) break;
@@ -379,6 +394,10 @@ bool EpubReaderTranslationActivity::callGeminiApi(const std::string& apiKey) {
       LOG_INF("XLAT", "%s answered %d; trying %s", models[i].c_str(), httpCode, models[i + 1].c_str());
   }
 
+  if (closeRequested) {
+    LOG_INF("XLAT", "Translation cancelled");
+    return false;
+  }
   if (httpCode != 200 || response.empty()) {
     LOG_ERR("XLAT", "API call failed: http=%d", httpCode);
     errorMessage = translationHttpError(httpCode);
@@ -426,7 +445,12 @@ void EpubReaderTranslationActivity::onWifiComplete(bool success) {
   }
   requestUpdateAndWait();
 
-  if (callGeminiApi(apiKey)) {
+  const bool translated = callGeminiApi(apiKey);
+  if (closeRequested) {
+    cancel();
+    return;
+  }
+  if (translated) {
     RenderLock lock(*this);
     const auto body = DictionaryPanel::compute(renderer).body;
     textPages.layout(renderer, TRANSLATION_FONT_ID, translatedText, body.width, body.height);
@@ -441,6 +465,23 @@ void EpubReaderTranslationActivity::onWifiComplete(bool success) {
 
 void EpubReaderTranslationActivity::cancel() { finishCancelled(); }
 
+bool EpubReaderTranslationActivity::isCloseEvent(const PanelInput::Event event) {
+  return event == PanelInput::Event::Back || event == PanelInput::Event::LongBack ||
+         event == PanelInput::Event::CloseAll || event == PanelInput::Event::SideToggle;
+}
+
+bool EpubReaderTranslationActivity::closeRequestedDuringRequest() {
+  if (closeRequested) return true;
+  // Called for every header byte: read the input at most every 30 ms.
+  const uint32_t now = millis();
+  if (now - lastCloseCheckMs < 30) return false;
+  lastCloseCheckMs = now;
+  // The main loop is blocked in the request, so read the buttons and the touch panel here.
+  mappedInput.update();
+  closeRequested = isCloseEvent(PanelInput::read(renderer, mappedInput, nullptr, false, false, pageTurnReversed).event);
+  return closeRequested;
+}
+
 void EpubReaderTranslationActivity::stepPage(const int direction) {
   if (state != SHOWING_RESULT) return;
   const int next = currentPage + direction;
@@ -450,7 +491,9 @@ void EpubReaderTranslationActivity::stepPage(const int direction) {
 }
 
 void EpubReaderTranslationActivity::loop() {
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  // Every state closes the same way, the connect to the saved network included.
+  const auto input = PanelInput::read(renderer, mappedInput, nullptr, false, false, pageTurnReversed);
+  if (isCloseEvent(input.event)) {
     cancel();
     return;
   }
@@ -460,18 +503,16 @@ void EpubReaderTranslationActivity::loop() {
   }
 
   // One translation, so reading on and skipping both turn its pages.
-  const auto input = PanelInput::read(renderer, mappedInput, nullptr, false, false, pageTurnReversed);
   switch (input.event) {
+    case PanelInput::Event::Back:
     case PanelInput::Event::LongBack:
     case PanelInput::Event::CloseAll:
     case PanelInput::Event::SideToggle:
-      cancel();
-      return;
+      return;  // closed above
     case PanelInput::Event::ReadOn:
     case PanelInput::Event::Skip:
       stepPage(input.direction);
       return;
-    case PanelInput::Event::Back:  // read above, before the connection is polled
     case PanelInput::Event::Confirm:
     case PanelInput::Event::StartCursor:
     case PanelInput::Event::CursorPick:
