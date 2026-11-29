@@ -42,14 +42,14 @@ int mangaProgressPercent(const std::string& path) {
   HalFile progressFile;
   uint8_t data[4];
   if (!Storage.openFileForRead("PROG", cachePath + "/progress.bin", progressFile) || progressFile.read(data, 4) != 4) {
-    return 0;
+    return -1;
   }
   const uint32_t currentPage = readLe32(data);
   HalFile idxFile;
   uint8_t header[8];
-  if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return 0;
+  if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return -1;
   const uint32_t totalPages = readLe32(header + 4);
-  if (totalPages == 0) return 0;
+  if (totalPages == 0) return -1;
   const int percent =
       static_cast<int>(static_cast<float>(currentPage) / static_cast<float>(totalPages) * 100.0f + 0.5f);
   return std::clamp(percent, 0, 100);
@@ -177,31 +177,42 @@ bool markBookUnread(const std::string& path) {
   return Storage.remove(progressPath.c_str());
 }
 
+int xtcProgressPercent(const std::string& path) {
+  if (!FsHelpers::hasXtcExtension(path)) return -1;
+  HalFile progressFile;
+  uint8_t data[4];
+  if (!Storage.openFileForRead("PROG", bookCachePath(path) + "/progress.bin", progressFile) ||
+      progressFile.read(data, sizeof(data)) != sizeof(data)) {
+    return -1;
+  }
+  const uint32_t page = readLe32(data);
+  HalFile xtcFile;
+  uint8_t header[8];
+  if (!Storage.openFileForRead("PROG", path, xtcFile) || xtcFile.read(header, sizeof(header)) != sizeof(header)) {
+    return -1;
+  }
+  const uint32_t pageCount = header[6] | (header[7] << 8);  // XtcHeader::pageCount at offset 0x06
+  if (pageCount == 0) return -1;
+  if (page >= pageCount) return 100;
+  // The XTC reader's own count: the page on screen is read.
+  return static_cast<int>((page + 1) * 100 / pageCount);
+}
+
 int loadOwnBookProgress(const std::string& path) {
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    // From the cache alone, as the Library reads it. Opening the book for this ran once per
-    // cover on Home, on the loop task: every open re-reads the metadata cache, and a book whose
-    // content takes seconds to open stalled the screen for that long on each visit.
-    return EpubProgress::percentFromCache(bookCachePath(path), "HOME");
+    // From the cache alone, without opening the book: opening re-reads the metadata cache, which
+    // stalled Home for seconds per cover.
+    return EpubProgress::percentFromCache(bookCachePath(path), "PROG");
   }
-  if (FsHelpers::hasXtcExtension(path)) {
-    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
-    if (!xtc) {
-      LOG_ERR("HOME", "OOM: XTC progress metadata");
-      return -1;
-    }
-    if (!xtc->load()) return -1;
-    HalFile file;
-    uint8_t data[4]{};
-    if (!Storage.openFileForRead("HOME", xtc->getCachePath() + "/progress.bin", file) || file.read(data, 4) != 4)
-      return -1;
-    const uint32_t page = readLe32(data);
-    if (xtc->getPageCount() == 0) return -1;
-    if (page >= xtc->getPageCount()) return 100;
-    return xtc->calculateProgress(page);
-  }
+  if (FsHelpers::hasXtcExtension(path)) return xtcProgressPercent(path);
   return mangaProgressPercent(path);
 }
+
+int badgePercent(const std::string& path, const int percent) {
+  return percent < 0 && !bookCachePath(path).empty() ? 0 : percent;
+}
+
+int loadBadgeProgress(const std::string& path) { return badgePercent(path, loadBookProgress(path)); }
 
 int loadBookProgress(const std::string& path) {
   const int percent = loadOwnBookProgress(path);

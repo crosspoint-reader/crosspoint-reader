@@ -10,6 +10,7 @@
 #include "ClippingStore.h"
 #include "RecentBooksStore.h"
 #include "util/BookInsights.h"
+#include "util/BookProgress.h"
 #include "util/BookWalk.h"
 #include "util/BookmarkUtil.h"
 
@@ -47,23 +48,6 @@ std::string rebase(const std::string& bookPath, const std::string& oldRoot, cons
 
 }  // namespace
 
-std::string bookCachePath(const std::string& path) {
-  const char* prefix = nullptr;
-  // TXT and Markdown are read through the EPUB pipeline, so they carry an epub_ cache.
-  if (FsHelpers::hasReflowableBookExtension(path)) {
-    prefix = "epub_";
-  } else if (FsHelpers::hasXtcExtension(path)) {
-    prefix = "xtc_";
-  } else if (manga::MangaBook::isMangaFolder(path)) {
-    // A manga book's index and progress live under this hash the same way an EPUB's do, so a
-    // rename has to carry them too.
-    return manga::MangaBook::cachePathFor(path);
-  } else {
-    return "";
-  }
-  return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
-}
-
 bool renamePathWithState(const std::string& oldPath, const std::string& newPath, const char* logTag) {
   // Pass 1: move every book's cache and bookmarks to the names the new path implies. Stops at the
   // first failure, and pass 1b puts back everything pass 1 moved -- all-or-nothing, so the card is
@@ -73,8 +57,8 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
     const std::string newBookPath = rebase(bookPath, oldPath, newPath);
     bool cacheMoved = false;
     bool marksMoved = false;
-    const std::string oldCache = bookCachePath(bookPath);
-    const std::string newCache = bookCachePath(newBookPath);
+    const std::string oldCache = ::bookCachePath(bookPath);
+    const std::string newCache = ::bookCachePath(newBookPath);
     if (!moveState(oldCache, newCache, cacheMoved, logTag)) {
       allMoved = false;
       return false;
@@ -92,7 +76,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   const auto rollBackState = [&]() {
     bookwalk::forEachBook(oldPath, 0, [&](const std::string& bookPath) {
       const std::string newBookPath = rebase(bookPath, oldPath, newPath);
-      moveStateBack(bookCachePath(newBookPath), bookCachePath(bookPath), logTag);
+      moveStateBack(::bookCachePath(newBookPath), ::bookCachePath(bookPath), logTag);
       if (FsHelpers::hasReflowableBookExtension(bookPath)) {
         moveStateBack(BookmarkUtil::getBookmarkPath(newBookPath), BookmarkUtil::getBookmarkPath(bookPath), logTag);
       }
@@ -118,7 +102,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   // so each entry is mapped back to find what it used to be.
   bookwalk::forEachBook(newPath, 0, [&](const std::string& newBookPath) {
     const std::string oldBookPath = rebase(newBookPath, newPath, oldPath);
-    RECENT_BOOKS.updatePath(oldBookPath, newBookPath, bookCachePath(oldBookPath), bookCachePath(newBookPath));
+    RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath), ::bookCachePath(newBookPath));
     return true;
   });
   // Pass 4: insights, which are filed under the book path too.
