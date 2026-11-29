@@ -1,5 +1,7 @@
 #include "Furigana.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstdint>
 
@@ -16,19 +18,6 @@ uint32_t nextCp(const std::string_view s, size_t& at) {
   return cp;
 }
 
-void appendCp(std::string& out, const uint32_t cp) {
-  if (cp < 0x80) {
-    out += static_cast<char>(cp);
-  } else if (cp < 0x800) {
-    out += static_cast<char>(0xC0 | (cp >> 6));
-    out += static_cast<char>(0x80 | (cp & 0x3F));
-  } else {
-    out += static_cast<char>(0xE0 | (cp >> 12));
-    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-    out += static_cast<char>(0x80 | (cp & 0x3F));
-  }
-}
-
 bool isKana(const uint32_t cp) { return cp >= 0x3041 && cp <= 0x30FF; }
 
 uint32_t fold(const uint32_t cp) { return cp >= 0x30A1 && cp <= 0x30F6 ? cp - 0x60 : cp; }
@@ -36,7 +25,7 @@ uint32_t fold(const uint32_t cp) { return cp >= 0x30A1 && cp <= 0x30F6 ? cp - 0x
 std::string folded(const std::string_view text) {
   std::string out;
   out.reserve(text.size());
-  for (size_t at = 0; at < text.size();) appendCp(out, fold(nextCp(text, at)));
+  for (size_t at = 0; at < text.size();) utf8AppendCodepoint(fold(nextCp(text, at)), out);
   return out;
 }
 
