@@ -155,7 +155,11 @@ void HalGPIO::begin() {
   if (deviceIsX3() || BoardConfig::ACTIVE.usbDetect < 0) {
     usbPollStop = false;
     usbPollRunning = true;
-    if (xTaskCreate(usbPollTaskEntry, "usb_poll", 4096, nullptr, 2, nullptr) != pdPASS) {
+    // One cached I2C read per 500ms. Measured peak 1.1KB on the S31; the
+    // traced worst case (charger-read failure falling back to the gauge,
+    // extra I2C transactions but no added depth) runs ~1.5KB. 2KB holds
+    // ~1.4x that worst case. The X3 shares this driver path unmeasured.
+    if (xTaskCreate(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr) != pdPASS) {
       usbPollRunning = false;
       LOG_ERR("GPIO", "USB poller unavailable; using main-loop reads");
     }

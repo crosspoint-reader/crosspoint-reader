@@ -53,11 +53,13 @@ void ActivityManager::begin() {
   constexpr BaseType_t renderTaskCore = 0;
 #endif
 #if CROSSPOINT_VECTOR_FONTS
-  // FreeType rasterization runs on this task, and the deepest observed chain
-  // is a glyph fault DURING LAYOUT: expat + parser + line-layout frames
-  // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
-  // stack-resident band pool on top — a measured ~8KB peak that trips the
-  // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
+  // FreeType rasterization and bitmap UI fonts share this task. The bitmap
+  // path peaks at 6.2KB (task high-water, S31). The vector-font chain — a
+  // glyph fault during layout: expat + parser + layout frames plus the scan
+  // converter's 4KB stack-resident FT_RENDER_POOL_SIZE band pool — measured
+  // about 8KB on Xtensa boards and is unmeasured on RISC-V, where frames run
+  // deeper. 16KB keeps headroom over both; measure the vector chain on this
+  // architecture before trimming.
   constexpr uint32_t renderTaskStackBytes = 16384;
 #else
   constexpr uint32_t renderTaskStackBytes = 8192;
