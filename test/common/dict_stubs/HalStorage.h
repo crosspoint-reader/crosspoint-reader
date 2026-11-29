@@ -4,6 +4,7 @@
 // depends on (int read(), size_t size(), bool seek()/isOpen()/close()).
 #include <sys/stat.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -84,6 +85,9 @@ class HalStorage {
     out = HalFile(h);
     return true;
   }
+  bool replaceFile(const char* tmp, const char* p) {
+    return ::rename(testRootPath(tmp).c_str(), testRootPath(p).c_str()) == 0;
+  }
   bool openFileForWrite(const char*, const char* p, HalFile& out) {
     FILE* h = fopen(testRootPath(p).c_str(), "wb");
     if (!h) return false;
@@ -101,3 +105,8 @@ struct EspStubClass {
   unsigned getFreeHeap() const { return 0x7FFFFFFFu; }
 };
 inline EspStubClass ESP;
+
+inline unsigned long millis() {
+  using namespace std::chrono;
+  return static_cast<unsigned long>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}

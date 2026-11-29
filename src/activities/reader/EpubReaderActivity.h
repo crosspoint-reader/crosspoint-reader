@@ -1,4 +1,5 @@
 #pragma once
+#include <DictIndex.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -895,6 +896,11 @@ class EpubReaderActivity final : public ReaderActivity {
   void stepDictionaryIndexing();
   // The StarDict folders a lookup in this book asks, in order.
   void lookupDictionaryFolders(std::vector<std::string>& out) const;
+  // Builds a missing or stale .spx sidecar for the Japanese/Chinese dictionaries while the reader
+  // rests on a page; the prescan waits for it, since it is slow without one.
+  std::unique_ptr<DictIndex::SpxBuilder> spxBuilder_;
+  bool spxChecked_ = false;
+  void stepSpxBuild();
   // Footnotes and translation float over the page. Picked from the reader menu, the framebuffer
   // still holds the menu, so they wait for render() to put the page back first: render() sets
   // panelPageReady once the page is drawn, and the next readerLoop() opens the panel.
