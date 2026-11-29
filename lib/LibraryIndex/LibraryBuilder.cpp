@@ -1121,12 +1121,7 @@ bool isLibraryBookFile(const std::string_view path) {
     const size_t slash = relativePath.find('/', start);
     const std::string_view name = relativePath.substr(start, slash - start);
     if (name != "." && isHiddenOrSidecar(name)) return false;
-    if (slash == std::string_view::npos) {
-      // Firmware-written text files are not books. They stay reachable from
-      // the file browser.
-      if (equalsLowerAscii(name, "my clippings.txt") || equalsLowerAscii(name, "crash_report.txt")) return false;
-      break;
-    }
+    if (slash == std::string_view::npos) break;
     start = slash + 1;
   }
   if (FsHelpers::isDeviceTextFile(path)) return false;

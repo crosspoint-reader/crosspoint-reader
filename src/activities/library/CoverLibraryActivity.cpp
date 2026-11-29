@@ -632,6 +632,13 @@ bool CoverLibraryActivity::stepSeriesScan() {
   return false;
 }
 
+bool CoverLibraryActivity::listedInActiveDir(const std::string& path) const {
+  // Clamped: deleting a book during the scan can shrink results below the folder's start.
+  const size_t start = std::min(scan_.dirResultsStart, scan_.results.size());
+  return std::any_of(scan_.results.begin() + static_cast<std::ptrdiff_t>(start), scan_.results.end(),
+                     [&path](const RecentBook& book) { return book.path == path; });
+}
+
 void CoverLibraryActivity::scanDirectoryEntry() {
   if (!scan_.activeDir) {
     scan_.activeDirPath = std::move(scan_.dirStack.back());
@@ -643,6 +650,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
       return;
     }
     scan_.activeDir.rewindDirectory();
+    scan_.dirResultsStart = scan_.results.size();
   }
 
   auto file = scan_.activeDir.openNextFile();
@@ -670,6 +678,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
       scan_.dirStack.push_back(std::move(fullPath));
       return;
     }
+    if (listedInActiveDir(fullPath)) return;
     RecentBook book{fullPath, name, "", ""};
     const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
                                      [&fullPath](const RecentBook& item) { return item.path == fullPath; });
@@ -678,13 +687,10 @@ void CoverLibraryActivity::scanDirectoryEntry() {
     return;
   }
 
+  // The list Library's rule for which files are books. A zero-length file is a dangling directory
+  // entry that cannot open, so it is left out as the list Library leaves it out.
   const std::string_view filename{name};
-  if ((!FsHelpers::hasEpubExtension(filename) && !FsHelpers::hasXtcExtension(filename) &&
-       !FsHelpers::hasTxtExtension(filename) && !FsHelpers::hasMarkdownExtension(filename) &&
-       !FsHelpers::hasMatchaExtension(filename)) ||
-      FsHelpers::isDeviceTextFile(name)) {
-    return;
-  }
+  if (!library::isLibraryBookFile(fullPath) || file.fileSize() == 0 || listedInActiveDir(fullPath)) return;
 
   const auto dot = filename.find_last_of('.');
   RecentBook book{fullPath, std::string(dot == std::string_view::npos ? filename : filename.substr(0, dot)), "", ""};
