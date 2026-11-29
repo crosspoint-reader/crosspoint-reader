@@ -1228,6 +1228,7 @@ void EpubReaderActivity::readerLoop() {
       return;
     }
   }
+  stepSpxBuild();
   stepLookupPrescan();
   stepDictionaryIndexing();
   stepCharScan();
@@ -6646,6 +6647,30 @@ void EpubReaderActivity::stepDictionaryIndexing() {
   if (dictIndexer_->step(INDEX_SLICE_MS) != Dictionary::IndexStep::Running) dictIndexer_.reset();
 }
 
+void EpubReaderActivity::stepSpxBuild() {
+  constexpr unsigned long SPX_REST_MS = 1500;  // after the page is up: past a run of turns
+  constexpr uint32_t SPX_SLICE_MS = 20;
+  constexpr uint32_t SPX_MIN_ALLOC = 20 * 1024;
+  if (spxChecked_ && !spxBuilder_) return;
+  if (!epub || !(isJapaneseBook() || isChineseBook()) || !DictIndex::isAvailable() || prescan_ ||
+      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
+      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < SPX_REST_MS ||
+      mappedInput.anyButtonDownRaw() || RenderLock::peek() || ESP.getMaxAllocHeap() < SPX_MIN_ALLOC) {
+    return;
+  }
+  if (!spxBuilder_) {
+    spxChecked_ = true;
+    auto builder = makeUniqueNoThrow<DictIndex::SpxBuilder>();
+    if (!builder || !builder->startNext()) return;
+    spxBuilder_ = std::move(builder);
+  }
+  const auto result = spxBuilder_->step(SPX_SLICE_MS);
+  if (result == DictIndex::SpxBuilder::Step::Running) return;
+  // Done or failed: go on with the next dictionary that needs one. A failure is not recorded, so
+  // the next time the book opens tries again.
+  if (!spxBuilder_->startNext()) spxBuilder_.reset();
+}
+
 void EpubReaderActivity::stepLookupPrescan() {
   const ResidentFiles::NoLoads noLoads;            // a slice must not stall on a whole-file read
   constexpr unsigned long PRESCAN_REST_MS = 1500;  // after the page is up: past a run of turns
@@ -6658,10 +6683,12 @@ void EpubReaderActivity::stepLookupPrescan() {
   }
   // Only where it is cheap to hold: the scan and the dictionary caches need internal heap the
   // X3/X4 cannot spare in the background, and a lookup there still scans on open.
-  if (page < 0 || !epub || HalMemory::getPsramHeap().totalBytes == 0 || !DictIndex::isAvailable() ||
-      !(isJapaneseBook() || isChineseBook()) || verticalBuildInProgress_.load(std::memory_order_relaxed) ||
-      (section && section->isBuilding()) || overlay != Overlay::None || lastRenderCompleteMs == 0 ||
-      millis() - lastRenderCompleteMs < PRESCAN_REST_MS || mappedInput.anyButtonDownRaw()) {
+  // Without a current .spx a page's scan takes tens of seconds: check for it first.
+  if (page < 0 || !epub || !spxChecked_ || spxBuilder_ || HalMemory::getPsramHeap().totalBytes == 0 ||
+      !DictIndex::isAvailable() || !(isJapaneseBook() || isChineseBook()) ||
+      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
+      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < PRESCAN_REST_MS ||
+      mappedInput.anyButtonDownRaw()) {
     return;
   }
   const std::string cachePath = epub->getCachePath() + "/wlscan.bin";

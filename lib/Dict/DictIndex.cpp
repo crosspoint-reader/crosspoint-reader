@@ -389,6 +389,10 @@ void saveCoarseSidecar(const char* idxPath, const CoarseEntry* coarse, uint32_t 
 void loadSpx(DictFileHandles& h, const char* idxPath, size_t recordCount) {
   char spxPath[64];
   if (!spxPathFor(idxPath, spxPath, sizeof(spxPath))) return;
+  if (!Storage.exists(spxPath)) {
+    LOG_ERR("DICT", "spx %s missing: lookups search the whole .idx until it is built", spxPath);
+    return;
+  }
   if (!Storage.openFileForRead("DICT", spxPath, h.spxFile)) return;
 
   uint8_t header[SPX_HEADER_SIZE];
@@ -1055,4 +1059,132 @@ void DictIndex::logAndResetStats(const char* label) {
   g_recordCacheMisses = 0;
   g_fineReads = 0;
   g_fineHits = 0;
+}
+
+namespace {
+
+// Whether idxPath's .spx exists and was built from an .idx of recordCount records.
+bool spxIsCurrent(const char* idxPath, const uint32_t recordCount) {
+  char spxPath[64];
+  if (!spxPathFor(idxPath, spxPath, sizeof(spxPath)) || !Storage.exists(spxPath)) return false;
+  HalFile spx;
+  if (!Storage.openFileForRead("DICT", spxPath, spx)) return false;
+  uint8_t header[SPX_HEADER_SIZE];
+  if (spx.read(header, SPX_HEADER_SIZE) != static_cast<int>(SPX_HEADER_SIZE)) return false;
+  uint32_t version, stride, idxCount, fineCount;
+  std::memcpy(&version, header + 8, 4);
+  std::memcpy(&stride, header + 12, 4);
+  std::memcpy(&idxCount, header + 16, 4);
+  std::memcpy(&fineCount, header + 20, 4);
+  // A file cut short keeps a valid header but fails loadSpx() without a word: check its length too.
+  return std::memcmp(header, SPX_MAGIC, sizeof(SPX_MAGIC)) == 0 && version == SPX_VERSION && stride != 0 &&
+         fineCount != 0 && idxCount == recordCount &&
+         spx.fileSize() == SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE;
+}
+
+// Same stride as scripts/gen_dict_spx.py, so a sidecar from either is the same file.
+constexpr uint32_t SPX_STRIDE = 48;
+
+}  // namespace
+
+DictIndex::SpxBuilder::~SpxBuilder() { abandon(); }
+
+void DictIndex::SpxBuilder::abandon() {
+  if (!active) return;
+  active = false;
+  idx.close();
+  out.close();  // close before remove of the same path
+  Storage.remove(tmpPath);
+}
+
+bool DictIndex::SpxBuilder::startNext() {
+  abandon();
+  const char* (*const slots[])() = {&DictIndex::vocabIdxPath, &DictIndex::namesIdxPath, &DictIndex::grammarIdxPath,
+                                    &DictIndex::kanjiIdxPath};
+  while (nextSlot < sizeof(slots) / sizeof(slots[0])) {
+    const char* path = slots[nextSlot++]();
+    if (!path || !Storage.exists(path)) continue;
+    const size_t len = std::strlen(path);
+    if (len + 1 > sizeof(idxPath) || len + 5 > sizeof(tmpPath)) continue;
+    std::memcpy(idxPath, path, len + 1);
+    if (!Storage.openFileForRead("DICT", idxPath, idx)) continue;
+    const size_t size = idx.fileSize();
+    if (size == 0 || size % sizeof(DictIndexRecord) != 0) {
+      idx.close();
+      continue;
+    }
+    recordCount = static_cast<uint32_t>(size / sizeof(DictIndexRecord));
+    if (spxIsCurrent(idxPath, recordCount)) {
+      idx.close();
+      continue;
+    }
+    if (!spxPathFor(idxPath, tmpPath, sizeof(tmpPath))) {
+      idx.close();
+      continue;
+    }
+    std::memcpy(tmpPath + std::strlen(tmpPath), ".tmp", 5);
+    fineCount = (recordCount + SPX_STRIDE - 1) / SPX_STRIDE;
+    if (!Storage.openFileForWrite("DICT", tmpPath, out)) {
+      idx.close();
+      continue;
+    }
+    uint8_t header[SPX_HEADER_SIZE] = {};
+    std::memcpy(header, SPX_MAGIC, sizeof(SPX_MAGIC));
+    const uint32_t fields[5] = {SPX_VERSION, SPX_STRIDE, recordCount, fineCount, 0};
+    std::memcpy(header + 8, fields, sizeof(fields));
+    active = true;
+    if (out.write(header, SPX_HEADER_SIZE) != SPX_HEADER_SIZE) {
+      abandon();
+      continue;
+    }
+    written = 0;
+    startMs = millis();
+    LOG_INF("DICT", "Building the .spx of %s (%u records)", idxPath, static_cast<unsigned>(recordCount));
+    return true;
+  }
+  return false;
+}
+
+DictIndex::SpxBuilder::Step DictIndex::SpxBuilder::step(const uint32_t budgetMs) {
+  if (!active) return Step::Done;
+  const unsigned long sliceStart = millis();
+  uint8_t key[SPX_KEY_SIZE];
+  // One headword every SPX_STRIDE records: a seek and a 32-byte read touch one sector, so
+  // this reads about a quarter of the .idx.
+  while (written < fineCount && millis() - sliceStart < budgetMs) {
+    const size_t offset = static_cast<size_t>(written) * SPX_STRIDE * sizeof(DictIndexRecord);
+    if (!idx.seek(offset) || idx.read(key, SPX_KEY_SIZE) != static_cast<int>(SPX_KEY_SIZE) ||
+        out.write(key, SPX_KEY_SIZE) != SPX_KEY_SIZE) {
+      LOG_ERR("DICT", "spx build of %s failed at checkpoint %u", idxPath, static_cast<unsigned>(written));
+      abandon();
+      return Step::Failed;
+    }
+    written++;
+  }
+  if (written < fineCount) return Step::Running;
+
+  idx.close();
+  const size_t builtSize = out.fileSize();
+  out.close();
+  if (builtSize != SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE) {
+    LOG_ERR("DICT", "spx build of %s wrote %u bytes; discarded", idxPath, static_cast<unsigned>(builtSize));
+    Storage.remove(tmpPath);
+    active = false;
+    return Step::Failed;
+  }
+  char spxPath[64];
+  spxPathFor(idxPath, spxPath, sizeof(spxPath));
+  // Cached lookup handles hold the old .spx open; close them before it is replaced.
+  DictIndex::releaseCaches();
+  char spcPath[64];
+  if (spxcPathFor(idxPath, spcPath, sizeof(spcPath))) Storage.remove(spcPath);  // keys of the old .spx
+  if (!Storage.replaceFile(tmpPath, spxPath)) {
+    LOG_ERR("DICT", "Could not move %s into place", tmpPath);
+    Storage.remove(tmpPath);
+    active = false;
+    return Step::Failed;
+  }
+  active = false;
+  LOG_INF("DICT", "Built %s: %u checkpoints in %lu ms", spxPath, static_cast<unsigned>(fineCount), millis() - startMs);
+  return Step::Done;
 }

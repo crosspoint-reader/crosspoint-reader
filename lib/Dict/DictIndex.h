@@ -1,5 +1,7 @@
 #pragma once
 
+#include <HalStorage.h>
+
 #include <cstdint>
 #include <string>
 
@@ -164,6 +166,35 @@ class DictIndex {
   static bool fitsInHeap(size_t bytes);
 
   static void releaseCaches();
+
+  // Builds missing or stale .spx sidecars on the device, a slice at a time. Without one, every
+  // lookup binary-searches its .idx on the SD card and one page's scan takes tens of seconds.
+  class SpxBuilder {
+   public:
+    SpxBuilder() = default;
+    ~SpxBuilder();  // an unfinished sidecar is removed
+    SpxBuilder(const SpxBuilder&) = delete;
+    SpxBuilder& operator=(const SpxBuilder&) = delete;
+
+    enum class Step : uint8_t { Running, Done, Failed };
+    // Starts the next dictionary whose .spx is missing or stale. False when none is left.
+    bool startNext();
+    // Writes checkpoints for about budgetMs. Done when this dictionary's .spx is in place.
+    Step step(uint32_t budgetMs);
+
+   private:
+    void abandon();
+    HalFile idx;
+    HalFile out;
+    char idxPath[64] = {};
+    char tmpPath[72] = {};
+    uint32_t recordCount = 0;
+    uint32_t fineCount = 0;
+    uint32_t written = 0;
+    uint8_t nextSlot = 0;
+    bool active = false;
+    unsigned long startMs = 0;
+  };
 
   // Diagnostic: logs and resets the running lookupExact()/record-cache counters. Call with a
   // label (e.g. "buildSelectableGlyphs") right after a scan to see the real call volume instead

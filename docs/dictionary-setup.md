@@ -126,7 +126,7 @@ python3 tools/dict_convert/convert_jmdict.py --lang yue \
   --jyutping cccedict-canto-readings.txt --output-dir /path/to/sd/dictionaries/yue/
 ```
 
-The converter writes the `.spx` sparse index that makes lookups fast itself; only a copy of the script run outside the repository needs `python3 scripts/gen_dict_spx.py` on the folder afterwards. CC-CEDICT is CC BY-SA; the MoE dictionary is CC BY-ND and is shortened for the screen without changing its wording; Tatoeba sentences are CC BY.
+The converter writes the `.spx` sparse index that makes lookups fast itself; only a copy of the script run outside the repository needs `python3 scripts/gen_dict_spx.py` on the folder afterwards. If a `.spx` file is missing or out of date, the reader builds it while a Japanese or Chinese book is open; lookups are slower until it is done. CC-CEDICT is CC BY-SA; the MoE dictionary is CC BY-ND and is shortened for the screen without changing its wording; Tatoeba sentences are CC BY.
 
 ## Korean
 
