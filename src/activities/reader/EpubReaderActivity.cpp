@@ -1677,17 +1677,20 @@ void EpubReaderActivity::readerLoop() {
   // A tap on a word looks it up, ahead of the menu's centre tap; a tap on empty space still opens the menu.
   // In the menu's zone a near miss still means the word: a full line around text, not half, so only
   // clearly empty space opens the menu.
+  // A tap the page could not answer for in time may have been on a word, so it does not open the
+  // menu. A lookup is not opened either: it would wait for the render lock through a chapter build.
+  bool tapUnanswered = false;
   if (!atEndOfBook && tapLooksUp) {
     int tapX = 0;
     int tapY = 0;
     if (mappedInput.wasScreenTapped(tapX, tapY) &&
-        textAtPoint(tapX, tapY, ReaderUtils::isInTouchMenuZone(renderer, tapX, tapY) ? 2 : 1)) {
+        textAtPoint(tapX, tapY, ReaderUtils::isInTouchMenuZone(renderer, tapX, tapY) ? 2 : 1, &tapUnanswered)) {
       openDictionaryWordSelect(/*pageOnScreen=*/true, tapX, tapY);
       return;
     }
   }
 
-  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
   if (confirmReleased || touchMenu) {
     if (touchMenu && !ignoreNextConfirmRelease) haptic_feedback::touchAction();
     if (ignoreNextConfirmRelease) {
@@ -5981,7 +5984,8 @@ void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, cons
   portEXIT_CRITICAL(&tapLinesMux_);
 }
 
-bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach) {
+bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, bool* const unknown) {
+  if (unknown) *unknown = false;
   if (!verticalSection) {
     // The lines recorded when the page was drawn, so a tap during its refresh still counts. A
     // fingertip is not a stylus: up to half a line around a line of text is still on it, and the
@@ -6005,9 +6009,12 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach) 
   const int fontId = effectiveReaderFontId();
   // A bounded wait: a page still drawing (the touch already stopped background work) ends within it,
   // so the tap is not misread as empty space; a chapter build can hold the lock for seconds and must
-  // not stall input that long.
+  // not stall input that long. A timeout reports neither text nor space (see `unknown`).
   RenderLock lock{RenderLock::TryFor{1500}};
-  if (!lock.held()) return false;
+  if (!lock.held()) {
+    if (unknown) *unknown = true;
+    return false;
+  }
   if (verticalSection) {
     struct Hit {
       int x;
