@@ -133,21 +133,13 @@ void utf8ComposeNfcInPlace(char* buffer) {
   *write = '\0';
 }
 
-int utf8CodepointLen(const unsigned char c) {
-  if (c < 0x80) return 1;          // 0xxxxxxx
-  if ((c >> 5) == 0x6) return 2;   // 110xxxxx
-  if ((c >> 4) == 0xE) return 3;   // 1110xxxx
-  if ((c >> 3) == 0x1E) return 4;  // 11110xxx
-  return 1;                        // fallback for invalid
-}
-
 uint32_t utf8NextCodepoint(const unsigned char** string) {
   if (**string == 0) {
     return 0;
   }
 
   const unsigned char lead = **string;
-  const int bytes = utf8CodepointLen(lead);
+  const int bytes = static_cast<int>(utf8CharLength(lead));
   const uint8_t* chr = *string;
 
   // Invalid lead byte (stray continuation byte 0x80-0xBF, or 0xFE/0xFF)
@@ -226,7 +218,7 @@ int utf8SafeTruncateBuffer(const char* buf, int len) {
   }
 
   // Determine expected length of the sequence starting at leadPos
-  int expectedLen = utf8CodepointLen(static_cast<unsigned char>(buf[leadPos]));
+  int expectedLen = static_cast<int>(utf8CharLength(static_cast<unsigned char>(buf[leadPos])));
   int actualLen = len - leadPos;
 
   if (actualLen < expectedLen && leadPos > 0) {

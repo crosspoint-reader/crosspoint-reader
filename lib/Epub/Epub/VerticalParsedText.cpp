@@ -21,28 +21,15 @@ namespace {
 // Encoding has no such difference and uses utf8AppendCodepoint() directly.
 uint32_t decodeUtf8At(const std::string& s, size_t i, size_t* bytesConsumed) {
   const unsigned char c0 = static_cast<unsigned char>(s[i]);
-  if (c0 < 0x80) {
+  // A malformed or truncated sequence is taken as its single lead byte, so the walk moves on.
+  if (i + utf8CharLength(c0) > s.size()) {
     *bytesConsumed = 1;
     return c0;
   }
-  if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
-    *bytesConsumed = 2;
-    return ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
-  }
-  if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
-    *bytesConsumed = 3;
-    return ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(s[i + 2]) & 0x3F);
-  }
-  if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
-    *bytesConsumed = 4;
-    return ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
-           ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(s[i + 3]) & 0x3F);
-  }
-  // Malformed byte -- treat as a single replacement-ish char and move on
-  // rather than getting stuck.
-  *bytesConsumed = 1;
-  return c0;
+  size_t next = i;
+  const uint32_t cp = utf8DecodeAt(s, next);
+  *bytesConsumed = next - i;
+  return cp;
 }
 
 uint32_t composeKanaDiacritic(uint32_t base, uint32_t mark) {

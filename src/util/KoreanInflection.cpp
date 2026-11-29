@@ -1,5 +1,7 @@
 #include "KoreanInflection.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -43,13 +45,9 @@ char32_t withFinal(const char32_t c, const int t) { return compose(initialOf(c),
 Word decode(const std::string& s) {
   Word out;
   for (size_t i = 0; i < s.size();) {
-    const auto c = static_cast<unsigned char>(s[i]);
-    const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-    if (i + n > s.size()) break;
-    char32_t cp = n == 1 ? c : c & (0xFF >> (n + 1));
-    for (size_t k = 1; k < n; k++) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+    const char32_t cp = utf8DecodeAt(s, i);
+    if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     out.push_back(cp);
-    i += n;
   }
   return out;
 }

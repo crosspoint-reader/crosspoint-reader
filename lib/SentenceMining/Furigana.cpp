@@ -2,21 +2,11 @@
 
 #include <Utf8.h>
 
-#include <algorithm>
 #include <cstdint>
 
 namespace furigana {
 
 namespace {
-
-uint32_t nextCp(const std::string_view s, size_t& at) {
-  const auto b = static_cast<unsigned char>(s[at]);
-  const int len = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xE ? 3 : (b >> 3) == 0x1E ? 4 : 1;
-  uint32_t cp = len == 1 ? b : b & (0xFF >> (len + 1));
-  for (int i = 1; i < len && at + i < s.size(); i++) cp = (cp << 6) | (static_cast<unsigned char>(s[at + i]) & 0x3F);
-  at = std::min(at + len, s.size());  // a cut-off character never steps past the end
-  return cp;
-}
 
 bool isKana(const uint32_t cp) { return cp >= 0x3041 && cp <= 0x30FF; }
 
@@ -25,7 +15,7 @@ uint32_t fold(const uint32_t cp) { return cp >= 0x30A1 && cp <= 0x30F6 ? cp - 0x
 std::string folded(const std::string_view text) {
   std::string out;
   out.reserve(text.size());
-  for (size_t at = 0; at < text.size();) utf8AppendCodepoint(fold(nextCp(text, at)), out);
+  for (size_t at = 0; at < text.size();) utf8AppendCodepoint(fold(utf8DecodeAt(text, at)), out);
   return out;
 }
 
@@ -88,7 +78,7 @@ std::string adaptToHeadword(const std::string_view surface, const std::string_vi
     size_t i = 0;
     while (i < text.size() && pos < headword.size()) {
       size_t ti = i, hi = pos;
-      if (nextCp(text, ti) != nextCp(headword, hi)) break;
+      if (utf8DecodeAt(text, ti) != utf8DecodeAt(headword, hi)) break;
       i = ti;
       pos = hi;
     }
@@ -127,7 +117,7 @@ std::string adaptToHeadword(const std::string_view surface, const std::string_vi
   if (!anyRuby) return {};
   // The rest of the headword (an inflected ending's dictionary form) must be kana.
   for (size_t at = pos; at < headword.size();) {
-    if (!isKana(nextCp(headword, at))) return {};
+    if (!isKana(utf8DecodeAt(headword, at))) return {};
   }
   out.append(headword.substr(pos));
   return out;

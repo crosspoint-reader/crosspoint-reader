@@ -4,6 +4,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -647,7 +648,7 @@ const char* DictIndex::slotTitle(const uint8_t dict) {
   if (start > 0) {
     start--;
     const auto lead = static_cast<unsigned char>(title[start]);
-    const int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    const int need = static_cast<int>(utf8CharLength(lead));
     if (len - start < need) title[start] = '\0';
   }
   return title;

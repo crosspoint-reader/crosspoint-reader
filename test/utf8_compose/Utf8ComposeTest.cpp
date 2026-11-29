@@ -161,3 +161,31 @@ TEST(Utf8ComposeNfcInPlace, PreservesMalformedAndTruncatedBytes) {
   utf8ComposeNfcInPlace(buffer);
   EXPECT_STREQ(buffer, "\xFF\xC3\xA9\xE1\x84");
 }
+
+TEST(Utf8Decode, DecodesEachSequenceLength) {
+  const std::string s = "a\xc3\xa9\xe3\x81\x82\xf0\xa0\xae\x9f";  // a é あ 𠮟
+  size_t pos = 0;
+  EXPECT_EQ(utf8DecodeAt(s, pos), 0x61u);
+  EXPECT_EQ(pos, 1u);
+  EXPECT_EQ(utf8DecodeAt(s, pos), 0xE9u);
+  EXPECT_EQ(pos, 3u);
+  EXPECT_EQ(utf8DecodeAt(s, pos), 0x3042u);
+  EXPECT_EQ(pos, 6u);
+  EXPECT_EQ(utf8DecodeAt(s, pos), 0x20B9Fu);
+  EXPECT_EQ(pos, s.size());
+}
+
+TEST(Utf8Decode, CutOffSequenceEndsTheWalk) {
+  const std::string s = "\xe3\x81";  // あ without its last byte
+  size_t pos = 0;
+  EXPECT_EQ(utf8DecodeAt(s, pos), 0u);
+  EXPECT_EQ(pos, s.size());
+}
+
+TEST(Utf8Decode, InvalidBytesAreOneByteLong) {
+  EXPECT_EQ(utf8CharLength(0x80), 1u);  // stray continuation byte
+  EXPECT_EQ(utf8CharLength(0xBF), 1u);
+  EXPECT_EQ(utf8CharLength(0xF8), 1u);  // not a lead byte
+  EXPECT_EQ(utf8CharLength(0xFF), 1u);
+  EXPECT_EQ(utf8CharLength(0xF0), 4u);
+}

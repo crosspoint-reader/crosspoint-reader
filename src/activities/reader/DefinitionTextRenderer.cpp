@@ -55,24 +55,9 @@ void trim(std::string& text) {
 bool isKanaOnly(const std::string& text) {
   bool hasKana = false;
   for (size_t i = 0; i < text.size();) {
-    const auto c = static_cast<unsigned char>(text[i]);
-    uint32_t cp = 0;
-    size_t len = 1;
-    if (c < 0x80) {
-      cp = c;
-    } else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
-      cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
-      len = 2;
-    } else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
-      cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      len = 3;
-    } else {
-      return false;
-    }
+    const uint32_t cp = utf8DecodeAt(text, i);
     if (cp < 0x3040 || cp > 0x30FF) return false;
     hasKana = true;
-    i += len;
   }
   return hasKana;
 }
@@ -327,22 +312,10 @@ bool parseTags(const std::string& line, const size_t start, std::string& grammar
 }
 
 bool containsJapanese(const std::string& text, const size_t startOffset = 0, size_t end = std::string::npos) {
-  end = std::min(end, text.size());
-  for (size_t i = startOffset; i < end;) {
-    const auto c = static_cast<unsigned char>(text[i]);
-    uint32_t cp = c;
-    size_t len = 1;
-    if ((c & 0xF0) == 0xE0 && i + 2 < end) {
-      cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      len = 3;
-    } else if ((c & 0xF0) == 0xF0 && i + 3 < end) {
-      len = 4;
-    } else if ((c & 0xE0) == 0xE0) {
-      return false;
-    }
+  const std::string_view range = std::string_view(text).substr(0, std::min(end, text.size()));
+  for (size_t i = startOffset; i < range.size();) {
+    const uint32_t cp = utf8DecodeAt(range, i);
     if ((cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xFF66 && cp <= 0xFF9F)) return true;
-    i += len;
   }
   return false;
 }
@@ -352,13 +325,6 @@ bool isNumberedSense(const std::string& text, size_t start, const size_t end) {
   const size_t digits = start;
   while (start < end && text[start] >= '0' && text[start] <= '9') start++;
   return start > digits && start + 1 < end && text[start] == '.' && text[start + 1] == ' ';
-}
-
-inline size_t utf8CharLen(const unsigned char c0) {
-  if (c0 >= 0xF0) return 4;
-  if (c0 >= 0xE0) return 3;
-  if (c0 >= 0xC0) return 2;
-  return 1;
 }
 
 // 75% of the selected lookup size: the grammar tags read as an annotation to the reading.
@@ -414,7 +380,7 @@ size_t wrapMetadataLine(const GfxRenderer& renderer, const int fontId, const uin
   size_t len = 0;
   size_t pos = start;
   while (pos < text.size()) {
-    size_t charLen = utf8CharLen(static_cast<unsigned char>(text[pos]));
+    size_t charLen = utf8CharLength(static_cast<unsigned char>(text[pos]));
     if (charLen > text.size() - pos) charLen = text.size() - pos;
     if (len + charLen + 1 > outCap) break;
     memcpy(out + len, text.data() + pos, charLen);
@@ -446,9 +412,7 @@ void drawPitchAccent(const GfxRenderer& renderer, const int fontId, const uint16
   int morae = 0;
   bounds[0] = 0;
   for (size_t i = 0; i < reading.size();) {
-    const auto c = static_cast<unsigned char>(reading[i]);
-    if (c != 0xE3 || i + 2 >= reading.size()) return;
-    const uint32_t cp = ((c & 0x0F) << 12) | ((reading[i + 1] & 0x3F) << 6) | (reading[i + 2] & 0x3F);
+    const uint32_t cp = utf8DecodeAt(reading, i);
     const bool kana = (cp >= 0x3041 && cp <= 0x309F) || (cp >= 0x30A0 && cp <= 0x30FF);
     if (!kana) return;
     static constexpr uint32_t kSmall[] = {0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3083, 0x3085, 0x3087, 0x308E,
@@ -458,7 +422,6 @@ void drawPitchAccent(const GfxRenderer& renderer, const int fontId, const uint16
       if (morae == 32) return;
       morae++;
     }
-    i += 3;
     bounds[morae] = i;
   }
   if (morae == 0 || downstep < 0 || downstep > morae) return;
@@ -844,22 +807,11 @@ void prewarmStyledText(GfxRenderer& renderer, const int fontId, const std::strin
   std::string latin[3];
   const auto appendByScript = [&text](const size_t start, const size_t end, std::string& cjkOut,
                                       std::string& latinOut) {
+    const std::string_view range = std::string_view(text).substr(0, end);
     for (size_t i = start; i < end;) {
-      const auto c0 = static_cast<unsigned char>(text[i]);
-      size_t len = c0 >= 0xF0 ? 4 : c0 >= 0xE0 ? 3 : c0 >= 0xC0 ? 2 : 1;
-      len = std::min(len, end - i);
-      uint32_t cp = c0;
-      if (len == 2) {
-        cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
-      } else if (len == 3) {
-        cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-             (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      } else if (len == 4) {
-        cp = ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
-             ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(text[i + 3]) & 0x3F);
-      }
-      (utf8IsCjkCodepoint(cp) ? cjkOut : latinOut).append(text, i, len);
-      i += len;
+      const size_t from = i;
+      const uint32_t cp = utf8DecodeAt(range, i);
+      (utf8IsCjkCodepoint(cp) ? cjkOut : latinOut).append(text, from, i - from);
     }
   };
 
@@ -960,22 +912,13 @@ int layoutScriptRuns(const GfxRenderer& renderer, const int fontId, std::string&
     runStart = end;
   };
   for (size_t pos = 0; pos < buf.size();) {
-    const auto c0 = static_cast<unsigned char>(buf[pos]);
-    const size_t len = std::min(utf8CharLen(c0), buf.size() - pos);
-    uint32_t cp = c0;
-    if (len == 3) {
-      cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(buf[pos + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(buf[pos + 2]) & 0x3F);
-    } else if (len == 4) {  // CJK Extension B and beyond (𠮟)
-      cp = ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(buf[pos + 1]) & 0x3F) << 12) |
-           ((static_cast<unsigned char>(buf[pos + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(buf[pos + 3]) & 0x3F);
-    }
+    const size_t from = pos;
+    const uint32_t cp = utf8DecodeAt(buf, pos);
     if (cp != ' ') {
       const int cjk = utf8IsCjkCodepoint(cp) ? 1 : 0;
-      if (runCjk >= 0 && cjk != runCjk) emitRun(pos);
+      if (runCjk >= 0 && cjk != runCjk) emitRun(from);
       runCjk = cjk;
     }
-    pos += len;
   }
   emitRun(buf.size());
   return advance;
@@ -1206,21 +1149,14 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
       size_t pos = remStart;
       const int lineWidth = availableWidth(firstParagraphLine);
       while (pos < remEndFixed) {
-        const auto c0 = static_cast<unsigned char>(text[pos]);
-        size_t charLen = utf8CharLen(c0);
-        if (charLen > remEndFixed - pos) charLen = remEndFixed - pos;
+        size_t next = pos;
+        const uint32_t cp = utf8DecodeAt(std::string_view(text).substr(0, remEndFixed), next);
+        const size_t charLen = next - pos;
         if (lineBuf.size() + charLen >= LINE_BUF_CAP) break;  // buffer full -> hard break, no realloc
         lineBuf.append(text, pos, charLen);
         if (layoutScriptRuns(renderer, fontId, lineBuf, 0, 0, paragraphScale, /*draw=*/false, true, measurementStyle) >
             lineWidth) {
           // Never orphan sentence-ending punctuation at the start of the next line.
-          uint32_t cp = 0;
-          if (charLen == 3) {
-            cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
-                 (static_cast<unsigned char>(text[pos + 2]) & 0x3F);
-          } else if (charLen == 1) {
-            cp = c0;
-          }
           const bool keepPunct = cp == 0x3002 || cp == 0x3001 || cp == 0xFF01 || cp == 0xFF1F || cp == 0xFF0E ||
                                  cp == 0xFF0C || cp == 0xFF09 || cp == 0x300D || cp == 0x3015 || cp == 0x3011 ||
                                  cp == '.' || cp == ',' || cp == '!' || cp == '?';
@@ -1229,12 +1165,10 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
           if (!keepPunct) {
             lineBuf.resize(lineBuf.size() - charLen);  // reject the overflowing character
           }
-          brokeInCjk = previousCjk || (charLen == 3 && utf8IsCjkCodepoint(cp));
+          brokeInCjk = previousCjk || utf8IsCjkCodepoint(cp);
           break;
         }
-        previousCjk = charLen == 3 && utf8IsCjkCodepoint(((c0 & 0x0F) << 12) |
-                                                         ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
-                                                         (static_cast<unsigned char>(text[pos + 2]) & 0x3F));
+        previousCjk = utf8IsCjkCodepoint(cp);
         // Labels that are still part of the text must not be split off it. An example's marker
         // was dropped from `remStart`, so its first line starts at real text and needs no guard.
         const size_t unbreakablePrefix = !firstParagraphLine ? 0 : alphaLabel ? 2 : indented ? 3 : 0;
@@ -1246,7 +1180,7 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
 
       if (lineBuf.empty()) {
         // Single character wider than maxWidth -- force it onto its own line.
-        size_t cl = utf8CharLen(static_cast<unsigned char>(text[remStart]));
+        size_t cl = utf8CharLength(static_cast<unsigned char>(text[remStart]));
         if (cl > remLen) cl = remLen;
         lineBuf.assign(text, remStart, cl);
         remStart += cl;

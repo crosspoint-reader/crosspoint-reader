@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <cstring>
@@ -27,29 +28,12 @@ constexpr size_t MAX_FILE_BYTES = 16 * 1024;
 bool hasKanji(const std::string& utf8) {
   size_t i = 0;
   while (i < utf8.size()) {
-    const auto c0 = static_cast<unsigned char>(utf8[i]);
-    uint32_t cp = 0;
-    size_t len = 1;
-    if (c0 < 0x80) {
-      cp = c0;
-    } else if ((c0 & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-      cp = ((c0 & 0x1Fu) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu);
-      len = 2;
-    } else if ((c0 & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-      cp = ((c0 & 0x0Fu) << 12) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu) << 6) |
-           (static_cast<unsigned char>(utf8[i + 2]) & 0x3Fu);
-      len = 3;
-    } else if ((c0 & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-      cp = ((c0 & 0x07u) << 18) | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3Fu) << 12) |
-           ((static_cast<unsigned char>(utf8[i + 2]) & 0x3Fu) << 6) | (static_cast<unsigned char>(utf8[i + 3]) & 0x3Fu);
-      len = 4;
-    }
+    const uint32_t cp = utf8DecodeAt(utf8, i);
     // CJK Unified Ideographs (+ Ext A, compatibility, and the SIP planes).
     if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
         (cp >= 0x20000 && cp <= 0x2FA1F)) {
       return true;
     }
-    i += len;
   }
   return false;
 }

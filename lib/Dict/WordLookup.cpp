@@ -1,5 +1,7 @@
 #include "WordLookup.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
@@ -12,32 +14,13 @@ namespace {
 constexpr char kSuru[] = "\xe3\x81\x99\xe3\x82\x8b";  // する
 constexpr size_t kSuruBytes = sizeof(kSuru) - 1;
 
-size_t utf8CharBytes(unsigned char c) {
-  if (c < 0x80) return 1;
-  if ((c & 0xE0) == 0xC0) return 2;
-  if ((c & 0xF0) == 0xE0) return 3;
-  return 4;
-}
-
 // Advance `pos` by `n` UTF-8 characters within `text`.
 // Returns the new byte position, or text.size() if past end.
 size_t advanceChars(const std::string& text, size_t pos, int n) {
   for (int i = 0; i < n && pos < text.size(); i++) {
-    pos += utf8CharBytes(static_cast<unsigned char>(text[pos]));
+    pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
   }
   return pos;
-}
-
-// Decode the codepoint at byte `pos`.
-uint32_t decodeCp(const std::string& s, size_t pos) {
-  auto c0 = static_cast<unsigned char>(s[pos]);
-  if (c0 < 0x80) return c0;
-  if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[pos + 1]) & 0x3F);
-  if ((c0 & 0xF0) == 0xE0)
-    return ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(s[pos + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(s[pos + 2]) & 0x3F);
-  return ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(s[pos + 1]) & 0x3F) << 12) |
-         ((static_cast<unsigned char>(s[pos + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(s[pos + 3]) & 0x3F);
 }
 
 // True if the window contains any character a proper name (jmnedict) could plausibly be looked up
@@ -47,12 +30,11 @@ uint32_t decodeCp(const std::string& s, size_t pos) {
 // segmentation AND removes the jmnedict search (~2 SD reads) for most windows of a page.
 bool hasNameChar(const std::string& text) {
   for (size_t pos = 0; pos < text.size();) {
-    const uint32_t cp = decodeCp(text, pos);
+    const uint32_t cp = utf8DecodeAt(text, pos);
     const bool kanji =
         (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0xF900 && cp <= 0xFAFF);
     const bool katakana = (cp >= 0x30A0 && cp <= 0x30FF) || (cp >= 0xFF66 && cp <= 0xFF9D);
     if (kanji || katakana) return true;
-    pos += utf8CharBytes(static_cast<unsigned char>(text[pos]));
   }
   return false;
 }
@@ -144,9 +126,8 @@ bool WordLookup::isLongConjugationTail(const std::string& text, const size_t byt
   size_t pos = advanceChars(text, byteOffset, MAX_WINDOW_CHARS - 1);
   for (int i = MAX_WINDOW_CHARS; i <= chars; i++) {
     if (pos >= text.size()) return false;
-    const uint32_t cp = decodeCp(text, pos);
+    const uint32_t cp = utf8DecodeAt(text, pos);
     if (cp < 0x3041 || cp > 0x3096) return false;
-    pos = advanceChars(text, pos, 1);
   }
   return true;
 }
@@ -342,7 +323,8 @@ bool lookupLongConjugation(const std::string& text, const size_t byteOffset, Wor
     }
   }
 
-  const uint32_t first = decodeCp(text, byteOffset);
+  size_t firstEnd = byteOffset;
+  const uint32_t first = utf8DecodeAt(text, firstEnd);
   const bool stem = (first >= 0x4E00 && first <= 0x9FFF) || (first >= 0x3400 && first <= 0x4DBF) ||
                     (first >= 0x30A1 && first <= 0x30FA);
   if (!stem) return false;
@@ -405,14 +387,15 @@ bool WordLookup::lookup(const std::string& paragraphText, size_t byteOffset, Wor
       constexpr uint8_t kVerbBits =
           DictIndexRecord::POS_V1 | DictIndexRecord::POS_V5 | DictIndexRecord::POS_VS | DictIndexRecord::POS_VK;
       const size_t next = byteOffset + window.size();
-      const bool beforeComma = next < paragraphText.size() && (decodeCp(paragraphText, next) == 0x3001 ||
-                                                               decodeCp(paragraphText, next) == 0xFF0C);  // 、 ，
+      size_t afterNext = next;
+      const uint32_t nextCp = next < paragraphText.size() ? utf8DecodeAt(paragraphText, afterNext) : 0;
+      const bool beforeComma = nextCp == 0x3001 || nextCp == 0xFF0C;  // 、 ，
       bool afterArgument = false;
       uint32_t before = precedingCp;
       if (byteOffset > 0) {
         size_t prev = byteOffset - 1;
         while (prev > 0 && (static_cast<unsigned char>(paragraphText[prev]) & 0xC0) == 0x80) prev--;
-        before = decodeCp(paragraphText, prev);
+        before = utf8DecodeAt(paragraphText, prev);
       }
       {
         switch (before) {
@@ -454,7 +437,7 @@ bool WordLookup::lookup(const std::string& paragraphText, size_t byteOffset, Wor
       lastCharStart--;
     }
     if (lastCharStart > 0) lastCharStart--;
-    const uint32_t lastCp = decodeCp(window, lastCharStart);
+    const uint32_t lastCp = utf8DecodeAt(window, lastCharStart);
     if (lastCp < 0x3040 || lastCp > 0x309F) continue;  // not hiragana-final -> no deinflection
 
     // Try deinflected candidates.

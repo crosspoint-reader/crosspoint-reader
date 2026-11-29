@@ -4,6 +4,7 @@
 // (VerticalLayout.cpp). Internal to those two files.
 
 #include <Arduino.h>
+#include <Utf8.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -62,18 +63,8 @@ void reserveIfAffordable(std::vector<T>& vec, const size_t count) {
 inline size_t countUtf8Codepoints(const std::string& text) {
   size_t count = 0;
   for (size_t i = 0; i < text.size();) {
-    const unsigned char c0 = static_cast<unsigned char>(text[i]);
-    size_t consumed = 1;
-    if (c0 < 0x80) {
-      consumed = 1;
-    } else if ((c0 & 0xE0) == 0xC0 && i + 1 < text.size()) {
-      consumed = 2;
-    } else if ((c0 & 0xF0) == 0xE0 && i + 2 < text.size()) {
-      consumed = 3;
-    } else if ((c0 & 0xF8) == 0xF0 && i + 3 < text.size()) {
-      consumed = 4;
-    }
-    i += consumed;
+    const size_t len = utf8CharLength(static_cast<unsigned char>(text[i]));
+    i += i + len <= text.size() ? len : 1;
     count++;
   }
   return count;
