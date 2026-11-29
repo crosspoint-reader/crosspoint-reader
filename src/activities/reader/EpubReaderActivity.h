@@ -826,7 +826,8 @@ class EpubReaderActivity final : public ReaderActivity {
   int clippingAtPoint(const Page& page, int x, int y) const;
   // True when (x, y) is on or near a word of the page on screen; a margin is not.
   // reach: how far around text still counts, in half lines (1 = the usual half line).
-  bool textAtPoint(int x, int y, int reach = 1);
+  // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
+  bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
   // The horizontal page's text lines as the render task drew them, so textAtPoint() can answer on
   // the loop task without the render lock, which the render task holds for the whole e-ink refresh.
   // 64 lines x 8 bytes live in the activity; a page with more falls back to the locked scan.
