@@ -584,6 +584,9 @@ class GfxRenderer {
   int getRenderAdvanceX(int fontId, const char* text, EpdFontFamily::Style style) const;
   bool getGlyphMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int* left, int* width, int* top,
                        int* height) const;
+  // True when the font lacks this block or square (syntheticGlyph::isSolid) and draws it as a
+  // synthetic box sized from its ascender.
+  bool drawsSyntheticSolid(int fontId, uint32_t cp, EpdFontFamily::Style style) const;
   int getTextAdvanceX(int fontId, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode mode = TextMeasureMode::Layout) const;

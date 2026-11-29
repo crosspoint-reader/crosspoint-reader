@@ -184,24 +184,31 @@ int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int 
       continue;
     }
 
-    std::string utf8Char;
-    utf8AppendCodepoint(g.codepoint, utf8Char);
-    // For thin glyphs like 一 (height << ascender), the uniform nudge
-    // over-shifts them because their ink sits near the em-box center, not
-    // the top. Pull them back by the difference between their top and a
-    // full glyph's top so the ink stays visually centered in the column.
-    int uprightDy = dy;
-    {
-      GlyphInk ink;
-      if (measureGlyphInk(renderer, gFont, g.codepoint, g.style, &ink) && ink.height > 0 && ink.height < ink.top) {
-        // Thin glyph (一): ink sits near the middle of the em-box, not the top, so centre its
-        // ink in the cell instead of using the common baseline. Same space conversion as
-        // uprightTopFor: derive the cell's top, then hand drawText a TOP (it adds the ascender).
-        uprightDy = cellTop + sized.cellPx / 2 + sized.at(ink.top) - sized.at(ink.height) / 2 - sized.ascender;
+    if (renderer.drawsSyntheticSolid(gFont, g.codepoint, static_cast<EpdFontFamily::Style>(g.style))) {
+      // The font's stand-in box is ascender-sized; draw the block or square to fit the cell instead.
+      const int side = g.codepoint == syntheticGlyph::FULL_BLOCK ? sized.cellPx : (sized.cellPx * 2 + 2) / 3;
+      const int inset = (sized.cellPx - side) / 2;
+      renderer.fillRect(dx + inset, cellTop + inset, side, side, black);
+    } else {
+      std::string utf8Char;
+      utf8AppendCodepoint(g.codepoint, utf8Char);
+      // For thin glyphs like 一 (height << ascender), the uniform nudge
+      // over-shifts them because their ink sits near the em-box center, not
+      // the top. Pull them back by the difference between their top and a
+      // full glyph's top so the ink stays visually centered in the column.
+      int uprightDy = dy;
+      {
+        GlyphInk ink;
+        if (measureGlyphInk(renderer, gFont, g.codepoint, g.style, &ink) && ink.height > 0 && ink.height < ink.top) {
+          // Thin glyph (一): ink sits near the middle of the em-box, not the top, so centre its
+          // ink in the cell instead of using the common baseline. Same space conversion as
+          // uprightTopFor: derive the cell's top, then hand drawText a TOP (it adds the ascender).
+          uprightDy = cellTop + sized.cellPx / 2 + sized.at(ink.top) - sized.at(ink.height) / 2 - sized.ascender;
+        }
       }
+      renderer.drawTextScaled(gFont, dx, uprightDy, utf8Char.c_str(), sized.scale, black,
+                              static_cast<EpdFontFamily::Style>(g.style));
     }
-    renderer.drawTextScaled(gFont, dx, uprightDy, utf8Char.c_str(), sized.scale, black,
-                            static_cast<EpdFontFamily::Style>(g.style));
 
     if (g.emphasis) {
       // Sesame dot beside the character, in the ruby band (JLREQ: an emphasis mark takes the ruby

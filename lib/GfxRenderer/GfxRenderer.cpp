@@ -771,6 +771,8 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   if (glyph == &solidFallback) {
     if constexpr (rotation == TextRotation::Rotated90CW) {
       renderer.fillRect(cursorX + fontData->ascender - top, cursorY - left - width + 1, height, width, pixelState);
+    } else if constexpr (rotation == TextRotation::Rotated90CCW) {
+      renderer.fillRect(cursorX + top - (height - 1), cursorY + left, height, width, pixelState);
     } else {
       renderer.fillRect(cursorX + left, cursorY - top, width, height, pixelState);
     }
@@ -4100,6 +4102,14 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                             const EpdFontFamily::Style style, const int8_t tracking) const {
   return scaleSigned(rawKerning(fontId, leftCp, rightCp, style, tracking), faceScaleFor(fontId).own);
+}
+
+bool GfxRenderer::drawsSyntheticSolid(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {
+  if (!syntheticGlyph::isSolid(cp)) return false;
+  const auto it = fontMap.find(fontId);
+  if (it == fontMap.end()) return false;
+  EpdGlyph solidFallback;
+  return it->second.getGlyphMetrics(cp, solidFallback, style) == &solidFallback;
 }
 
 bool GfxRenderer::getGlyphMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style, int* left,
