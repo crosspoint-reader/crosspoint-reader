@@ -249,12 +249,15 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
     std::string activeDirPath;
     std::array<char, 500> nameBuf{};
     std::vector<RecentBook> results;
-    size_t thumbIndex = 0;   // cover-thumb pass cursor over the live catalog
-    size_t seriesIndex = 0;  // series-metadata pass cursor, after the cover pass
+    size_t dirResultsStart = 0;  // first result from activeDir: a damaged card can list an entry twice
+    size_t thumbIndex = 0;       // cover-thumb pass cursor over the live catalog
+    size_t seriesIndex = 0;      // series-metadata pass cursor, after the cover pass
     bool coverPassSaved = false;
     uint16_t seriesUnsaved = 0;  // series results not yet in library_cache.json
   };
   LibraryScanState scan_;
+  // Whether the current directory already produced a book at `path`.
+  bool listedInActiveDir(const std::string& path) const;
 
   // Library index (/.crosspoint/library.idx): one record per book seen by a previous scan.
   // Without it every Library visit re-examined each book on the card -- a file open per EPUB

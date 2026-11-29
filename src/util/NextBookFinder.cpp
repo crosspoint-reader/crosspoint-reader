@@ -63,8 +63,8 @@ std::vector<std::string> NextBookFinder::findNextBooks(const std::string& curren
     if (file.isDirectory()) {
       const std::string fullPath = folder == "/" ? "/" + std::string{nameView} : folder + "/" + std::string{nameView};
       if (!manga::MangaBook::isMangaFolder(fullPath)) continue;
-    } else if (!isSupportedBookFile(nameView)) {
-      continue;
+    } else if (!isSupportedBookFile(nameView) || file.fileSize() == 0) {
+      continue;  // a zero-length file cannot open
     }
     std::string name{nameView};
     // Keep only files ordering strictly after the current one; equal names (the book

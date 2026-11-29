@@ -83,6 +83,9 @@ TEST(LibraryBookFileTest, RejectsOtherFilesAndHiddenNames) {
   EXPECT_FALSE(isLibraryBookFile("/Books/.hidden/book.epub"));
   EXPECT_FALSE(isLibraryBookFile("/Books/._book.epub"));
   EXPECT_FALSE(isLibraryBookFile("._book.epub"));
+  EXPECT_FALSE(isLibraryBookFile("/Books/MY CLIPPINGS.TXT"));
+  EXPECT_FALSE(isLibraryBookFile("/Books/my clippings.txt"));
+  EXPECT_FALSE(isLibraryBookFile("/Crash_Report.txt"));
 }
 
 TEST(LibraryBookFileTest, RejectsFirmwareWrittenTextFiles) {
