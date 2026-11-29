@@ -17,6 +17,7 @@ class Page;
 
 #include "DefinitionTextRenderer.h"
 #include "DictionaryDefinitionActivity.h"
+#include "JapaneseLookup.h"
 #include "JapaneseNestedLookup.h"
 #include "WordSelectionScan.h"
 #include "activities/Activity.h"
@@ -142,9 +143,8 @@ class EpubReaderWordLookupActivity final : public Activity {
   // Set when a lookup was actually defeated by the heap. Gates the pre-emptive font release in
   // performLookup(), so the reload it causes is paid only after a real failure.
   bool lastLookupHeapLimited = false;
-  // Latched when a font-cache release proved unable to free anything contiguous, so the panel
-  // stops paying for a reclaim that cannot help. Per-activity by design -- see reclaimFontHeap().
-  bool reclaimIsFutile = false;
+  // Font memory for this session: the release at open, before scan slices and after a dropped read.
+  japanese_lookup::HeapCare heapCare;
   bool selectPageDrawn = false;
   // Whether the framebuffer holds the reader's page for the definition card to float over. Unlike
   // selectPageDrawn it survives the definition being drawn -- the card covers only its own box --
@@ -385,7 +385,6 @@ class EpubReaderWordLookupActivity final : public Activity {
 
   // Open on the page with a word cursor when the reader supplied a select context.
   void beginSelectMode();
-  void reclaimFontHeap();
   void initScanFromCacheOrBurst(const char* label);
   void runInitialBurst(const char* label);
   // Wraps scan.step(): if the scan aborted a walk under low heap (fewer entries than the page
@@ -394,7 +393,6 @@ class EpubReaderWordLookupActivity final : public Activity {
   bool stepScan(uint32_t budgetMs);
   // Moves a provisional cursor onto the scanned word at (or after) its cell.
   void settleProvisionalCursor();
-  bool scanHealAttempted = false;
   void moveCursor(int delta);
   // Sentence mining: saves the visible entry with its sentence (Select, or the panel's + button).
   // The corner turns into a check once it is saved, and a short popup reports each save.

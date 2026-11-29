@@ -54,7 +54,7 @@ EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer
   const size_t slash = this->scanCachePath.find_last_of('/');
   if (slash != std::string::npos) bookCachePath = this->scanCachePath.substr(0, slash);
   beginSelectMode();
-  reclaimFontHeap();  // BEFORE building the scan -- see reclaimFontHeap()
+  heapCare.reclaimAtOpen(renderer, "WLA");  // before building the scan
   scan.initFromVerticalPage(page, selectCtx.cellPx);
   if (!lookupContext.empty()) scan.appendLookupContext(lookupContext, lookupContextParagraph);
   initScanFromCacheOrBurst("vertical");
@@ -74,7 +74,7 @@ EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer
   const size_t slash = this->scanCachePath.find_last_of('/');
   if (slash != std::string::npos) bookCachePath = this->scanCachePath.substr(0, slash);
   beginSelectMode();
-  reclaimFontHeap();  // BEFORE building the scan -- see reclaimFontHeap()
+  heapCare.reclaimAtOpen(renderer, "WLA");  // before building the scan
   scan.initFromPage(page, selectCtx.valid() ? geometry : nullptr);
   // Horizontal glyphs all carry paragraphIndex 0, so the context matches by construction.
   if (!lookupContext.empty()) scan.appendLookupContext(lookupContext, 0);
@@ -88,56 +88,6 @@ void EpubReaderWordLookupActivity::beginSelectMode() {
   // the cursor is two XOR-ed rectangles over pixels that are already there.
   selectPageDrawn = selectCtx.pageOnScreen;
   pageBehindCard = selectCtx.pageOnScreen;
-}
-
-// Self-heal fragmentation BEFORE the scan builds its glyph vectors. Two reasons this must run
-// first, not after initFrom*():
-//   1) Building allGlyphs on a fragmented heap truncates it (pushGlyphSafe can't grow), so the
-//      scan finds too few/zero selectable words. Coalescing first gives it room to complete.
-//   2) Device telemetry showed maxAlloc degrading monotonically across open/close cycles
-//      (28.7K -> 22.5K -> 19.4K ...) while total free fully recovered: font hot-group/slab
-//      buffers regrown while RENDERING definitions persist past onExit and split the large
-//      block the dict caches vacate. Left unchecked this ends in an allocation abort() a few
-//      pages later (confirmed crash_report).
-// Threshold is 40K (not the historical 28K): on the X3 (wider 528px viewport) the reader's
-// resident font slab is larger, so the dict caches can fail to find contiguous space even above
-// the old floor, surfacing as an empty scan ("no matches found"). Matches EpubReaderActivity's
-// RESUME_HEAP_FLOOR so the tight X3-resume path (huge CSS book, maxAlloc bottoming near 7K)
-// reliably reclaims before the scan runs. Fonts reload lazily; the reader re-warms on return.
-void EpubReaderWordLookupActivity::reclaimFontHeap() {
-  const uint32_t before = ESP.getMaxAllocHeap();
-  if (before >= 40 * 1024) return;
-  // Releasing the font caches only helps when THEY are what caps the largest block. When the cap
-  // comes from fragmentation elsewhere, the release frees nothing contiguous and the fonts simply
-  // reload from SD -- kern classes, the mini-kern matrix and the advance table, hundreds of
-  // milliseconds -- on every single open. Device evidence: maxAlloc sat at 40948, twelve bytes
-  // under this threshold, so the reclaim ran every time and reported "40948 -> 40948".
-  //
-  // So: try it once, and if it buys nothing, stop trying for the rest of THIS panel session. A
-  // member, not a function-local static: the latter would latch until reboot and carry a verdict
-  // from one book or heap state into every later Word Lookup open. A later genuine shortage still
-  // gets one attempt per open, which is what the crash this guard was added for actually needed.
-  if (reclaimIsFutile) return;
-  LOG_INF("WLA", "Low contiguous heap (maxAlloc=%u); releasing font caches", before);
-  auto* fcm = renderer.getFontCacheManager();
-  if (!fcm) return;
-  {
-    // This runs on the main task; the render task may be mid-render with glyph
-    // pointers into the font cache (it holds the render lock for the whole
-    // render()). Freeing under the lock waits that render out -- releasing
-    // without it is a cross-task use-after-free (confirmed crash_report:
-    // renderCharImpl faulted while this path freed the cache).
-    RenderLock lock;
-    fcm->releaseAllFontMemory();
-  }
-  const uint32_t after = ESP.getMaxAllocHeap();
-  // A few hundred bytes is noise, not a reclaim. Require something worth the reload.
-  if (after <= before + 2048) {
-    reclaimIsFutile = true;
-    LOG_INF("WLA", "Font release freed nothing contiguous (%u -> %u); not retrying this session", before, after);
-  } else {
-    LOG_INF("WLA", "After font release: maxAlloc=%u", after);
-  }
 }
 
 // A persisted scan for this exact page skips all scanning; otherwise start progressively.
@@ -189,48 +139,8 @@ void EpubReaderWordLookupActivity::runInitialBurst(const char* label) {
 // and every caller already guards against an out-of-range cursor while it refills, so the user's
 // position resumes naturally once the rescan passes it again.
 bool EpubReaderWordLookupActivity::stepScan(uint32_t budgetMs) {
-  // Definition rendering leaves compressed-font groups resident. Reclaim before the next scan
-  // slice needs to grow a vector; waiting until that growth fails discards progress and rescans
-  // the whole page. This is the same recovery used below, just before damage instead of after it.
-  //
-  // Honours reclaimIsFutile for the same reason reclaimFontHeap() does, and sets it: stepScan runs
-  // once per loop slice, so on a heap where the release frees nothing this fired ~40 times in two
-  // seconds, each time discarding advance tables, kern matrices and mini bitmaps that were then
-  // re-read from SD, with maxAlloc unchanged at 10228 throughout.
-  if (!reclaimIsFutile && ESP.getMaxAllocHeap() < 20 * 1024) {
-    RenderLock lock;
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      const uint32_t before = ESP.getMaxAllocHeap();
-      fcm->releaseAllFontMemory();
-      const uint32_t after = ESP.getMaxAllocHeap();
-      if (after <= before + 2048) {
-        reclaimIsFutile = true;
-        LOG_INF("WLA", "Reclaim before scan freed nothing contiguous (%u -> %u); not retrying this session", before,
-                after);
-      } else {
-        LOG_INF("WLA", "Reclaimed fonts before scan: maxAlloc=%u", after);
-      }
-    }
-  }
-  const bool done = scan.step(budgetMs);
-  if (scan.wasTruncated() && !scanHealAttempted && !scan.allGlyphs.empty()) {
-    scanHealAttempted = true;
-    LOG_INF("WLA", "Scan truncated by low heap; releasing fonts and rescanning (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    // Heal under the render lock: this runs on the main task (loop()), and the
-    // render task may be mid-render, drawing definition text from font-cache
-    // glyphs and reading scan.selectableGlyphs. Freeing the cache / resetting the
-    // scan without the lock is a cross-task use-after-free (confirmed
-    // crash_report: renderCharImpl faulted at this exact moment).
-    RenderLock lock;
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->releaseAllFontMemory();
-      LOG_INF("WLA", "After font release: maxAlloc=%u", ESP.getMaxAllocHeap());
-    }
-    scan.restartStepScan();
-    resetMarks();
-    return false;  // not done -- caller keeps stepping over the freshly-reset scan
-  }
-  return done;
+  return heapCare.stepScan(renderer, scan, budgetMs, "WLA",
+                           {this, [](void* self) { static_cast<EpubReaderWordLookupActivity*>(self)->resetMarks(); }});
 }
 
 void EpubReaderWordLookupActivity::onEnter() {
@@ -1647,29 +1557,7 @@ void EpubReaderWordLookupActivity::performLookup() {
   // (multi-second) e-ink refresh. The lock briefly delays one render; requestUpdate() then
   // redraws with the fresh result.
   RenderLock lock;
-  // Mid-session self-heal: the open-time check can't help when the heap degrades DURING a long
-  // navigation session (font glyphs loaded per rendered definition accumulate; a crash_report
-  // showed the definition read inside DictIndex aborting after renders had slowed from 1.2s to
-  // 6.3s as the heap ran down). Same release as at open; fonts reload lazily.
-  // Reading a definition and drawing it never need memory at the same moment: the read needs one
-  // contiguous block for the entry text, the draw needs the glyph buffers, and they are strictly
-  // sequential. Holding both is what oversubscribes the heap -- maxAlloc reaching ~4KB, at which
-  // point the dictionary cannot allocate its own entries and drops them ("Skipping entry
-  // (928 bytes, maxAlloc=4084)"), i.e. the reader silently loses part of the definition.
-  //
-  // So hand the decompressed glyph data back before every read -- but ONLY the decompressor's own
-  // buffers (the page slots and the 16KB hot group), which the render re-prewarms on every
-  // definition anyway, as the log's "Prewarm:" lines show.
-  //
-  // Deliberately NOT FontCacheManager::clearCache(), which also calls SdCardFont::clearCache()
-  // and through it resetStyleMiniData(), dropping each style's 24-27KB mini-bitmap arena. That
-  // merely moves the shortage: the read gains the space and the render then fails to get it back
-  // ("Failed to allocate mini bitmap (26737 bytes)"), trading dropped dictionary entries for
-  // dropped glyphs. And not releaseAllFontMemory() either, which additionally wipes the advance
-  // and kern measurements and costs ~250ms of SD re-reads per definition.
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    if (auto* fd = fcm->getDecompressor()) fd->clearCache();
-  }
+  japanese_lookup::HeapCare::releaseBeforeRead(renderer);
   // Signals render() to show "Loading..." instead of "No match found" while the lookup below
   // runs -- fast navigation otherwise briefly flashes the no-match text in the window between
   // clearing the previous result and the next lookup (~100-300ms) completing.
@@ -1682,16 +1570,12 @@ void EpubReaderWordLookupActivity::performLookup() {
   }
   DictIndex::consumeHeapLimited();  // drop any stale flag from an earlier lookup
   performLookupImpl();
-  // A definition that was FOUND and then dropped for want of heap is a transient failure, not an
-  // answer -- rendering it as an empty definition (or "No match found") states something untrue
-  // about the word. Free the font caches, which are the largest reclaimable block here, and ask
-  // once more; only a second failure is reported, and then as low memory rather than no match.
-  // Already holding the render lock, so release directly rather than via reclaimFontHeap().
-  if (DictIndex::consumeHeapLimited() && (!hasResult || resultDefinition.empty())) {
-    LOG_INF("WLA", "Definition dropped for heap (maxAlloc=%u); releasing fonts and retrying", ESP.getMaxAllocHeap());
-    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
+  // A definition found and then dropped for want of heap is not an answer: free the fonts and ask
+  // once more. Only a second failure is reported, and then as low memory rather than no match.
+  if (japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition)) {
+    japanese_lookup::HeapCare::releaseAfterDrop(renderer, "WLA");
     performLookupImpl();
-    lowMemoryResult = DictIndex::consumeHeapLimited() && (!hasResult || resultDefinition.empty());
+    lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition);
     lastLookupHeapLimited = true;
     if (lowMemoryResult)
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
@@ -1734,31 +1618,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   std::string text = buildLookupText();
   if (text.empty()) return;
 
-  // If the text starts with digits (2年, １５人), look up the counter/word that
-  // follows and show the digits as a prefix so the reading is clear (2年).
-  std::string digitPrefix;
-  {
-    size_t b = 0;
-    while (b < text.size()) {
-      auto c = static_cast<unsigned char>(text[b]);
-      if (c >= '0' && c <= '9') {
-        digitPrefix.push_back(static_cast<char>(c));
-        b += 1;
-      } else if (c == 0xEF && b + 2 < text.size() && static_cast<unsigned char>(text[b + 1]) == 0xBC &&
-                 static_cast<unsigned char>(text[b + 2]) >= 0x90 && static_cast<unsigned char>(text[b + 2]) <= 0x99) {
-        // Fullwidth digit ０-９ (U+FF10–U+FF19)
-        digitPrefix.append(text, b, 3);
-        b += 3;
-      } else {
-        break;
-      }
-    }
-    if (b > 0 && b < text.size()) {
-      text = text.substr(b);  // look up the part after the digits
-    } else {
-      digitPrefix.clear();  // nothing after digits, or no digits
-    }
-  }
+  // A number (2年, １５人): look up the counter after it and show the digits as a prefix.
+  const std::string digitPrefix = japanese_lookup::splitDigitPrefix(text);
 
   // Fictional katakana name + honorific (ヘムレンさん): if the dictionary only covers a prefix of
   // the name (ヘム) or nothing, show the whole katakana run instead. It has no dictionary entry,
@@ -1872,49 +1733,31 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     resultSource = dictsource::name(resultDict);
     resultDictionaryLabel = std::move(metadata.source);
     prependBookReading(text.substr(0, matchEnd), name);
-    int chars = 0;
-    size_t pos = 0;
-    while (pos < result.matchLength && pos < text.size()) {
-      pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
-      chars++;
-    }
+    const int chars = japanese_lookup::charCount(text, result.matchLength);
     resultMatchLen = counterBytes > 0 ? sourceSpan : charCount(digitPrefix) + chars;
-    // For short hiragana-only matches (≤3 chars), check if the grammar dict
-    // has a better entry and promote it to the main result. Functional words
-    // like こと, もの, よう get unhelpful JMdict hits ("ancient capital").
-    if (chars <= 3 && Storage.exists(DictIndex::grammarIdxPath())) {
-      bool allHiragana = true;
-      for (size_t b = 0; b < result.matchLength && b < text.size();) {
-        const uint32_t cp = utf8DecodeAt(text, b);
-        if (!utf8IsHiragana(cp)) {
-          allHiragana = false;
-          break;
-        }
-      }
-      if (allHiragana) {
-        DictEntry gramEntry;
-        if (!pagedDefinition() && DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                                          DictIndex::grammarDatPath(), gramEntry)) {
-          // One scrolling block: the grammar entry replaces the vocab one rather than making the
-          // reader scroll past both.
-          resultDefinition = std::move(gramEntry.definition);
-          DefinitionText::EntryMetadata grammarMetadata;
-          DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
-          resultReading = std::move(grammarMetadata.reading);
-          resultFurigana = std::move(grammarMetadata.furigana);
-          resultGrammar = std::move(grammarMetadata.grammar);
-          resultDictionaryLabel = std::move(grammarMetadata.source);
-          resultDict = DictIndex::DICT_GRAMMAR;
-          resultSource = dictsource::name(resultDict);
-        } else if (DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                           DictIndex::grammarDatPath(), gramEntry)) {
-          // Paged: the grammar entry gets its own page beside the vocab one, and opens first.
-          hasGrammar = true;
-          grammarFirst = true;
-          promotedGrammarLen = chars;
-          grammarHeadword = std::move(gramEntry.headword);
-          grammarDefinition = std::move(gramEntry.definition);
-        }
+    // A short hiragana match (こと, もの, よう) gets an unhelpful vocabulary hit ("ancient
+    // capital"); its grammar entry is the one meant.
+    std::string gramHeadword, gramDefinition;
+    if (japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
+      if (!pagedDefinition()) {
+        // One scrolling block: the grammar entry replaces the vocab one rather than making the
+        // reader scroll past both.
+        resultDefinition = std::move(gramDefinition);
+        DefinitionText::EntryMetadata grammarMetadata;
+        DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
+        resultReading = std::move(grammarMetadata.reading);
+        resultFurigana = std::move(grammarMetadata.furigana);
+        resultGrammar = std::move(grammarMetadata.grammar);
+        resultDictionaryLabel = std::move(grammarMetadata.source);
+        resultDict = DictIndex::DICT_GRAMMAR;
+        resultSource = dictsource::name(resultDict);
+      } else {
+        // Paged: the grammar entry gets its own page beside the vocab one, and opens first.
+        hasGrammar = true;
+        grammarFirst = true;
+        promotedGrammarLen = chars;
+        grammarHeadword = std::move(gramHeadword);
+        grammarDefinition = std::move(gramDefinition);
       }
     }
   }
@@ -1976,87 +1819,17 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     }
   }
 
-  // Grammar scan: search for grammar patterns in a window around the cursor.
-  // Try starting from a few characters BEFORE the cursor (to catch patterns
-  // like ことになる when cursor is on こと) and also from the cursor itself.
-  // The grammar overlay is a nicety on top of the main result. Its lookups build several
-  // transient strings and read whole grammar entries; under a near-exhausted heap those
-  // allocations abort() (-fno-exceptions) -- confirmed by a real device crash_report with a
-  // ~30-byte string allocation failing in this block. Show the plain result instead of crashing.
-  // Only the scan's own small strings need guarding here: entry reads are refused by DictIndex
-  // when they do not fit (dictFitsWithReserve).
-  if (ESP.getMaxAllocHeap() < 4 * 1024 || ESP.getFreeHeap() < 8 * 1024) {
-    LOG_ERR("WLA", "Skipping grammar scan, heap too low (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
-            ESP.getMaxAllocHeap());
-  } else if (Storage.exists(DictIndex::grammarIdxPath())) {
-    const size_t allStart = currentAllGlyphIndex();
-    if (allStart >= scan.allGlyphs.size()) return;
-    const uint32_t paraIdx = scan.allGlyphs[allStart].paragraphIndex;
-
-    // Try starting positions: cursor-3, cursor-2, cursor-1, cursor. A longer pattern replaces the
-    // word's own grammar entry found above.
-    int bestGramLen = promotedGrammarLen;
-    for (int backoff = 3; backoff >= 0; backoff--) {
-      size_t scanStart = allStart;
-      for (int b = 0; b < backoff && scanStart > 0; b++) {
-        scanStart--;
-        if (scan.allGlyphs[scanStart].paragraphIndex != paraIdx) {
-          scanStart++;
-          break;
-        }
-      }
-
-      std::string gramText;
-      int gCharCount = 0;
-      for (size_t j = scanStart; j < scan.allGlyphs.size() && gCharCount < 12; j++) {
-        if (scan.allGlyphs[j].paragraphIndex != paraIdx) break;
-        WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, gramText);
-        gCharCount++;
-      }
-
-      for (int wLen = std::min(gCharCount, 10); wLen >= 2; wLen--) {
-        size_t byteEnd = 0;
-        int cnt = 0;
-        for (size_t b = 0; b < gramText.size() && cnt < wLen; cnt++) {
-          b += utf8CharLength(static_cast<unsigned char>(gramText[b]));
-          byteEnd = b;
-        }
-        std::string window = gramText.substr(0, byteEnd);
-        DictEntry gramEntry;
-        if (DictIndex::lookupInFile(window.c_str(), DictIndex::grammarIdxPath(), DictIndex::grammarDatPath(),
-                                    gramEntry)) {
-          // Scrolling block: an entry for the looked-up word itself is left out (see above).
-          const bool sameWord = !pagedDefinition() && gramEntry.headword == resultHeadword;
-          if (!sameWord && wLen > bestGramLen) {
-            bestGramLen = wLen;
-            hasGrammar = true;
-            grammarFirst = false;
-            grammarHeadword = std::move(gramEntry.headword);
-            grammarDefinition = std::move(gramEntry.definition);
-          }
-          break;
-        }
-      }
-    }
+  // A grammar pattern around the cursor (ことになる with the cursor on こと). A longer one replaces
+  // the word's own grammar entry found above. In one scrolling block the word's own entry is left
+  // out (see above).
+  int bestGramLen = promotedGrammarLen;
+  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(), pagedDefinition() ? nullptr : &resultHeadword,
+                                 bestGramLen, grammarHeadword, grammarDefinition, "WLA");
+  if (bestGramLen > promotedGrammarLen) {
+    hasGrammar = true;
+    grammarFirst = false;
   }
-
-  // Merge grammar into the definition so the single scroll-aware render loop
-  // handles it (gets maxDefY clamping and scroll offset for free).
-  if (hasGrammar) {
-    // Built with one guarded reserve + appends: the old `a + b + c` temporary chain peaked at
-    // roughly twice the combined definition size in contiguous heap -- an abort() risk exactly
-    // when definitions are long. If even the reserve doesn't fit, keep the main result alone.
-    const size_t mergedLen = resultDefinition.size() + grammarHeadword.size() + grammarDefinition.size() + 32;
-    if (ESP.getMaxAllocHeap() > mergedLen + 8 * 1024) {
-      resultDefinition.reserve(mergedLen);
-      resultDefinition += "\n\n— Grammar: ";
-      resultDefinition += grammarHeadword;
-      resultDefinition += " —\n";
-      resultDefinition += grammarDefinition;
-    } else {
-      LOG_ERR("WLA", "Skipping grammar merge, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    }
-  }
+  if (hasGrammar) japanese_lookup::appendGrammar(resultDefinition, grammarHeadword, grammarDefinition, "WLA");
   if (pagedDefinition()) kanjipages::appendTo(resultHeadword, resultDefinition);
 
   splitDefinitionIntoSections();

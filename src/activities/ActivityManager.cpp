@@ -763,7 +763,8 @@ void ActivityManager::requestUpdateAndWait() {
 // acquire wants -- the state the inner lock is protecting is already protected by the outer one
 // -- and the paths that nest are not locally visible: openWordLookupPanel() has to hold the lock
 // across the panel's construction (the section's page slot must not be re-faulted while the scan
-// copies out of it), and the constructor's reclaimFontHeap() takes the lock in turn. So a nested
+// copies out of it), and the constructor's
+// japanese_lookup::HeapCare::reclaimAtOpen() takes the lock in turn. So a nested
 // acquire is a no-op that owns nothing; the OUTERMOST RenderLock still does the single release.
 bool RenderLock::heldByCurrentTask() {
   return xSemaphoreGetMutexHolder(activityManager.renderingMutex) == xTaskGetCurrentTaskHandle();

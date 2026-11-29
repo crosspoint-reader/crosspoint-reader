@@ -44,20 +44,7 @@ MangaWordLookupActivity::MangaWordLookupActivity(GfxRenderer& renderer, MappedIn
 
 // A persisted scan for this exact text skips all scanning; otherwise start progressively.
 void MangaWordLookupActivity::initScanFromCacheOrBurst() {
-  // Self-heal fragmentation before the lookup allocates its scan vectors and dict caches.
-  // Device telemetry showed maxAlloc degrading monotonically across open/close cycles
-  // (28.7K -> 22.5K -> 19.4K ...) while total free fully recovered: font hot-group/slab
-  // buffers regrown while RENDERING definitions persist past onExit and split the large
-  // block the dict caches vacate. Left unchecked this ends in an allocation abort() a few
-  // pages later (confirmed crash_report). Freeing font memory coalesces the heap; fonts
-  // reload lazily, and the reader re-warms its caches on return anyway.
-  if (ESP.getMaxAllocHeap() < 28 * 1024) {
-    LOG_INF("MWLA", "Low contiguous heap (maxAlloc=%u); releasing font caches", ESP.getMaxAllocHeap());
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->releaseAllFontMemory();
-      LOG_INF("MWLA", "After font release: maxAlloc=%u", ESP.getMaxAllocHeap());
-    }
-  }
+  heapCare.reclaimAtOpen(renderer, "MWLA");
   if (!scanCachePath.empty() && scan.tryLoadCache(scanCachePath, scanPage, scanPanel)) {
     return;
   }
@@ -71,7 +58,7 @@ void MangaWordLookupActivity::runInitialBurst() {
   const uint32_t scanStart = millis();
   LOG_INF("MWLA", "progressive scan: %u characters", static_cast<unsigned>(scan.allGlyphs.size()));
   while (!scan.isDone() && scan.selectableGlyphs.empty() && millis() - scanStart < 1500) {
-    scan.step(50);
+    heapCare.stepScan(renderer, scan, 50, "MWLA");
   }
   LOG_INF("MWLA", "progressive scan: first word after %u ms", millis() - scanStart);
 }
@@ -103,7 +90,7 @@ void MangaWordLookupActivity::onEnter() {
   const int maxIdx = static_cast<int>(scan.selectableGlyphs.size()) - 1;
   for (cursorIndex = 0; cursorIndex <= maxIdx; cursorIndex++) {
     performLookup();
-    if (hasResult) break;
+    if (hasResult || lowMemoryResult) break;  // a word that matched but could not load is not skipped
   }
   if (cursorIndex > maxIdx) cursorIndex = 0;
   requestUpdate();
@@ -114,7 +101,7 @@ int MangaWordLookupActivity::selectableForGlyph(const size_t glyph) {
   // word starting past it (or finished). A view's text is a few bubbles, so this is short --
   // moveCursor() scans ahead synchronously the same way.
   auto mappedPast = [&] { return !scan.selectToAllIdx.empty() && scan.selectToAllIdx.back() > glyph; };
-  while (!scan.isDone() && !mappedPast()) scan.step(50);
+  while (!scan.isDone() && !mappedPast()) heapCare.stepScan(renderer, scan, 50, "MWLA");
 
   int nearest = -1;
   size_t nearestDistance = SIZE_MAX;
@@ -234,7 +221,8 @@ bool MangaWordLookupActivity::stepWord(void* ctx, const int direction,
 // gets written on exit.
 bool MangaWordLookupActivity::scanTick(void* ctx) {
   auto* self = static_cast<MangaWordLookupActivity*>(ctx);
-  if (!self->scan.isDone() && self->scan.step(40)) DictIndex::logAndResetStats("progressive scan complete");
+  if (!self->scan.isDone() && self->heapCare.stepScan(self->renderer, self->scan, 40, "MWLA"))
+    DictIndex::logAndResetStats("progressive scan complete");
   return !self->scan.isDone();
 }
 
@@ -266,7 +254,7 @@ void MangaWordLookupActivity::moveCursor(int delta) {
   if (delta > 0 && !scan.isDone() && cursorIndex + delta >= static_cast<int>(scan.selectableGlyphs.size())) {
     const size_t want = static_cast<size_t>(cursorIndex + delta) + 1;
     while (!scan.isDone() && scan.selectableGlyphs.size() < want) {
-      scan.step(50);
+      heapCare.stepScan(renderer, scan, 50, "MWLA");
     }
   }
   if (scan.selectableGlyphs.empty()) return;
@@ -312,19 +300,22 @@ void MangaWordLookupActivity::performLookup() {
   // Serialize against the render task, which reads the result strings concurrently -- see
   // EpubReaderWordLookupActivity::performLookup() for the confirmed tear/abort.
   RenderLock lock;
-  // Mid-session self-heal: the open-time check can't help when the heap degrades DURING a long
-  // navigation session (font glyphs loaded per rendered definition accumulate; a crash_report
-  // showed the definition read inside DictIndex aborting after renders had slowed from 1.2s to
-  // 6.3s as the heap ran down). Same release as at open; fonts reload lazily.
-  if (ESP.getMaxAllocHeap() < 20 * 1024) {
-    LOG_INF("MWLA", "Low heap mid-session (maxAlloc=%u); releasing font caches", ESP.getMaxAllocHeap());
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->releaseAllFontMemory();
-    }
-  }
+  japanese_lookup::HeapCare::releaseBeforeRead(renderer);
   // Render shows "Loading..." instead of "No match found" while this runs (fast navigation).
   lookupInFlight = true;
+  DictIndex::consumeHeapLimited();  // drop any stale flag from an earlier lookup
   performLookupImpl();
+  // A definition found and then dropped for want of heap is not an answer: see the book lookup.
+  lowMemoryResult = false;
+  if (japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition)) {
+    japanese_lookup::HeapCare::releaseAfterDrop(renderer, "MWLA");
+    performLookupImpl();
+    lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition);
+    if (lowMemoryResult) {
+      LOG_ERR("MWLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
+      hasResult = false;  // shown as low memory, not as an empty entry
+    }
+  }
   if (hasResult) lookupCounter.count(resultHeadword);
   lookupInFlight = false;
 }
@@ -356,25 +347,7 @@ void MangaWordLookupActivity::performLookupImpl() {
   // starts at the digits -- but the dictionary knows the counter, not "360度". Look up what
   // follows the digits and show the digits as a prefix, as the book panel does. Without this every
   // number-plus-counter word in manga answered "No match found".
-  std::string digitPrefix;
-  {
-    size_t b = 0;
-    while (b < text.size()) {
-      const auto c = static_cast<unsigned char>(text[b]);
-      if (c >= '0' && c <= '9') {
-        b += 1;
-      } else if (c == 0xEF && b + 2 < text.size() && static_cast<unsigned char>(text[b + 1]) == 0xBC &&
-                 static_cast<unsigned char>(text[b + 2]) >= 0x90 && static_cast<unsigned char>(text[b + 2]) <= 0x99) {
-        b += 3;  // fullwidth ０-９
-      } else {
-        break;
-      }
-    }
-    if (b > 0 && b < text.size()) {
-      digitPrefix = text.substr(0, b);
-      text = text.substr(b);
-    }
-  }
+  const std::string digitPrefix = japanese_lookup::splitDigitPrefix(text);
 
   WordLookupResult result;
   if (WordLookup::lookup(text, 0, result)) {
@@ -391,110 +364,38 @@ void MangaWordLookupActivity::performLookupImpl() {
     resultSource = dictsource::name(resultDict);
     resultDictionaryLabel = std::move(metadata.source);
 
-    int chars = 0;
-    size_t pos = 0;
-    while (pos < result.matchLength && pos < text.size()) {
-      pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
-      chars++;
-    }
-    resultMatchLen = chars;
+    resultMatchLen = japanese_lookup::charCount(text, result.matchLength);
 
-    // Check grammar dictionary for short hiragana matches
-    if (chars <= 3 && Storage.exists(DictIndex::grammarIdxPath())) {
-      bool allHiragana = true;
-      for (size_t b = 0; b < result.matchLength && b < text.size();) {
-        const uint32_t cp2 = utf8DecodeAt(text, b);
-        if (!utf8IsHiragana(cp2)) {
-          allHiragana = false;
-          break;
-        }
-      }
-      if (allHiragana) {
-        DictEntry gramEntry;
-        if (tapLookup && DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                                 DictIndex::grammarDatPath(), gramEntry)) {
-          // Opened on a tapped word: show its grammar entry after the vocab one, not instead of it.
-          bestGramLen = chars;
-          bestGramHw = std::move(gramEntry.headword);
-          bestGramDef = std::move(gramEntry.definition);
-        } else if (!tapLookup && DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                                         DictIndex::grammarDatPath(), gramEntry)) {
-          // Stepping through every word of the panel: one entry per word keeps that quick.
-          resultDefinition = std::move(gramEntry.definition);
-          DefinitionText::EntryMetadata grammarMetadata;
-          DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
-          resultReading = std::move(grammarMetadata.reading);
-          resultFurigana = std::move(grammarMetadata.furigana);
-          resultGrammar = std::move(grammarMetadata.grammar);
-          resultDictionaryLabel = std::move(grammarMetadata.source);
-          resultDict = DictIndex::DICT_GRAMMAR;
-          resultSource = dictsource::name(resultDict);
-        }
+    // A short hiragana match (こと, もの, よう): its grammar entry is the one meant.
+    std::string gramHeadword, gramDefinition;
+    if (japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
+      if (tapLookup) {
+        // Opened on a tapped word: show its grammar entry after the vocab one, not instead of it.
+        bestGramLen = resultMatchLen;
+        bestGramHw = std::move(gramHeadword);
+        bestGramDef = std::move(gramDefinition);
+      } else {
+        // Stepping through every word of the panel: one entry per word keeps that quick.
+        resultDefinition = std::move(gramDefinition);
+        DefinitionText::EntryMetadata grammarMetadata;
+        DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
+        resultReading = std::move(grammarMetadata.reading);
+        resultFurigana = std::move(grammarMetadata.furigana);
+        resultGrammar = std::move(grammarMetadata.grammar);
+        resultDictionaryLabel = std::move(grammarMetadata.source);
+        resultDict = DictIndex::DICT_GRAMMAR;
+        resultSource = dictsource::name(resultDict);
       }
     }
   }
 
-  // Grammar scan
-  // Nicety on top of the main result; skip under memory pressure instead of risking an
-  // allocation abort() -- see EpubReaderWordLookupActivity's grammar scan.
-  if (ESP.getMaxAllocHeap() < 16 * 1024) {
-    LOG_ERR("MWLA", "Skipping grammar scan, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
-  } else if (Storage.exists(DictIndex::grammarIdxPath()) &&
-             cursorIndex < static_cast<int>(scan.selectToAllIdx.size())) {
-    const size_t allStart = scan.selectToAllIdx[cursorIndex];
-    const uint32_t paraIdx = scan.allGlyphs[allStart].paragraphIndex;
-
-    for (int backoff = 3; backoff >= 0; backoff--) {
-      size_t scanStart = allStart;
-      for (int b2 = 0; b2 < backoff && scanStart > 0; b2++) {
-        if (scan.allGlyphs[scanStart - 1].paragraphIndex != paraIdx) break;
-        scanStart--;
-      }
-
-      std::string gramText;
-      int gCharCount = 0;
-      for (size_t j = scanStart; j < scan.allGlyphs.size() && gCharCount < 12; j++) {
-        if (scan.allGlyphs[j].paragraphIndex != paraIdx) break;
-        WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, gramText);
-        gCharCount++;
-      }
-
-      for (int wLen = std::min(gCharCount, 10); wLen >= 2; wLen--) {
-        size_t byteEnd = 0;
-        int cnt = 0;
-        for (size_t b2 = 0; b2 < gramText.size() && cnt < wLen; cnt++) {
-          b2 += utf8CharLength(static_cast<unsigned char>(gramText[b2]));
-          byteEnd = b2;
-        }
-        std::string window = gramText.substr(0, byteEnd);
-        DictEntry gramEntry;
-        if (DictIndex::lookupInFile(window.c_str(), DictIndex::grammarIdxPath(), DictIndex::grammarDatPath(),
-                                    gramEntry)) {
-          const bool sameWord = !tapLookup && gramEntry.headword == resultHeadword;
-          if (!sameWord && wLen > bestGramLen) {
-            bestGramLen = wLen;
-            bestGramHw = std::move(gramEntry.headword);
-            bestGramDef = std::move(gramEntry.definition);
-          }
-          break;
-        }
-      }
-    }
+  // A grammar pattern around the cursor, inside this speech bubble. Stepping word by word, the
+  // word's own grammar entry is left out (it replaced the vocab one above).
+  if (cursorIndex < static_cast<int>(scan.selectToAllIdx.size())) {
+    japanese_lookup::grammarAround(scan, scan.selectToAllIdx[cursorIndex], tapLookup ? nullptr : &resultHeadword,
+                                   bestGramLen, bestGramHw, bestGramDef, "MWLA");
   }
-
-  if (bestGramLen > 0) {
-    // Guarded reserve + appends instead of a temporary chain -- see the EPUB activity.
-    const size_t mergedLen = resultDefinition.size() + bestGramHw.size() + bestGramDef.size() + 32;
-    if (ESP.getMaxAllocHeap() > mergedLen + 8 * 1024) {
-      resultDefinition.reserve(mergedLen);
-      resultDefinition += "\n\n— Grammar: ";
-      resultDefinition += bestGramHw;
-      resultDefinition += " —\n";
-      resultDefinition += bestGramDef;
-    } else {
-      LOG_ERR("MWLA", "Skipping grammar merge, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    }
-  }
+  if (bestGramLen > 0) japanese_lookup::appendGrammar(resultDefinition, bestGramHw, bestGramDef, "MWLA");
 
   DefinitionText::formatEntryBody(resultDefinition,
                                   resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(), resultGrammar,
@@ -519,8 +420,9 @@ void MangaWordLookupActivity::loop() {
   // Progressive background scan + one-time result persistence -- same structure as
   // EpubReaderWordLookupActivity::loop(), see there for the full rationale.
   if (!scan.isDone()) {
-    const bool done = scan.step(40);
-    if (!hasResult && !scan.selectableGlyphs.empty()) {
+    const bool done = heapCare.stepScan(renderer, scan, 40, "MWLA");
+    // Not after low memory: each retry releases all fonts. Confirm retries instead.
+    if (!hasResult && !lowMemoryResult && !scan.selectableGlyphs.empty()) {
       performLookup();
       requestUpdate();
     }
@@ -540,9 +442,9 @@ void MangaWordLookupActivity::render(RenderLock&&) {
   const auto layout = DictionaryPanel::draw(renderer, "", nullptr, nullptr, nullptr, false, false);
   const bool stillWorking = lookupInFlight || !scan.isDone();
   UITheme::drawCenteredText(renderer, layout.body, UI_12_FONT_ID, layout.body.y + layout.body.height / 2,
-                            stillWorking  ? tr(STR_LOADING)
-                            : panelFailed ? tr(STR_LOW_MEMORY_RETRY)
-                                          : tr(STR_NO_MATCH),
+                            stillWorking                     ? tr(STR_LOADING)
+                            : panelFailed || lowMemoryResult ? tr(STR_LOW_MEMORY_RETRY)
+                                                             : tr(STR_NO_MATCH),
                             true);
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), stillWorking ? "" : tr(STR_SELECT), "", "");
   DictionaryPanel::clearButtonHints(renderer);
