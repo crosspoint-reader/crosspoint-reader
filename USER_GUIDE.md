@@ -1890,8 +1890,8 @@ return to the last page of the previous one. The bottom line names the dictionar
 entries together, e.g. `3/7`: how often you can still press on. A `~` in front (`~1/7`) means some entries are not
 measured yet; the number becomes exact as you page. The dictionary chosen under **Settings → Reader → Dictionary Settings → Fallback for other languages** comes first if it is in the
 book's language. The others follow in folder-name order. A saved sentence records the dictionary whose entry was on
-screen. The first lookup in a newly added dictionary takes longer, because the reader prepares the dictionary
-for searching.
+screen. The reader prepares a newly added dictionary for searching while a book in its language is open and
+you are not turning pages. A lookup made before it is ready takes longer.
 
 <p align="center">
   <img src="docs/images/screenshots/multi-dict-stardict-1.png" width="240" alt="cold: the first dictionary's entry, 1 of 2">

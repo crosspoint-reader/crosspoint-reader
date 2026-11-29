@@ -26,6 +26,7 @@
 #include "WordSelectionScan.h"
 #include "components/OptionPopup.h"
 #include "util/CjkScript.h"
+#include "util/Dictionary.h"
 #include "util/RecentPages.h"
 #include "util/SentenceMining.h"
 
@@ -884,6 +885,15 @@ class EpubReaderActivity final : public ReaderActivity {
   int prescanPage_ = -1;
   unsigned long prescanStartMs_ = 0;
   void stepLookupPrescan();
+  // Builds the index of each dictionary this book looks words up in, a slice at a time while the
+  // reader rests on a page, so the first lookup does not wait for it.
+  std::unique_ptr<Dictionary::IndexBuilder> dictIndexer_;
+  std::vector<std::string> dictIndexFolders_;
+  size_t dictIndexNext_ = 0;
+  bool dictIndexListed_ = false;
+  void stepDictionaryIndexing();
+  // The StarDict folders a lookup in this book asks, in order.
+  void lookupDictionaryFolders(std::vector<std::string>& out) const;
   // Footnotes and translation float over the page. Picked from the reader menu, the framebuffer
   // still holds the menu, so they wait for render() to put the page back first: render() sets
   // panelPageReady once the page is drawn, and the next readerLoop() opens the panel.

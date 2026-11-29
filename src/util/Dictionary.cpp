@@ -323,87 +323,205 @@ bool Dictionary::buildIndex(void (*yieldFn)(void*), void* ctx, IndexResult* outR
   return true;
 }
 
+// A sidecar scan that can stop after any chunk: the lookup runs it to the end, a reader runs it a
+// few chunks at a time while idle. Each source entry is a NUL-terminated word followed by
+// suffixBytes fixed bytes (8 for .idx: offset+size; 4 for .syn: ordinal).
+struct Dictionary::SidecarScan {
+  HalFile src;
+  HalFile out;
+  std::unique_ptr<uint8_t[]> buf;
+  size_t chunkBytes = 0;
+  std::string sourcePath;
+  std::string sidecarPath;
+  uint32_t magic = 0;
+  uint32_t suffixBytes = 0;
+  uint32_t srcSize = 0;
+  uint32_t pos = 0;
+  uint32_t suffixLeft = 0;  // 0 while scanning a word, else suffix bytes remaining
+  uint32_t entryCount = 0;
+  uint32_t sampleCount = 0;
+  unsigned long startMs = 0;
+  bool finished = false;
+
+  ~SidecarScan() { abandon(); }
+
+  // An unfinished sidecar has a zeroed header, which readSidecarHeader already rejects; removing it
+  // keeps a half-written file from sitting on the card.
+  void abandon() {
+    if (finished) return;
+    finished = true;
+    if (out) {
+      out.close();  // close before remove of the same path
+      Storage.remove(sidecarPath.c_str());
+    }
+  }
+
+  IndexResult begin(const std::string& source, const std::string& sidecar, const uint32_t sidecarMagic,
+                    const uint32_t suffix, const size_t maxChunkBytes) {
+    sourcePath = source;
+    sidecarPath = sidecar;
+    magic = sidecarMagic;
+    suffixBytes = suffix;
+    if (!Storage.openFileForRead("DICT", sourcePath, src)) return IndexResult::ReadError;
+    srcSize = static_cast<uint32_t>(src.fileSize());
+    // Large reads let SdFat fetch many sectors per transaction; the small one is the low-heap fallback.
+    chunkBytes = maxChunkBytes;
+    buf = makeUniqueNoThrow<uint8_t[]>(chunkBytes);
+    if (!buf && chunkBytes > SMALL_CHUNK_BYTES) {
+      chunkBytes = SMALL_CHUNK_BYTES;
+      buf = makeUniqueNoThrow<uint8_t[]>(chunkBytes);
+    }
+    if (!buf) {
+      LOG_ERR("DICT", "OOM: %u byte index scan buffer", static_cast<unsigned>(chunkBytes));
+      return IndexResult::LowMemory;
+    }
+    // Sample offsets stream straight to the sidecar: a large source would otherwise cost tens of KB
+    // of vector heap. The header slot stays zeroed until the scan succeeds.
+    if (!Storage.openFileForWrite("DICT", sidecarPath, out)) return IndexResult::ReadError;
+    const uint32_t placeholder[6] = {};
+    const uint32_t firstEntry = 0;  // entry 0 always starts at byte 0
+    if (out.write(placeholder, sizeof(placeholder)) != sizeof(placeholder) ||
+        out.write(&firstEntry, sizeof(firstEntry)) != sizeof(firstEntry)) {
+      return IndexResult::ReadError;
+    }
+    sampleCount = 1;
+    startMs = millis();
+    return IndexResult::Ok;
+  }
+
+  // Scans one chunk. Returns Running until the source is done, then writes the header.
+  IndexStep step() {
+    if (pos >= srcSize) return finish();
+    const int n = src.read(buf.get(), chunkBytes);
+    if (n <= 0) {
+      LOG_ERR("DICT", "Index scan read failed at %lu", static_cast<unsigned long>(pos));
+      return IndexStep::Failed;
+    }
+    int i = 0;
+    while (i < n) {
+      if (suffixLeft == 0) {
+        const auto* nul = static_cast<const uint8_t*>(memchr(buf.get() + i, 0, n - i));
+        if (!nul) break;
+        i = static_cast<int>(nul - buf.get()) + 1;
+        suffixLeft = suffixBytes;
+        continue;
+      }
+      const uint32_t take = std::min<uint32_t>(suffixLeft, static_cast<uint32_t>(n - i));
+      suffixLeft -= take;
+      i += static_cast<int>(take);
+      if (suffixLeft == 0) {
+        entryCount++;
+        const uint32_t nextEntryStart = pos + i;
+        if (entryCount % SAMPLE_INTERVAL == 0 && nextEntryStart < srcSize) {
+          if (out.write(&nextEntryStart, sizeof(nextEntryStart)) != sizeof(nextEntryStart)) {
+            return IndexStep::Failed;
+          }
+          sampleCount++;
+        }
+      }
+    }
+    pos += n;
+    return pos >= srcSize ? finish() : IndexStep::Running;
+  }
+
+  IndexStep finish() {
+    const uint32_t header[6] = {magic, SIDECAR_VERSION, SAMPLE_INTERVAL, sampleCount, srcSize, entryCount};
+    if (!out.seekSet(0) || out.write(header, sizeof(header)) != sizeof(header)) return IndexStep::Failed;
+    out.close();
+    finished = true;
+    LOG_INF("DICT", "Indexed %lu entries (%lu samples) from %s in %lu ms (%u B reads)",
+            static_cast<unsigned long>(entryCount), static_cast<unsigned long>(sampleCount), sourcePath.c_str(),
+            millis() - startMs, static_cast<unsigned>(chunkBytes));
+    return IndexStep::Done;
+  }
+};
+
 bool Dictionary::buildSidecar(const std::string& sourcePath, const std::string& sidecarPath, uint32_t magic,
                               uint32_t suffixBytes, void (*yieldFn)(void*), void* ctx, IndexResult* outResult) {
   const auto fail = [outResult](IndexResult r) {
     if (outResult) *outResult = r;
     return false;
   };
-
-  HalFile src;
-  if (!Storage.openFileForRead("DICT", sourcePath, src)) return fail(IndexResult::ReadError);
-  const uint32_t srcSize = static_cast<uint32_t>(src.fileSize());
-
-  constexpr size_t CHUNK_BYTES = 4096;
-  auto buf = makeUniqueNoThrow<uint8_t[]>(CHUNK_BYTES);
-  if (!buf) {
-    LOG_ERR("DICT", "OOM: %u byte index scan buffer", CHUNK_BYTES);
-    return fail(IndexResult::LowMemory);
+  // A reader may be building this sidecar while idle: finish its scan rather than start over, and
+  // never have two writers on one file.
+  if (backgroundScan && backgroundScan->sidecarPath == sidecarPath) {
+    IndexStep step = IndexStep::Running;
+    for (uint32_t chunks = 1; step == IndexStep::Running; chunks++) {
+      step = backgroundScan->step();
+      if (yieldFn && chunks % 16 == 0) yieldFn(ctx);
+    }
+    if (step != IndexStep::Done) backgroundScan->abandon();  // before this build writes the same path
+    backgroundScan = nullptr;                                // its owner frees it
+    if (step == IndexStep::Done) return true;
+    LOG_ERR("DICT", "Background index build of %s failed; rebuilding", sidecarPath.c_str());
   }
 
-  // Stream each sample offset straight to the sidecar instead of accumulating
-  // them in RAM: a large source would otherwise cost tens of KB of vector heap,
-  // and vector growth aborts on OOM under -fno-exceptions. The header slot is
-  // zero-filled until the scan succeeds, so an interrupted build leaves a file
-  // readSidecarHeader rejects (magic mismatch) and needsIndex() triggers a rebuild.
-  HalFile out;
-  if (!Storage.openFileForWrite("DICT", sidecarPath, out)) return fail(IndexResult::ReadError);
-  const auto writeU32 = [&out](uint32_t v) { return out.write(&v, sizeof(v)) == static_cast<int>(sizeof(v)); };
-  const uint32_t placeholder[6] = {};
-  bool ok = out.write(placeholder, sizeof(placeholder)) == sizeof(placeholder);
-  uint32_t sampleCount = 0;
-  if (ok) {
-    ok = writeU32(0);  // entry 0 always starts at byte 0
-    sampleCount = 1;
-  }
-
-  const unsigned long startMs = millis();
-  uint32_t entryCount = 0;
-  uint32_t pos = 0;
-  uint32_t suffixLeft = 0;  // 0 while scanning a word, else suffix bytes remaining
+  SidecarScan scan;
+  const IndexResult started = scan.begin(sourcePath, sidecarPath, magic, suffixBytes, LARGE_CHUNK_BYTES);
+  if (started != IndexResult::Ok) return fail(started);
   uint32_t sinceYield = 0;
-  while (ok && pos < srcSize) {
-    const int n = src.read(buf.get(), CHUNK_BYTES);
-    if (n <= 0) {
-      LOG_ERR("DICT", "Index scan read failed at %lu", static_cast<unsigned long>(pos));
-      ok = false;
-      break;
-    }
-    for (int i = 0; ok && i < n; i++) {
-      if (suffixLeft == 0) {
-        if (buf[i] == 0) suffixLeft = suffixBytes;
-      } else if (--suffixLeft == 0) {
-        entryCount++;
-        const uint32_t nextEntryStart = pos + i + 1;
-        if (entryCount % SAMPLE_INTERVAL == 0 && nextEntryStart < srcSize) {
-          ok = writeU32(nextEntryStart);
-          sampleCount++;
-        }
-      }
-    }
-    pos += n;
-    sinceYield += n;
+  IndexStep step = IndexStep::Running;
+  while (step == IndexStep::Running) {
+    step = scan.step();
+    sinceYield += scan.chunkBytes;
     if (yieldFn && sinceYield >= 64 * 1024) {
       sinceYield = 0;
       yieldFn(ctx);
     }
   }
-
-  if (ok) {
-    // Backpatch the now-valid header over the placeholder.
-    const uint32_t header[6] = {magic, SIDECAR_VERSION, SAMPLE_INTERVAL, sampleCount, srcSize, entryCount};
-    ok = out.seekSet(0) && out.write(header, sizeof(header)) == sizeof(header);
-  }
-  if (!ok) {
+  if (step != IndexStep::Done) {
     LOG_ERR("DICT", "Index build failed, removing %s", sidecarPath.c_str());
-    out.close();  // close before remove of the same path
-    Storage.remove(sidecarPath.c_str());
-    return fail(IndexResult::ReadError);
+    return fail(IndexResult::ReadError);  // the scan's destructor removes the partial sidecar
   }
-
-  LOG_INF("DICT", "Indexed %lu entries (%lu samples) from %s in %lu ms", static_cast<unsigned long>(entryCount),
-          static_cast<unsigned long>(sampleCount), sourcePath.c_str(), millis() - startMs);
   return true;
+}
+
+Dictionary::SidecarScan* Dictionary::backgroundScan = nullptr;
+
+Dictionary::IndexBuilder::IndexBuilder() = default;
+
+Dictionary::IndexBuilder::~IndexBuilder() {
+  if (Dictionary::backgroundScan == scan.get()) Dictionary::backgroundScan = nullptr;
+}
+
+bool Dictionary::IndexBuilder::start(const char* folder) {
+  if (!dict.open(folder) || !dict.needsIndex()) return false;
+  return startNext();
+}
+
+bool Dictionary::IndexBuilder::startNext() {
+  if (Dictionary::backgroundScan == scan.get()) Dictionary::backgroundScan = nullptr;
+  scan.reset();
+  const std::string& base = dict.basePath;
+  const bool qidx = sidecarIsStale(base + ".idx", base + ".qidx", QIDX_MAGIC);
+  if (!qidx && !(dict.hasSyn && sidecarIsStale(base + ".syn", base + ".sidx", SIDX_MAGIC))) return false;
+  scan = makeUniqueNoThrow<SidecarScan>();
+  if (!scan) return false;
+  const IndexResult started = qidx ? scan->begin(base + ".idx", base + ".qidx", QIDX_MAGIC, 8, SMALL_CHUNK_BYTES)
+                                   : scan->begin(base + ".syn", base + ".sidx", SIDX_MAGIC, 4, SMALL_CHUNK_BYTES);
+  if (started != IndexResult::Ok) {
+    scan.reset();
+    return false;
+  }
+  Dictionary::backgroundScan = scan.get();
+  return true;
+}
+
+Dictionary::IndexStep Dictionary::IndexBuilder::step(const uint32_t budgetMs) {
+  if (!scan || Dictionary::backgroundScan != scan.get()) {
+    // A lookup took the scan over and finished it (or it was never started): check what is left.
+    return startNext() ? IndexStep::Running : IndexStep::Done;
+  }
+  const unsigned long start = millis();
+  IndexStep result = IndexStep::Running;
+  while (result == IndexStep::Running && millis() - start < budgetMs) result = scan->step();
+  if (result == IndexStep::Failed) {
+    Dictionary::backgroundScan = nullptr;
+    scan.reset();
+    return IndexStep::Failed;
+  }
+  if (result == IndexStep::Done) return startNext() ? IndexStep::Running : IndexStep::Done;
+  return IndexStep::Running;
 }
 
 int Dictionary::readWordInto(HalFile& file, char* buf, size_t bufSize) {

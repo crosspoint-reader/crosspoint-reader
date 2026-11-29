@@ -4,6 +4,7 @@
 #include <ResidentFiles.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,11 @@ class Dictionary {
   // can fail the build (a failed .syn pass just disables synonyms).
   bool buildIndex(void (*yieldFn)(void*) = nullptr, void* ctx = nullptr, IndexResult* outResult = nullptr);
 
+  enum class IndexStep : uint8_t { Running, Done, Failed };
+  // Builds a dictionary's sidecars a few chunks at a time, so a reader can index while idle and the
+  // first lookup does not wait for it. Declared below the class.
+  class IndexBuilder;
+
   // Clean the word, look it up, and on a miss retry dictionary-authored
   // synonyms then the open language's inflection variants. On a hit fills
   // the definition text (capped at MAX_DEFINITION_BYTES) and the headword as
@@ -109,6 +115,13 @@ class Dictionary {
 
  private:
   static constexpr uint32_t SAMPLE_INTERVAL = 256;
+  static constexpr size_t LARGE_CHUNK_BYTES = 32 * 1024;  // a lookup waiting on the build
+  static constexpr size_t SMALL_CHUNK_BYTES = 4096;       // background slices and the low-heap fallback
+
+  struct SidecarScan;
+  // The scan an IndexBuilder is running, so a lookup's buildIndex() finishes it instead of opening a
+  // second writer on the same sidecar. Main-loop only.
+  static SidecarScan* backgroundScan;
 
   // Longest "<basePath><suffix>" the lookup path builds, rounded up. basePath is
   // "/dictionaries/<folder>/<stem>" (14 fixed chars) and the longest suffix is
@@ -235,4 +248,23 @@ class Dictionary {
   // Shared scan buffer: lookups are single-threaded and this avoids a
   // 256-byte array on the stack of every locate() call.
   char wordBuf[256] = {};
+};
+
+class Dictionary::IndexBuilder {
+ public:
+  IndexBuilder();
+  ~IndexBuilder();  // an unfinished sidecar is removed
+  IndexBuilder(const IndexBuilder&) = delete;
+  IndexBuilder& operator=(const IndexBuilder&) = delete;
+
+  // Opens the dictionary in folder and starts its first stale sidecar. False when nothing needs
+  // building or the build could not start.
+  bool start(const char* folder);
+  // Scans for about budgetMs. Done once every sidecar is built.
+  IndexStep step(uint32_t budgetMs);
+
+ private:
+  bool startNext();
+  Dictionary dict;
+  std::unique_ptr<SidecarScan> scan;
 };
