@@ -269,17 +269,24 @@ TEST_F(LibraryBuilderTest, DirectoryEntriesAreEnumeratedOnceWithoutReopeningDire
 }
 
 TEST_F(LibraryBuilderTest, DirectoryWalkResumesAtEachLevelAndStopsAtDepthLimit) {
-  fake::add("/a/b/c/d/e/f/too-deep.txt");
-  fake::add("/a/b/c/d/e/within-depth.txt");
+  fake::add("/a/b/c/d/e/f/g/h/i/j/k/too-deep.txt");
+  fake::add("/a/b/c/d/e/f/g/h/i/j/within-depth.txt");
   fake::add("/a/b/c/d/sibling.txt");
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, false));
 
   EXPECT_EQ(stats.books, 4);
-  EXPECT_EQ(fake::directoryEntriesByPath["/a/b/c/d/e/within-depth.txt"], 1u);
+  EXPECT_EQ(fake::directoryEntriesByPath["/a/b/c/d/e/f/g/h/i/j/within-depth.txt"], 1u);
   EXPECT_EQ(fake::directoryEntriesByPath["/a/b/c/d/sibling.txt"], 1u);
   EXPECT_EQ(fake::directoryEntriesByPath["/b.epub"], 1u);
-  EXPECT_EQ(fake::directoryEntriesByPath.count("/a/b/c/d/e/f/too-deep.txt"), 0u);
+  EXPECT_EQ(fake::directoryEntriesByPath.count("/a/b/c/d/e/f/g/h/i/j/k/too-deep.txt"), 0u);
+}
+
+TEST(LibraryFolderDepthTest, CountsFolderLevelsBelowTheRoot) {
+  EXPECT_EQ(libraryFolderDepth("/"), 0);
+  EXPECT_EQ(libraryFolderDepth("/a"), 1);
+  EXPECT_EQ(libraryFolderDepth("/a/b/"), 2);
+  EXPECT_EQ(libraryFolderDepth("/a/b/c/d/e/f/g/h/i/j"), LIBRARY_MAX_DEPTH);
 }
 
 TEST_F(LibraryBuilderTest, DirectoryWalkPreservesPathLookupForNamesTrimmedBySdFat) {

@@ -40,10 +40,10 @@ constexpr size_t NAME_BUF_SIZE = 512;
 
 // One staged entry: the record as far as the filename can fill it, followed by
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
-constexpr size_t STAGE_NAME_BYTES = 255;
+constexpr size_t STAGE_NAME_BYTES = LIBRARY_MAX_NAME_BYTES;
 constexpr size_t STAGE_AUTHOR_BYTES = 128;
 // A folder path is stored behind one length byte in the folder section.
-constexpr size_t FOLDER_PATH_BYTES = 255;
+constexpr size_t FOLDER_PATH_BYTES = LIBRARY_MAX_FOLDER_PATH_BYTES;
 struct StagedEntry {
   ClixRecord record;
   uint64_t pathHash;

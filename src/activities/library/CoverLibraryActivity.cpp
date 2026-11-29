@@ -672,10 +672,12 @@ void CoverLibraryActivity::scanDirectoryEntry() {
     // The same folders the list Library leaves out: fonts, dictionaries, plugins, sleep images.
     if (library::isLibrarySkippedFolder(fullPath)) return;
     if (!Storage.exists((fullPath + "/panels.idx").c_str())) {
-      scan_.dirStack.push_back(std::move(fullPath));
+      // The list Library's depth cap: a damaged card can hold a folder that contains itself.
+      if (library::libraryFolderDepth(fullPath) <= library::LIBRARY_MAX_DEPTH)
+        scan_.dirStack.push_back(std::move(fullPath));
       return;
     }
-    if (listedInActiveDir(fullPath)) return;
+    if (listedInActiveDir(fullPath) || !library::fitsLibraryIndex(scan_.activeDirPath, name)) return;
     RecentBook book{fullPath, name, "", ""};
     const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
                                      [&fullPath](const RecentBook& item) { return item.path == fullPath; });
@@ -689,6 +691,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
   const std::string_view filename{name};
   if (!library::isLibraryBookFile(fullPath) || file.fileSize() == 0 || listedInActiveDir(fullPath)) return;
 
+  if (!library::fitsLibraryIndex(scan_.activeDirPath, name)) return;
   const auto dot = filename.find_last_of('.');
   RecentBook book{fullPath, std::string(dot == std::string_view::npos ? filename : filename.substr(0, dot)), "", ""};
   const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
