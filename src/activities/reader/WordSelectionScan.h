@@ -85,6 +85,8 @@ class WordSelectionScan {
   // line, row = its x, so "the next column" and "the closest row" mean the next line and the
   // glyph straight below, exactly as they do for a vertical page turned on its side.
   void initFromPage(const Page& page, const LineGeometry* geometry = nullptr);
+  // Separates text blocks (speech bubbles) in initFromUtf8Text(): each block is its own paragraph.
+  static constexpr char kBlockSeparator = '\x1e';
   // Manga mode: a plain UTF-8 text blob (panel or combined page text). Newlines are dropped.
   void initFromUtf8Text(const std::string& text);
 

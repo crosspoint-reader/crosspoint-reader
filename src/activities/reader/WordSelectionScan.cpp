@@ -577,6 +577,7 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
 
 void WordSelectionScan::initFromUtf8Text(const std::string& text) {
   reset();
+  uint32_t paragraph = 0;
   size_t b = 0;
   while (b < text.size()) {
     auto c0 = static_cast<unsigned char>(text[b]);
@@ -596,8 +597,12 @@ void WordSelectionScan::initFromUtf8Text(const std::string& text) {
            (static_cast<unsigned char>(text[b + 2]) & 0x3F) << 6 | (static_cast<unsigned char>(text[b + 3]) & 0x3F);
       b += 4;
     }
+    if (cp == static_cast<unsigned char>(kBlockSeparator)) {
+      paragraph++;
+      continue;
+    }
     if (cp == '\n' || cp == '\r') continue;
-    if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, 0, 0, cp, 0, 0})) {
+    if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, 0, 0, cp, paragraph, 0})) {
       scanTruncated = true;
       break;
     }
