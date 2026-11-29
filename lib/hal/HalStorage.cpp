@@ -222,6 +222,8 @@ bool HalStorage::replaceFile(const char* tmpPath, const char* path) {
   HAL_STORAGE_WRAPPED_CALL(replaceFile, tmpPath, path);
 }
 
+bool HalStorage::recoverWrittenFile(const char* path) { HAL_STORAGE_WRAPPED_CALL(recoverWrittenFile, path); }
+
 bool HalStorage::rmdir(const char* path) { HAL_STORAGE_WRAPPED_CALL(rmdir, path); }
 
 bool HalStorage::openFileForRead(const char* moduleName, const char* path, HalFile& file) {

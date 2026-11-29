@@ -11,7 +11,9 @@
 namespace content_cache {
 namespace {
 // Reading state, kept when the book's file is replaced.
-constexpr const char* KEPT_ON_UPDATE[] = {"progress.bin", "readerprefs.bin", "language.bin", "pace.bin", "synced.bin"};
+// progress.bin.bak is the previous position a power cut can leave mid-save; reading puts it back.
+constexpr const char* KEPT_ON_UPDATE[] = {"progress.bin", "progress.bin.bak", "readerprefs.bin",
+                                          "language.bin", "pace.bin",         "synced.bin"};
 // The book file this cache was built from: its size, modified time and a hash of its last bytes. An
 // EPUB ends with the ZIP central directory, which lists every entry's size, CRC and time. A book copied
 // over USB or edited on a computer is caught at its next open; one only touched is rebuilt needlessly.

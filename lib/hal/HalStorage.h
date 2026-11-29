@@ -63,8 +63,12 @@ class HalStorage {
   bool exists(const char* path);
   bool remove(const char* path);
   bool rename(const char* oldPath, const char* newPath);
-  // Move a fully written temp file over `path`, replacing any existing file.
+  // Move a fully written temp file over `path`, replacing any existing file. The old file is kept
+  // as `path`.bak until the new one is in place.
   bool replaceFile(const char* tmpPath, const char* path);
+  // Puts back `path`.bak left by a replaceFile() a power cut interrupted. True when there was
+  // nothing to recover.
+  bool recoverWrittenFile(const char* path);
   bool rmdir(const char* path);
 
   bool openFileForRead(const char* moduleName, const char* path, HalFile& file);
