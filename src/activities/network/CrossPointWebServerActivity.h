@@ -73,6 +73,8 @@ class CrossPointWebServerActivity final : public Activity {
   void showNetworkModeSelection();
   void startAccessPoint();
   void startWebServer();
+  // Routes this frame's input to the tab bar; true when the bar took it.
+  bool routeTabBar();
 
  public:
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

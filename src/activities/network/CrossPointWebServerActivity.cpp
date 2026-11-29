@@ -401,11 +401,24 @@ void CrossPointWebServerActivity::startWebServer() {
   }
 }
 
-void CrossPointWebServerActivity::loop() {
-  if (HomeTabBar::route(mappedInput, renderer, HomeTab::Transfer, tabFocus) != HomeTabBar::Input::None) {
+bool CrossPointWebServerActivity::routeTabBar() {
+  const auto result = HomeTabBar::route(mappedInput, renderer, HomeTab::Transfer, tabFocus);
+  if (result == HomeTabBar::Input::None) return false;
+  if (result != HomeTabBar::Input::Consumed) {
     requestUpdate();
-    return;
+    return true;
   }
+  // A finger on the bar or a tab switch: nothing to draw, except clearing the button cursor the
+  // touch just hid. Dropping the focus makes that a single redraw while the finger rests.
+  if (tabFocus >= 0) {
+    tabFocus = -1;
+    requestUpdate();
+  }
+  return true;
+}
+
+void CrossPointWebServerActivity::loop() {
+  if (routeTabBar()) return;
   // Handle different states
   if (state == WebServerActivityState::SERVER_RUNNING) {
     // Handle DNS requests for captive portal (AP mode only)
@@ -488,12 +501,12 @@ void CrossPointWebServerActivity::loop() {
           yield();
           // Pump input inside this blocking loop so exit events remain responsive.
           mappedInput.update(true);
-          // Home remains available now; other configured actions are deferred
-          // to the next main-loop pass.
+          // Back, Home and the tab bar are handled here: the next update() clears this frame's edges.
           if (mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture()) {
             onGoHome();
             return;
           }
+          if (routeTabBar()) return;
         }
       }
       lastHandleClientTime = millis();
