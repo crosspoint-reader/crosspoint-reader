@@ -1517,7 +1517,7 @@ void MangaReaderActivity::launchWordLookupCurrentView() {
 std::string MangaReaderActivity::viewText() const {
   std::string text;
   for (const auto* tb : viewTextBlocks()) {
-    if (!text.empty()) text += '\n';
+    if (!text.empty()) text += WordSelectionScan::kBlockSeparator;
     text += tb->text;
   }
   return text;
@@ -1985,7 +1985,7 @@ bool MangaReaderActivity::enterWordSelect() {
   bool anyGeometry = false;
   for (size_t b = 0; b < blocks.size(); b++) {
     const auto& block = *blocks[b];
-    if (!text.empty()) text += '\n';
+    if (!text.empty()) text += WordSelectionScan::kBlockSeparator;
     text += block.text;
     std::vector<uint32_t> line;
     int lineIndex = 0;
