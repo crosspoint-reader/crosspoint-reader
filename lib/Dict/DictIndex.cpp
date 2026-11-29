@@ -1079,7 +1079,7 @@ bool spxIsCurrent(const char* idxPath, const uint32_t recordCount) {
   // A file cut short keeps a valid header but fails loadSpx() without a word: check its length too.
   return std::memcmp(header, SPX_MAGIC, sizeof(SPX_MAGIC)) == 0 && version == SPX_VERSION && stride != 0 &&
          fineCount != 0 && idxCount == recordCount &&
-         spx.fileSize() == SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE;
+         spx.size() == SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE;
 }
 
 // Same stride as scripts/gen_dict_spx.py, so a sidecar from either is the same file.
@@ -1108,7 +1108,7 @@ bool DictIndex::SpxBuilder::startNext() {
     if (len + 1 > sizeof(idxPath) || len + 5 > sizeof(tmpPath)) continue;
     std::memcpy(idxPath, path, len + 1);
     if (!Storage.openFileForRead("DICT", idxPath, idx)) continue;
-    const size_t size = idx.fileSize();
+    const size_t size = idx.size();
     if (size == 0 || size % sizeof(DictIndexRecord) != 0) {
       idx.close();
       continue;
@@ -1164,7 +1164,7 @@ DictIndex::SpxBuilder::Step DictIndex::SpxBuilder::step(const uint32_t budgetMs)
   if (written < fineCount) return Step::Running;
 
   idx.close();
-  const size_t builtSize = out.fileSize();
+  const size_t builtSize = out.size();
   out.close();
   if (builtSize != SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE) {
     LOG_ERR("DICT", "spx build of %s wrote %u bytes; discarded", idxPath, static_cast<unsigned>(builtSize));
