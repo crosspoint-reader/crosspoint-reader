@@ -34,6 +34,7 @@
 #include "components/icons/cover.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/StringUtils.h"
 
 namespace {
 bool recentFileExists(const std::string& path) { return Storage.exists(path.c_str()); }
@@ -827,8 +828,9 @@ void CoverLibraryActivity::loadShelfBooks(const std::string& folderPath) {
     shelfBooks.push_back(ShelfBook{book.path, book.title, book.coverBmpPath});
   }
 
-  std::sort(shelfBooks.begin(), shelfBooks.end(),
-            [](const ShelfBook& a, const ShelfBook& b) { return a.title < b.title; });
+  std::sort(shelfBooks.begin(), shelfBooks.end(), [](const ShelfBook& a, const ShelfBook& b) {
+    return StringUtils::asciiCaseCmp(a.title.c_str(), b.title.c_str()) < 0;
+  });
 
   shelfBookProgress.resize(shelfBooks.size(), BookProgress{PROGRESS_PENDING});
 }
