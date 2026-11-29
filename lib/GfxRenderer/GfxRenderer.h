@@ -392,6 +392,8 @@ class GfxRenderer {
   int getScreenWidth() const;
   int getScreenHeight() const;
   void tapToLogical(float nx, float ny, int& outX, int& outY) const;
+  // The inverse: a logical point as a normalized touch position in the panel's native frame.
+  void logicalToTap(int x, int y, float& nx, float& ny) const;
   void displayBuffer(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
   // True when the panel may carry refresh residue (FAST turns, grayscale plane
   // writes) that a static screen -- the sleep image -- would freeze in place.

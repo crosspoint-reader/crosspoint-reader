@@ -1393,6 +1393,29 @@ void loop() {
         LOG_INF("CMD", "clock sync");
         powerManager.setPowerSaving(false);  // as the button press would: Wi-Fi cannot start throttled
         startClockSyncFromCombo();
+      } else if (cmd.startsWith("TAP:") || cmd.startsWith("TOUCHHOLD:")) {
+        // TAP:<x>,<y> taps the screen at logical (screenshot) coordinates; TOUCHHOLD:<x>,<y>,<ms>
+        // keeps the finger down that long (500 ms or more is a long press).
+        const bool hold = cmd.startsWith("TOUCHHOLD:");
+        const String args = cmd.substring(hold ? 10 : 4);
+        const int c1 = args.indexOf(',');
+        const int c2 = c1 >= 0 ? args.indexOf(',', c1 + 1) : -1;
+        const long x = c1 >= 0 ? args.substring(0, c1).toInt() : -1;
+        const long y = c1 >= 0 ? args.substring(c1 + 1, c2 >= 0 ? c2 : args.length()).toInt() : -1;
+        const long holdMs = hold && c2 >= 0 ? args.substring(c2 + 1).toInt() : 0;
+        if (!gpio.hasTouch() || x < 0 || y < 0 || x >= renderer.getScreenWidth() || y >= renderer.getScreenHeight() ||
+            holdMs < 0 || holdMs > 10000) {
+          LOG_ERR("CMD", "touch %s ignored: no touch panel or bad coordinates", args.c_str());
+        } else {
+          float nx = 0.0f;
+          float ny = 0.0f;
+          renderer.logicalToTap(static_cast<int>(x), static_cast<int>(y), nx, ny);
+          if (gpio.injectTouch(nx, ny, static_cast<uint16_t>(holdMs))) {
+            LOG_INF("CMD", "%s %ld,%ld %ld ms", hold ? "touchhold" : "tap", x, y, holdMs);
+          } else {
+            LOG_ERR("CMD", "touch %ld,%ld dropped: another touch is still down", x, y);
+          }
+        }
       } else if (cmd.startsWith("PRESS:") || cmd.startsWith("HOLD:")) {
         // PRESS:<BTN> is a tap; HOLD:<BTN>:<ms> keeps the button down that long (long presses,
         // key repeat). Hardware button index, not the logical (remappable) one.

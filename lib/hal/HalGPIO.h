@@ -72,6 +72,25 @@ class HalGPIO {
   unsigned long injDownSinceMs_ = 0;
   uint16_t injHoldMs_ = 0;
   unsigned long injHeldMs_ = 0;
+  // injectTouch() state: a touch waiting to go down, the one that is down, and this update()'s edges.
+  // InputManager::TOUCH_LONG_PRESS_MS, which is private.
+  static constexpr unsigned long INJ_TOUCH_LONG_PRESS_MS = 500;
+  bool injTouchPending_ = false;
+  bool injTouchDown_ = false;
+  bool injTouchDownEdge_ = false;
+  bool injTouchReleaseEdge_ = false;
+  bool injTouchTapEdge_ = false;
+  bool injTouchLongEdge_ = false;
+  bool injTouchLongFired_ = false;
+  // suppressTouchContact() during the touch: like a real contact, it reports no hold or release.
+  bool injTouchSuppressed_ = false;
+  float injTouchX_ = 0.0f;
+  float injTouchY_ = 0.0f;
+  uint16_t injTouchHoldMs_ = 0;
+  unsigned long injTouchDownSinceMs_ = 0;
+  unsigned long injTouchLastHeldMs_ = 0;
+  bool injTouchHeldValid_ = false;
+  void updateInjectedTouch();
   // The hold time has run; the press is released on the next update().
   bool injReleaseDue_ = false;
 
@@ -102,6 +121,11 @@ class HalGPIO {
   // see it like a real one. Otherwise the button stays down that long and reports its hold time,
   // so long-press and key-repeat handlers fire. Returns false (dropped) when the queue is full.
   bool injectPress(uint8_t buttonIndex, uint16_t holdMs = 0);
+  // One synthetic touch (serial CMD:TAP / CMD:TOUCHHOLD in debug builds) at (nx, ny), normalized in
+  // the panel's native frame like real touches. Down on the next update(), released once holdMs has
+  // run: under 500 ms it is a tap, longer it fires a long press first, as the SDK classifies them.
+  // Returns false while another synthetic touch is still pending or down.
+  bool injectTouch(float nx, float ny, uint16_t holdMs = 0);
   bool isPressed(uint8_t buttonIndex) const;
   bool isPowerButtonPhysicallyPressed() const {
 #if CROSSPOINT_EMULATED == 0

@@ -2902,6 +2902,31 @@ int GfxRenderer::getScreenHeight() const {
   return panelWidth;
 }
 
+void GfxRenderer::logicalToTap(const int x, const int y, float& nx, float& ny) const {
+  int phyX = x;
+  int phyY = y;
+  switch (orientation) {
+    case Portrait:
+      phyX = y;
+      phyY = panelHeight - 1 - x;
+      break;
+    case PortraitInverted:
+      phyX = panelWidth - 1 - y;
+      phyY = x;
+      break;
+    case LandscapeClockwise:
+      phyX = panelWidth - 1 - x;
+      phyY = panelHeight - 1 - y;
+      break;
+    case LandscapeCounterClockwise:
+    default:
+      break;
+  }
+  // Pixel centres, so tapToLogical() maps the result back to the same pixel.
+  nx = (static_cast<float>(phyX) + 0.5f) / static_cast<float>(panelWidth);
+  ny = (static_cast<float>(phyY) + 0.5f) / static_cast<float>(panelHeight);
+}
+
 void GfxRenderer::tapToLogical(float nx, float ny, int& outX, int& outY) const {
   int phyX = static_cast<int>(nx * panelWidth);
   int phyY = static_cast<int>(ny * panelHeight);
