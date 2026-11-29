@@ -8,6 +8,8 @@ reboots. To drive the device, append lines to <outdir>/cmd.txt; each is sent as 
 
     PRESS:<BACK|CONFIRM|LEFT|RIGHT|UP|DOWN|POWER>   hardware button press + release
     HOLD:<button>:<ms>                              keep the button down for <ms> (1..10000)
+    TAP:<x>,<y>                                     touch tap at screenshot coordinates (touch boards)
+    TOUCHHOLD:<x>,<y>,<ms>                          touch and hold for <ms> (0..10000)
     OPEN:/path/to/book.epub                         open a book in the reader
     HOME                                            go to Home
     CLOCKSYNC                                       the Power + Up action (sync the clock)

@@ -123,8 +123,45 @@ void HalGPIO::begin() {
 #endif
 }
 
+bool HalGPIO::injectTouch(const float nx, const float ny, const uint16_t holdMs) {
+  if (injTouchPending_ || injTouchDown_) return false;
+  injTouchX_ = nx;
+  injTouchY_ = ny;
+  injTouchHoldMs_ = holdMs;
+  injTouchPending_ = true;
+  return true;
+}
+
+void HalGPIO::updateInjectedTouch() {
+  injTouchDownEdge_ = injTouchReleaseEdge_ = injTouchTapEdge_ = injTouchLongEdge_ = false;
+  const unsigned long now = millis();
+  if (injTouchPending_) {
+    injTouchPending_ = false;
+    injTouchDown_ = injTouchDownEdge_ = true;
+    injTouchLongFired_ = false;
+    injTouchSuppressed_ = false;
+    injTouchDownSinceMs_ = now;
+    return;
+  }
+  if (!injTouchDown_) return;
+  const unsigned long held = now - injTouchDownSinceMs_;
+  if (!injTouchLongFired_ && held >= INJ_TOUCH_LONG_PRESS_MS) {
+    injTouchLongFired_ = injTouchLongEdge_ = true;
+    return;
+  }
+  if (held >= injTouchHoldMs_) {
+    injTouchDown_ = false;
+    injTouchReleaseEdge_ = !injTouchSuppressed_;
+    injTouchTapEdge_ = !injTouchLongFired_ && !injTouchSuppressed_;
+    injTouchLastHeldMs_ = held;
+    injTouchHeldValid_ = true;
+  }
+}
+
 void HalGPIO::update() {
   inputMgr.update();
+  if (inputMgr.wasTouchPressed()) injTouchHeldValid_ = false;  // a real touch reports its own time
+  updateInjectedTouch();
   // Synthetic press: down for at least one frame, released once its hold time has run.
   injPressed_ = 0;
   injReleased_ = 0;
@@ -235,29 +272,70 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
-bool HalGPIO::wasTouchTap(float& nx, float& ny) const { return inputMgr.wasTouchTap(nx, ny); }
+bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
+  if (injTouchTapEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchTap(nx, ny);
+}
 
-bool HalGPIO::wasTouchDown(float& nx, float& ny) const { return inputMgr.wasTouchPressedAt(nx, ny); }
+bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
+  if (injTouchDownEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchPressedAt(nx, ny);
+}
 
-bool HalGPIO::wasTouchReleased() const { return inputMgr.wasTouchReleased(); }
+bool HalGPIO::wasTouchReleased() const { return injTouchReleaseEdge_ || inputMgr.wasTouchReleased(); }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
+  if (injTouchDown_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    heldMs = millis() - injTouchDownSinceMs_;
+    return !injTouchLongFired_ && !injTouchSuppressed_;
+  }
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
 }
 
-bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const { return inputMgr.isTouchHeldAt(nx, ny); }
+bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
+  if (injTouchDown_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return !injTouchSuppressed_;
+  }
+  return inputMgr.isTouchHeldAt(nx, ny);
+}
 
-bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wasTouchLongPress(nx, ny); }
+bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const {
+  if (injTouchLongEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchLongPress(nx, ny);
+}
 
-void HalGPIO::suppressTouchContact() { inputMgr.suppressTouchContact(); }
+void HalGPIO::suppressTouchContact() {
+  if (injTouchDown_) injTouchSuppressed_ = true;
+  inputMgr.suppressTouchContact();
+}
 
-unsigned long HalGPIO::lastTouchHeldMs() const { return inputMgr.lastTouchHeldMs(); }
+unsigned long HalGPIO::lastTouchHeldMs() const {
+  return injTouchHeldValid_ ? injTouchLastHeldMs_ : inputMgr.lastTouchHeldMs();
+}
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 
-bool HalGPIO::wasTouchActivity() const { return inputMgr.wasTouchActivity(); }
+bool HalGPIO::wasTouchActivity() const {
+  return injTouchDownEdge_ || injTouchReleaseEdge_ || inputMgr.wasTouchActivity();
+}
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
