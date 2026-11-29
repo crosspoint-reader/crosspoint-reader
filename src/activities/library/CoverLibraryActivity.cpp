@@ -24,8 +24,6 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
-#include "activities/home/EpubProgressUtil.h"
-#include "activities/home/XtcProgressUtil.h"
 #include "components/BookActionsMenu.h"
 #include "components/HomeTabBar.h"
 #include "components/LibraryTabs.h"
@@ -461,8 +459,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
       scan_.thumbIndex++;
       return false;
     }
-    std::string cachePath = std::string("/.crosspoint/") + (isEpub ? "epub_" : "xtc_") +
-                            std::to_string(std::hash<std::string>{}(book.path));
+    const std::string cachePath = bookCachePath(book.path);
     std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
 
     // Index shortcut: a record whose size, modification stamp and cover height all still match
@@ -897,27 +894,7 @@ void CoverLibraryActivity::closeDetail() {
 }
 
 int CoverLibraryActivity::readProgressPercent(const std::string& bookPath) const {
-  const int percent = readLocalProgressPercent(bookPath);
-  return std::max(percent, remoteBooks.percent(bookPath));
-}
-
-int CoverLibraryActivity::readLocalProgressPercent(const std::string& bookPath) const {
-  std::string cachePath;
-  if (FsHelpers::hasReflowableBookExtension(bookPath)) {
-    cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(bookPath));
-  } else if (FsHelpers::hasXtcExtension(bookPath)) {
-    return XtcProgress::percentForBook(bookPath);
-  } else if (manga::MangaBook::isMangaFolder(bookPath)) {
-    return mangaProgressPercent(bookPath);
-  } else {
-    return -1;
-  }
-
-  if (FsHelpers::hasReflowableBookExtension(bookPath)) {
-    const int pct = EpubProgress::percentFromCache(cachePath, "LIB");
-    return pct < 0 ? 0 : pct;
-  }
-  return -1;
+  return badgePercent(bookPath, std::max(loadOwnBookProgress(bookPath), remoteBooks.percent(bookPath)));
 }
 
 void CoverLibraryActivity::onEnter() {

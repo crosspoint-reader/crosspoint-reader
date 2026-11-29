@@ -24,8 +24,4 @@ namespace renamestate {
 // `logTag` names the caller in log lines ("FileBrowser", "WEB").
 bool renamePathWithState(const std::string& oldPath, const std::string& newPath, const char* logTag);
 
-// The cache directory a book's path maps to, or "" for a path that is not a book. Exposed because
-// RecentBooksStore::updatePath() takes the cache paths alongside the book paths.
-std::string bookCachePath(const std::string& path);
-
 }  // namespace renamestate

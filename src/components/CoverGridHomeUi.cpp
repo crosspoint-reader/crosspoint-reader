@@ -39,7 +39,7 @@ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool opds, bo
   // the Library grid pays for its own page (<= MAX_BOOKS entries).
   bookProgress.fill(-1);
   for (size_t i = 0; i < books->size() && i < bookProgress.size(); ++i) {
-    bookProgress[i] = loadBookProgress((*books)[i].path);
+    bookProgress[i] = loadBadgeProgress((*books)[i].path);
   }
   progress = hasContinueReading && !books->empty() ? bookProgress[0] : -1;
   if (progress >= 0) snprintf(progressText, sizeof(progressText), "%d%%", progress);
@@ -62,7 +62,7 @@ void CoverGridHomeUi::refreshCoverPath(size_t index) {
 void CoverGridHomeUi::refreshProgress(const size_t index) {
   if (!books || index >= books->size() || index >= bookProgress.size()) return;
   invalidateFrame();
-  bookProgress[index] = loadBookProgress((*books)[index].path);
+  bookProgress[index] = loadBadgeProgress((*books)[index].path);
   // The featured card shows the same number as a percentage under the title.
   if (index == 0 && hasContinueReading) {
     progress = bookProgress[0];

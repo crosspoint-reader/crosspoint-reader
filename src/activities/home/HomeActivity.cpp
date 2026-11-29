@@ -10,7 +10,6 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
-#include <MangaPanel.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -21,18 +20,17 @@
 #include "BookStatsActivity.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
-#include "EpubProgressUtil.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
-#include "XtcProgressUtil.h"
 #include "activities/plugins/PluginCatalogActivity.h"  // anyPluginInstalled()
 #include "components/BookActionsMenu.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 
 namespace {
 // Matches LibraryListActivity's hold threshold: the same gesture on every screen that offers book
@@ -97,41 +95,8 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     recentBooks.push_back(book);
   }
 
-  // Compute reading progress for the first (continue reading) book.
-  currentBookProgress = -1;
-  if (!recentBooks.empty()) {
-    const auto& path = recentBooks[0].path;
-    std::string cachePath;
-    if (FsHelpers::hasReflowableBookExtension(path))
-      cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
-    else if (FsHelpers::hasXtcExtension(path)) {
-      currentBookProgress = XtcProgress::percentForBook(path);  // page-based; -1 if none yet
-    } else if (manga::MangaBook::isMangaFolder(path)) {
-      std::string mangaCache = manga::MangaBook::cachePathFor(path);
-      HalFile f;
-      if (Storage.openFileForRead("HOME", mangaCache + "/progress.bin", f)) {
-        uint8_t data[4];
-        if (f.read(data, 4) == 4) {
-          uint32_t currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
-          HalFile idxFile;
-          if (Storage.openFileForRead("HOME", path + "/panels.idx", idxFile)) {
-            uint8_t hdr[8];
-            if (idxFile.read(hdr, 8) == 8) {
-              uint32_t totalPages = hdr[4] | (hdr[5] << 8) | (hdr[6] << 16) | (hdr[7] << 24);
-              if (totalPages > 0)
-                currentBookProgress = std::clamp(
-                    static_cast<int>((static_cast<float>(currentPage) / totalPages) * 100.0f + 0.5f), 0, 100);
-            }
-          }
-        }
-      }
-    }
-    if (!cachePath.empty()) {
-      // Byte-weighted whole-book percentage, same math as the reader and Library -- see
-      // EpubProgress::percentFromCache.
-      currentBookProgress = EpubProgress::percentFromCache(cachePath, "HOME");
-    }
-  }
+  // Reading progress of the first (continue reading) book, as the grids show it.
+  currentBookProgress = recentBooks.empty() ? -1 : loadBookProgress(recentBooks[0].path);
 }
 
 void HomeActivity::fillCoverGridFromLibrary() {

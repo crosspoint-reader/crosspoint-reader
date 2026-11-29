@@ -175,9 +175,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   BaseTheme::MenuHeaderHits headerHits;
   // The header button under the cursor; -1 for the title.
   int headerButton = -1;
-  // The furthest of this device's progress and the progress elsewhere (remoteProgress).
+  // The badge percent: the furthest of this device's progress and the progress elsewhere.
   int readProgressPercent(const std::string& bookPath) const;
-  int readLocalProgressPercent(const std::string& bookPath) const;
   void fillPageProgressNow(std::vector<BookProgress>& progress, const std::vector<RecentBook>* books,
                            const std::vector<ShelfBook>* sBooks, int firstIdx, int lastIdx);
 
