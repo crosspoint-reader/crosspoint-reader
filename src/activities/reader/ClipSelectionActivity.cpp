@@ -228,8 +228,9 @@ bool ClipSelectionActivity::extractWords() {
       }
       if (wordCount != lineStart) ++rowCount;
       if (wordCount == capacity) {
-        LOG_ERR("CLIP", "Selectable word cap hit (%u); multi-page selection was truncated",
-                static_cast<unsigned>(capacity));
+        // The capacity holds the whole first page, so this only limits how far a selection reaches.
+        LOG_DBG("CLIP", "Selection can reach %u words, to page +%u", static_cast<unsigned>(capacity),
+                static_cast<unsigned>(pageOffset));
         break;
       }
     }
