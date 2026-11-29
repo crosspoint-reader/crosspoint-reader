@@ -72,7 +72,7 @@ void HeapCare::releaseBeforeRead(GfxRenderer& renderer) {
   // decompressor's buffers go: the render warms them again. clearCache() would also drop the
   // mini-bitmap arenas, which the render then fails to get back, and releaseAllFontMemory() costs
   // ~250 ms of SD reads per definition.
-  if (auto* fcm = renderer.getFontCacheManager()) {
+  if (const auto* fcm = renderer.getFontCacheManager()) {
     if (auto* fd = fcm->getDecompressor()) fd->clearCache();
   }
 }
