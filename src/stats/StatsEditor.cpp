@@ -11,7 +11,12 @@
 
 namespace statsEditor {
 
-int32_t lockedThroughDay() { return std::max(KOREADER_STORE.getStatsUploadedDay(), KOREADER_STORE.getStatsBooksDay()); }
+int32_t lockedThroughDay() {
+  // The books marker counts in ReadingStatsStore's day numbers, the days marker from 2000.
+  const int32_t booksDay = KOREADER_STORE.getStatsBooksDay();
+  const int32_t booksSince2000 = booksDay > 0 ? booksDay - ReadingStatsStore::dayNumber(2000, 1, 1) : 0;
+  return std::max(KOREADER_STORE.getStatsUploadedDay(), booksSince2000);
+}
 
 Result setBookDay(const char* bookPath, const uint16_t year, const uint8_t month, const uint8_t day,
                   const uint16_t minutes) {
