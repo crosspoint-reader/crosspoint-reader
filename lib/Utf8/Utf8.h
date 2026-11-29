@@ -1,8 +1,31 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #define REPLACEMENT_GLYPH 0xFFFD
+
+// Bytes in the UTF-8 sequence that starts with `lead`. A stray continuation byte or an invalid
+// lead byte counts as 1.
+inline size_t utf8CharLength(const unsigned char lead) {
+  return lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : lead < 0xF8 ? 4 : 1;
+}
+
+// Decodes the codepoint at byte `pos` of `s` and moves `pos` past it. A sequence cut off by the
+// end of `s` decodes to 0 and moves `pos` to the end. `pos` must be < s.size().
+inline uint32_t utf8DecodeAt(const std::string_view s, size_t& pos) {
+  const auto lead = static_cast<unsigned char>(s[pos]);
+  const size_t len = utf8CharLength(lead);
+  if (pos + len > s.size()) {
+    pos = s.size();
+    return 0;
+  }
+  uint32_t cp = len == 1 ? lead : lead & (0x7F >> len);
+  for (size_t i = 1; i < len; i++) cp = (cp << 6) | (static_cast<unsigned char>(s[pos + i]) & 0x3F);
+  pos += len;
+  return cp;
+}
 
 uint32_t utf8NextCodepoint(const unsigned char** string);
 // Encodes a Unicode codepoint into a caller-supplied buffer (>= 5 bytes) as UTF-8, NUL-terminated.
@@ -13,7 +36,6 @@ int utf8EncodeCodepoint(uint32_t cp, char out[5]);
 void utf8AppendCodepoint(uint32_t cp, std::string& out);
 // Remove the last UTF-8 codepoint from a std::string and return the new size.
 size_t utf8RemoveLastChar(std::string& str);
-// Truncate string by removing N UTF-8 codepoints from the end.
 
 // Canonical composition (NFC) for the Latin / Vietnamese range and Hangul:
 // precomposes a base letter followed by combining diacritical mark(s), and

@@ -9,6 +9,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <SdCardFontSystem.h>
+#include <Utf8.h>
 #include <WordLookup.h>
 
 #include <algorithm>
@@ -393,15 +394,7 @@ void MangaWordLookupActivity::performLookupImpl() {
     int chars = 0;
     size_t pos = 0;
     while (pos < result.matchLength && pos < text.size()) {
-      auto c = static_cast<unsigned char>(text[pos]);
-      if (c < 0x80)
-        pos += 1;
-      else if ((c & 0xE0) == 0xC0)
-        pos += 2;
-      else if ((c & 0xF0) == 0xE0)
-        pos += 3;
-      else
-        pos += 4;
+      pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
       chars++;
     }
     resultMatchLen = chars;
@@ -410,20 +403,7 @@ void MangaWordLookupActivity::performLookupImpl() {
     if (chars <= 3 && Storage.exists(DictIndex::grammarIdxPath())) {
       bool allHiragana = true;
       for (size_t b = 0; b < result.matchLength && b < text.size();) {
-        auto c = static_cast<unsigned char>(text[b]);
-        uint32_t cp2 = 0;
-        if (c < 0x80) {
-          cp2 = c;
-          b += 1;
-        } else if ((c & 0xE0) == 0xC0) {
-          cp2 = ((c & 0x1F) << 6) | (text[b + 1] & 0x3F);
-          b += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-          cp2 = ((c & 0x0F) << 12) | ((text[b + 1] & 0x3F) << 6) | (text[b + 2] & 0x3F);
-          b += 3;
-        } else {
-          b += 4;
-        }
+        const uint32_t cp2 = utf8DecodeAt(text, b);
         if (cp2 < 0x3040 || cp2 > 0x309F) {
           allHiragana = false;
           break;
@@ -483,15 +463,7 @@ void MangaWordLookupActivity::performLookupImpl() {
         size_t byteEnd = 0;
         int cnt = 0;
         for (size_t b2 = 0; b2 < gramText.size() && cnt < wLen; cnt++) {
-          auto c = static_cast<unsigned char>(gramText[b2]);
-          if (c < 0x80)
-            b2 += 1;
-          else if ((c & 0xE0) == 0xC0)
-            b2 += 2;
-          else if ((c & 0xF0) == 0xE0)
-            b2 += 3;
-          else
-            b2 += 4;
+          b2 += utf8CharLength(static_cast<unsigned char>(gramText[b2]));
           byteEnd = b2;
         }
         std::string window = gramText.substr(0, byteEnd);

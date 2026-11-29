@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <DictIndex.h>
 #include <Logging.h>
+#include <Utf8.h>
 
 #include <array>
 #include <cstdint>
@@ -35,14 +36,11 @@ inline int collect(const std::string& headword, std::array<Page, kMaxPages>& pag
   int count = 0;
   size_t kept = 0;
   for (size_t i = 0; i < headword.size() && count < kMaxPages;) {
-    const auto lead = static_cast<unsigned char>(headword[i]);
-    const size_t len = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-    if (i + len > headword.size()) break;
-    uint32_t cp = len == 1 ? lead : lead & (0xFF >> (len + 1));
-    for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(headword[i + k]) & 0x3F);
+    const size_t start = i;
+    const uint32_t cp = utf8DecodeAt(headword, i);
+    if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     char ch[5] = {};
-    std::memcpy(ch, headword.data() + i, len);
-    i += len;
+    std::memcpy(ch, headword.data() + start, i - start);
     if (!isHan(cp)) continue;
     bool repeat = false;
     for (int k = 0; k < count; k++) repeat = repeat || std::strcmp(pages[k].character, ch) == 0;

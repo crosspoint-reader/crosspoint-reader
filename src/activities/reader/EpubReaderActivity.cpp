@@ -27,6 +27,7 @@
 #include <ResidentFiles.h>
 #include <Serialization.h>
 #include <TrustedTime.h>
+#include <Utf8.h>
 #include <WiFi.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -6699,14 +6700,7 @@ void EpubReaderActivity::horizontalLookupTail(const int pageIndex, std::string& 
           taken++;
         }
         for (size_t b = 0; b < w.size() && taken < kMiningTailChars;) {
-          const auto lead = static_cast<unsigned char>(w[b]);
-          size_t len = 1;
-          if ((lead & 0xE0) == 0xC0)
-            len = 2;
-          else if ((lead & 0xF0) == 0xE0)
-            len = 3;
-          else if ((lead & 0xF8) == 0xF0)
-            len = 4;
+          const size_t len = utf8CharLength(static_cast<unsigned char>(w[b]));
           if (b + len > w.size()) break;
           if (taken < WordSelectionScan::kLookupContextChars) lookupTail.append(w.data() + b, len);
           miningTail.append(w.data() + b, len);

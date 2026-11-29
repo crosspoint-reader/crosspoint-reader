@@ -13,6 +13,7 @@
 #include <I18n.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <climits>
@@ -1588,13 +1589,9 @@ std::vector<uint32_t> decodeUtf8(const std::string& s) {
   std::vector<uint32_t> out;
   out.reserve(s.size() / 2);
   for (size_t b = 0; b < s.size();) {
-    const auto c0 = static_cast<unsigned char>(s[b]);
-    size_t len = c0 < 0x80 ? 1 : (c0 & 0xE0) == 0xC0 ? 2 : (c0 & 0xF0) == 0xE0 ? 3 : 4;
-    if (b + len > s.size()) break;
-    uint32_t cp = len == 1 ? c0 : len == 2 ? (c0 & 0x1F) : len == 3 ? (c0 & 0x0F) : (c0 & 0x07);
-    for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(s[b + k]) & 0x3F);
+    const uint32_t cp = utf8DecodeAt(s, b);
+    if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     out.push_back(cp);
-    b += len;
   }
   return out;
 }

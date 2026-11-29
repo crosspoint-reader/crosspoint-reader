@@ -1510,26 +1510,13 @@ uint32_t foldKana(uint32_t cp) {
   }
 }
 
-uint32_t nextCp(const std::string_view s, size_t& at) {
-  const auto c0 = static_cast<unsigned char>(s[at]);
-  const size_t len = c0 < 0x80 ? 1 : (c0 & 0xE0) == 0xC0 ? 2 : (c0 & 0xF0) == 0xE0 ? 3 : 4;
-  if (at + len > s.size()) {
-    at = s.size();
-    return 0;
-  }
-  uint32_t cp = len == 1 ? c0 : c0 & (len == 2 ? 0x1Fu : len == 3 ? 0x0Fu : 0x07u);
-  for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(s[at + k]) & 0x3Fu);
-  at += len;
-  return cp;
-}
-
 // True when the text at `at` in `s` begins with `prefix`; with `fold`, kana compare folded.
 bool startsWithKana(const std::string& s, size_t at, const std::string_view prefix, const bool fold) {
   size_t p = 0;
   while (p < prefix.size()) {
     if (at >= s.size()) return false;
-    const uint32_t a = nextCp(s, at);
-    const uint32_t b = nextCp(prefix, p);
+    const uint32_t a = utf8DecodeAt(s, at);
+    const uint32_t b = utf8DecodeAt(prefix, p);
     if (fold ? foldKana(a) != foldKana(b) : a != b) return false;
   }
   return true;
@@ -1564,7 +1551,7 @@ struct PageReading {
     if (start <= 1) return false;  // keep at least one character
     start--;
     size_t at = start;
-    if (foldKana(nextCp(view(), at)) != foldKana(cp)) return false;
+    if (foldKana(utf8DecodeAt(view(), at)) != foldKana(cp)) return false;
     size = start;
     return true;
   }
@@ -1784,15 +1771,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     if (WordLookup::lookup(text, 0, nr)) {
       size_t pos = 0;
       while (pos < nr.matchLength && pos < text.size()) {
-        auto c = static_cast<unsigned char>(text[pos]);
-        if (c < 0x80)
-          pos += 1;
-        else if ((c & 0xE0) == 0xC0)
-          pos += 2;
-        else if ((c & 0xF0) == 0xE0)
-          pos += 3;
-        else
-          pos += 4;
+        pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
         nrChars++;
       }
     }
@@ -1800,15 +1779,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       size_t nb = 0;
       int nc = 0;
       while (nb < text.size() && nc < static_cast<int>(nameRun)) {
-        auto c = static_cast<unsigned char>(text[nb]);
-        if (c < 0x80)
-          nb += 1;
-        else if ((c & 0xE0) == 0xC0)
-          nb += 2;
-        else if ((c & 0xF0) == 0xE0)
-          nb += 3;
-        else
-          nb += 4;
+        nb += utf8CharLength(static_cast<unsigned char>(text[nb]));
         nc++;
       }
       hasResult = true;
@@ -1904,15 +1875,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     int chars = 0;
     size_t pos = 0;
     while (pos < result.matchLength && pos < text.size()) {
-      auto c = static_cast<unsigned char>(text[pos]);
-      if (c < 0x80)
-        pos += 1;
-      else if ((c & 0xE0) == 0xC0)
-        pos += 2;
-      else if ((c & 0xF0) == 0xE0)
-        pos += 3;
-      else
-        pos += 4;
+      pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
       chars++;
     }
     resultMatchLen = counterBytes > 0 ? sourceSpan : charCount(digitPrefix) + chars;
@@ -1922,20 +1885,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     if (chars <= 3 && Storage.exists(DictIndex::grammarIdxPath())) {
       bool allHiragana = true;
       for (size_t b = 0; b < result.matchLength && b < text.size();) {
-        auto c = static_cast<unsigned char>(text[b]);
-        uint32_t cp = 0;
-        if (c < 0x80) {
-          cp = c;
-          b += 1;
-        } else if ((c & 0xE0) == 0xC0) {
-          cp = ((c & 0x1F) << 6) | (text[b + 1] & 0x3F);
-          b += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-          cp = ((c & 0x0F) << 12) | ((text[b + 1] & 0x3F) << 6) | (text[b + 2] & 0x3F);
-          b += 3;
-        } else {
-          b += 4;
-        }
+        const uint32_t cp = utf8DecodeAt(text, b);
         if (cp < 0x3040 || cp > 0x309F) {
           allHiragana = false;
           break;
@@ -2068,15 +2018,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
         size_t byteEnd = 0;
         int cnt = 0;
         for (size_t b = 0; b < gramText.size() && cnt < wLen; cnt++) {
-          auto c = static_cast<unsigned char>(gramText[b]);
-          if (c < 0x80)
-            b += 1;
-          else if ((c & 0xE0) == 0xC0)
-            b += 2;
-          else if ((c & 0xF0) == 0xE0)
-            b += 3;
-          else
-            b += 4;
+          b += utf8CharLength(static_cast<unsigned char>(gramText[b]));
           byteEnd = b;
         }
         std::string window = gramText.substr(0, byteEnd);

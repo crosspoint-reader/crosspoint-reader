@@ -5,6 +5,7 @@ add_executable(InflectionRulesTest
 )
 
 target_include_directories(InflectionRulesTest PRIVATE
+  ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/src/util
 )
 

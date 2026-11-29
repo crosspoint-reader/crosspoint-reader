@@ -1,5 +1,7 @@
 #include "SentenceMiningCsv.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -19,15 +21,7 @@ bool isContinuationByte(const unsigned char c) { return (c & 0xC0) == 0x80; }
 
 // Length of the UTF-8 sequence starting at text[i] (1 for a stray continuation byte).
 size_t charLength(std::string_view text, const size_t i) {
-  const auto c = static_cast<unsigned char>(text[i]);
-  size_t n = 1;
-  if (c >= 0xF0) {
-    n = 4;
-  } else if (c >= 0xE0) {
-    n = 3;
-  } else if (c >= 0xC0) {
-    n = 2;
-  }
+  const size_t n = utf8CharLength(static_cast<unsigned char>(text[i]));
   return i + n <= text.size() ? n : 1;
 }
 
