@@ -8,6 +8,7 @@
 
 #include "DefinitionTextRenderer.h"
 #include "DictionaryDefinitionActivity.h"
+#include "JapaneseLookup.h"
 #include "JapaneseNestedLookup.h"
 #include "KanjiPages.h"
 #include "WordSelectionScan.h"
@@ -52,6 +53,9 @@ class MangaWordLookupActivity final : public Activity {
   // The definition panel is open over this activity, which keeps the page's word cursor.
   bool panelOpen = false;
   bool panelFailed = false;  // the panel could not be allocated: low memory until Confirm retries
+  // The last lookup found an entry but could not load it, even after a font release.
+  bool lowMemoryResult = false;
+  japanese_lookup::HeapCare heapCare;
   void openPanel();
   static bool scanTick(void* ctx);
   bool resultEntries(std::vector<DictionaryDefinitionActivity::Entry>& out);
