@@ -41,7 +41,7 @@ int mangaProgressPercent(const std::string& path) {
   const std::string cachePath = manga::MangaBook::cachePathFor(path);
   HalFile progressFile;
   uint8_t data[4];
-  if (!Storage.openFileForRead("PROG", cachePath + "/progress.bin", progressFile) || progressFile.read(data, 4) != 4) {
+  if (!ProgressFile::openForRead("PROG", cachePath, progressFile) || progressFile.read(data, 4) != 4) {
     return -1;
   }
   const uint32_t currentPage = readLe32(data);
@@ -77,7 +77,7 @@ bool writePageProgress(const std::string& path, const uint32_t page) {
   uint8_t data[7] = {};
   {
     HalFile f;
-    if (Storage.openFileForRead("PROG", cachePath + "/progress.bin", f)) f.read(data, sizeof(data));
+    if (ProgressFile::openForRead("PROG", cachePath, f)) f.read(data, sizeof(data));
   }
   writeLe32(data, page);
   const int16_t fullPage = -1;
@@ -91,7 +91,7 @@ bool readPageProgress(const std::string& path, uint32_t& page) {
   if (cachePath.empty() || (!FsHelpers::hasXtcExtension(path) && !manga::MangaBook::isMangaFolder(path))) return false;
   HalFile f;
   uint8_t data[4];
-  if (!Storage.openFileForRead("PROG", cachePath + "/progress.bin", f) || f.read(data, sizeof(data)) != sizeof(data)) {
+  if (!ProgressFile::openForRead("PROG", cachePath, f) || f.read(data, sizeof(data)) != sizeof(data)) {
     return false;
   }
   page = static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
@@ -181,7 +181,7 @@ int xtcProgressPercent(const std::string& path) {
   if (!FsHelpers::hasXtcExtension(path)) return -1;
   HalFile progressFile;
   uint8_t data[4];
-  if (!Storage.openFileForRead("PROG", bookCachePath(path) + "/progress.bin", progressFile) ||
+  if (!ProgressFile::openForRead("PROG", bookCachePath(path), progressFile) ||
       progressFile.read(data, sizeof(data)) != sizeof(data)) {
     return -1;
   }

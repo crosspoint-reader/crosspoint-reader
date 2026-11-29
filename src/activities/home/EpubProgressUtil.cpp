@@ -10,7 +10,7 @@ namespace EpubProgress {
 
 int percentFromCache(const std::string& cachePath, const char* logTag) {
   HalFile f;
-  if (!Storage.openFileForRead(logTag, cachePath + "/progress.bin", f)) return -1;
+  if (!ProgressFile::openForRead(logTag, cachePath, f)) return -1;
   // Read past the fork's 9 bytes so the size can tell a stock CrossPoint file apart (see
   // ProgressFile::isStockLayout): its byte 8 is part of the text offset, not a percent.
   uint8_t data[13];

@@ -1737,7 +1737,7 @@ void MangaReaderActivity::loadProgress() {
   std::string cachePath = book->getCachePath();
 
   HalFile f;
-  if (Storage.openFileForRead("MNG", cachePath + "/progress.bin", f)) {
+  if (ProgressFile::openForRead("MNG", cachePath, f)) {
     uint8_t data[7] = {};
     const int bytesRead = f.read(data, sizeof(data));
     if (bytesRead >= 6) {

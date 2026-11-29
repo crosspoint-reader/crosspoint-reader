@@ -9,6 +9,16 @@
 
 namespace ProgressFile {
 
+// Opens a book's progress.bin. When it is missing, a save a power cut interrupted may have left
+// the previous one as progress.bin.bak (see writeAtomic): that is put back and opened.
+inline bool openForRead(const char* tag, const std::string& cachePath, HalFile& f) {
+  const std::string path = cachePath + "/progress.bin";
+  if (Storage.openFileForRead(tag, path, f)) return true;
+  const std::string backup = path + ".bak";
+  if (!Storage.exists(backup.c_str()) || !Storage.recoverWrittenFile(path.c_str())) return false;
+  return Storage.openFileForRead(tag, path, f);
+}
+
 // Two layouts share progress.bin. Stock CrossPoint writes 4, 6 or 10 bytes: spine, page,
 // chapter page count, then the visible-text offset at [6-9]. The fork keeps its own bytes
 // right after the count -- [6] vertical, [7] furigana, [8] percent -- and the offset at
@@ -22,7 +32,7 @@ inline void readBookChoices(const std::string& cachePath, int8_t& vertical, int8
   vertical = -1;
   furigana = -1;
   HalFile f;
-  if (!Storage.openFileForRead("PRG", cachePath + "/progress.bin", f)) return;
+  if (!openForRead("PRG", cachePath, f)) return;
   uint8_t data[13];
   const int size = f.read(data, sizeof(data));
   if (size < 8 || isStockLayout(size)) return;
@@ -47,7 +57,7 @@ inline SavedSpot readSavedSpot(const std::string& cachePath) {
   SavedSpot s;
   HalFile f;
   uint8_t data[13];
-  if (!Storage.openFileForRead("ERS", cachePath + "/progress.bin", f)) return s;
+  if (!openForRead("ERS", cachePath, f)) return s;
   const int size = f.read(data, sizeof(data));
   if (size < 4) return s;
   const auto le32 = [&data](const int at) {
@@ -86,10 +96,9 @@ inline SavedSpot readSavedSpot(const std::string& cachePath) {
 // a broken FAT cluster chain that the firmware could neither rewrite nor clear,
 // stranding the book on an old page (issue #2275).
 //
-// This is crash-safe, not metadata-atomic: on FAT the replace is remove + rename,
-// two separate directory operations, so a crash between them can leave neither
-// file -- which simply reads as "no saved progress" on next launch, never a
-// corrupt or unclearable file. The point is that progress.bin is never torn.
+// The replace keeps the old progress.bin as progress.bin.bak until the new one is in place
+// (Storage.replaceFile), so a crash between the steps leaves the previous position, which
+// openForRead() puts back. progress.bin is never torn and never lost.
 //
 // Note: this prevents corruption on a healthy card going forward. It cannot
 // repair an already-corrupted progress.bin -- removing the stale file may itself
@@ -117,11 +126,7 @@ inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_
     // the rename below -- SdFat must not rename a path that still has an open FsFile.
   }
 
-  // SdFat's rename does not overwrite an existing destination, so drop the old
-  // canonical file first. The brief window where neither file exists reads as
-  // "no saved progress" on next launch -- never a corrupt, unclearable file.
-  Storage.remove(finalPath.c_str());
-  if (!Storage.rename(tmpPath.c_str(), finalPath.c_str())) {
+  if (!Storage.replaceFile(tmpPath.c_str(), finalPath.c_str())) {
     LOG_ERR("PRG", "Failed to rename temp progress into place: %s", finalPath.c_str());
     return false;
   }

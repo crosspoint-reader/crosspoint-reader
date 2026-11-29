@@ -596,7 +596,7 @@ void EpubReaderActivity::onReaderEnter() {
 
   bool progressLoaded = false;
   HalFile f;
-  if (Storage.openFileForRead("ERS", epub->getCachePath() + "/progress.bin", f)) {
+  if (ProgressFile::openForRead("ERS", epub->getCachePath(), f)) {
     // Fork layout: [0-5] spine/page/count, [6] vertical, [7] furigana, [8] percent,
     // [9-12] optional visible-text offset (upstream #2805, appended after the fork bytes).
     // A file stock CrossPoint wrote has the offset at [6-9] instead (see ProgressFile): read

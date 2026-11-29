@@ -25,8 +25,18 @@ bool fits(const size_t count) {
   return HalMemory::getDefaultHeap().largestBlockBytes >= count * sizeof(uint32_t) + 1024;
 }
 
+// Puts back the previous index when a power loss cut a save off. Tried once per boot, whatever the
+// result: the index is read once per cover, and a card that cannot recover now is tried next boot.
+void recoverIndexOnce() {
+  static bool tried = false;
+  if (tried) return;
+  tried = true;
+  if (!Storage.recoverWrittenFile(indexPath().c_str())) LOG_ERR("RPROG", "Could not restore the saved index");
+}
+
 // Opens the index past its header. False when there is none or it is not one this firmware wrote.
 bool openIndex(HalFile& f, uint32_t& account, uint64_t& cursor, uint16_t& count) {
+  recoverIndexOnce();
   if (!Storage.exists(indexPath().c_str()) || !Storage.openFileForRead("RPROG", indexPath().c_str(), f)) return false;
   uint8_t version = 0;
   if (f.read(&version, 1) != 1 || version != VERSION || f.read(reinterpret_cast<uint8_t*>(&account), 4) != 4 ||
@@ -88,8 +98,7 @@ bool writeIndex(const uint32_t account, const uint64_t cursor, const std::vector
       return false;
     }
   }
-  Storage.remove(path.c_str());
-  return Storage.rename(tmp.c_str(), path.c_str());
+  return Storage.replaceFile(tmp.c_str(), path.c_str());
 }
 
 uint32_t keyOfMd5(const std::string& hash) { return keyOf(hash.data(), hash.size()); }
@@ -184,6 +193,7 @@ int Snapshot::percent(const std::string& path) const {
 }
 
 int percent(const std::string& path) {
+  recoverIndexOnce();
   if (!Storage.exists(indexPath().c_str())) return -1;
   return lookUp(path, [](const uint32_t* wanted, const size_t n) {
     uint8_t pct = 0;
