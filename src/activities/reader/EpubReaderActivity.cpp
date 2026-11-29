@@ -912,9 +912,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
     return;
   }
   std::vector<std::string> dictionaryFolders;
-  const std::string bookLanguage = effectiveLanguage();
-  DictionaryRegistry::foldersForLanguage(bookLanguage, SETTINGS.dictionaryName,
-                                         DictionaryWordSelectActivity::MAX_DICTIONARIES, dictionaryFolders);
+  lookupDictionaryFolders(dictionaryFolders);
   if (dictionaryFolders.empty()) {
     // No dictionary for this language: a hold on a word is then a clipping on that word, finger
     // still down so it can be dragged out at once, rather than a message that leads nowhere.
@@ -963,7 +961,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   // long-press): the user is mid-reading, not mid-menu.
   auto wordSelect = makeUniqueNoThrow<DictionaryWordSelectActivity>(
       renderer, mappedInput, std::move(page), orientedMarginLeft, orientedMarginTop, std::move(dictionaryFolders),
-      bookLanguage, effectiveReaderFontId(), lookupAtX, lookupAtY);
+      effectiveLanguage(), effectiveReaderFontId(), lookupAtX, lookupAtY);
   if (!wordSelect) {
     LOG_ERR("ERS", "OOM: word select");
     return;
@@ -1231,6 +1229,7 @@ void EpubReaderActivity::readerLoop() {
     }
   }
   stepLookupPrescan();
+  stepDictionaryIndexing();
   stepCharScan();
 
   // Idle glyph prewarm for the pages after the current one. The scan pass draws nothing (FCM scan
@@ -2154,6 +2153,11 @@ void EpubReaderActivity::applyLanguageOverride(const int8_t choice) {
 }
 
 void EpubReaderActivity::applyLanguageState() {
+  // The book's language picks its dictionaries: index the new ones, not the old.
+  dictIndexer_.reset();
+  dictIndexFolders_.clear();
+  dictIndexNext_ = 0;
+  dictIndexListed_ = false;
   refreshBookScript();
   // A forced-vertical flag left over from a different language no longer applies.
   if (verticalOverride == 1 && !isCjkBook()) {
@@ -6614,6 +6618,34 @@ bool EpubReaderActivity::repaintPageForPanel() {
   return true;
 }
 
+void EpubReaderActivity::stepDictionaryIndexing() {
+  constexpr unsigned long INDEX_REST_MS = 1500;  // after the page is up: past a run of turns
+  constexpr uint32_t INDEX_SLICE_MS = 20;
+  constexpr uint32_t INDEX_MIN_ALLOC = 40 * 1024;    // to start: the build holds ~5 KB for over a minute
+  constexpr uint32_t INDEX_SLICE_ALLOC = 20 * 1024;  // to keep going: page and section work come first
+  // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
+  if (!epub || hideGenericLookup() || prescan_ || ESP.getMaxAllocHeap() < INDEX_SLICE_ALLOC ||
+      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
+      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < INDEX_REST_MS ||
+      mappedInput.anyButtonDownRaw() || RenderLock::peek()) {
+    return;
+  }
+  if (!dictIndexListed_) {
+    dictIndexListed_ = true;
+    lookupDictionaryFolders(dictIndexFolders_);
+  }
+  if (!dictIndexer_) {
+    if (dictIndexNext_ >= dictIndexFolders_.size() || ESP.getMaxAllocHeap() < INDEX_MIN_ALLOC) return;
+    auto builder = makeUniqueNoThrow<Dictionary::IndexBuilder>();
+    if (!builder) return;
+    const std::string& folder = dictIndexFolders_[dictIndexNext_++];
+    if (!builder->start(folder.c_str())) return;  // already indexed, or could not start: next tick tries the next
+    LOG_INF("ERS", "Indexing dictionary %s in the background", folder.c_str());
+    dictIndexer_ = std::move(builder);
+  }
+  if (dictIndexer_->step(INDEX_SLICE_MS) != Dictionary::IndexStep::Running) dictIndexer_.reset();
+}
+
 void EpubReaderActivity::stepLookupPrescan() {
   const ResidentFiles::NoLoads noLoads;            // a slice must not stall on a whole-file read
   constexpr unsigned long PRESCAN_REST_MS = 1500;  // after the page is up: past a run of turns
@@ -8991,6 +9023,11 @@ bool EpubReaderActivity::isChineseBook() const { return cjk::isChinese(bookScrip
 
 // The generic (StarDict) lookup row is redundant where the scan-based panel serves the book:
 // always for Japanese, and for Chinese once its converted dictionary is present.
+void EpubReaderActivity::lookupDictionaryFolders(std::vector<std::string>& out) const {
+  DictionaryRegistry::foldersForLanguage(effectiveLanguage(), SETTINGS.dictionaryName,
+                                         DictionaryWordSelectActivity::MAX_DICTIONARIES, out);
+}
+
 bool EpubReaderActivity::hideGenericLookup() const {
   return isJapaneseBook() || (isChineseBook() && DictIndex::isAvailable());
 }
