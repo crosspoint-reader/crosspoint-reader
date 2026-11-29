@@ -8,8 +8,6 @@ namespace furigana {
 
 namespace {
 
-bool isKana(const uint32_t cp) { return cp >= 0x3041 && cp <= 0x30FF; }
-
 uint32_t fold(const uint32_t cp) { return cp >= 0x30A1 && cp <= 0x30F6 ? cp - 0x60 : cp; }
 
 std::string folded(const std::string_view text) {
@@ -117,7 +115,7 @@ std::string adaptToHeadword(const std::string_view surface, const std::string_vi
   if (!anyRuby) return {};
   // The rest of the headword (an inflected ending's dictionary form) must be kana.
   for (size_t at = pos; at < headword.size();) {
-    if (!isKana(utf8DecodeAt(headword, at))) return {};
+    if (!utf8IsKana(utf8DecodeAt(headword, at))) return {};
   }
   out.append(headword.substr(pos));
   return out;

@@ -1886,7 +1886,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       bool allHiragana = true;
       for (size_t b = 0; b < result.matchLength && b < text.size();) {
         const uint32_t cp = utf8DecodeAt(text, b);
-        if (cp < 0x3040 || cp > 0x309F) {
+        if (!utf8IsHiragana(cp)) {
           allHiragana = false;
           break;
         }

@@ -123,6 +123,23 @@ inline bool utf8IsCjkCodepoint(const uint32_t cp) {
          || (cp >= 0x30000 && cp <= 0x323AF);  // CJK Extensions G-H
 }
 
+// CJK ideographs (kanji, hanzi): the unified blocks, their extensions in every plane, and the
+// compatibility ideographs.
+inline bool utf8IsKanji(const uint32_t cp) {
+  return (cp >= 0x3400 && cp <= 0x4DBF)        // CJK Extension A
+         || (cp >= 0x4E00 && cp <= 0x9FFF)     // CJK Unified Ideographs
+         || (cp >= 0xF900 && cp <= 0xFAFF)     // CJK Compatibility Ideographs
+         || (cp >= 0x20000 && cp <= 0x323AF);  // CJK Extensions B-H, Compatibility Supplement
+}
+
+// The Hiragana block, including the voicing marks and iteration marks.
+inline bool utf8IsHiragana(const uint32_t cp) { return cp >= 0x3040 && cp <= 0x309F; }
+
+// The Katakana block, including ー and ・.
+inline bool utf8IsKatakana(const uint32_t cp) { return cp >= 0x30A0 && cp <= 0x30FF; }
+
+inline bool utf8IsKana(const uint32_t cp) { return utf8IsHiragana(cp) || utf8IsKatakana(cp); }
+
 // Hebrew combining marks (Unicode 18.0), including niqqud, cantillation and Judeo-Spanish varika.
 inline bool isHebrewMark(const uint32_t cp) {
   return (cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || (cp >= 0x05C1 && cp <= 0x05C2) ||

@@ -189,3 +189,22 @@ TEST(Utf8Decode, InvalidBytesAreOneByteLong) {
   EXPECT_EQ(utf8CharLength(0xFF), 1u);
   EXPECT_EQ(utf8CharLength(0xF0), 4u);
 }
+
+TEST(Utf8Script, KanjiCoversEveryPlane) {
+  EXPECT_TRUE(utf8IsKanji(0x4E00));   // 一
+  EXPECT_TRUE(utf8IsKanji(0x3400));   // Extension A
+  EXPECT_TRUE(utf8IsKanji(0xF91D));   // compatibility ideograph
+  EXPECT_TRUE(utf8IsKanji(0x20B9F));  // 𠮟, Extension B
+  EXPECT_FALSE(utf8IsKanji(0x3042));  // あ
+  EXPECT_FALSE(utf8IsKanji(0x3007));  // 〇 is not an ideograph block member
+}
+
+TEST(Utf8Script, KanaBlocks) {
+  EXPECT_TRUE(utf8IsHiragana(0x3042));   // あ
+  EXPECT_TRUE(utf8IsHiragana(0x309D));   // ゝ
+  EXPECT_FALSE(utf8IsHiragana(0x30A2));  // ア
+  EXPECT_TRUE(utf8IsKatakana(0x30FC));   // ー
+  EXPECT_FALSE(utf8IsKatakana(0xFF71));  // halfwidth ｱ is a separate block
+  EXPECT_TRUE(utf8IsKana(0x30A2));
+  EXPECT_FALSE(utf8IsKana(0x4E00));
+}

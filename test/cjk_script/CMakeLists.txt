@@ -4,6 +4,7 @@ add_executable(CjkScriptTest
 
 target_include_directories(CjkScriptTest PRIVATE
   ${REPO_ROOT}/src
+  ${REPO_ROOT}/lib/Utf8
 )
 
 target_link_libraries(CjkScriptTest PRIVATE

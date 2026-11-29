@@ -31,10 +31,8 @@ size_t advanceChars(const std::string& text, size_t pos, int n) {
 bool hasNameChar(const std::string& text) {
   for (size_t pos = 0; pos < text.size();) {
     const uint32_t cp = utf8DecodeAt(text, pos);
-    const bool kanji =
-        (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0xF900 && cp <= 0xFAFF);
-    const bool katakana = (cp >= 0x30A0 && cp <= 0x30FF) || (cp >= 0xFF66 && cp <= 0xFF9D);
-    if (kanji || katakana) return true;
+    const bool katakana = utf8IsKatakana(cp) || (cp >= 0xFF66 && cp <= 0xFF9D);
+    if (utf8IsKanji(cp) || katakana) return true;
   }
   return false;
 }
@@ -325,8 +323,7 @@ bool lookupLongConjugation(const std::string& text, const size_t byteOffset, Wor
 
   size_t firstEnd = byteOffset;
   const uint32_t first = utf8DecodeAt(text, firstEnd);
-  const bool stem = (first >= 0x4E00 && first <= 0x9FFF) || (first >= 0x3400 && first <= 0x4DBF) ||
-                    (first >= 0x30A1 && first <= 0x30FA);
+  const bool stem = utf8IsKanji(first) || (first >= 0x30A1 && first <= 0x30FA);
   if (!stem) return false;
   for (int chars = longest; chars > WordLookup::MAX_WINDOW_CHARS; chars--) {
     const std::string window = windowOf(chars);
@@ -438,7 +435,7 @@ bool WordLookup::lookup(const std::string& paragraphText, size_t byteOffset, Wor
     }
     if (lastCharStart > 0) lastCharStart--;
     const uint32_t lastCp = utf8DecodeAt(window, lastCharStart);
-    if (lastCp < 0x3040 || lastCp > 0x309F) continue;  // not hiragana-final -> no deinflection
+    if (!utf8IsHiragana(lastCp)) continue;  // not hiragana-final -> no deinflection
 
     // Try deinflected candidates.
     auto candidates = Deinflector::deinflect(window);

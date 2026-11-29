@@ -65,14 +65,13 @@ bool WordSelectionScan::isLookupableChar(uint32_t cp) {
   // cppcheck-suppress knownConditionTrueFalse ; kept explicit in case the early return above moves
   if (cp >= '0' && cp <= '9') return false;
   if (cp >= 0xFF10 && cp <= 0xFF19) return false;
-  if (cp >= 0x3040 && cp <= 0x309F) return true;  // Hiragana
-  if (cp >= 0x30A0 && cp <= 0x30FF) return true;  // Katakana
+  if (utf8IsKana(cp)) return true;
   if (cjk::isHan(cp)) return true;
   return cp >= 0x80;
 }
 
 bool WordSelectionScan::isKatakana(uint32_t cp) {
-  return (cp >= 0x30A0 && cp <= 0x30FF) || cp == 0x30FC || (Kinsoku::isSmallKana(cp) && cp >= 0x30A0);
+  return utf8IsKatakana(cp) || (Kinsoku::isSmallKana(cp) && cp >= 0x30A0);
 }
 
 bool WordSelectionScan::isCJK(uint32_t cp) { return cjk::isHan(cp); }
@@ -1085,7 +1084,7 @@ void WordSelectionScan::scanOnePosition() {
         const bool endsAtBoundary =
             afterMatch >= allGlyphs.size() || allGlyphs[afterMatch].paragraphIndex != paraIdx ||
             (!isCJK(allGlyphs[afterMatch].codepoint) && !isKatakana(allGlyphs[afterMatch].codepoint) &&
-             !(allGlyphs[afterMatch].codepoint >= 0x3041 && allGlyphs[afterMatch].codepoint <= 0x309F));
+             !utf8IsHiragana(allGlyphs[afterMatch].codepoint));
         const bool kanaPhrase = matchChars >= 5 && endsAtBoundary;
         if (hasMatch && !result.deinflected && matchChars >= 2 &&
             (result.entry.posFlags & DictIndexRecord::POS_READING) != 0 && !usuallyKana && !kanaPhrase &&
@@ -1110,7 +1109,7 @@ void WordSelectionScan::scanOnePosition() {
     if (hasMatch && result.entry.sourceDict == DictIndex::DICT_NAMES && scanStart > 0 &&
         allGlyphs[scanStart - 1].paragraphIndex == paraIdx) {
       const uint32_t prev = allGlyphs[scanStart - 1].codepoint;
-      if (allGlyphs[scanStart].codepoint == 0x306A && prev >= 0x3041 && prev <= 0x309F) hasMatch = false;
+      if (allGlyphs[scanStart].codepoint == 0x306A && utf8IsHiragana(prev)) hasMatch = false;
     }
 
     // A match that STARTS with a case/topic particle usually mis-segments: the particle should

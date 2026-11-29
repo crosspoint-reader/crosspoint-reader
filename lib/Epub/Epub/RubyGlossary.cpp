@@ -29,11 +29,7 @@ bool hasKanji(const std::string& utf8) {
   size_t i = 0;
   while (i < utf8.size()) {
     const uint32_t cp = utf8DecodeAt(utf8, i);
-    // CJK Unified Ideographs (+ Ext A, compatibility, and the SIP planes).
-    if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
-        (cp >= 0x20000 && cp <= 0x2FA1F)) {
-      return true;
-    }
+    if (utf8IsKanji(cp)) return true;
   }
   return false;
 }
