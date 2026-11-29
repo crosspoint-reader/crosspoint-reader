@@ -432,14 +432,12 @@ void XtcReaderActivity::renderPage() {
     ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
 
     // LSB buffer marks dark gray, MSB buffer marks both grays (in the LUT a 0 bit applies the
-    // gray effect).
-    renderer.clearScreen(0x00);
-    drawPass(Pass::DarkGray, false);
-    renderer.copyGrayscaleLsbBuffers();
-    renderer.clearScreen(0x00);
-    drawPass(Pass::AnyGray, false);
-    renderer.copyGrayscaleMsbBuffers();
-    renderer.displayGrayBuffer();
+    // gray effect). A failed stream still shows what was drawn, as the page did before.
+    auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+      drawPass(plane == GfxRenderer::GRAYSCALE_LSB ? Pass::DarkGray : Pass::AnyGray, false);
+      return true;
+    };
+    renderer.drawGrayPlanes(drawPlane, 0x00);
 
     // Re-render BW to the framebuffer for the next frame, instead of restoreBwBuffer.
     renderer.clearScreen();

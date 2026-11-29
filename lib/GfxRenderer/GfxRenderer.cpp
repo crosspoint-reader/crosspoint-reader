@@ -3848,6 +3848,25 @@ void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuff
 
 void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(frameBuffer); }
 
+bool GfxRenderer::drawGrayPlanes(bool (*draw)(void* ctx, RenderMode plane), void* ctx, const int clearByte) {
+  for (const RenderMode plane : {GRAYSCALE_LSB, GRAYSCALE_MSB}) {
+    if (clearByte != kGrayPlaneNoClear) clearScreen(static_cast<uint8_t>(clearByte));
+    setRenderMode(plane);
+    if (!draw(ctx, plane)) {
+      setRenderMode(BW);
+      return false;
+    }
+    if (plane == GRAYSCALE_LSB) {
+      copyGrayscaleLsbBuffers();
+    } else {
+      copyGrayscaleMsbBuffers();
+    }
+  }
+  displayGrayBuffer();
+  setRenderMode(BW);
+  return true;
+}
+
 void GfxRenderer::displayGrayBuffer() const {
   panelResidue_ = true;        // gray plane drive: charge a HALF alone cannot scrub
   grayPlanesResident_ = true;  // RED RAM now holds a gray plane, not the B/W baseline
