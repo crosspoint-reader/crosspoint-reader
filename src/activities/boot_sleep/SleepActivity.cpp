@@ -452,24 +452,15 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
   }
 
   // Absolute planes retain B/W background bits; each visible overlay pixel is rewritten in both passes.
-  if (!beginOverlayGrayPlane(renderer, grayCover, GfxRenderer::GRAYSCALE_LSB, absolute) ||
-      !renderTransparentOverlayPass(file, info, placement, renderer, row.get(), TransparentOverlayPass::GrayscaleLsb)) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    // Keep the current display instead of trying another overlay with a
-    // framebuffer that now contains an incomplete gray plane.
-    return AlphaOverlayResult::Rendered;
-  }
-  renderer.copyGrayscaleLsbBuffers();
-
-  if (!beginOverlayGrayPlane(renderer, grayCover, GfxRenderer::GRAYSCALE_MSB, absolute) ||
-      !renderTransparentOverlayPass(file, info, placement, renderer, row.get(), TransparentOverlayPass::GrayscaleMsb)) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    return AlphaOverlayResult::Rendered;
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
+  auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+    const auto pass = plane == GfxRenderer::GRAYSCALE_LSB ? TransparentOverlayPass::GrayscaleLsb
+                                                          : TransparentOverlayPass::GrayscaleMsb;
+    return beginOverlayGrayPlane(renderer, grayCover, plane, absolute) &&
+           renderTransparentOverlayPass(file, info, placement, renderer, row.get(), pass);
+  };
+  // A failed plane keeps the current display instead of trying another overlay with a framebuffer
+  // that now holds an incomplete gray plane.
+  renderer.drawGrayPlanes(drawPlane, GfxRenderer::kGrayPlaneNoClear);
   return AlphaOverlayResult::Rendered;
 }
 
@@ -951,36 +942,17 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   }
 
   if (hasGreyscale) {
-    bool ready = true;
-    for (const auto plane : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
-      if (bitmap.rewindToData() != BmpReaderError::Ok) {
-        ready = false;
-        break;
-      }
-      if (preserveBackground) {
-        if (!beginOverlayGrayPlane(renderer, overlayGrayCover, plane, absolute)) {
-          ready = false;
-          break;
-        }
-      } else {
-        renderer.clearScreen(absolute ? 0xFF : 0x00);
-        renderer.setRenderMode(plane);
-      }
-      if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY, /*allowUpscale=*/false,
-                               /*whiteAsTransparent=*/preserveBackground)) {
-        ready = false;
-        break;
-      }
-      if (plane == GfxRenderer::GRAYSCALE_LSB)
-        renderer.copyGrayscaleLsbBuffers();
-      else
-        renderer.copyGrayscaleMsbBuffers();
-    }
-    if (ready)
-      renderer.displayGrayBuffer();
-    else
+    auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+      if (bitmap.rewindToData() != BmpReaderError::Ok) return false;
+      if (preserveBackground && !beginOverlayGrayPlane(renderer, overlayGrayCover, plane, absolute)) return false;
+      return renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY, /*allowUpscale=*/false,
+                                 /*whiteAsTransparent=*/preserveBackground);
+    };
+    // An overlay prepares its own plane; a plain image starts from a cleared one.
+    if (!renderer.drawGrayPlanes(drawPlane,
+                                 preserveBackground ? GfxRenderer::kGrayPlaneNoClear : (absolute ? 0xFF : 0x00))) {
       LOG_ERR("SLP", "Incomplete grayscale image; keeping the current display");
-    renderer.setRenderMode(GfxRenderer::BW);
+    }
   }
 }
 
@@ -1064,22 +1036,11 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) const {
   }
 
   // Absolute planes retain B/W background bits; each visible overlay pixel is rewritten in both passes.
-  if (!beginOverlayGrayPlane(renderer, overlayGrayCover, GfxRenderer::GRAYSCALE_LSB, absolute) ||
-      !converter.decodeToFramebuffer(path, renderer, config)) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    return true;
-  }
-  renderer.copyGrayscaleLsbBuffers();
-
-  if (!beginOverlayGrayPlane(renderer, overlayGrayCover, GfxRenderer::GRAYSCALE_MSB, absolute) ||
-      !converter.decodeToFramebuffer(path, renderer, config)) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    return true;
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
+  auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+    return beginOverlayGrayPlane(renderer, overlayGrayCover, plane, absolute) &&
+           converter.decodeToFramebuffer(path, renderer, config);
+  };
+  renderer.drawGrayPlanes(drawPlane, GfxRenderer::kGrayPlaneNoClear);
   return true;
 }
 

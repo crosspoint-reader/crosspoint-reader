@@ -296,29 +296,19 @@ void flushGrayPasses(GfxRenderer& renderer, const int x, const int y, const bool
     return level(symbol);
   };
 
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  LogoCursor lsb(art);
-  for (int py = 0; py < art.height; py++) {
-    for (int px = 0; px < art.width; px++) {
-      if (planeLevel(lsb.next()) == 1) renderer.drawPixel(artX + px, artY + py, false);
+  // The LSB plane marks dark gray (level 1), the MSB plane both grays (levels 1 and 2).
+  auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+    const uint8_t maxLevel = plane == GfxRenderer::GRAYSCALE_LSB ? 1 : 2;
+    LogoCursor cursor(art);
+    for (int py = 0; py < art.height; py++) {
+      for (int px = 0; px < art.width; px++) {
+        const uint8_t val = planeLevel(cursor.next());
+        if (val >= 1 && val <= maxLevel) renderer.drawPixel(artX + px, artY + py, false);
+      }
     }
-  }
-  renderer.copyGrayscaleLsbBuffers();
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-  LogoCursor msb(art);
-  for (int py = 0; py < art.height; py++) {
-    for (int px = 0; px < art.width; px++) {
-      const uint8_t val = planeLevel(msb.next());
-      if (val == 1 || val == 2) renderer.drawPixel(artX + px, artY + py, false);
-    }
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
+    return true;
+  };
+  renderer.drawGrayPlanes(drawPlane, 0x00);
 }
 
 }  // namespace GrayLogo

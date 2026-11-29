@@ -943,22 +943,11 @@ void MangaReaderActivity::renderFullPage() {
 
   // Read the pixels the BW pass just cached instead of re-decoding the JPEG. Falls back to a
   // real decode if the cache write failed (e.g. under memory pressure) or wasn't enabled.
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  if (!cache.render(renderer, x, y, destWidth, destHeight)) {
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
-  }
-  renderer.copyGrayscaleLsbBuffers();
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-  if (!cache.render(renderer, x, y, destWidth, destHeight)) {
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
+  auto drawPlane = [&](GfxRenderer::RenderMode) {
+    if (!cache.render(renderer, x, y, destWidth, destHeight)) decoder->decodeToFramebuffer(imgPath, renderer, config);
+    return true;
+  };
+  renderer.drawGrayPlanes(drawPlane, 0x00);
   renderer.restoreBwBuffer();
 
   if (rotatePage) {
@@ -1164,22 +1153,11 @@ void MangaReaderActivity::renderPanelZoom() {
     } else {
       // Read back the pixels the BW pass cached instead of re-decoding the JPEG for each grayscale
       // plane -- same approach as renderFullPage(), see the comment there for the full rationale.
-      renderer.clearScreen(0x00);
-      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-      if (!cache.render(renderer, x, y, fitW, fitH)) {
-        decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-      }
-      renderer.copyGrayscaleLsbBuffers();
-
-      renderer.clearScreen(0x00);
-      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-      if (!cache.render(renderer, x, y, fitW, fitH)) {
-        decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-      }
-      renderer.copyGrayscaleMsbBuffers();
-
-      renderer.displayGrayBuffer();
-      renderer.setRenderMode(GfxRenderer::BW);
+      auto drawPlane = [&](GfxRenderer::RenderMode) {
+        if (!cache.render(renderer, x, y, fitW, fitH)) decoder->decodeToFramebuffer(panelImgPath, renderer, config);
+        return true;
+      };
+      renderer.drawGrayPlanes(drawPlane, 0x00);
       renderer.restoreBwBuffer();
     }
   }

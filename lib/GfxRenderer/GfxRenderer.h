@@ -708,6 +708,17 @@ class GfxRenderer {
   void copyGrayscaleLsbBuffers() const;
   void copyGrayscaleMsbBuffers() const;
   void displayGrayBuffer() const;
+  // The two gray passes after the B/W base: for the LSB and then the MSB plane, clear the
+  // framebuffer to `clearByte` (kGrayPlaneNoClear: `draw` prepares it), set the plane's render
+  // mode, call `draw`, and upload the plane; then show both. Ends in BW mode. False, with nothing
+  // shown, when `draw` fails for a plane.
+  static constexpr int kGrayPlaneNoClear = -1;
+  bool drawGrayPlanes(bool (*draw)(void* ctx, RenderMode plane), void* ctx, int clearByte);
+  template <typename Draw>
+  bool drawGrayPlanes(Draw& draw, const int clearByte) {
+    return drawGrayPlanes([](void* ctx, const RenderMode plane) { return (*static_cast<Draw*>(ctx))(plane); }, &draw,
+                          clearByte);
+  }
   // Active input encoding, used when drawing monochrome overlays into planes.
   bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
   // B/W pass: draw 2-bit image pixels as a 2x2 ordered dither instead of
