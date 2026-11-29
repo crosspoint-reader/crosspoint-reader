@@ -175,6 +175,14 @@ class HalDisplay {
   bool displayGray16ImageAsync(const uint8_t* levels, bool fast) {
     return einkDisplay.displayGray16ImageAsync(levels, true, fast);
   }
+  // True when displayGray16ImageWindow() can refresh one window of the last
+  // 16-level image instead of the whole panel (see the SDK facade).
+  bool supportsGray16ImageWindow() const { return einkDisplay.supportsGray16ImageWindow(); }
+  // `levels` is the full-panel image; the window's rows must be current across
+  // their full width. False when unsupported: the caller takes its full path.
+  bool displayGray16ImageWindow(const uint8_t* levels, uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool fast) {
+    return einkDisplay.displayGray16ImageWindowAsync(levels, x, y, w, h, fast);
+  }
 #endif
 #if CROSSPOINT_GRAY_UI
   // Three numbers per level (0 = white .. 15 = darkest) that say how the panel

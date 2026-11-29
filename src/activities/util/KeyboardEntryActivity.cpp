@@ -10,6 +10,9 @@
 #include "HapticFeedback.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
+#if CROSSPOINT_TYPING_SELFTEST
+#include "util/TypingSelfTest.h"  // TEMPORARY synthetic-typing harness
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -159,7 +162,7 @@ void KeyboardEntryActivity::onEnter() {
   touchRouter.holdMs = TOUCH_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
   touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
   interactionsReady = false;
-  requestUpdate();
+  requestFullUpdate();
 }
 
 void KeyboardEntryActivity::onExit() { Activity::onExit(); }
@@ -527,7 +530,49 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
                    static_cast<int16_t>(hasTouch ? pageHeight - y : height)};
 }
 
+uint32_t KeyboardEntryActivity::gridSignature() const {
+  return (static_cast<uint32_t>(layoutId) << 3) | (static_cast<uint32_t>(symbols) << 2) |
+         (static_cast<uint32_t>(urlPanel) << 1) | static_cast<uint32_t>(shifted);
+}
+
+bool KeyboardEntryActivity::findPublishedRect(const freeink::ui::ActionId action, const int16_t value,
+                                              fui::Rect& out) const {
+  // The published generation is the one the previous render built; a small
+  // edit never changes the grid, so the rect it holds is still current.
+  const freeink::ui::Interaction* published = interactions.publishedData();
+  const int count = static_cast<int>(interactions.publishedCount());
+  for (int i = 0; i < count; ++i) {
+    if (published[i].action == action && published[i].value == value) {
+      out = published[i].rect;
+      return true;
+    }
+  }
+  return false;
+}
+
+void KeyboardEntryActivity::requestFullUpdate() {
+  clearKeyPending = false;  // the full pass repaints the pending key clear too
+  requestUpdate();
+}
+
 void KeyboardEntryActivity::loop() {
+  // An expired flash: clear it and repaint the key at rest through a window
+  // pass over just that key, so the last key of a burst cannot linger gray
+  // on the glass. Kept separate from requestFullUpdate(): this is the one
+  // request that wants the windowed repaint.
+  if (flashArmed && millis() - flashArmedAt > FLASH_HOLD_MS) {
+    interactions.clearFlash();
+    flashArmed = false;
+    if (flashRectValid) {
+      clearKeyRect = flashRect;
+      clearKeyPending = true;
+      flashRectValid = false;
+      requestUpdate();
+    } else {
+      requestFullUpdate();  // no rect: repaint the full screen at rest
+    }
+  }
+
   int tx = 0;
   int ty = 0;
 
@@ -544,7 +589,7 @@ void KeyboardEntryActivity::loop() {
     togglePos = false;
     hintVisible = false;
     touchRouter.reset();
-    requestUpdate();
+    requestFullUpdate();
     return;
   }
 
@@ -556,26 +601,42 @@ void KeyboardEntryActivity::loop() {
     int hx = 0;
     int hy = 0;
     const bool inContact = mappedInput.isScreenTouchHeld(hx, hy);
+#if CROSSPOINT_TYPING_SELFTEST
+    if (pressedDown || tapped || inContact)  // TEMPORARY harness probe
+      LOG_INF("TST", "kb touch down=%d tapped=%d held=%d at (%d,%d)", pressedDown, tapped, inContact, tx, ty);
+#endif
 
     const fui::TouchHoldRouter::Result result =
         touchRouter.update(interactions, pressedDown, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
                            static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, millis());
     if (result.event) {
       syncSelectionToValue(result.event.value);
+      const uint32_t gridBefore = gridSignature();
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
-        // E-paper repaints are slow and coalesced: a tap can press and
-        // release between renders, so the touch-down highlight never reaches
-        // a frame. Arm the buffer's tap flash so the repaint that shows the
-        // typed character also grays the key it came from.
+        // Arm the buffer's tap flash so the full repaint showing the typed
+        // character also grays the key it came from. A frame countdown would
+        // clear it before a fast second tap's repaint ever paints (see the
+        // header note); the hold is on a wall clock, cleared in loop() above.
         interactions.setFlash(result.event.action, result.event.value);
-        flashTicks = 2;
-        requestUpdate();
+        flashArmed = true;
+        flashArmedAt = millis();
+        fui::Rect rect;
+        const bool foundRect = findPublishedRect(result.event.action, result.event.value, rect);
+        // The clear 400 ms later windows over this rect, so it must describe
+        // the layout that clear will paint: a layer-switching tap leaves it
+        // unset and its expiry falls back to a full repaint.
+        flashRectValid = foundRect && gridSignature() == gridBefore;
+        if (flashRectValid) flashRect = rect;
+        // This tap owes the screen a full pass; render() only takes the
+        // window path once that debt is paid.
+        fullPassPending = true;
+        requestFullUpdate();
       }
       return;
     }
     if (result.activeChanged) {
-      requestUpdate();
+      requestFullUpdate();
     }
     if (pressedDown || tapped) {
       return;
@@ -593,13 +654,13 @@ void KeyboardEntryActivity::loop() {
     upLongHandled = true;
     hintVisible = true;
     hintShowTime = millis();
-    requestUpdate();
+    requestFullUpdate();
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
     if (upHeld && !upLongHandled && !cursorMode) {
       moveSelectionRow(-1);
-      requestUpdate();
+      requestFullUpdate();
     }
     upHeld = false;
     upLongHandled = false;
@@ -613,7 +674,7 @@ void KeyboardEntryActivity::loop() {
       cursorMode = false;
       hintVisible = false;
       downLongHandled = true;
-      requestUpdate();
+      requestFullUpdate();
     } else {
       downLongHandled = false;
     }
@@ -622,7 +683,7 @@ void KeyboardEntryActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     if (downHeld && !downLongHandled && !cursorMode) {
       moveSelectionRow(1);
-      requestUpdate();
+      requestFullUpdate();
     }
     downHeld = false;
     downLongHandled = false;
@@ -631,7 +692,7 @@ void KeyboardEntryActivity::loop() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
     if (cursorMode) return;
     moveSelectionCol(-1);
-    requestUpdate();
+    requestFullUpdate();
   });
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
@@ -639,10 +700,10 @@ void KeyboardEntryActivity::loop() {
       if (togglePos) {
         cursorPos = savedCursorPos;
         togglePos = false;
-        requestUpdate();
+        requestFullUpdate();
       } else if (cursorPos > 0) {
         cursorPos = utf8Prev(text, cursorPos);
-        requestUpdate();
+        requestFullUpdate();
       }
     }
   }
@@ -658,7 +719,7 @@ void KeyboardEntryActivity::loop() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
     if (cursorMode) return;
     moveSelectionCol(1);
-    requestUpdate();
+    requestFullUpdate();
   });
 
   if (rightHeld && !rightLongHandled && mappedInput.isPressed(MappedInputManager::Button::Right) &&
@@ -667,7 +728,7 @@ void KeyboardEntryActivity::loop() {
       savedCursorPos = rightStartCursorPos;
       togglePos = true;
       rightLongHandled = true;
-      requestUpdate();
+      requestFullUpdate();
     }
   }
 
@@ -678,7 +739,7 @@ void KeyboardEntryActivity::loop() {
     }
     if (cursorMode && !togglePos && cursorPos < text.length()) {
       cursorPos = utf8Next(text, cursorPos);
-      requestUpdate();
+      requestFullUpdate();
     }
     if (cursorMode) return;
     rightHeld = false;
@@ -697,13 +758,13 @@ void KeyboardEntryActivity::loop() {
       mappedInput.getHeldTime() > DEL_LONG_PRESS_MS && selectedDel) {
     clearAllOrAltOnSelected();
     confirmLongHandled = true;
-    requestUpdate();
+    requestFullUpdate();
   }
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
       mappedInput.getHeldTime() > LONG_PRESS_MS) {
     if (!selectedDel && clearAllOrAltOnSelected()) {
-      requestUpdate();
+      requestFullUpdate();
       confirmLongHandled = true;
     }
   }
@@ -711,11 +772,11 @@ void KeyboardEntryActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (confirmHeld && !confirmLongHandled && !cursorMode) {
       if (selKey && activateValue(selKey->value, false)) {
-        requestUpdate();
+        requestFullUpdate();
       }
     } else if (confirmHeld && !confirmLongHandled && cursorMode && inputType == InputType::Password && togglePos) {
       passwordVisible = !passwordVisible;
-      requestUpdate();
+      requestFullUpdate();
     }
     confirmHeld = false;
     confirmLongHandled = false;
@@ -727,15 +788,11 @@ void KeyboardEntryActivity::loop() {
 
   if (hintVisible && !cursorMode && millis() - hintShowTime > 4000) {
     hintVisible = false;
-    requestUpdate();
+    requestFullUpdate();
   }
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
-  // FreeInkApp's flash bookkeeping: the repaint showing the tap's result
-  // paints the armed key gray; this clears it for the frame after.
-  if (flashTicks > 0 && --flashTicks == 0) interactions.clearFlash();
-
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -1010,15 +1067,48 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   fui::keyboard(frame, keysRect, props);
   interactions.publish();
   interactionsReady = true;
+#if CROSSPOINT_TYPING_SELFTEST
+  {  // TEMPORARY harness: export the key hit rects for the synthetic typer.
+    const freeink::ui::Interaction* published = interactions.publishedData();
+    const int count = static_cast<int>(interactions.publishedCount());
+    int out = 0;
+    for (int i = 0; i < count && out < 80; ++i) {
+      const auto& rect = published[i].rect;
+      typing_selftest::keys[out++] = {rect.x, rect.y, rect.width, rect.height, published[i].value};
+    }
+    typing_selftest::keyCount = out;
+    typing_selftest::onKeysPublished();
+  }
+#endif
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
-  // Deferred: the pass runs off the input loop, so touch and haptics stay
-  // responsive while the panel drives the frame.
-  renderer.displayBufferAsync();
+  // Repaint accounting (see the header): the window path runs only for a
+  // flash clear that owes nothing else — the tap's full pass must have
+  // painted first, or a tap coalesced with its expiry would submit only the
+  // key window with the typed character still off the glass. The full path
+  // deliberately leaves a pending clear armed: a clear landing mid-compose
+  // can still paint this pass's key gray, and the follow-up window repaints
+  // it at rest (an empty diff costs no pass).
+  const bool clearPending = clearKeyPending.load();
+  const bool fullOwed = fullPassPending.exchange(false);
+  if (!clearPending || fullOwed) {
+    // Deferred: the pass runs off the input loop, so touch and haptics stay
+    // responsive while the panel drives the frame.
+    renderer.displayBufferAsync();
+    return;
+  }
+  clearKeyPending.store(false);
+  static constexpr int kPad = 2;  // cover the key's border stroke
+  const int x = static_cast<int>(clearKeyRect.x) - kPad;
+  const int y = static_cast<int>(clearKeyRect.y) - kPad;
+  if (!renderer.displayGrayFrameLogicalRect(x, y, clearKeyRect.width + 2 * kPad,
+                                            clearKeyRect.height + 2 * kPad)) {
+    renderer.displayBufferAsync();
+  }
 }
 
 void KeyboardEntryActivity::onComplete(std::string text) {

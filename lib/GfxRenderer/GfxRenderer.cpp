@@ -872,7 +872,8 @@ void GfxRenderer::recordBitmapGray(const Bitmap& bitmap, const int x, const int 
   }
 }
 
-bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, const bool asyncOk) const {
+// Compose rows [y0, y1) of grayImage_ across the full line width.
+void GfxRenderer::composeGrayImageRows(const int y0, const int y1) const {
 #if CROSSPOINT_GRAY_UI_FULL_TONE
   const auto shown = [](const uint8_t ink) { return ink; };
 #else
@@ -917,8 +918,8 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, co
     }
   }
   static constexpr uint64_t kAllFollow = 0x0101010101010101ULL * GRAY_FOLLOWS_FB;
-  uint8_t* out = grayImage_;
-  for (int py = 0; py < panelHeight; ++py) {
+  uint8_t* out = grayImage_ + static_cast<size_t>(y0) * (panelWidth / 2);
+  for (int py = y0; py < y1; ++py) {
     const uint8_t* inkRow = grayInk_ + static_cast<size_t>(py) * panelWidth;
     const uint8_t* fbRow = frameBuffer + static_cast<size_t>(py) * panelWidthBytes;
     for (int px = 0; px < panelWidth; px += 8, out += 4) {
@@ -933,10 +934,48 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, co
       }
     }
   }
+}
+
+bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, const bool asyncOk) const {
+  composeGrayImageRows(0, panelHeight);
   // FAST drives the pixels that changed; the cleanup modes drive every pixel.
   const bool fast = refreshMode == HalDisplay::FAST_REFRESH;
   return asyncOk && display.supportsAsyncRefresh() ? display.displayGray16ImageAsync(grayImage_, fast)
                                                    : display.displayGray16Image(grayImage_, fast);
+}
+
+// displayGrayFrame for one panel rect: compose its rows (across the full
+// line width — a windowed pass maps whole rows and its diff masks the
+// columns) and refresh just the rect. False when the panel cannot window;
+// the caller then takes the full-frame path.
+bool GfxRenderer::displayGrayFrameRect(const int x, const int y, const int w, const int h) const {
+  if (!grayImage_ || !display.supportsGray16ImageWindow()) return false;
+  // Both want the full-path mode dispatch instead: fading fix forces
+  // blocking refreshes, and a promoted refresh hands a chosen waveform to
+  // the next full repaint. Let the caller's displayBufferAsync() run it.
+  if (fadingFix || promotedRefreshPending_) return false;
+  const int x0 = std::max(0, x);
+  const int y0 = std::max(0, y);
+  const int x1 = std::min<int>(panelWidth, x + w);
+  const int y1 = std::min<int>(panelHeight, y + h);
+  if (x0 >= x1 || y0 >= y1) return false;
+  composeGrayImageRows(y0, y1);
+  const bool ok = display.displayGray16ImageWindow(grayImage_, static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
+                                                   static_cast<uint16_t>(x1 - x0), static_cast<uint16_t>(y1 - y0),
+                                                   /*fast=*/true);
+  return ok;
+}
+
+bool GfxRenderer::displayGrayFrameLogicalRect(int x, int y, int w, int h) const {
+  if (uiScaleActive_) spRect(x, y, w, h);
+  // Map both axes through the panel orientation: on a portrait UI over a
+  // landscape panel, a UI row band lands on panel columns, so only a
+  // compact rect stays a compact window.
+  int ax, ay, bx, by;
+  rotateCoordinates(orientation, x, y, &ax, &ay, panelWidth, panelHeight);
+  rotateCoordinates(orientation, x + w - 1, y + h - 1, &bx, &by, panelWidth, panelHeight);
+  const int px0 = std::min(ax, bx), py0 = std::min(ay, by);
+  return displayGrayFrameRect(px0, py0, std::max(ax, bx) + 1 - px0, std::max(ay, by) + 1 - py0);
 }
 
 bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,

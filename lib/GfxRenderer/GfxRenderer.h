@@ -167,6 +167,13 @@ class GfxRenderer {
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
   bool displayGrayFrame(HalDisplay::RefreshMode refreshMode, bool asyncOk = false) const;
+  // displayGrayFrame for one panel rect: refresh only that rect (full line
+  // width per row; the windowed pass's diff masks the columns). False when
+  // the panel cannot window, or when the fading fix / a promoted refresh
+  // mode wants the full path instead; the caller takes the full-frame path.
+  bool displayGrayFrameRect(int x, int y, int w, int h) const;
+  // Compose rows [y0, y1) of grayImage_ across the full line width.
+  void composeGrayImageRows(int y0, int y1) const;
   // Record the 8-bit gray copy stored after a thumbnail's 1-bit bitmap, if any.
   void recordBitmapGray(const Bitmap& bitmap, int x, int y, float scale, bool isScaled, int cropPixX,
                         int cropPixY) const;
@@ -336,6 +343,12 @@ class GfxRenderer {
   // a blocking refresh when fadingFix is enabled or the panel lacks deferral
   // support. See HalDisplay::displayBufferAsync for the baseline contract.
   void displayBufferAsync(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
+  // displayGrayFrame for a UI rect: scales it and maps both axes through
+  // the panel orientation, then refreshes just that window. False when the
+  // panel cannot window — see displayGrayFrameRect for when that happens;
+  // the caller falls back to the full-frame path.
+  bool displayGrayFrameLogicalRect(int x, int y, int w, int h) const;
+
   void waitRefreshComplete() const;
   // True when displayBufferAsync() genuinely overlaps: panel defers and
   // fadingFix isn't forcing the blocking path. Callers can skip overlap
