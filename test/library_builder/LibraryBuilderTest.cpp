@@ -65,9 +65,11 @@ TEST(LibraryBookFileTest, SkippedFoldersAreTheLibraryOnlyRoots) {
   EXPECT_TRUE(isLibrarySkippedFolder("/Plugins"));
   EXPECT_TRUE(isLibrarySkippedFolder("/fonts"));
   EXPECT_TRUE(isLibrarySkippedFolder("/dictionaries"));
+  EXPECT_TRUE(isLibrarySkippedFolder("/dict"));
   EXPECT_TRUE(isLibrarySkippedFolder("/sleep"));
   EXPECT_FALSE(isLibrarySkippedFolder("/Books"));
   EXPECT_FALSE(isLibrarySkippedFolder("/Books/plugins"));
+  EXPECT_FALSE(isLibrarySkippedFolder("/Books/dict"));
   EXPECT_FALSE(isLibrarySkippedFolder("/"));
 }
 
