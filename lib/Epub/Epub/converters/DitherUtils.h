@@ -16,6 +16,15 @@ inline uint8_t whitenPaper(uint8_t gray) {
   return static_cast<uint8_t>((gray * 1088) >> 10);
 }
 
+// Tone adjustments applied before the Bayer screen; see RenderConfig::lightenBy and
+// RenderConfig::whitenPaper.
+inline uint8_t toneGray(uint8_t gray, bool whiten, uint8_t lightenBy) {
+  if (whiten) gray = whitenPaper(gray);
+  if (lightenBy == 0) return gray;
+  const int lifted = gray + lightenBy;
+  return lifted > 255 ? 255 : static_cast<uint8_t>(lifted);
+}
+
 // Apply Bayer dithering and quantize to 4 levels (0-3)
 // Stateless - works correctly with any pixel processing order
 inline uint8_t applyBayerDither4Level(uint8_t gray, int x, int y) {
