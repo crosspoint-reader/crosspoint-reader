@@ -275,6 +275,8 @@ TEST(Furigana, KanaOf) {
   EXPECT_EQ(furigana::kanaOf("木[こ]漏[も]れ 日[び]"), "こもれび");
   EXPECT_EQ(furigana::kanaOf("お 茶[チャ]"), "おちゃ");
   EXPECT_EQ(furigana::kanaOf("今日[きょう]"), "きょう");
+  // A character outside the basic plane without a reading is kept as it is.
+  EXPECT_EQ(furigana::kanaOf("𠮟[しか]る𠮟"), "しかる𠮟");
 }
 
 TEST(Furigana, MatchesAnyReading) {
