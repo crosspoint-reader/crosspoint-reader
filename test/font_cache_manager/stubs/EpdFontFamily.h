@@ -22,7 +22,7 @@ class EpdFontFamily {
   // the built-in path, so there is no fallback and every codepoint counts as resident --
   // both defaults leave FontCacheManager's fallback branches inert.
   const EpdFontFamily* getFallback() const { return fallbackFamily; }
-  const EpdGlyph* getGlyphResident(uint32_t, Style = REGULAR) const { return residentGlyph; }
+  const EpdGlyph* getGlyphResident(uint32_t, EpdGlyph&, Style = REGULAR) const { return residentGlyph; }
 
   const EpdFontFamily* fallbackFamily = nullptr;
   const EpdGlyph* residentGlyph = &kResidentGlyph;
