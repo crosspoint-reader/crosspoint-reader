@@ -12,6 +12,7 @@
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "util/GeminiConfig.h"
 #include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
@@ -111,7 +112,10 @@ std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuI
   if (hasWordLookup) {
     items.push_back({MenuAction::WORD_LOOKUP, StrId::STR_WORD_LOOKUP});
   }
-  items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
+  // Page translation needs a Gemini key (Settings > Translation); without one it would only fail.
+  if (gemini::hasKey()) {
+    items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
+  }
   // Vertical text and furigana are text profile settings (Reader Settings -> Text Settings).
   // Reader Settings itself is shown for manga too, filtered down to the settings manga supports.
   if (showPanelsOnlyToggle) {

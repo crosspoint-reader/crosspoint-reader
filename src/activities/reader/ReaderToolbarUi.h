@@ -86,6 +86,8 @@ class ReaderToolbarUi : public UiAppHost {
     bool pageGrid = false;  // the Page panel: rows of page pictures
     // Tool row: the open panel, -1 = none.
     int activeTool = -1;
+    // The Translate tool is left out of the tool row (no Gemini key).
+    bool hideTranslate = false;
     // A short list (More) that should show whole rather than page.
     bool fitAllRows = false;
     // Button boards keep the theme's denser list row height (as every other

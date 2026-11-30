@@ -381,13 +381,23 @@ class BaseTheme {
   static constexpr int SELECTION_ACTION_SLOT_GAP_PX = 2;
   static constexpr int SELECTION_ACTION_EDGE_PX = 16;
   static constexpr int SELECTION_ACTION_RADIUS_PX = 12;
-  // Each slot's width: its label or its icon, whichever is wider.
+  // The actions in slot order: Define, Translate, Clip, Save.
+  static constexpr uint8_t SELECTION_ACTION_TRANSLATE = 1;
+  // The actions a bar shows, left to right, as indices into that order.
+  struct SelectionActions {
+    std::array<uint8_t, SELECTION_ACTION_COUNT> kinds{};
+    int count = 0;
+  };
+  // All four, or without Translate (no Gemini key).
+  static SelectionActions selectionActions(bool translate);
+  // Each shown slot's width: its label or its icon, whichever is wider. Slots past count are 0.
   using SelectionActionWidths = std::array<int, SELECTION_ACTION_COUNT>;
-  static SelectionActionWidths selectionActionWidths(const GfxRenderer& renderer);
+  static SelectionActionWidths selectionActionWidths(const GfxRenderer& renderer, const SelectionActions& actions);
   // Outline of the card and its pointer.
   static constexpr int SELECTION_ACTION_LINE_PX = 2;
   // anchorX < 0 draws no pointer.
-  static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int anchorX = -1, bool pointUp = false);
+  static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, const SelectionActions& actions,
+                                   int anchorX = -1, bool pointUp = false);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,

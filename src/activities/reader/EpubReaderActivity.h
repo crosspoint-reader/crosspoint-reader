@@ -209,6 +209,9 @@ class EpubReaderActivity final : public ReaderActivity {
   int focusedTool = 0;  // the open panel's tool: 0=Contents, 1=Text, 2=Page, 4=More
   // Dock button cursor, a ReaderToolbarUi::kFocus* value: chapter steps, bookmark, then the tools.
   int toolbarControl = ReaderToolbarUi::kFocusFirstTool;
+  // Whether the dock shows Translate: a Gemini key is set. Checked when the dock opens.
+  bool translateAvailable_ = false;
+  bool toolShown(const int tool) const { return tool != ReaderToolbarUi::kTranslateTool || translateAvailable_; }
   int panelIndex = 0;  // selected row within the active panel
   // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
   // (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every

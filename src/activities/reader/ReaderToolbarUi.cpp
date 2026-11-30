@@ -230,9 +230,16 @@ void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anc
   // the others are icon only, which leaves room for long names.
   const int labeled =
       model_.toolbarFocus >= kFocusFirstTool ? model_.toolbarFocus - kFocusFirstTool : model_.activeTool;
-  int16_t blockW[kToolCount];
-  int16_t used = 0;
+  // Tool indices stay fixed (they are the action values); only the shown ones get a slot.
+  int shown[kToolCount];
+  int shownCount = 0;
   for (int i = 0; i < kToolCount; ++i) {
+    if (i != kTranslateTool || !model_.hideTranslate) shown[shownCount++] = i;
+  }
+  int16_t blockW[kToolCount] = {};
+  int16_t used = 0;
+  for (int k = 0; k < shownCount; ++k) {
+    const int i = shown[k];
     blockW[i] = kToolIcon;
     if (i == labeled) {
       blockW[i] = static_cast<int16_t>(kToolIcon + tokens.spaceSm +
@@ -244,19 +251,21 @@ void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anc
   // steps, the chapter title and the bookmark sit; the gaps between the tools are equal.
   const int16_t inkLeft = static_cast<int16_t>(row.x + kEdgeInk);
   const int16_t inkRight = static_cast<int16_t>(row.right() - kEdgeInk);
-  const int16_t gap = static_cast<int16_t>(std::max(0, (inkRight - inkLeft - used) / (kToolCount - 1)));
-  int16_t blockX[kToolCount];
+  const int16_t gap = static_cast<int16_t>(std::max(0, (inkRight - inkLeft - used) / std::max(1, shownCount - 1)));
+  int16_t blockX[kToolCount] = {};
   int16_t x = inkLeft;
-  for (int i = 0; i < kToolCount; ++i) {
+  for (int k = 0; k < shownCount; ++k) {
+    const int i = shown[k];
     blockX[i] = x;
     x = static_cast<int16_t>(x + blockW[i] + gap);
   }
   const int16_t blockH = static_cast<int16_t>(std::max(kToolIcon, nameH));
   const int16_t top = static_cast<int16_t>(row.y + (row.height - blockH - kToolUnderline - 4) / 2);
-  for (int i = 0; i < kToolCount; ++i) {
+  for (int k = 0; k < shownCount; ++k) {
+    const int i = shown[k];
     // Tap target: halfway into each gap, the row's ends at the edges.
-    const int16_t from = i == 0 ? row.x : static_cast<int16_t>(blockX[i] - gap / 2);
-    const int16_t to = i == kToolCount - 1 ? row.right() : static_cast<int16_t>(blockX[i] + blockW[i] + gap / 2);
+    const int16_t from = k == 0 ? row.x : static_cast<int16_t>(blockX[i] - gap / 2);
+    const int16_t to = k == shownCount - 1 ? row.right() : static_cast<int16_t>(blockX[i] + blockW[i] + gap / 2);
     const fui::Rect slot{from, row.y, static_cast<int16_t>(to - from), row.height};
     if (model_.toolbarFocus == kFocusFirstTool + i) {
       cursor(t, fui::Rect{static_cast<int16_t>(blockX[i] - 8), static_cast<int16_t>(row.y + 2),

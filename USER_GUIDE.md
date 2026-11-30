@@ -1511,7 +1511,9 @@ language is saved as `gemini.lang` next to `gemini.key`.
 
 **Before the first use**, get a Gemini API key from Google and save it as a text file named `gemini.key` in the
 `/.system/` folder on the SD card. A `/system/` folder works too. The dotted name hides the folder in the file
-browser.
+browser. Until a key is saved, the reader hides Translate: the toolbar's Translate tab, the menu's
+**Translate Page** row and the **Translate** button on a selection. **Translation Settings** stays in Settings, so
+you can enter the key there. The reader checks for the key when you open the toolbar, the menu or a selection.
 
 If Google's servers are busy (an error ending in **(503)**, common with a free-tier key) or the key's quota for
 the model is used up, the reader tries a lighter Gemini model before giving up. To choose the model yourself,
