@@ -16,6 +16,11 @@
 #   styles:      Map of style name -> font source
 #                  path: relative to lib/EpdFont (for committed fonts)
 #                  url:  download URL (for fonts not in the repo)
+#   fallback:    (optional) Map of style name -> font source, same format as
+#                styles. Fills code points the style's font lacks. Default:
+#                built-in Noto Sans, which has no CJK. A CJK font with gaps in
+#                the kanji block needs a fuller fallback: every gap starts a new
+#                interval, and the device loads at most 4096 per style.
 #
 # Variable fonts:
 #   Some fonts (Bitter, Inter, Alegreya) are distributed as variable fonts.

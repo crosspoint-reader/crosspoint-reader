@@ -205,6 +205,22 @@ def build_family(
     except (FileNotFoundError, RuntimeError) as e:
         return name, False, str(e)
 
+    # Per-style fallback fonts fill the code points the main font lacks. The
+    # default (built-in Noto Sans) has no CJK, so a font with gaps in a large
+    # block can set a fuller font here to keep its interval count down.
+    fallback_specs = family.get("fallback", {})
+    unknown = set(fallback_specs) - set(resolved_styles)
+    if unknown:
+        return name, False, f"fallback has styles not in styles: {', '.join(sorted(unknown))}"
+    try:
+        resolved_fallbacks = {
+            style_name: resolve_font_path(fallback_specs[style_name], name, f"fallback-{style_name}")
+            if style_name in fallback_specs else DEFAULT_FALLBACK_FONT
+            for style_name in resolved_styles
+        }
+    except (FileNotFoundError, RuntimeError) as e:
+        return name, False, str(e)
+
     # Build the fontconvert_sdcard.py command
     cmd = [sys.executable, str(FONTCONVERT)]
 
@@ -215,14 +231,14 @@ def build_family(
         # Multi-style mode
         for style_name, font_path in resolved_styles.items():
             cmd.extend([f"--{style_name}", str(font_path)])
-            cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+            cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
     else:
         # Single-style mode
         style_name = next(iter(resolved_styles))
         font_path = resolved_styles[style_name]
         cmd.append(str(font_path))
         cmd.extend(["--style", style_name])
-        cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+        cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
 
     cmd.extend(["--intervals", intervals])
     cmd.extend(["--sizes", sizes])
@@ -393,7 +409,9 @@ def main():
     # Download phase (sequential — avoids hammering servers)
     print(f"\n=== Resolving {len(families)} font families ===\n")
     for family in families:
-        for style_name, style_spec in family.get("styles", {}).items():
+        specs = list(family.get("styles", {}).items())
+        specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
+        for style_name, style_spec in specs:
             if "url" in style_spec:
                 try:
                     resolve_font_path(style_spec, family["name"], style_name)
