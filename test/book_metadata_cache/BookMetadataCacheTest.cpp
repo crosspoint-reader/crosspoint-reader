@@ -163,10 +163,13 @@ TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
   ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
   cache.createTocEntry(
       "\xC2\xAD"
-      "Ca\xC2\xADp\xC3\xADtu\xC2\xADlo 1\xC2\xAD",
+      "Ca\xC2\xADp\xC3\xADtu\xC2\xADlo 1\xC2\xAD"
+      // A soft hyphen between a letter and its combining mark must not stop them composing.
+      " caf"
+      "e\xC2\xAD\xCC\x81",
       chapterHref(0), "", 1);
   ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
   ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
   ASSERT_TRUE(cache.load());
-  EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1");
+  EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
 }

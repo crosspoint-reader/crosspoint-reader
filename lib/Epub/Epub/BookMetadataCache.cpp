@@ -447,12 +447,14 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
     }
   }
 
-  // Compose the title to NFC at index time so the cache stores precomposed glyphs;
-  // device fonts have no combining-mark positioning, so NFD titles render broken.
-  std::string storedTitle = utf8ComposeNfc(title);
   // Tools that pre-hyphenate a book (Calibre's "Insert soft hyphens") also add U+00AD to the
   // nav document's titles. A title is drawn as stored, and the fonts draw U+00AD as a hyphen.
+  // Removed before composing, so a base letter and its mark on either side of one still combine.
+  std::string storedTitle = title;
   for (size_t pos = 0; (pos = storedTitle.find("\xC2\xAD", pos)) != std::string::npos;) storedTitle.erase(pos, 2);
+  // Compose the title to NFC at index time so the cache stores precomposed glyphs;
+  // device fonts have no combining-mark positioning, so NFD titles render broken.
+  storedTitle = utf8ComposeNfc(storedTitle);
   const TocEntry entry(std::move(storedTitle), href, anchor, level, spineIndex);
   if (passOut) {
     writeTocEntryTo(*passOut, entry);
