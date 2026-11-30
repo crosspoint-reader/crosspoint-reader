@@ -639,6 +639,62 @@ http://scripts.sil.org/OFL
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
+NotoSerifCJKJP
+Source: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/LICENSE
+========================================================================
+
+© 2017-2024 Adobe (http://www.adobe.com/).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+BIZUDMincho
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/bizudmincho/OFL.txt
+========================================================================
+
+Copyright 2022 The BIZ UDMincho Project Authors (https://github.com/googlefonts/morisawa-biz-ud-mincho)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+BIZUDGothic
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/bizudgothic/OFL.txt
+========================================================================
+
+Copyright 2022 The BIZ UDGothic Project Authors (https://github.com/googlefonts/morisawa-biz-ud-mincho)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+KleeOne
+Source: https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/OFL.txt
+========================================================================
+
+Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
 Domitian
 Source: https://tug.ctan.org/fonts/domitian/doc/domitian-doc.pdf
 ========================================================================
