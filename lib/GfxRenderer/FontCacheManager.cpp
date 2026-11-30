@@ -196,8 +196,9 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     std::string missing;
     const auto* p = reinterpret_cast<const unsigned char*>(utf8Text);
     uint32_t cp;
+    EpdGlyph scratch;
     while ((cp = utf8NextCodepoint(&p)) != 0) {
-      if (!family.getGlyphResident(cp)) appendUtf8(missing, cp);
+      if (!family.getGlyphResident(cp, scratch)) appendUtf8(missing, cp);
     }
     if (!missing.empty()) fallbackSdFont_->prewarm(missing.c_str(), styleMask);
   }

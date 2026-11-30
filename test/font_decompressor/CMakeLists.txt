@@ -1,3 +1,5 @@
+find_package(ZLIB REQUIRED)
+
 add_executable(FontDecompressorTest
   FontDecompressorTest.cpp
   ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
@@ -16,5 +18,5 @@ target_include_directories(FontDecompressorTest PRIVATE
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont/include
 )
-target_link_libraries(FontDecompressorTest PRIVATE crosspoint_test_common GTest::gtest_main)
+target_link_libraries(FontDecompressorTest PRIVATE crosspoint_test_common GTest::gtest_main ZLIB::ZLIB)
 gtest_discover_tests(FontDecompressorTest)
