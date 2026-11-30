@@ -503,6 +503,15 @@ bool isValidSleepCandidate(HalFile& file, const char* name) {
   return bitmap.parseHeaders() == BmpReaderError::Ok;
 }
 
+HalFile openSleepCandidate(const char* dirPath, uint16_t localIndex, SleepRecentKind recentKind, char* name) {
+  auto dir = Storage.open(dirPath);
+  if (!dir || !dir.isDirectory()) return {};
+  for (uint16_t index = 0; index < localIndex; ++index) {
+    if (!findNextSleepCandidate(dir, recentKind, name)) return {};
+  }
+  return findNextSleepCandidate(dir, recentKind, name);
+}
+
 bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, const SleepRecentKind recentKind,
                            std::string& selectedPath) {
   selectedPath.clear();
@@ -617,43 +626,59 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
   }
 
   bool wrapped = false;
+  std::unique_ptr<uint8_t[]> validCandidates;
+  const auto candidateBit = [](uint32_t index) { return 1u << (index % 8); };
   for (uint16_t attempted = 0; attempted < fileCount; ++attempted) {
-    const size_t directoryIndex = lcgState < directoryCounts[0] ? 0 : 1;
-    const uint16_t localIndex = directoryIndex == 0 ? lcgState : lcgState - directoryCounts[0];
-    const char* dirPath = dirPaths[directoryIndex];
-    auto dir = Storage.open(dirPath);
-    if (!dir || !dir.isDirectory()) {
-      LOG_ERR("SLP", "Failed to open selected sleep image directory: %s", dirPath);
-      return !selectedPath.empty();
-    }
-    for (uint16_t index = 0; index <= localIndex; ++index) {
-      auto file = findNextSleepCandidate(dir, recentKind, name.get());
+    if (!validCandidates || (validCandidates[lcgState / 8] & candidateBit(lcgState))) {
+      const size_t directoryIndex = lcgState < directoryCounts[0] ? 0 : 1;
+      const uint16_t localIndex = directoryIndex == 0 ? lcgState : lcgState - directoryCounts[0];
+      const char* dirPath = dirPaths[directoryIndex];
+      auto file = openSleepCandidate(dirPath, localIndex, recentKind, name.get());
       if (!file) return !selectedPath.empty();
-      if (index != localIndex) continue;
 
-      if (!isValidSleepCandidate(file, name.get())) {
-        LOG_DBG("SLP", "Skipping invalid sleep image: %s", name.get());
-        break;
+      if (validCandidates || isValidSleepCandidate(file, name.get())) {
+        const bool deferredLast = !selectedPath.empty();
+        selectedPath.reserve(strlen(dirPath) + 1 + strlen(name.get()));
+        selectedPath = dirPath;
+        selectedPath += '/';
+        selectedPath += name.get();
+        // Repeat the last image only if this search finds no other valid candidate.
+        if (lcgState != lastShownIndex) {
+          if (wrapped) {
+            // Start the next cycle at this pick. Seeds m/2 apart use the same increment.
+            if (lcgM > 2) lcgSeed = (lcgSeed + 1u + static_cast<uint32_t>(random(lcgM / 2u - 1u))) % lcgM;
+          }
+          if (wrapped || deferredLast) {
+            // Start at this pick so a deferred image still gets a turn in the cycle.
+            lcgIndexesLeft = fileCount;
+          }
+          setLCGState(recentKind, lcgSeed, lcgState, lcgIndexesLeft - 1, lcgIndexesTotal);
+          APP_STATE.saveToFile();
+          return true;
+        }
+      } else {
+        // Validate in directory order once, then retry in shuffle order using one bit per candidate.
+        file.close();
+        const size_t bitmapBytes = (static_cast<size_t>(fileCount) + 7) / 8;
+        validCandidates = makeUniqueNoThrow<uint8_t[]>(bitmapBytes);
+        if (!validCandidates) {
+          LOG_ERR("SLP", "OOM: sleep candidate map (%zu bytes)", bitmapBytes);
+          return !selectedPath.empty();
+        }
+        uint32_t index = 0;
+        for (size_t i = 0; i < DIRECTORY_COUNT; ++i) {
+          if (directoryCounts[i] == 0) continue;
+          auto dir = Storage.open(dirPaths[i]);
+          if (!dir || !dir.isDirectory()) return !selectedPath.empty();
+          for (uint16_t entry = 0; entry < directoryCounts[i]; ++entry, ++index) {
+            auto candidate = findNextSleepCandidate(dir, recentKind, name.get());
+            if (!candidate) return !selectedPath.empty();
+            if (index != lcgState && isValidSleepCandidate(candidate, name.get())) {
+              validCandidates[index / 8] |= candidateBit(index);
+            }
+          }
+        }
       }
-      const bool deferredLast = !selectedPath.empty();
-      selectedPath.reserve(strlen(dirPath) + 1 + strlen(name.get()));
-      selectedPath = dirPath;
-      selectedPath += '/';
-      selectedPath += name.get();
-      // Repeat the last image only if this search finds no other valid candidate.
-      if (lcgState == lastShownIndex) break;
-
-      if (wrapped) {
-        // Start the next cycle at this pick. Seeds m/2 apart use the same increment.
-        if (lcgM > 2) lcgSeed = (lcgSeed + 1u + static_cast<uint32_t>(random(lcgM / 2u - 1u))) % lcgM;
-      }
-      if (wrapped || deferredLast) {
-        // Start at this pick so a deferred image still gets a turn in the cycle.
-        lcgIndexesLeft = fileCount;
-      }
-      setLCGState(recentKind, lcgSeed, lcgState, lcgIndexesLeft - 1, lcgIndexesTotal);
-      APP_STATE.saveToFile();
-      return true;
     }
 
     if (attempted + 1 == fileCount) break;
