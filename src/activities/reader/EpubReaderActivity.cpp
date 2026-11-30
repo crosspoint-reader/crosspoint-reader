@@ -1255,6 +1255,10 @@ void EpubReaderActivity::readerLoop() {
         overlay == Overlay::None && lastRenderCompleteMs != 0 && ESP.getFreeHeap() > RENDER_MIN_FREE_HEAP &&
         ESP.getMaxAllocHeap() > BACKGROUND_BUILD_MIN_MAX_ALLOC) {
       if (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage) {
+        // Look ahead in the direction the reader last moved; page 0 (e.g. a chapter jump) reads forward.
+        idlePrewarmBackward = section->currentPage > 0 &&
+                              (currentSpineIndex < idlePrewarmSpine ||
+                               (currentSpineIndex == idlePrewarmSpine && section->currentPage < idlePrewarmPage));
         idlePrewarmSpine = currentSpineIndex;
         idlePrewarmPage = section->currentPage;
         idlePrewarmOffset = 0;
@@ -1266,9 +1270,12 @@ void EpubReaderActivity::readerLoop() {
       const int fontId = effectiveReaderFontId();
       const int maxLookahead = fcm->getIdleLookaheadPages(fontId);
       const unsigned long debounceMs = maxLookahead > 1 ? 0UL : 400UL;
-      const int targetPage = section->currentPage + idlePrewarmOffset + 1;
+      const int step = idlePrewarmOffset + 1;
+      const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
       if (idlePrewarmOffset < maxLookahead && millis() - lastRenderCompleteMs > debounceMs && !inputWaiting()) {
-        const auto p = targetPage < static_cast<int>(section->pageCount) ? section->loadPage(targetPage) : nullptr;
+        const auto p = targetPage >= 0 && targetPage < static_cast<int>(section->pageCount)
+                           ? section->loadPage(targetPage)
+                           : nullptr;
         if (!p) {
           idlePrewarmOffset = maxLookahead;
         } else {

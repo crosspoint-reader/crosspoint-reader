@@ -94,7 +94,12 @@ INTERVAL_PRESETS = {
     "ipa-chars":   [(0x0250, 0x02AF), (0x02B0, 0x02FF)],
     "punctuation": [(0x2000, 0x206F)],
     "cjk":         [(0x3000, 0x303F), (0x3040, 0x309F), (0x30A0, 0x30FF),
-                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF)],
+                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF),
+                    (0x3190, 0x319F),    # Kanbun reading marks: ㆑ ㆒
+                    (0x31F0, 0x31FF),    # Small katakana for Ainu: ㇰ ㇱ
+                    (0x3300, 0x33FF),    # CJK Compatibility: ㍉ ㎡
+                    (0xFE45, 0xFE46),    # Sesame emphasis dots: ﹅ ﹆
+                    (0x20B9F, 0x20B9F)], # 𠮟, the one jōyō kanji outside the main block
     "cjk-ext":     [(0x2100, 0x214F),   # Letterlike Symbols (℃ № ℓ)
                     (0x2150, 0x218F),   # Number Forms (Roman numerals)
                     (0x2190, 0x21FF),   # Arrows
