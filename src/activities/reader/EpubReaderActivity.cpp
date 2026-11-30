@@ -499,6 +499,10 @@ void EpubReaderActivity::idlePrewarmTick() {
     return;
   }
   if (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage) {
+    // Look ahead in the direction the reader last moved; page 0 (e.g. a chapter jump) reads forward.
+    idlePrewarmBackward =
+        section->currentPage > 0 && (currentSpineIndex < idlePrewarmSpine ||
+                                     (currentSpineIndex == idlePrewarmSpine && section->currentPage < idlePrewarmPage));
     idlePrewarmSpine = currentSpineIndex;
     idlePrewarmPage = section->currentPage;
     idlePrewarmOffset = 0;
@@ -527,8 +531,9 @@ void EpubReaderActivity::idlePrewarmTick() {
     return;
   }
 
-  const int targetPage = section->currentPage + idlePrewarmOffset + 1;
-  if (targetPage >= static_cast<int>(section->pageCount)) {
+  const int step = idlePrewarmOffset + 1;
+  const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
+  if (targetPage < 0 || targetPage >= static_cast<int>(section->pageCount)) {
     idlePrewarmOffset = maxLookahead;
     return;
   }
