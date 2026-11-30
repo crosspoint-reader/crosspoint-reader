@@ -61,7 +61,6 @@ INTERVAL_PRESETS = {
                     (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF),
                     (0x3190, 0x319F),    # Kanbun reading marks: ㆑ ㆒
                     (0x31F0, 0x31FF),    # Small katakana for Ainu: ㇰ ㇱ
-                    (0x3200, 0x32FF),    # Enclosed CJK Letters and Months: ㈱ ㉑-㊿
                     (0x3300, 0x33FF),    # CJK Compatibility: ㍉ ㎡
                     (0xFE45, 0xFE46),    # Sesame emphasis dots: ﹅ ﹆
                     (0x20B9F, 0x20B9F)], # 𠮟, the one jōyō kanji outside the main block
