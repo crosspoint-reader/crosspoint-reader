@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace FsHelpers {
-// A .txt file the device writes for itself rather than a book: the crash log (HalSystem), or the
+// A .txt file the device writes for itself rather than a book: the crash and reset logs (HalSystem), or the
 // clippings export (ClippingsManager). Home and the Library leave these out; the file browser
 // still lists and opens them. Takes a path or a bare file name.
 // Any letter case: FAT names are case-insensitive, and a copy can turn the name to capitals.
@@ -18,6 +18,7 @@ inline bool isDeviceTextFile(const std::string_view path) {
     }
     return true;
   };
-  return equalsIgnoringCase("crash_report.txt") || equalsIgnoringCase("my clippings.txt");
+  return equalsIgnoringCase("crash_report.txt") || equalsIgnoringCase("reset_report.txt") ||
+         equalsIgnoringCase("my clippings.txt");
 }
 }  // namespace FsHelpers

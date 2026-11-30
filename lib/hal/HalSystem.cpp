@@ -148,7 +148,50 @@ bool getEegoUid(uint32_t& uid) {
 #endif
 }
 
+// A watchdog reset with no panic captured first: a task or interrupt stuck, not a crash with data.
+static bool isBareWatchdogReset() {
+  const auto resetReason = esp_reset_reason();
+  const bool watchdogReset =
+      resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_TASK_WDT || resetReason == ESP_RST_WDT;
+  return watchdogReset && panicCaptureMarker != PANIC_CAPTURE_MAGIC;
+}
+
+static void clearPanicData() {
+  panicCaptureMarker = 0;
+  panicMessage[0] = '\0';
+  panicPc = 0;
+  panicCause = 0;
+  panicAddr = 0;
+  panicBacktraceCount = 0;
+  for (size_t i = 0; i < MAX_PANIC_STACK_DEPTH; i++) {
+    panicStack[i].sp = 0;
+  }
+}
+
+static void writeReport(const char* path, const std::string& text) {
+  auto file = Storage.open(path, O_WRITE | O_CREAT | O_TRUNC);
+  if (!file) {
+    LOG_ERR("SYS", "Failed to open %s for writing", path);
+    return;
+  }
+  const size_t written = file.write(text.c_str(), text.size());
+  file.close();
+  if (written != text.size()) {
+    LOG_ERR("SYS", "Failed to write complete %s (%zu of %zu bytes)", path, written, text.size());
+  }
+}
+
 void begin() {
+  // A bare watchdog reset keeps the log lines for reset_report.txt but drops panic data from an
+  // older crash, so it cannot be reported again.
+  if (isBareWatchdogReset()) {
+    clearPanicData();
+    if (sanitizeLogHead()) {
+      clearLastLogs();
+    }
+    return;
+  }
+
   // On a panic reboot, preserve diagnostics until checkPanic() has tried to write them to the SD card.
   // Ordinary boots clear any stale retained diagnostics.
   if (!isRebootFromPanic()) {
@@ -164,7 +207,18 @@ void begin() {
   }
 }
 
+static const char* resetReasonName(esp_reset_reason_t reason);
+
 void checkPanic() {
+  // Not the crash screen (no panic data to show), but the last log lines show where it stuck.
+  if (isBareWatchdogReset()) {
+    std::string info = "CrossPoint version: " CROSSPOINT_VERSION;
+    info += "\n\nReset reason: " + std::string(resetReasonName(esp_reset_reason()));
+    info += "\n\nLast logs:\n" + getLastLogs();
+    writeReport("/reset_report.txt", info);
+    LOG_INF("SYS", "Wrote watchdog reset report to SD card");
+    return;
+  }
   if (isRebootFromPanic()) {
     auto panicInfo = getPanicInfo(true);
     auto file = Storage.open("/crash_report.txt", O_WRITE | O_CREAT | O_TRUNC);
@@ -186,15 +240,7 @@ void checkPanic() {
 }
 
 void clearPanic() {
-  panicCaptureMarker = 0;
-  panicMessage[0] = '\0';
-  panicPc = 0;
-  panicCause = 0;
-  panicAddr = 0;
-  panicBacktraceCount = 0;
-  for (size_t i = 0; i < MAX_PANIC_STACK_DEPTH; i++) {
-    panicStack[i].sp = 0;
-  }
+  clearPanicData();
   clearLastLogs();
 }
 
