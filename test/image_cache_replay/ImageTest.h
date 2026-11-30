@@ -44,6 +44,8 @@ class ImageTest : public ::testing::Test {
     FileTest::files.clear();
     FileTest::readOpens = 0;
     FileTest::writesUntilFailure = -1;
+    FileTest::recordReads = false;
+    FileTest::readSizes.clear();
     AllocationTest::failBytes = 0;
     AllocationTest::failures = 0;
   }

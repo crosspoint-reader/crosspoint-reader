@@ -323,7 +323,14 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
   int bufferRow = 0;
   for (int row = 0; row < cachedHeight; row++) {
     if (bufferRow >= rowsInBuffer) {
-      const int toRead = (cachedHeight - row < rowsPerRead) ? (cachedHeight - row) : rowsPerRead;
+      int toRead = (cachedHeight - row < rowsPerRead) ? (cachedHeight - row) : rowsPerRead;
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (packed && toRead >= 8 && toRead < cachedHeight - row) {
+        // End refills on a physical byte boundary to avoid transposing it twice.
+        const int first = portraitImage::batchRows(pw, y + row, 8);
+        toRead = first + ((toRead - first) & ~7);
+      }
+#endif
       const size_t bytes = (size_t)toRead * bytesPerRow;
       if (cacheFile.read(readBuffer, bytes) != static_cast<int>(bytes)) {
         LOG_ERR("IMG", "Cache read error at row %d", row);
