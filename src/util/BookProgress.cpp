@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include "BookEnd.h"
+#include "CrossPointSettings.h"
 
 namespace {
 uint32_t readLe32(const uint8_t* p) {
@@ -43,7 +44,8 @@ int loadBookProgress(const std::string& path) {
     // Measured at the end of the saved page, like the reader's status bar.
     const float fraction = pageKnown ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
     const bool atEnd = pageKnown && isLastPageOfBook(spine, epub->getSpineItemsCount(), page, total, true) &&
-                       Section::hasFinalFile(epub->getCachePath(), spine, static_cast<uint16_t>(total));
+                       Section::hasFinalFile(epub->getCachePath(), spine, static_cast<uint16_t>(total),
+                                             SETTINGS.readerRenderSpec(0, 0));
     return bookPercentAtPageEnd(epub->calculateProgress(spine, fraction), atEnd);
   }
   if (FsHelpers::hasXtcExtension(path)) {

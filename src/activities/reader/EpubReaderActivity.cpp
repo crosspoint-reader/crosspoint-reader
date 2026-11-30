@@ -2830,7 +2830,9 @@ void EpubReaderActivity::renderOverlay() {
                std::to_string(pageEndPercent()) + "%";
     model.chapterTitle = chapterTitle.c_str();
     model.pageInfo = pageInfo.c_str();
-    model.progressPermille = static_cast<int>(bookProgress * 1000.0f + 0.5f);
+    // A full bar only on the last page, as the percent: a long book must not fill it early.
+    model.progressPermille =
+        onLastPageOfBook() ? 1000 : std::clamp(static_cast<int>(bookProgress * 1000.0f + 0.5f), 0, 999);
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -3558,7 +3560,7 @@ int EpubReaderActivity::getProgressBasisPoints() const {
   const float chapterProgress = static_cast<float>(section->currentPage) / static_cast<float>(totalPages);
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);
-  return std::clamp(basisPoints, 0, 10000);
+  return std::clamp(basisPoints, 0, 9999);  // 10000 is the last page's, above
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
