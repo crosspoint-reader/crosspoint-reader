@@ -135,6 +135,7 @@ class MappedInputManager {
   HomeButtonAction homeButtonAction() const { return homeAction; }
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
+    shortcutButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   bool wasMenuGesture() const;
@@ -189,6 +190,9 @@ class MappedInputManager {
 
   mutable RemoteButtonInput remoteInput;
   mutable HomeButtonInput homeButtonInput;
+  // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
+  mutable HomeButtonInput shortcutButtonInput;
+  mutable bool shortcutLongFired = false;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;

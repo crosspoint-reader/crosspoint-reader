@@ -392,6 +392,12 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                                    home_button::KEYS[i], StrId::STR_CAT_CONTROLS));
     }
   }
+  if (BoardConfig::isMetalioEInk4Plus()) {
+    for (unsigned i = 0; i < 3; ++i) {
+      emit(SettingInfo::StaticEnum(shortcut_button::GESTURE_LABELS[i], shortcut_button::FIELDS[i],
+                                   home_button::ACTION_LABELS, shortcut_button::KEYS[i], StrId::STR_CAT_CONTROLS));
+    }
+  }
 }
 
 size_t countBaseSettings() {
