@@ -3523,12 +3523,12 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     return ParseStatus::Error;
   }
 
-  const size_t len = parseFile_.read(buf, PARSE_BUFFER_SIZE);
-
-  if (len == 0 && parseFile_.available() > 0) {
+  const int got = parseFile_.read(buf, PARSE_BUFFER_SIZE);
+  if (got < 0 || (got == 0 && parseFile_.available() > 0)) {
     LOG_ERR("EHP", "File read error");
     return ParseStatus::Error;
   }
+  const size_t len = static_cast<size_t>(got);
 
   if (firstParseChunk_) {
     firstParseChunk_ = false;
