@@ -23,6 +23,7 @@ void writeSpec(Out& out, const ReaderRenderSpec& spec) {
   serialization::writePod(out, spec.focusReadingEnabled);
   serialization::writePod(out, spec.characterSpacing);
   serialization::writePod(out, spec.wordSpacingPercent);
+  serialization::writePod(out, spec.publisherFonts);
 }
 
 template <typename In>
@@ -40,6 +41,7 @@ void readSpec(In& in, ReaderRenderSpec& spec) {
   serialization::readPod(in, spec.focusReadingEnabled);
   serialization::readPod(in, spec.characterSpacing);
   serialization::readPod(in, spec.wordSpacingPercent);
+  serialization::readPod(in, spec.publisherFonts);
 }
 
 // Whether a cached section still holds a book's last page for Home: a finished layout, of the

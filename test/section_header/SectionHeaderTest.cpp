@@ -90,6 +90,9 @@ TEST(SectionHeader, EveryTextSettingCounts) {
   other = base;
   other.wordSpacingPercent++;
   EXPECT_FALSE(sameTypography(base, other));
+  other = base;
+  other.publisherFonts = PublisherFonts::All;
+  EXPECT_FALSE(sameTypography(base, other));
 }
 
 TEST(SectionHeader, ViewportIsTheReadersToCompare) {
