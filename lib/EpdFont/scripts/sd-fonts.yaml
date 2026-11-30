@@ -635,7 +635,7 @@ families:
       regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"}
       bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Bold.otf"}
 
-  - name: NotoSerifCJKJP
+  - name: NotoSerifJP
     description: "Japanese serif (Mincho) with full kanji coverage (Kanji, Kana, Latin)"
     scripts: [cjk]
     intervals: cjk,latin-ext,punctuation,reading,symbols
