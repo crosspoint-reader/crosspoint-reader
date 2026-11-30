@@ -160,12 +160,27 @@ const EpdGlyph* EpdFontFamily::getGlyphResident(const uint32_t cp, EpdGlyph& scr
   return missingCjkGlyph(f, cp, scratch, source);
 }
 
+// The font getGlyph() resolves cp to, in the same order, without loading a covered glyph of the
+// requested font: a caller that only needs to know the font must not cost an SD read.
 const EpdFontData* EpdFontFamily::getDataForGlyph(const uint32_t cp, const Style style, const bool tryVariant) const {
-  // Resolves exactly as getGlyph() does, so the pair always names the same font.
+  if (const EpdFont* first = nonCjkFallbackFont(cp, style)) return first->data;
+  const EpdFont* f = getFont(style);
+  if (f->hasGlyph(cp) || f->hasCodepoint(cp)) return f->data;
+  if (fallbackFamily) {
+    const EpdFont* fbFont = fallbackFamily->getFont(style);
+    if (fbFont->hasGlyph(cp)) return fbFont->data;
+  }
+  if (globalFallback_ && globalFallback_ != this && globalFallback_ != fallbackFamily) {
+    const EpdFont* gf = globalFallback_->getFont(style);
+    if (gf->hasGlyph(cp)) return gf->data;
+    // getGlyph() loads cp here, so the global fallback is the font it resolves to.
+    if (gf->data->glyphMissHandler && gf->data->glyphMissHandler(gf->data->glyphMissCtx, cp)) return gf->data;
+  }
   EpdGlyph scratch;
   GlyphBitmapSource source;
-  getGlyph(cp, scratch, style, &source, tryVariant);
-  return source.font ? source.font : getFont(style)->data;
+  if (lastResortGlyph(cp, style, scratch, &source)) return source.font;
+  if (const uint32_t variant = tryVariant ? joyoVariant(cp) : 0) return getDataForGlyph(variant, style, false);
+  return f->data;
 }
 
 bool EpdFontFamily::hasCodepoint(const uint32_t cp, const Style style) const {

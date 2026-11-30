@@ -4074,8 +4074,9 @@ bool GfxRenderer::drawsSyntheticSolid(const int fontId, const uint32_t cp, const
   if (!syntheticGlyph::isSolid(cp)) return false;
   const auto it = fontMap.find(fontId);
   if (it == fontMap.end()) return false;
-  EpdGlyph solidFallback;
-  return it->second.getGlyphMetrics(cp, solidFallback, style) == &solidFallback;
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  return it->second.getGlyphMetrics(cp, scratch, style, &source) && source.index == GlyphBitmapSource::SOLID;
 }
 
 bool GfxRenderer::getGlyphMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style, int* left,
