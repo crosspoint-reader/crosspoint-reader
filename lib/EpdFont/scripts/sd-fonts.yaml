@@ -638,7 +638,8 @@ families:
   - name: NotoSerifJP
     description: "Japanese serif (Mincho) with full kanji coverage (Kanji, Kana, Latin)"
     scripts: [cjk]
-    intervals: cjk,latin-ext,punctuation,reading,symbols
+    # Plus ℃ №, ① ②, ㈱, ㍉ ㎡, and 𠮟 (jōyō kanji outside the main block).
+    intervals: cjk,latin-ext,punctuation,reading,symbols,(0x2100-0x214F),(0x2460-0x24FF),(0x3200-0x32FF),(0x3300-0x33FF),(0x20B9F-0x20B9F)
     sizes: [8, 10, 12, 14, 16, 18]
     styles:
       regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Regular.otf"}
@@ -647,7 +648,8 @@ families:
   - name: BIZUDMincho
     description: "Japanese Mincho by Morisawa with thicker thin strokes (Kanji, Kana, Latin)"
     scripts: [cjk]
-    intervals: cjk,latin-ext,punctuation,reading,symbols
+    # Plus ℃ №, ① ②, ㈱, ㍉ ㎡, and 𠮟 (jōyō kanji outside the main block).
+    intervals: cjk,latin-ext,punctuation,reading,symbols,(0x2100-0x214F),(0x2460-0x24FF),(0x3200-0x32FF),(0x3300-0x33FF),(0x20B9F-0x20B9F)
     sizes: [8, 10, 12, 14, 16, 18]
     styles:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudmincho/BIZUDMincho-Regular.ttf"}
@@ -656,7 +658,8 @@ families:
   - name: BIZUDGothic
     description: "Japanese Gothic (sans-serif) by Morisawa (Kanji, Kana, Latin)"
     scripts: [cjk]
-    intervals: cjk,latin-ext,punctuation,reading,symbols
+    # Plus ℃ №, ① ②, ㈱, ㍉ ㎡, and 𠮟 (jōyō kanji outside the main block).
+    intervals: cjk,latin-ext,punctuation,reading,symbols,(0x2100-0x214F),(0x2460-0x24FF),(0x3200-0x32FF),(0x3300-0x33FF),(0x20B9F-0x20B9F)
     sizes: [8, 10, 12, 14, 16, 18]
     styles:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudgothic/BIZUDGothic-Regular.ttf"}
@@ -667,7 +670,8 @@ families:
   - name: KleeOne
     description: "Japanese textbook-style (Kyokasho) handwriting font (Kanji, Kana, Latin)"
     scripts: [cjk]
-    intervals: cjk,latin-ext,punctuation,reading,symbols
+    # Plus ℃ №, ① ②, ㈱, ㍉ ㎡, and 𠮟 (jōyō kanji outside the main block).
+    intervals: cjk,latin-ext,punctuation,reading,symbols,(0x2100-0x214F),(0x2460-0x24FF),(0x3200-0x32FF),(0x3300-0x33FF),(0x20B9F-0x20B9F)
     sizes: [8, 10, 12, 14, 16, 18]
     styles:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf"}
