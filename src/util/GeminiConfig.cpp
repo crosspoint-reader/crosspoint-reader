@@ -58,6 +58,9 @@ std::string trimmed(const std::string& s) {
 bool readKey(std::string& keyOut) { return readTrimmed<192>(KEY_FILE, keyOut); }
 
 bool hasKey() {
+  // exists() first: a missing key is the normal case, and a failed open would log an error.
+  const std::string path = sdsystem::findUserFile(KEY_FILE);
+  if (!Storage.exists(path.c_str())) return false;
   std::string key;
   return readKey(key);
 }

@@ -50,7 +50,8 @@ class EpubReaderMenuActivity final : public UiListActivity {
   static std::vector<MenuItem> buildMenuItems(bool hasFootnotes, bool hasBookmarks, bool hasWordLookup,
                                               bool imageReaderMinimal, bool mangaMode, bool hideGenericLookup,
                                               bool showPanelsOnlyToggle, bool hasClippings = false,
-                                              bool hasJumpBack = false, bool hasRecentPages = false);
+                                              bool hasJumpBack = false, bool hasRecentPages = false,
+                                              bool hasTranslate = false);
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
                                   const int currentPage, const int totalPages, const int bookProgressPercent,

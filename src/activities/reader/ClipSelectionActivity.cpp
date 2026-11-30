@@ -38,6 +38,8 @@ constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
 constexpr ClippingResult::Action SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_COUNT] = {
     ClippingResult::Action::Lookup, ClippingResult::Action::Translate, ClippingResult::Action::Clip,
     ClippingResult::Action::Bookmark};
+static_assert(SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_TRANSLATE] == ClippingResult::Action::Translate,
+              "BaseTheme's Translate slot must match this table");
 
 const char* cleanWordStart(const char* text) {
   if (!text) return "";
