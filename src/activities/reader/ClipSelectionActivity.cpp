@@ -190,11 +190,11 @@ bool ClipSelectionActivity::extractWords() {
         const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
         const int wordFont = TextBlock::renderFontId(renderer, block->wordFontId(i, fontId), fontId);
         const uint16_t rowStep = block->getSelectionRowStep();
-        int width = rowStep
-                        ? renderer.getTextAdvanceX(wordFont, text, style, characterSpacing,
-                                                   isRtl ? BidiUtils::BidiBaseDir::RTL : BidiUtils::BidiBaseDir::LTR,
-                                                   GfxRenderer::TextMeasureMode::Rendered)
-                        : renderer.getTextAdvanceX(wordFont, text, style, characterSpacing);
+        const auto laidOut = block->laidOutWord(i);
+        const auto baseDir = static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(text, isRtl ? 1 : 0));
+        int width = rowStep ? renderer.getTextAdvanceX(wordFont, laidOut, style, characterSpacing, baseDir,
+                                                       GfxRenderer::TextMeasureMode::Rendered)
+                            : renderer.getTextAdvanceX(wordFont, laidOut, style, characterSpacing);
         if (width <= 0) continue;
         if (i + 1 < block->wordCount() && block->wordXpos(i + 1) > block->wordXpos(i)) {
           width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i)));
@@ -691,7 +691,6 @@ void ClipSelectionActivity::loop() {
     return;
   } else if (mappedInput.wasScreenTouchPressed(touchX, touchY)) {
     if (rangeStart >= 0) {
-      if (actionAt(touchX, touchY) >= 0) return;
       const int first = std::min(rangeStart, selected);
       const int last = std::max(rangeStart, selected);
       const int endpoint = handleEndpointAt(touchX, touchY, first, last);
@@ -833,6 +832,17 @@ int ClipSelectionActivity::selectionTop() const {
   return top;
 }
 
+int ClipSelectionActivity::selectionBottom() const {
+  const int first = std::min(rangeStart, selected);
+  const int last = std::max(rangeStart, selected);
+  int bottom = 0;
+  for (int i = first; i <= last; ++i) {
+    if (words[i].pageOffset == currentPageOffset)
+      bottom = std::max(bottom, static_cast<int>(words[i].y + words[i].height));
+  }
+  return bottom;
+}
+
 int ClipSelectionActivity::actionAt(const int x, const int y) const {
   return selectionGeometry::actionAt(actionRect(), UITheme::getInstance().getMetrics().menuSpacing, x, y,
                                      actionCount());
@@ -861,8 +871,11 @@ Rect ClipSelectionActivity::actionRect() const {
   int first = std::min(rangeStart, selected);
   const int last = std::max(rangeStart, selected);
   while (first < last && words[first].pageOffset < currentPageOffset) ++first;
+  const int wordHeight = words[first].height > 0 ? words[first].height : lineHeight;
+  const int handleSize = std::max(24, metrics.verticalSpacing * 2);
   return selectionGeometry::actions(safe, selectionTop(), height + padding * 2, metrics.verticalSpacing, width,
-                                    words[first].x - padding);
+                                    words[first].x - padding, selectionBottom(), wordHeight, handleSize,
+                                    words[first].y);
 }
 
 int ClipSelectionActivity::textOffset() const {

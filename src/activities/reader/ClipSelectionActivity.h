@@ -120,6 +120,7 @@ class ClipSelectionActivity final : public Activity {
   int handleEndpointAt(int x, int y, int first, int last) const;
   Rect actionRect() const;
   int selectionTop() const;
+  int selectionBottom() const;
   int textOffset() const;
   int textXOffset() const;
   void cancel();

@@ -193,8 +193,10 @@ struct Renderer {
     preparedStyles = styles;
   }
   int getSpaceWidth(int, EpdFontFamily::Style) const { return 1; }
+  mutable float lastLineCompression = 0.0f;
   int getLineHeight(int, float compression) const {
-    return compression < 1.0f ? 8 : (compression > 1.4f ? 14 : 10);
+    lastLineCompression = compression;
+    return static_cast<int>(10.0f * compression + 0.5f);
   }
   struct DrawCall { int x, y; std::string text; EpdFontFamily::Style style;
                     BidiUtils::BidiBaseDir direction; };
@@ -211,9 +213,9 @@ struct Settings {
   bool touchReaderControls = true;
   int paragraphAlignment = CrossPointSettings::JUSTIFIED;
   bool extraParagraphSpacing = false;
-  float lineCompression = 1.2f;
-  float getReaderLineCompression() const { return lineCompression; }
+  float lineCompression = 1.0f;
   int getReaderFontId() const { return 0; }
+  float getReaderLineCompression() const { return lineCompression; }
 } SETTINGS;
 ''' + layout_helpers + r'''
 struct MappedInputManager {
@@ -462,6 +464,18 @@ int main() {
   assert(first.block->positions == std::vector<int16_t>({0, 4}));
   assert(cjk.block->words == std::vector<std::string>({"你", "好", "世"}));
   assert(cjk.y == 10 && cjk.block->ranges[0].start == 8 && cjk.block->ranges[1].start == 11);
+  view.lookup->selectionPages.clear();
+  SETTINGS.lineCompression = 1.5f;
+  assert(view.prepareDefinition(view.content) && view.buildPlainSelectionPages());
+  assert(view.renderer.lastLineCompression == 1.5f);
+  assert(view.content.linesPerPage == 1 && view.content.totalPages == 7);
+  view.lookup->selectionPages.clear();
+  SETTINGS.lineCompression = 0.6f;
+  assert(view.prepareDefinition(view.content) && view.buildPlainSelectionPages());
+  assert(view.renderer.lastLineCompression == 0.6f);
+  assert(view.content.linesPerPage == 3 && view.content.totalPages == 3);
+  assert(static_cast<const PageLine&>(*view.lookup->selectionPages[0]->elements[1]).y == 6);
+  SETTINGS.lineCompression = 1.0f;
   view.lookup->selectionPages.clear();
   view.content = {};
   view.content.text = "אחד שני";
@@ -904,14 +918,14 @@ int main() {
   // Line compression changes both page breaks and the line y coordinates in
   // the selection page and the actual rendered definition.
   for (const auto& [compression, step] :
-       std::array<std::pair<float, int>, 3>{{{0.8f, 8}, {1.2f, 10}, {1.6f, 14}}}) {
+       std::array<std::pair<float, int>, 3>{{{0.8f, 8}, {1.2f, 12}, {1.6f, 16}}}) {
     SETTINGS.lineCompression = compression;
     DictionaryDefinitionActivity dense;
     dense.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary);
-    dense.bodyHeight = 29;
+    dense.bodyHeight = 33;
     dense.content.text = "one\ntwo\nthree\nfour";
     assert(dense.prepareDefinition(dense.content) && dense.buildPlainSelectionPages());
-    assert(dense.content.linesPerPage == 29 / step);
+    assert(dense.content.linesPerPage == 33 / step);
     const auto& firstRows = dense.lookup->selectionPages[0]->elements;
     assert(firstRows.size() >= 2);
     assert(static_cast<const PageLine&>(*firstRows[0]).y == 0);
@@ -922,7 +936,7 @@ int main() {
     assert(dense.renderer.drawCalls[0].y == 100);
     assert(dense.renderer.drawCalls[1].y == 100 + step);
   }
-  SETTINGS.lineCompression = 1.2f;
+  SETTINGS.lineCompression = 1.0f;
   // The scan pass must record full visible lines without asking for rendered
   // glyph widths; those are only safe once the SD font has been prewarmed.
   {
