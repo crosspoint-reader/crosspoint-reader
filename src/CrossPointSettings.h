@@ -309,6 +309,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);
+  // Metalio E-Ink4-Plus side shortcut key (BOOT). Tap stays Confirm, as before it was configurable.
+  uint8_t shortcutButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Confirm);
+  uint8_t shortcutButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::Ignore);
+  uint8_t shortcutButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::Ignore);
   // EPUB reading orientation settings
   // 0 = portrait (default), 1 = landscape clockwise, 2 = inverted, 3 = landscape counter-clockwise
   uint8_t orientation = PORTRAIT;
@@ -425,7 +429,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Frontlight quick-panel state. Category-less SettingsList entries persist
   // these without adding them to the regular Settings screen.
   uint8_t frontlightBrightness = 60;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  uint8_t frontlightWarmth = 75;  // 0 = cool .. 100 = warm; users found 50 too cool on the Plus
+#else
   uint8_t frontlightWarmth = 50;  // 0 = cool .. 100 = warm
+#endif
   uint8_t frontlightOn = 0;
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
