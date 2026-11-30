@@ -1,7 +1,7 @@
 // EPUB optimizer for the File Manager: repairs EPUB metadata and re-encodes,
 // splits, crops and rotates images. FilesPage.html loads it on demand, after
 // JSZip; it reads that page's top-level conversion settings (JPEG_QUALITY,
-// MAX_WIDTH, HANDEDNESS, imageStates, ...) and log helpers.
+// MAX_WIDTH, HANDEDNESS, DEVICE_EMBEDDED_FONTS, imageStates, ...) and log helpers.
 
 // ═══════════════════════════════════════════════════════════════════
 // EPUB Utilities — ported from EPUB Optimizer Pro
@@ -278,10 +278,14 @@ function syncNCXIdentifier(ncxText, mainIdentifier) {
 }
 
 // ===== Embedded font removal =====
-// CrossPoint renders with built-in / SD-card fonts and never loads fonts
-// embedded in an EPUB, so they are dead weight (often 100KB-2MB per book).
+// CrossPoint renders book fonts only on vector-font (PSRAM) boards, and only
+// plain TrueType/OpenType files (BookFontSystem, CssParser::parseFontFace).
+// Every other embedded font is dead weight (often 100KB-2MB per book).
 const FONT_EXT_REGEX = /\.(ttf|otf|woff2?|eot)$/;
 const FONT_MEDIA_TYPE_REGEX = /^(font\/|application\/font-|application\/x-font-|application\/vnd\.ms-(opentype|fontobject)$)/i;
+// sfnt versions FreeType opens: TrueType, CFF OpenType, Apple TrueType, collection.
+// WOFF, EOT, SVG and obfuscated fonts (first 1040/1024 bytes XORed) never match.
+const SFNT_MAGICS = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74746366]);
 
 // Returns a Set of zip-root-relative paths of embedded font files, detected by
 // file extension and by OPF manifest media-type (catches odd extensions).
@@ -309,11 +313,86 @@ function collectFontPaths(zip, opfContent, opfPath) {
   return fontPaths;
 }
 
-// Strips all @font-face rules from CSS. Rules can also embed fonts directly as
-// multi-hundred-KB data: URIs, so this is a size win even without font files.
-function stripFontFaceRules(css) {
+// BookFontSystem.cpp MAX_FONT_BYTES: the device skips larger font files.
+const MAX_DEVICE_FONT_BYTES = 4 * 1024 * 1024;
+const FONT_FACE_PREFIX_REGEX = /^@font-face(?:\s|\/\*[\s\S]*?\*\/)*\{/i;
+const FONT_FACE_REGEX = /@font-face(?:\s|\/\*[\s\S]*?\*\/)*\{[^{}]*\}/gi;
+const CSS_URL_REGEX = /url\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
+
+// First url() in an @font-face rule that names one of fontPaths, as { path, url };
+// url stays relative to cssPath, without query or fragment.
+function findFontFaceSource(rule, cssPath, fontPaths) {
+  for (const m of rule.matchAll(CSS_URL_REGEX)) {
+    const url = m[2].trim().split(/[?#]/)[0];
+    if (!url || url.startsWith('data:')) continue;
+    const path = resolvePath(cssPath, decodeHref(url));
+    if (fontPaths.has(path)) return { path, url };
+  }
+  return null;
+}
+
+// Returns the fonts the device will render: sfnt files within its size limit that a
+// stylesheet @font-face rule names (CssParser ignores @font-face in inline <style>).
+// Empty when the device can't render book fonts.
+async function collectUsableFontPaths(zip, fontPaths) {
+  const usable = new Set();
+  if (!DEVICE_EMBEDDED_FONTS) return usable;
+  const loadable = new Set();
+  for (const p of fontPaths) {
+    const bytes = await zip.files[p].async('uint8array');
+    if (bytes.length >= 4 && bytes.length <= MAX_DEVICE_FONT_BYTES &&
+        SFNT_MAGICS.has(new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0))) {
+      loadable.add(p);
+    }
+  }
+  if (!loadable.size) return usable;
+  for (const [path, fileObj] of Object.entries(zip.files)) {
+    if (fileObj.dir || !path.toLowerCase().endsWith('.css')) continue;
+    const css = await safeReadText(fileObj);
+    for (const rule of css.match(FONT_FACE_REGEX) || []) {
+      const source = findFontFaceSource(rule, path, loadable);
+      if (source) usable.add(source.path);
+    }
+  }
+  return usable;
+}
+
+// Splits a CSS declaration block on ';' outside quotes and parentheses (data: URIs contain ';').
+function splitCssDeclarations(body) {
+  const decls = [];
+  let start = 0, depth = 0, quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (quote) { if (c === quote) quote = null; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === ';' && depth === 0) { decls.push(body.slice(start, i)); start = i + 1; }
+  }
+  decls.push(body.slice(start));
+  return decls;
+}
+
+// Rewrites a kept @font-face rule so src names only the kept file: the device loads
+// the first non-WOFF/SVG/data: url() and skips rule bodies over 1 KB (CssParser).
+function rewriteFontFaceSrc(rule, url) {
+  const body = rule.replace(FONT_FACE_PREFIX_REGEX, '').slice(0, -1).replace(/\/\*[\s\S]*?\*\//g, '');
+  const decls = splitCssDeclarations(body).map(d => d.trim()).filter(d => d && !/^src\s*:/i.test(d));
+  decls.push(`src: url("${url}")`);
+  return `@font-face { ${decls.join('; ')}; }`;
+}
+
+// Strips @font-face rules from CSS unless rewriteRule(rule) returns a replacement.
+// Rules can also embed fonts directly as multi-hundred-KB data: URIs, so this is
+// a size win even without font files.
+function stripFontFaceRules(css, rewriteRule = () => null) {
   let count = 0;
-  const stripped = css.replace(/@font-face(?:\s|\/\*[\s\S]*?\*\/)*\{[^{}]*\}/gi, () => { count++; return ''; });
+  const stripped = css.replace(FONT_FACE_REGEX, rule => {
+    const kept = rewriteRule(rule);
+    if (kept !== null) return kept;
+    count++;
+    return '';
+  });
   return { css: stripped, count };
 }
 
@@ -1324,11 +1403,14 @@ async function convertEpubFile(file, progressCallback) {
     if (progressCallback) progressCallback((i / entries.length) * 60);
   }
 
-  // Embedded fonts are dropped entirely — CrossPoint never renders with them.
+  // Embedded fonts the device can't render are dropped; usable ones and the
+  // @font-face rules pointing at them are kept. fontPaths holds the files to remove.
   // Counters cover font files, @font-face rules (incl. data: URI fonts), and
   // encryption.xml shrinkage; they count uncompressed content bytes removed
   // (the final archive-size delta is reported separately by logSummary).
   const fontPaths = collectFontPaths(zip, opfContent, opfPath);
+  const keptFontPaths = await collectUsableFontPaths(zip, fontPaths);
+  for (const p of keptFontPaths) fontPaths.delete(p);
   let removedFontCount = 0;
   let removedFontBytes = 0;
   let removedFontFaceRules = 0;
@@ -1491,8 +1573,8 @@ async function convertEpubFile(file, progressCallback) {
       console.warn('DOMParser error for', xhtmlPath, e.message);
     }
 
-    // Strip @font-face rules from inline <style> blocks — embedded font files
-    // are removed, so leftover rules would reference missing resources
+    // Strip @font-face rules from inline <style> blocks: the device never reads
+    // them, and removed fonts would leave rules referencing missing resources
     t = t.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, open, css, close) => {
       const ff = stripFontFaceRules(css);
       if (!ff.count) return m;
@@ -1548,13 +1630,16 @@ async function convertEpubFile(file, progressCallback) {
       for (const [o, n] of Object.entries(renamed)) {
         t = t.split(o.split('/').pop()).join(n.split('/').pop());
       }
-      const ff = stripFontFaceRules(t);
+      const ff = stripFontFaceRules(t, rule => {
+        const source = findFontFaceSource(rule, path, keptFontPaths);
+        return source ? rewriteFontFaceSrc(rule, source.url) : null;
+      });
       if (ff.count) {
         removedFontFaceRules += ff.count;
-        removedFontBytes += new TextEncoder().encode(t).length - new TextEncoder().encode(ff.css).length;
-        t = ff.css;
+        removedFontBytes += Math.max(0, new TextEncoder().encode(t).length - new TextEncoder().encode(ff.css).length);
         logFix('@font-face', `${ff.count} rule(s) removed from ${escapeHtml(path.split('/').pop())}`);
       }
+      t = ff.css;
       data = new TextEncoder().encode(t);
     } else if (path === 'META-INF/encryption.xml' && fontPaths.size) {
       const t = await safeReadText(fileObj);
@@ -1585,6 +1670,9 @@ async function convertEpubFile(file, progressCallback) {
 
   if (removedFontCount > 0 || removedFontFaceRules > 0) {
     log(`Removed ${removedFontCount} embedded font(s) and ${removedFontFaceRules} @font-face rule(s), ${formatBytes(removedFontBytes)} of font data`, '', 'INFO');
+  }
+  if (keptFontPaths.size > 0) {
+    log(`Kept ${keptFontPaths.size} embedded font(s) for Publisher Fonts`, '', 'INFO');
   }
 
   if (progressCallback) progressCallback(100);

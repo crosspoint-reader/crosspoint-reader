@@ -2722,6 +2722,7 @@ const DEFAULT_ENABLE_AUTO_CROP = false;
 // Dynamic conversion settings (updated by UI)
 let DEVICE_TARGET = 'auto';      // 'auto' | 'X4' | 'X3'
 let DETECTED_DEVICE = null;      // populated from /api/status
+let DEVICE_EMBEDDED_FONTS = false; // populated from /api/status; keep usable book fonts when true
 let ACTIVE_DEVICE = DEFAULT_DEVICE;
 let MAX_WIDTH = DEFAULT_MAX_WIDTH;
 let MAX_HEIGHT = DEFAULT_MAX_HEIGHT;
@@ -2829,6 +2830,7 @@ async function fetchVersion() {
     if (response.ok) {
       const data = await response.json();
       crosspointVersion = data.version || 'Unknown';
+      DEVICE_EMBEDDED_FONTS = data.embeddedFonts === true;
       if (data.device === 'X3' || data.device === 'X4') {
         DETECTED_DEVICE = data.device;
         applyDeviceTarget();
