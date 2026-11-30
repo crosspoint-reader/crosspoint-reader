@@ -65,7 +65,7 @@ Response:
 | `rssi` | number | Wi-Fi RSSI in dBm; `0` in AP mode |
 | `freeHeap` | number | Free heap in bytes |
 | `uptime` | number | Seconds since boot |
-| `embeddedFonts` | boolean | `true` when the firmware can render TrueType/OpenType fonts embedded in EPUBs (PSRAM boards); the EPUB optimizer then keeps those fonts |
+| `embeddedFonts` | boolean | `true` when the firmware can render TrueType/OpenType fonts embedded in EPUBs (PSRAM boards); the EPUB optimizer then keeps the embedded fonts the device can load |
 | `deviceId` | string | With `?plugin=<name>`: 64 hex chars, stable per device and plugin (SHA-256 of an on-device NVS secret and the name); omitted if NVS is unavailable |
 | `device` | string | `"X3"` or `"X4"` hardware detection |
 

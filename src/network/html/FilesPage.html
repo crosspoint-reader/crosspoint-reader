@@ -1313,7 +1313,7 @@
 
   async function hydrate() {
     // Fetch CrossPoint version
-    fetchVersion();
+    ensureDeviceStatus();
 
     // Load any SD-hosted plugins that mount on the File Manager page.
     // File Manager plugins may use the page's JSZip (docs/sd-plugins.md).
@@ -2823,10 +2823,13 @@ const exportLogCheckbox = document.getElementById('export-log-checkbox');
 // CrossPoint version (fetched from API)
 let crosspointVersion = 'Unknown';
 
-// Fetch version from API
+// Fetch version from API; resolves true once /api/status has been read.
 async function fetchVersion() {
+  // A stalled request would otherwise block uploads and Cancel indefinitely.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SCRIPT_LOAD_TIMEOUT_MS);
   try {
-    const response = await fetch('/api/status');
+    const response = await fetch('/api/status', { signal: controller.signal });
     if (response.ok) {
       const data = await response.json();
       crosspointVersion = data.version || 'Unknown';
@@ -2835,10 +2838,25 @@ async function fetchVersion() {
         DETECTED_DEVICE = data.device;
         applyDeviceTarget();
       }
+      return true;
     }
   } catch (e) {
     console.error('Failed to fetch version:', e);
+  } finally {
+    clearTimeout(timer);
   }
+  return false;
+}
+
+// Conversion awaits this so DEVICE_EMBEDDED_FONTS is known; a failed read is
+// retried on the next call and otherwise leaves the strip-all default.
+let deviceStatusPromise = null;
+function ensureDeviceStatus() {
+  if (!deviceStatusPromise) {
+    deviceStatusPromise = fetchVersion();
+    deviceStatusPromise.then(ok => { if (!ok) deviceStatusPromise = null; });
+  }
+  return deviceStatusPromise;
 }
 
 // Resolve DEVICE_TARGET ('auto' | 'X4' | 'X3') to a concrete profile and update UI.
@@ -3701,6 +3719,7 @@ async function uploadFile() {
 
         try {
           await ensureEpubTools();
+          await ensureDeviceStatus();
           const convertedBlob = await convertEpubFile(file, (percent) => {
             // Pass current quality setting to converter
             progressFill.style.width = (percent * 0.5) + '%'; // Conversion takes first 50%

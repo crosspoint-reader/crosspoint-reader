@@ -281,9 +281,9 @@ function syncNCXIdentifier(ncxText, mainIdentifier) {
 // CrossPoint renders book fonts only on vector-font (PSRAM) boards, and only
 // plain TrueType/OpenType files (BookFontSystem, CssParser::parseFontFace).
 // Every other embedded font is dead weight (often 100KB-2MB per book).
-const FONT_EXT_REGEX = /\.(ttf|otf|woff2?|eot)$/;
+const FONT_EXT_REGEX = /\.(ttf|otf|ttc|otc|woff2?|eot)$/;
 const FONT_MEDIA_TYPE_REGEX = /^(font\/|application\/font-|application\/x-font-|application\/vnd\.ms-(opentype|fontobject)$)/i;
-// sfnt versions FreeType opens: TrueType, CFF OpenType, Apple TrueType, collection.
+// sfnt versions FreeType opens: TrueType, CFF OpenType, Apple TrueType, collection (.ttc/.otc).
 // WOFF, EOT, SVG and obfuscated fonts (first 1040/1024 bytes XORed) never match.
 const SFNT_MAGICS = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74746366]);
 
@@ -317,16 +317,39 @@ function collectFontPaths(zip, opfContent, opfPath) {
 const MAX_DEVICE_FONT_BYTES = 4 * 1024 * 1024;
 const FONT_FACE_PREFIX_REGEX = /^@font-face(?:\s|\/\*[\s\S]*?\*\/)*\{/i;
 const FONT_FACE_REGEX = /@font-face(?:\s|\/\*[\s\S]*?\*\/)*\{[^{}]*\}/gi;
-const CSS_URL_REGEX = /url\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
+const CSS_COMMENT_REGEX = /\/\*[\s\S]*?\*\//g;
+const CSS_URL_REGEX = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")]*))\s*\)/gi;
+// CssParser StackBuffer::CAPACITY: the device skips longer @font-face bodies.
+const MAX_DEVICE_FONT_FACE_BODY = 1024;
+// CssParser MAX_FONT_FACE_HREF: the device skips longer CSS-dir + url hrefs.
+const MAX_DEVICE_FONT_FACE_HREF = 255;
+const utf8Length = s => new TextEncoder().encode(s).length;
 
-// First url() in an @font-face rule that names one of fontPaths, as { path, url };
-// url stays relative to cssPath, without query or fragment.
-function findFontFaceSource(rule, cssPath, fontPaths) {
-  for (const m of rule.matchAll(CSS_URL_REGEX)) {
-    const url = m[2].trim().split(/[?#]/)[0];
-    if (!url || url.startsWith('data:')) continue;
+// Rewrites an @font-face rule so src names only one of fontPaths, returning
+// { path, css }, or null when CssParser::parseFontFace would ignore it: no
+// font-family, or no usable url within the device limits. Comments are ignored
+// and the last src declaration wins. The single src stops the device picking a
+// removed file first.
+function rewriteFontFace(rule, cssPath, fontPaths) {
+  const body = rule.replace(FONT_FACE_PREFIX_REGEX, '').slice(0, -1).replace(CSS_COMMENT_REGEX, '');
+  const decls = splitCssDeclarations(body).map(d => d.trim()).filter(Boolean);
+  const isSrc = d => (/^src\s*:/i).test(d);
+  const family = decls.filter(d => (/^font-family\s*:/i).test(d)).pop();
+  if (!family || !family.replace(/^[^:]*:\s*/, '').replace(/^(["'])(.*)\1$/, '$2')) return null;
+  const src = decls.filter(isSrc).pop();
+  if (!src) return null;
+  const cssDir = cssPath.slice(0, cssPath.lastIndexOf('/') + 1);
+  for (const m of src.matchAll(CSS_URL_REGEX)) {
+    const url = (m[1] ?? m[2] ?? m[3]).trim().split(/[?#]/)[0];
+    if (!url || url.startsWith('data:') || url.includes(')')) continue;
+    if (utf8Length(cssDir) + utf8Length(url) > MAX_DEVICE_FONT_FACE_HREF) continue;
     const path = resolvePath(cssPath, decodeHref(url));
-    if (fontPaths.has(path)) return { path, url };
+    if (!fontPaths.has(path)) continue;
+    const quote = url.includes('"') ? "'" : '"';
+    const keptDecls = [...decls.filter(d => !isSrc(d)), 'src: url(' + quote + url + quote + ')'];
+    const keptBody = ` ${keptDecls.join('; ')}; `;
+    if (utf8Length(keptBody) > MAX_DEVICE_FONT_FACE_BODY) return null;
+    return { path, css: `@font-face {${keptBody}}` };
   }
   return null;
 }
@@ -349,9 +372,9 @@ async function collectUsableFontPaths(zip, fontPaths) {
   for (const [path, fileObj] of Object.entries(zip.files)) {
     if (fileObj.dir || !path.toLowerCase().endsWith('.css')) continue;
     const css = await safeReadText(fileObj);
-    for (const rule of css.match(FONT_FACE_REGEX) || []) {
-      const source = findFontFaceSource(rule, path, loadable);
-      if (source) usable.add(source.path);
+    for (const rule of css.replace(CSS_COMMENT_REGEX, '').match(FONT_FACE_REGEX) || []) {
+      const kept = rewriteFontFace(rule, path, loadable);
+      if (kept) usable.add(kept.path);
     }
   }
   return usable;
@@ -371,15 +394,6 @@ function splitCssDeclarations(body) {
   }
   decls.push(body.slice(start));
   return decls;
-}
-
-// Rewrites a kept @font-face rule so src names only the kept file: the device loads
-// the first non-WOFF/SVG/data: url() and skips rule bodies over 1 KB (CssParser).
-function rewriteFontFaceSrc(rule, url) {
-  const body = rule.replace(FONT_FACE_PREFIX_REGEX, '').slice(0, -1).replace(/\/\*[\s\S]*?\*\//g, '');
-  const decls = splitCssDeclarations(body).map(d => d.trim()).filter(d => d && !/^src\s*:/i.test(d));
-  decls.push(`src: url("${url}")`);
-  return `@font-face { ${decls.join('; ')}; }`;
 }
 
 // Strips @font-face rules from CSS unless rewriteRule(rule) returns a replacement.
@@ -1626,14 +1640,12 @@ async function convertEpubFile(file, progressCallback) {
 
     let data = await fileObj.async('arraybuffer');
     if (low.endsWith('.css')) {
-      let t = await safeReadText(fileObj);
+      // Same comment-free view as collectUsableFontPaths, so a brace in a comment can't split a rule.
+      let t = (await safeReadText(fileObj)).replace(CSS_COMMENT_REGEX, '');
       for (const [o, n] of Object.entries(renamed)) {
         t = t.split(o.split('/').pop()).join(n.split('/').pop());
       }
-      const ff = stripFontFaceRules(t, rule => {
-        const source = findFontFaceSource(rule, path, keptFontPaths);
-        return source ? rewriteFontFaceSrc(rule, source.url) : null;
-      });
+      const ff = stripFontFaceRules(t, rule => rewriteFontFace(rule, path, keptFontPaths)?.css ?? null);
       if (ff.count) {
         removedFontFaceRules += ff.count;
         removedFontBytes += Math.max(0, new TextEncoder().encode(t).length - new TextEncoder().encode(ff.css).length);
