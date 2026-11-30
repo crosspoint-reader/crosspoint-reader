@@ -472,8 +472,10 @@ bool spxNarrow(DictFileHandles& h, const char* key, size_t recordCount, size_t& 
   const size_t ci = (clo > 0) ? clo - 1 : 0;
   const uint32_t fLo = h.coarse[ci].fineIdx;
   const uint32_t fHi = (ci + 1 < h.spxCoarseCount) ? h.coarse[ci + 1].fineIdx : h.spxFineCount;
+  // A damaged .spc sidecar can hold any fineIdx; never index the fine tier outside its bounds.
+  if (fLo >= fHi || fHi > h.spxFineCount) return false;
   const size_t sliceCount = fHi - fLo;
-  if (sliceCount == 0 || sliceCount * SPX_KEY_SIZE > h.fineCacheBytes || !h.fineCache) return false;
+  if (sliceCount * SPX_KEY_SIZE > h.fineCacheBytes || !h.fineCache) return false;
 
   // 2) The fine slice: straight from the resident tier when there is one, else fetched (from
   //    the one-slot cache when the coarse bracket is unchanged).

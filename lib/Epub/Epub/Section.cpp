@@ -1320,9 +1320,19 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   }
   uint32_t lutOffset;
   serialization::readPod(f, lutOffset);
-  f.seek(lutOffset + sizeof(uint32_t) * page);
+  // A truncated or damaged file can point anywhere: keep both reads inside the file.
+  const size_t fileSize = f.size();
+  const size_t lutEntry = static_cast<size_t>(lutOffset) + sizeof(uint32_t) * page;
+  if (lutOffset < HEADER_SIZE || lutEntry + sizeof(uint32_t) > fileSize || !f.seek(lutEntry)) {
+    LOG_ERR("SCT", "Page %d: LUT entry outside section file", page);
+    return nullptr;
+  }
   uint32_t pagePos;
   serialization::readPod(f, pagePos);
+  if (pagePos < HEADER_SIZE || pagePos >= fileSize) {
+    LOG_ERR("SCT", "Page %d: page offset outside section file", page);
+    return nullptr;
+  }
 
   // Read this page's visible-codepoint start offset from the visible-offset LUT (last header slot)
   // in the same open handle, so the reader can persist progress without reopening the section file
@@ -1332,12 +1342,14 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   serialization::readPod(f, visibleLutOffset);
   uint32_t visibleTextOffset = 0;
   const uint32_t visibleEntry = visibleLutOffset + sizeof(uint32_t) * page;
-  if (visibleLutOffset >= HEADER_SIZE && visibleEntry + sizeof(uint32_t) <= f.size()) {
+  if (visibleLutOffset >= HEADER_SIZE && visibleEntry + sizeof(uint32_t) <= fileSize) {
     f.seek(visibleEntry);
     serialization::readPod(f, visibleTextOffset);
   }
 
-  f.seek(pagePos);
+  if (!f.seek(pagePos)) {
+    return nullptr;
+  }
   auto p = Page::deserialize(f);
   if (p) {
     p->visibleTextOffset = visibleTextOffset;
