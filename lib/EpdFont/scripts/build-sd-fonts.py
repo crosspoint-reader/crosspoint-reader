@@ -97,7 +97,8 @@ def download_font(url: str, dest: Path, retries: int = 3) -> Path:
 def extract_static_instance(source_path: Path, axes: dict, family_name: str, style_name: str) -> Path:
     """Use fonttools instancer to pin variable font axes, producing a static TTF.
 
-    Caches the result in INSTANCE_DIR/<family>/<style>_<axes>_<mtime>.ttf.
+    Caches the result in INSTANCE_DIR/<family>/<style>_<axes>_<mtime>_<source>.ttf,
+    where <source> is a hash of the source path.
     Returns the path to the static font file.
     """
     from fontTools.varLib.instancer import instantiateVariableFont
@@ -105,7 +106,8 @@ def extract_static_instance(source_path: Path, axes: dict, family_name: str, sty
 
     mtime = int(source_path.stat().st_mtime)
     axis_key = "_".join(f"{k}{v}" for k, v in sorted(axes.items()))
-    cache_name = f"{style_name}_{axis_key}_{mtime}.ttf"
+    source_key = hashlib.sha256(str(source_path.resolve()).encode()).hexdigest()[:12]
+    cache_name = f"{style_name}_{axis_key}_{mtime}_{source_key}.ttf"
     cached = INSTANCE_DIR / family_name / cache_name
 
     if cached.exists():
@@ -421,11 +423,12 @@ def main():
 
     # Download phase (sequential — avoids hammering servers)
     print(f"\n=== Resolving {len(families)} font families ===\n")
+    errors = [f"{f['name']}: {e}" for f in families if (e := fallback_style_error(f))]
+    if errors:
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
     for family in families:
-        error = fallback_style_error(family)
-        if error:
-            print(f"ERROR: {family['name']}: {error}", file=sys.stderr)
-            sys.exit(1)
         specs = list(family.get("styles", {}).items())
         specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
         for style_name, style_spec in specs:
