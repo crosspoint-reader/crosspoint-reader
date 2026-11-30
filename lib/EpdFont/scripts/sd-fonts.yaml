@@ -21,6 +21,8 @@
 #                built-in Noto Sans, which has no CJK. A CJK font with gaps in
 #                the kanji block needs a fuller fallback: every gap starts a new
 #                interval, and the device loads at most 4096 per style.
+#                The output includes the fallback's glyphs, so its license
+#                notice must also be in licenses/fonts.txt.
 #
 # Variable fonts:
 #   Some fonts (Bitter, Inter, Alegreya) are distributed as variable fonts.
