@@ -26,6 +26,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -162,9 +163,12 @@ def resolve_font_path(style_spec: dict, family_name: str, style_name: str) -> Pa
             raise FileNotFoundError(f"{family_name}/{style_name}: {resolved} not found")
     elif "url" in style_spec:
         url = style_spec["url"]
-        # Derive a stable filename from the URL
+        # Keep the URL's filename, under a folder keyed by the full URL: two
+        # different URLs with the same filename (e.g. a style and its fallback)
+        # must not share a cached file.
         filename = url.rsplit("/", 1)[-1]
-        dest = DOWNLOAD_DIR / family_name / filename
+        url_key = hashlib.sha256(url.encode()).hexdigest()[:12]
+        dest = DOWNLOAD_DIR / family_name / url_key / filename
         resolved = download_font(url, dest)
     else:
         raise ValueError(f"{family_name}/{style_name}: must have 'path' or 'url'")
@@ -176,6 +180,14 @@ def resolve_font_path(style_spec: dict, family_name: str, style_name: str) -> Pa
         )
 
     return resolved
+
+
+def fallback_style_error(family: dict) -> str | None:
+    """Return an error if `fallback` names a style that `styles` lacks."""
+    unknown = set(family.get("fallback", {})) - set(family.get("styles", {}))
+    if unknown:
+        return f"fallback has styles not in styles: {', '.join(sorted(unknown))}"
+    return None
 
 
 def _stream_pipe(pipe, prefix: str, dest: list[str]):
@@ -195,6 +207,10 @@ def build_family(
 
     styles = family.get("styles", {})
     intervals = family["intervals"]
+
+    error = fallback_style_error(family)
+    if error:
+        return name, False, error
     sizes = ",".join(str(s) for s in family["sizes"])
 
     # Resolve all font file paths (downloads as needed)
@@ -209,9 +225,6 @@ def build_family(
     # default (built-in Noto Sans) has no CJK, so a font with gaps in a large
     # block can set a fuller font here to keep its interval count down.
     fallback_specs = family.get("fallback", {})
-    unknown = set(fallback_specs) - set(resolved_styles)
-    if unknown:
-        return name, False, f"fallback has styles not in styles: {', '.join(sorted(unknown))}"
     try:
         resolved_fallbacks = {
             style_name: resolve_font_path(fallback_specs[style_name], name, f"fallback-{style_name}")
@@ -409,6 +422,10 @@ def main():
     # Download phase (sequential — avoids hammering servers)
     print(f"\n=== Resolving {len(families)} font families ===\n")
     for family in families:
+        error = fallback_style_error(family)
+        if error:
+            print(f"ERROR: {family['name']}: {error}", file=sys.stderr)
+            sys.exit(1)
         specs = list(family.get("styles", {}).items())
         specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
         for style_name, style_spec in specs:
