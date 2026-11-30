@@ -1411,9 +1411,9 @@ bool fileContainsRubyTag(const std::string& path) {
   if (!Storage.openFileForRead("VSC", path, f)) return false;
   uint8_t buf[512];
   int state = 0;  // matched prefix length of "<rt"
-  size_t n;
+  int n;
   while ((n = f.read(buf, sizeof(buf))) > 0) {
-    for (size_t i = 0; i < n; i++) {
+    for (int i = 0; i < n; i++) {
       const char c = static_cast<char>(buf[i]);
       if (state == 0) {
         state = (c == '<') ? 1 : 0;
@@ -2616,12 +2616,13 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
       parseOk = false;
       break;
     }
-    const size_t len = b.htmlFile.read(buf, PARSE_BUFFER_SIZE);
-    if (len == 0 && b.htmlFile.available() > 0) {
+    const int got = b.htmlFile.read(buf, PARSE_BUFFER_SIZE);
+    if (got < 0 || (got == 0 && b.htmlFile.available() > 0)) {
       LOG_ERR("VSC", "File read error");
       parseOk = false;
       break;
     }
+    const size_t len = static_cast<size_t>(got);
     const int done = b.htmlFile.available() == 0;
     if (b.firstChunk) {
       b.firstChunk = false;
@@ -2881,7 +2882,8 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   }
 
   if (cachedPageCount > 0) {
-    if (!file.seek(indexOffset)) {
+    const size_t indexBytes = static_cast<size_t>(cachedPageCount) * sizeof(uint32_t);
+    if (indexOffset > file.fileSize() || file.fileSize() - indexOffset < indexBytes || !file.seek(indexOffset)) {
       file.close();
       LOG_ERR("VSC", "Bad page index offset in cache");
       clearCache();

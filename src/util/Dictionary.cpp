@@ -558,7 +558,11 @@ bool Dictionary::openSession(LookupSession& session) {
   if (!buildPath(path, sizeof(path), ".qidx")) return true;
   if (Storage.openFileForRead("DICT", path, session.qidx)) {
     const SidecarHeader header = readSidecarHeader(session.qidx, QIDX_MAGIC, SAMPLE_INTERVAL);
-    if (header.valid && header.sourceFileSize == session.idxSize) {
+    // The samples must fit in the file: a damaged count would otherwise index past the PSRAM copy.
+    const size_t qidxSize = session.qidx.fileSize();
+    if (header.valid && header.sourceFileSize == session.idxSize && header.sampleCount > 0 &&
+        qidxSize >= SIDECAR_HEADER_BYTES &&
+        header.sampleCount <= (qidxSize - SIDECAR_HEADER_BYTES) / sizeof(uint32_t)) {
       session.sampleCount = header.sampleCount;
       session.entryCount = header.entryCount;
       if (ResidentFiles::kAvailable && session.idxSize <= MAX_RESIDENT_IDX_BYTES) {
