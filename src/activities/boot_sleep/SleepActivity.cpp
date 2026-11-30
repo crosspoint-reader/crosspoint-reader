@@ -478,21 +478,6 @@ void setLCGState(const SleepRecentKind kind, uint32_t seed, uint32_t state, uint
   }
 }
 
-CrossPointState::SleepRecentIndexes& sleepRecentIndexes(SleepRecentKind kind) {
-  return kind == SleepRecentKind::Overlay ? APP_STATE.sleepOverlayRecentIndexes : APP_STATE.sleepRecentIndexes;
-}
-
-void rememberRenderedSleepImage(SleepRecentKind kind, uint16_t selectedIndex) {
-  auto& recent = sleepRecentIndexes(kind);
-  const auto index = static_cast<uint16_t>(selectedIndex + 1);
-  if (recent.front() == index) return;
-  auto end = std::find(recent.begin(), recent.end(), index);
-  if (end == recent.end()) --end;
-  std::move_backward(recent.begin(), end, end + 1);
-  recent.front() = index;
-  APP_STATE.saveToFile();
-}
-
 HalFile findNextSleepCandidate(HalFile& dir, const SleepRecentKind recentKind, char* name) {
   for (auto dirFile = dir.openNextFile(); dirFile; dirFile = dir.openNextFile()) {
     if (dirFile.isDirectory()) continue;
@@ -528,7 +513,7 @@ HalFile openSleepCandidate(const char* dirPath, uint16_t localIndex, SleepRecent
 }
 
 bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, const SleepRecentKind recentKind,
-                           std::string& selectedPath, uint16_t& selectedIndex) {
+                           std::string& selectedPath) {
   selectedPath.clear();
   auto name = makeUniqueNoThrow<char[]>(MAX_SLEEP_FILE_NAME_LEN);
   if (!name) {
@@ -568,15 +553,7 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     lcgM <<= 1;
   }
 
-  auto& recent = sleepRecentIndexes(recentKind);
-  const bool sameCount = lcgIndexesTotal == fileCount;
-  // Older state files only know the last selected index.
-  const uint32_t lastShownIndex = sameCount ? (recent.front() ? recent.front() - 1u : lcgState) : lcgM;
-  size_t window = std::min<size_t>(fileCount / 2, recent.size());
-  const auto isPreviousIndex = [&](uint32_t index) {
-    const auto end = recent.begin() + window;
-    return sameCount && std::find(recent.begin(), end, index + 1) != end;
-  };
+  const uint32_t lastShownIndex = lcgIndexesTotal == fileCount ? lcgState : lcgM;
   uint32_t lcgC = (lcgSeed * 2u + 1u) % lcgM;
   const auto advanceIndex = [&]() {
     do {
@@ -584,14 +561,29 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     } while (lcgState >= fileCount);
   };
 
-  const bool restarting = lcgIndexesLeft == 0 || !sameCount || lcgIndexesLeft > fileCount || lcgState >= lcgM;
-  if (restarting) {
+  if (lcgIndexesLeft == 0 || lcgIndexesTotal != fileCount || lcgIndexesLeft > fileCount || lcgState >= lcgM) {
+    uint16_t previousIndexes[CrossPointState::SLEEP_AVOID_REPEAT_LOOKBACK];
+    uint8_t previousCount = 0;
+    const uint8_t window =
+        static_cast<uint8_t>(std::min<uint16_t>(fileCount / 2, CrossPointState::SLEEP_AVOID_REPEAT_LOOKBACK));
+    if (lcgIndexesLeft == 0 && lcgIndexesTotal == fileCount && lcgState < fileCount) {
+      // Invert the completed cycle (5 * 0xCCCCCCCD = 1 mod 2^32) to obtain recently visited indexes.
+      static constexpr uint32_t LCG_MULTIPLIER_INVERSE = 0xCCCCCCCDu;
+      uint32_t previousState = lcgState;
+      for (uint32_t step = 0; step < lcgM && previousCount < window; ++step) {
+        if (previousState < fileCount) previousIndexes[previousCount++] = static_cast<uint16_t>(previousState);
+        previousState = (LCG_MULTIPLIER_INVERSE * (previousState - lcgC)) & (lcgM - 1u);
+      }
+    }
+
     lcgIndexesLeft = lcgIndexesTotal = fileCount;
-    const bool hasRecent = window > 0 && sameCount && recent.front() != 0;
+    const auto isPreviousIndex = [&](uint32_t index) {
+      return std::find(previousIndexes, previousIndexes + previousCount, index) != previousIndexes + previousCount;
+    };
 
     // Find a new seed that
     // 1. doesn't immediately repeat an image
-    // 2. has the fewest overlaps with recent images in the remaining first "window" generations
+    // 2. has the fewest overlaps with previousIndexes in the remaining first "window" generations
     // 3. ideally isn't the same seed as the previous one
     uint8_t bestOverlapCount = window + 1;
     const uint32_t prevLcgSeed = lcgSeed;
@@ -608,12 +600,12 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
       const uint32_t firstState = candidateState;
       uint8_t overlapCount = 0;
 
-      if (hasRecent && candidateSeed == prevLcgSeed) {
+      if (previousCount > 0 && candidateSeed == prevLcgSeed) {
         // assume some overlaps for the previous seed to penalize it for selection.
         overlapCount = window > 1 ? window / 2 : 1;
       } else {
         uint8_t generatedCount = 1;
-        for (uint32_t step = 0; step < lcgM && generatedCount < window && hasRecent; ++step) {
+        for (uint32_t step = 0; step < lcgM && generatedCount < window && previousCount > 0; ++step) {
           candidateState = (5u * candidateState + candidateC) % lcgM;
           if (candidateState >= fileCount) continue;
           ++generatedCount;
@@ -637,8 +629,7 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
   std::unique_ptr<uint8_t[]> validCandidates;
   const auto candidateBit = [](uint32_t index) { return 1u << (index % 8); };
   for (uint16_t attempted = 0; attempted < fileCount; ++attempted) {
-    const bool skipRecent = validCandidates && (restarting || wrapped) && isPreviousIndex(lcgState);
-    if (!skipRecent && (!validCandidates || (validCandidates[lcgState / 8] & candidateBit(lcgState)))) {
+    if (!validCandidates || (validCandidates[lcgState / 8] & candidateBit(lcgState))) {
       const size_t directoryIndex = lcgState < directoryCounts[0] ? 0 : 1;
       const uint16_t localIndex = directoryIndex == 0 ? lcgState : lcgState - directoryCounts[0];
       const char* dirPath = dirPaths[directoryIndex];
@@ -651,19 +642,18 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
         selectedPath = dirPath;
         selectedPath += '/';
         selectedPath += name.get();
-        selectedIndex = static_cast<uint16_t>(lcgState);
         // Repeat the last image only if this search finds no other valid candidate.
         if (lcgState != lastShownIndex) {
           if (wrapped) {
             // Start the next cycle at this pick. Seeds m/2 apart use the same increment.
             if (lcgM > 2) lcgSeed = (lcgSeed + 1u + static_cast<uint32_t>(random(lcgM / 2u - 1u))) % lcgM;
           }
-          if (restarting || wrapped || deferredLast) {
+          if (wrapped || deferredLast) {
             // Start at this pick so a deferred image still gets a turn in the cycle.
             lcgIndexesLeft = fileCount;
           }
-          if (!sameCount) recent.fill(0);
           setLCGState(recentKind, lcgSeed, lcgState, lcgIndexesLeft - 1, lcgIndexesTotal);
+          APP_STATE.saveToFile();
           return true;
         }
       } else {
@@ -675,7 +665,6 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
           LOG_ERR("SLP", "OOM: sleep candidate map (%zu bytes)", bitmapBytes);
           return !selectedPath.empty();
         }
-        uint16_t validCount = 0;
         uint32_t index = 0;
         for (size_t i = 0; i < DIRECTORY_COUNT; ++i) {
           if (directoryCounts[i] == 0) continue;
@@ -686,11 +675,9 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
             if (!candidate) return !selectedPath.empty();
             if (index != lcgState && isValidSleepCandidate(candidate, name.get())) {
               validCandidates[index / 8] |= candidateBit(index);
-              ++validCount;
             }
           }
         }
-        window = std::min<size_t>(validCount / 2, recent.size());
       }
     }
 
@@ -869,14 +856,10 @@ void SleepActivity::renderCustomSleepScreen() const {
   if (renderCustomSleepBmp("/sleep.bmp")) return;
 
   std::string selectedPath;
-  uint16_t selectedIndex;
-  if (selectRandomSleepFile("/.sleep", "/sleep", SleepRecentKind::Standard, selectedPath, selectedIndex)) {
+  selectRandomSleepFile("/.sleep", "/sleep", SleepRecentKind::Standard, selectedPath);
+  if (!selectedPath.empty()) {
     delay(100);
-    if (renderCustomSleepBmp(selectedPath)) {
-      rememberRenderedSleepImage(SleepRecentKind::Standard, selectedIndex);
-      return;
-    }
-    APP_STATE.saveToFile();
+    if (renderCustomSleepBmp(selectedPath)) return;
   }
 
   renderDefaultSleepScreen();
@@ -1093,15 +1076,9 @@ void SleepActivity::renderTransparentCustomSleepScreen() const {
   if (renderSleepOverlayPath(TRANSPARENT_SLEEP_ROOT_PNG)) return;
 
   std::string selectedPath;
-  uint16_t selectedIndex;
-  if (selectRandomSleepFile(TRANSPARENT_SLEEP_DIR, TRANSPARENT_SLEEP_LEGACY_DIR, SleepRecentKind::Overlay, selectedPath,
-                            selectedIndex)) {
-    if (renderSleepOverlayPath(selectedPath)) {
-      rememberRenderedSleepImage(SleepRecentKind::Overlay, selectedIndex);
-      return;
-    }
-    APP_STATE.saveToFile();
-  }
+  selectRandomSleepFile(TRANSPARENT_SLEEP_DIR, TRANSPARENT_SLEEP_LEGACY_DIR, SleepRecentKind::Overlay, selectedPath);
+
+  if (!selectedPath.empty() && renderSleepOverlayPath(selectedPath)) return;
 
   LOG_ERR("SLP", "No valid transparent sleep overlay found");
   if (overlayCover) {

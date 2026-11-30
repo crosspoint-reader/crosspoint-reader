@@ -42,8 +42,6 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["sleepLcgState"] = sleepLcgState;
   doc["sleepOverlayLcgCount"] = sleepOverlayLcgCount;
   doc["sleepOverlayLcgState"] = sleepOverlayLcgState;
-  for (const auto index : sleepRecentIndexes) doc["sleepRecentIndexes"].add(index);
-  for (const auto index : sleepOverlayRecentIndexes) doc["sleepOverlayRecentIndexes"].add(index);
   doc["readerActivityLoadCount"] = readerActivityLoadCount;
   doc["lastSleepFromReader"] = lastSleepFromReader;
   doc["showBootScreen"] = showBootScreen;
@@ -57,10 +55,6 @@ bool CrossPointState::fromJson(JsonVariantConst doc) {
 
   sleepOverlayLcgCount = doc["sleepOverlayLcgCount"] | static_cast<uint32_t>(0);
   sleepOverlayLcgState = doc["sleepOverlayLcgState"] | static_cast<uint32_t>(0);
-  for (size_t i = 0; i < SLEEP_AVOID_REPEAT_LOOKBACK; ++i) {
-    sleepRecentIndexes[i] = doc["sleepRecentIndexes"][i] | uint16_t{0};
-    sleepOverlayRecentIndexes[i] = doc["sleepOverlayRecentIndexes"][i] | uint16_t{0};
-  }
 
   readerActivityLoadCount = doc["readerActivityLoadCount"] | static_cast<uint8_t>(0);
   lastSleepFromReader = doc["lastSleepFromReader"] | false;
