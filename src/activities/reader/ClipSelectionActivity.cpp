@@ -24,6 +24,7 @@
 #include "clippings/SelectionGeometry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "util/GeminiConfig.h"
 #include "util/WordSelectionInput.h"
 
 using Input = WordSelectionInput;
@@ -33,10 +34,12 @@ namespace {
 constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
-// Slot order of the action bar; drawn by BaseTheme::drawSelectionActions in the same order.
+// What each BaseTheme selection action does, in its slot order (Define, Translate, Clip, Save).
 constexpr ClippingResult::Action SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_COUNT] = {
     ClippingResult::Action::Lookup, ClippingResult::Action::Translate, ClippingResult::Action::Clip,
     ClippingResult::Action::Bookmark};
+static_assert(SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_TRANSLATE] == ClippingResult::Action::Translate,
+              "BaseTheme's Translate slot must match this table");
 
 const char* cleanWordStart(const char* text) {
   if (!text) return "";
@@ -77,6 +80,7 @@ ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputM
 
 void ClipSelectionActivity::onEnter() {
   Activity::onEnter();
+  actions_ = BaseTheme::selectionActions(gemini::hasKey());
   lineHeight = renderer.getLineHeight(fontId);
   if (!extractWords()) {
     // Out of memory, not "nothing here": say so instead of closing silently.
@@ -592,10 +596,11 @@ void ClipSelectionActivity::loop() {
   }
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
     if (rangeStart >= 0) {
-      const int action = selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer),
-                                                     BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY);
+      const int action =
+          selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
+                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY);
       if (action >= 0) {
-        confirmSelection(SELECTION_ACTIONS[action]);
+        confirmSelection(SELECTION_ACTIONS[actions_.kinds[action]]);
         return;
       }
       const int first = std::min(rangeStart, selected);
@@ -674,8 +679,8 @@ void ClipSelectionActivity::loop() {
         return;
       }
       // After the handles: one under the action bar must still be draggable.
-      if (selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer),
-                                      BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
+      if (selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
+                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
         return;
       return;
     }
@@ -809,8 +814,8 @@ void ClipSelectionActivity::actionArea(Rect& safe, int& width, int& height) cons
   safe.y = std::max(safe.y, top) + std::max(metrics.topPadding, metrics.verticalSpacing);
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
-  width = std::min(safe.width, selectionGeometry::actionsWidth(BaseTheme::selectionActionWidths(renderer),
-                                                               BaseTheme::SELECTION_ACTION_SLOT_GAP_PX,
+  width = std::min(safe.width, selectionGeometry::actionsWidth(BaseTheme::selectionActionWidths(renderer, actions_),
+                                                               actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX,
                                                                BaseTheme::SELECTION_ACTION_EDGE_PX));
   height = BaseTheme::SELECTION_ACTION_ICON_PX + BaseTheme::SELECTION_ACTION_GAP_PX +
            renderer.getLineHeight(BaseTheme::SELECTION_ACTION_FONT_ID) + 2 * BaseTheme::SELECTION_ACTION_VPAD_PX;
@@ -1035,7 +1040,7 @@ void ClipSelectionActivity::drawSelection() const {
                               selectionGeometry::handleCorner(false, vertical(), words[last].isRtl));
     if (!touchDragSelecting) {
       const int anchor = actionAnchor();
-      GUI.drawSelectionActions(renderer, actionRect(), words[anchor].x + offsetX + words[anchor].width / 2,
+      GUI.drawSelectionActions(renderer, actionRect(), actions_, words[anchor].x + offsetX + words[anchor].width / 2,
                                !actionsAbove());
     }
   }

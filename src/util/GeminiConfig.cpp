@@ -57,6 +57,14 @@ std::string trimmed(const std::string& s) {
 // 192 bytes: more than three times the longest key Google issues, and under the 256-byte stack rule.
 bool readKey(std::string& keyOut) { return readTrimmed<192>(KEY_FILE, keyOut); }
 
+bool hasKey() {
+  // exists() first: a missing key is the normal case, and a failed open would log an error.
+  const std::string path = sdsystem::findUserFile(KEY_FILE);
+  if (!Storage.exists(path.c_str())) return false;
+  std::string key;
+  return readKey(key);
+}
+
 bool writeKey(const std::string& key) { return writeLine(KEY_FILE, trimmed(key)); }
 
 std::string maskedKey() {

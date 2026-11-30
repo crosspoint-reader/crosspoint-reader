@@ -12,6 +12,7 @@
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "util/GeminiConfig.h"
 #include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
@@ -27,7 +28,7 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(
       scrubOnEnter_(scrubOnEnter),
       menuItems(buildMenuItems(hasFootnotes, hasBookmarks, hasWordLookup, imageReaderMinimal, mangaMode,
                                hideGenericLookup, showPanelsOnlyToggle, hasClippings, jumpBackTarget != nullptr,
-                               !recentPageLabels.empty())),
+                               !recentPageLabels.empty(), gemini::hasKey())),
       hasPageText(hasPageText),
       recentPageLabels(std::move(recentPageLabels)),
       title(title),
@@ -79,7 +80,8 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
 
 std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuItems(
     bool hasFootnotes, bool hasBookmarks, bool hasWordLookup, bool imageReaderMinimal, bool mangaMode,
-    bool hideGenericLookup, bool showPanelsOnlyToggle, bool hasClippings, bool hasJumpBack, bool hasRecentPages) {
+    bool hideGenericLookup, bool showPanelsOnlyToggle, bool hasClippings, bool hasJumpBack, bool hasRecentPages,
+    bool hasTranslate) {
   std::vector<MenuItem> items;
   items.reserve(MAX_MENU_ITEMS);
 
@@ -111,7 +113,10 @@ std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuI
   if (hasWordLookup) {
     items.push_back({MenuAction::WORD_LOOKUP, StrId::STR_WORD_LOOKUP});
   }
-  items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
+  // Page translation needs a Gemini key (Settings > Reader > Translation Settings).
+  if (hasTranslate) {
+    items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
+  }
   // Vertical text and furigana are text profile settings (Reader Settings -> Text Settings).
   // Reader Settings itself is shown for manga too, filtered down to the settings manga supports.
   if (showPanelsOnlyToggle) {

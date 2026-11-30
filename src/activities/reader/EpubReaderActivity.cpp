@@ -90,6 +90,7 @@
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
 #include "util/DictionaryRegistry.h"
+#include "util/GeminiConfig.h"
 #include "util/HyphenationPacks.h"
 #include "util/PluginEvents.h"
 #include "util/RemoteProgress.h"
@@ -7569,6 +7570,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   if (previous == Overlay::None) {
     toolbarUi->begin();
     pageDraft_.active = false;
+    translateAvailable_ = gemini::hasKey();
   }
   // Buttons show a cursor from the start; touch boards only once a button moves it.
   panelCursorShown = !mappedInput.hasTouch();
@@ -7731,6 +7733,7 @@ void EpubReaderActivity::renderOverlay() {
   // shows once a button has moved it. On a panel the open tool is underlined instead.
   model.toolbarFocus = (overlay == Overlay::Toolbar || panelToolRowFocused) && panelCursorShown ? toolbarControl : -1;
   model.activeTool = overlay == Overlay::Toolbar ? -1 : focusedTool;
+  model.hideTranslate = !translateAvailable_;
   // Strings the model points at live here until render() returns.
   std::string chapterTitle, pageInfo, fontName;
 
@@ -7995,7 +7998,10 @@ void EpubReaderActivity::handleOverlayInput() {
                              mappedInput.wasLongPressed(MappedInputManager::Button::ScreenDown, 0);
     if (previousControl || nextControl) {
       constexpr int kCount = ReaderToolbarUi::kFocusCount;
-      toolbarControl = (toolbarControl + (nextControl ? 1 : kCount - 1)) % kCount;
+      do {
+        toolbarControl = (toolbarControl + (nextControl ? 1 : kCount - 1)) % kCount;
+      } while (toolbarControl >= ReaderToolbarUi::kFocusFirstTool &&
+               !toolShown(toolbarControl - ReaderToolbarUi::kFocusFirstTool));
       panelCursorShown = true;
       fastRedraw();
       return;
@@ -8181,8 +8187,11 @@ void EpubReaderActivity::handleOverlayInput() {
   if (panelToolRowFocused) {
     if (previousPanel || nextPanel) {
       constexpr int kTools = ReaderToolbarUi::kToolCount;
-      const int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
-      toolbarControl = ReaderToolbarUi::kFocusFirstTool + (tool + (nextPanel ? 1 : kTools - 1)) % kTools;
+      int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
+      do {
+        tool = (tool + (nextPanel ? 1 : kTools - 1)) % kTools;
+      } while (!toolShown(tool));
+      toolbarControl = ReaderToolbarUi::kFocusFirstTool + tool;
       fastRedraw();
     } else if (confirm) {
       const int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
@@ -8428,6 +8437,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
 void EpubReaderActivity::openTool(const int tool) {
   using MA = EpubReaderMenuActivity::MenuAction;
   if (tool == ReaderToolbarUi::kTranslateTool) {
+    if (!translateAvailable_) return;
     // An image-only page has nothing to translate: stay on the dock, as the list menu greys it out.
     if (currentPageText().empty()) return;
     runOverlayLeafAction(MA::TRANSLATE_PAGE);

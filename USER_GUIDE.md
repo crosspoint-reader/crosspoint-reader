@@ -1224,7 +1224,7 @@ The menu shows these entries, top to bottom. Some only appear when they apply to
 | **Select Chapter** | Opens the table of contents (see [5.1](#51-chapter-selection)). |
 | **Links and footnotes** | Opens the footnote panel. Shown when the chapter has footnotes. |
 | **Word Lookup** | Looks up words in Japanese and Chinese books (see [§6](#6-language-learning-features)). |
-| **Translate Page** | Translates the page (see [6.2](#62-page-translation)). |
+| **Translate Page** | Translates the page (see [6.2](#62-page-translation)). Shown once a Gemini key is saved. |
 | **Reader Settings** | Font, spacing and other reading settings for this book. |
 | **Bookmarks** | Lists this book's bookmarks. Shown once you have one. |
 | **Toggle Bookmark** | Adds a bookmark on this page, or removes it if there is one already. |
@@ -1246,7 +1246,7 @@ The menu shows these entries, top to bottom. Some only appear when they apply to
 
 * **Progress row:** drag the knob or tap the line to jump through the book; the buttons at either end go to the previous or next chapter.
 * **Chapter line:** the chapter, the page and the book percentage, and a bookmark you tap to mark or unmark the page.
-* **Contents** lists the chapters. **Translate** translates the page straight away. **More** lists everything else from the full menu.
+* **Contents** lists the chapters. **Translate** translates the page straight away (shown once a Gemini key is saved, see [6.2](#62-page-translation)). **More** lists everything else from the full menu.
 * **Text:** the font size (the small and large A step it down and up), the font, **Focus Reading**, and **More text settings** for the full list (word spacing, hyphenation, indents and more). Japanese and Chinese books show **Furigana** (**Pinyin / Zhuyin** in Chinese books) instead of Focus Reading, and while it is on, **Furigana Size** (40% to 70% of the text, 50% by default) for this book only.
 * **Page:** line spacing, margins, alignment and orientation as small page pictures: tap one to choose it. Japanese and Chinese books get **Vertical Text** (lines or columns) instead of alignment.
 
@@ -1279,7 +1279,7 @@ A clipping saves a passage you have selected and highlights it on the page.
 
 **With buttons:** choose **Create Clipping** in the Reader Menu. Move to the first word and press **Confirm**, then move to the last word and press **Confirm** again to save. **Back** clears the selection. Press **Back** again to leave.
 
-**With touch:** press and hold a word. Its definition opens, with a handle on each side of the word. Drag a handle to turn the lookup into a selection. If your page turns use swipes only, or Touch Reader Controls is off, holding a word starts the selection right away. Drag the handles to set the start and end, then tap one of the buttons above the selection (below it when the selection is at the top of the page): **Define** (look it up), **Translate** (with Gemini, see [6.2](#62-page-translation)), **Clip** or **Save** (bookmark the page). When the selection holds several words, **Define** shows the word it opens on first and further words of the selection (up to ten) on the next pages. They fill in while you read; a **Loading...** page at the end means more are coming. Back or a tap outside the panel stops the lookups.
+**With touch:** press and hold a word. Its definition opens, with a handle on each side of the word. Drag a handle to turn the lookup into a selection. If your page turns use swipes only, or Touch Reader Controls is off, holding a word starts the selection right away. Drag the handles to set the start and end, then tap one of the buttons above the selection (below it when the selection is at the top of the page): **Define** (look it up), **Translate** (with Gemini, shown once a key is saved, see [6.2](#62-page-translation)), **Clip** or **Save** (bookmark the page). When the selection holds several words, **Define** shows the word it opens on first and further words of the selection (up to ten) on the next pages. They fill in while you read; a **Loading...** page at the end means more are coming. Back or a tap outside the panel stops the lookups.
 
 To carry a selection onto the next page, hold the end handle on the last word for a second. A selection can cover up to three pages of the same chapter. To remove a clipping, press and hold its highlighted text.
 
@@ -1511,7 +1511,9 @@ language is saved as `gemini.lang` next to `gemini.key`.
 
 **Before the first use**, get a Gemini API key from Google and save it as a text file named `gemini.key` in the
 `/.system/` folder on the SD card. A `/system/` folder works too. The dotted name hides the folder in the file
-browser.
+browser. Until a key is saved, the reader hides Translate: the toolbar's Translate tab, the menu's
+**Translate Page** row and the **Translate** button on a selection. **Translation Settings** stays in Settings, so
+you can enter the key there. The reader checks for the key when you open the toolbar, the menu or a selection.
 
 If Google's servers are busy (an error ending in **(503)**, common with a free-tier key) or the key's quota for
 the model is used up, the reader tries a lighter Gemini model before giving up. To choose the model yourself,

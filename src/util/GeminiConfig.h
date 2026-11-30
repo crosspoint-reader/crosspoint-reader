@@ -17,6 +17,8 @@ constexpr const char* LITE_MODEL = "gemini-flash-lite-latest";
 
 // The key, trimmed; false when there is none.
 bool readKey(std::string& keyOut);
+// Whether a key is set. Reads the key file, so callers check once per screen, not per frame.
+bool hasKey();
 // Saves the key; an empty one removes the file.
 bool writeKey(const std::string& key);
 // The key's last four characters behind dots, or "" when there is none.
