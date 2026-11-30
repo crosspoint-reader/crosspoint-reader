@@ -156,4 +156,58 @@ TEST_F(ImageCacheReplayTest, ReplaysSplitCacheRowFromRamAndAfterSecondChunkOom) 
   EXPECT_EQ(renderer.placeholders, 0u);
   expectCache(cache);
 }
+
+TEST_F(ImageCacheReplayTest, StreamedReadsEndOnFramebufferByteBoundaries) {
+  config.maxWidth = 193;
+  config.maxHeight = 337;
+  renderer.physicalWidth = renderer.physicalHeight = renderer.rows = 352;
+  const auto level = [](int x, int y) { return (x / 3 + y / 5) & 3; };
+  const auto cache = expectedCache(level);
+  FileTest::files[config.cachePath] = cache;
+  ImageBlock block("image.png", "", config.maxWidth, config.maxHeight);
+  AllocationTest::failBytes = 16384;  // Force streaming before any payload is read.
+  constexpr size_t ROW_BYTES = 49;
+  for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted, GfxRenderer::LandscapeClockwise,
+                                 GfxRenderer::LandscapeCounterClockwise}) {
+    renderer.orientation = orientation;
+    for (int phase = 0; phase < 8; ++phase) {
+      SCOPED_TRACE(::testing::Message() << "orientation=" << orientation << " phase=" << phase);
+      config.y = phase;
+      FileTest::readSizes.clear();
+      FileTest::recordReads = true;
+      AllocationTest::failures = 0;
+      resetFrame();
+      block.render(renderer, config.x, config.y);
+      FileTest::recordReads = false;
+      ASSERT_EQ(AllocationTest::failures, 1u);
+      EXPECT_EQ(frame, expectedFrame(level));
+      ASSERT_GT(FileTest::readSizes.size(), 2u);
+      EXPECT_EQ(FileTest::readSizes[0], 2u);
+      EXPECT_EQ(FileTest::readSizes[1], 2u);
+      int rows = 0;
+      for (size_t read = 2; read < FileTest::readSizes.size(); ++read) {
+        const size_t bytes = FileTest::readSizes[read];
+        ASSERT_GT(bytes, 0u);
+        EXPECT_LE(bytes, 4096u);
+        ASSERT_EQ(bytes % ROW_BYTES, 0u);
+        rows += bytes / ROW_BYTES;
+        if (rows == config.maxHeight) continue;
+        switch (orientation) {
+          case GfxRenderer::Portrait:
+            EXPECT_EQ((config.y + rows) & 7, 0);
+            break;
+          case GfxRenderer::PortraitInverted:
+            EXPECT_EQ((renderer.physicalWidth - 1 - config.y - rows) & 7, 7);
+            break;
+          case GfxRenderer::LandscapeClockwise:
+          case GfxRenderer::LandscapeCounterClockwise:
+            EXPECT_EQ(bytes / ROW_BYTES, 4096 / ROW_BYTES);
+            break;
+        }
+      }
+      EXPECT_EQ(rows, config.maxHeight);
+      expectCache(cache);
+    }
+  }
+}
 }  // namespace

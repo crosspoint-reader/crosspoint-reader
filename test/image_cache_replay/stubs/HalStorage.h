@@ -11,6 +11,8 @@ namespace FileTest {
 inline std::unordered_map<std::string, std::vector<uint8_t>> files;
 inline unsigned readOpens = 0;
 inline int writesUntilFailure = -1;
+inline bool recordReads = false;
+inline std::vector<size_t> readSizes;
 }  // namespace FileTest
 
 class HalFile {
@@ -27,6 +29,7 @@ class HalFile {
   int read(void* output, size_t count) {
     if (!bytes) return 0;
     count = std::min(count, bytes->size() - offset);
+    if (FileTest::recordReads) FileTest::readSizes.push_back(count);
     if (count) std::memcpy(output, bytes->data() + offset, count);
     offset += count;
     return count;
