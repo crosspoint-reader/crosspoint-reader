@@ -118,6 +118,11 @@ void ClipSelectionActivity::onEnter() {
     }
     selected = rangeStart = hit;
     ignoreInitialTouch = true;
+    // Look up now: the long-press suppresses the rest of the contact, so no release will arrive.
+    if (mode == Mode::Clip && lookupAvailable && SETTINGS.longPressLookup) {
+      confirmSelection(ClippingResult::Action::Lookup);
+      return;
+    }
   }
   requestUpdate();
 }

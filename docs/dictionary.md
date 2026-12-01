@@ -28,10 +28,11 @@ The Dictionary setting only appears when at least one usable dictionary folder e
 
 ## Looking Up Words and Phrases
 
-Two ways to start a lookup while reading:
+Ways to start a lookup while reading:
 
 - Open the reader menu (**Confirm**) and choose **Look Up**.
 - Or set **Settings → Controls → Front buttons → Menu long press** to "Dictionary", then hold **Confirm** (~0.4s) on the reading page.
+- On touchscreen devices, turn on **Settings → Reader → Long-Press to Look Up**, then press and hold a word on the reading page.
 
 ### Selecting Text
 
@@ -46,6 +47,7 @@ Two ways to start a lookup while reading:
 **On touchscreen devices:**
 
 - Tap or drag the selection handles across words to highlight a word or phrase, then tap **Look Up**.
+- With **Long-Press to Look Up** on, pressing and holding a word looks it up right away and skips the **Look Up** / **Clip** / **Bookmark** buttons. It is off by default and is shown only when a dictionary is installed. Long-press selection needs **Settings → Controls → Taps and gestures → Touch controls while reading** to be on. To clip or bookmark, use **Create Clipping** from the reader menu.
 
 On the very first lookup with a dictionary (and again whenever the `.idx` or `.syn` source file changes), the reader shows *"Indexing dictionary…"* while it builds small sidecar files next to them — a `.qidx` for the word index, and a `.sidx` when a `.syn` synonym file is present. Each sidecar is rebuilt independently, only when its own source changes. This takes a few seconds for large dictionaries and makes all subsequent lookups fast. The sidecars can be deleted safely at any time — they will simply be rebuilt.
 
