@@ -2617,11 +2617,12 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   pre.layoutSignature = readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
   pre.orientation = static_cast<uint8_t>(renderer.getOrientation());
   pre.valid = true;
-  // The next page's glyphs are now cached, so the idle prewarm starts one page
-  // further on. After a backward turn it still covers the next page itself.
+  // The adjacent page's glyphs are now cached, so the idle prewarm starts one
+  // page further on in the same direction.
   idlePrewarmSpine = currentSpineIndex;
   idlePrewarmPage = section->currentPage;
-  idlePrewarmOffset = direction > 0 ? 1 : 0;
+  idlePrewarmBackward = direction < 0;
+  idlePrewarmOffset = 1;
   LOG_DBG("ERS", "Prerendered page %d in %lums", target, millis() - t0);
 }
 
