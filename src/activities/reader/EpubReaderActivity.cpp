@@ -63,6 +63,7 @@
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/DictionaryRegistry.h"
 #include "util/ScreenshotUtil.h"
 
 namespace {
@@ -574,13 +575,18 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const int pageNumber = section->currentPage;
   const uint16_t pageCount = section->pageCount;
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
+  // With Long-Press to Look Up, a long-press on a highlight looks the word up instead of removing the clipping.
+  std::string dictionaryPath;
+  const bool longPressRemovesClipping =
+      initialX >= 0 && CLIPPINGS.hasClippings() &&
+      !(SETTINGS.longPressLookup && DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath));
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
-    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
+    if (pageOffset == 0 && longPressRemovesClipping) {
       RenderLock lock;
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
       if (clippingIndex >= 0) {

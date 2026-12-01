@@ -47,7 +47,7 @@ Ways to start a lookup while reading:
 **On touchscreen devices:**
 
 - Tap or drag the selection handles across words to highlight a word or phrase, then tap **Look Up**.
-- With **Long-Press to Look Up** on, pressing and holding a word looks it up right away and skips the **Look Up** / **Clip** / **Bookmark** buttons. It is off by default and is shown only when a dictionary is installed. Long-press selection needs **Settings → Controls → Taps and gestures → Touch controls while reading** to be on. To clip or bookmark, use **Create Clipping** from the reader menu.
+- With **Long-Press to Look Up** on, pressing and holding a word looks it up right away and skips the **Look Up** / **Clip** / **Bookmark** buttons. It is off by default and is shown only when a dictionary is installed. Long-press selection needs **Settings → Controls → Taps and gestures → Touch controls while reading** to be on. This also applies to words in a highlighted clipping, so to remove one, open **View Clippings** from the reader menu and press and hold it. To clip or bookmark, use **Create Clipping** from the reader menu.
 
 On the very first lookup with a dictionary (and again whenever the `.idx` or `.syn` source file changes), the reader shows *"Indexing dictionary…"* while it builds small sidecar files next to them — a `.qidx` for the word index, and a `.sidx` when a `.syn` synonym file is present. Each sidecar is rebuilt independently, only when its own source changes. This takes a few seconds for large dictionaries and makes all subsequent lookups fast. The sidecars can be deleted safely at any time — they will simply be rebuilt.
 
