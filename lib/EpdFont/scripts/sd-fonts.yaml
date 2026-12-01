@@ -632,7 +632,7 @@ families:
   # Subset Japanese fonts cover the kanji block with gaps, which splits it
   # into more than the 4096 intervals SdCardFont accepts. Noto Sans JP (from
   # the full Noto Sans CJK JP files) covers the whole block and converts
-  # to 107 per style.
+  # to 113 per style.
 
   - name: NotoSansJP
     description: "Japanese sans-serif with full kanji coverage (Kanji, Kana, Latin)"
