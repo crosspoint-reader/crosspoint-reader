@@ -138,8 +138,10 @@ class KeyboardEntryActivity : public Activity {
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
-  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
-  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 900;
+  // Contact time; the router counts from the touch-down report, which arrives
+  // MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS into the contact.
+  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 440;
+  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 990;
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;

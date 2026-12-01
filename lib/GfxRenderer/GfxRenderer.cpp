@@ -891,11 +891,36 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
     return inverted ? static_cast<uint8_t>(15 - kEdgeInk[15 - ink]) : kEdgeInk[ink];
   };
 #endif
-  // Two pixels per byte, left one in the high nibble.
+  // Two pixels per byte, left one in the high nibble. Most 8-pixel runs carry
+  // no recorded gray, and a framebuffer pixel is shown as 0 or 15 in every mode,
+  // so those runs are expanded from their framebuffer byte by table.
+  static uint32_t expand[256];
+  if (expand[0x00] == 0) {
+    for (int b = 0; b < 256; ++b) {
+      uint8_t bytes[4];
+      for (int k = 0; k < 4; ++k) {
+        const uint8_t hi = (b & (0x80 >> (2 * k))) ? 0 : 15;
+        const uint8_t lo = (b & (0x40 >> (2 * k))) ? 0 : 15;
+        bytes[k] = static_cast<uint8_t>((hi << 4) | lo);
+      }
+      memcpy(&expand[b], bytes, 4);
+    }
+  }
+  static constexpr uint64_t kAllFollow = 0x0101010101010101ULL * GRAY_FOLLOWS_FB;
   uint8_t* out = grayImage_;
   for (int py = 0; py < panelHeight; ++py) {
-    for (int px = 0; px < panelWidth; px += 2) {
-      *out++ = static_cast<uint8_t>((shown(grayUnder(px, py)) << 4) | shown(grayUnder(px + 1, py)));
+    const uint8_t* inkRow = grayInk_ + static_cast<size_t>(py) * panelWidth;
+    const uint8_t* fbRow = frameBuffer + static_cast<size_t>(py) * panelWidthBytes;
+    for (int px = 0; px < panelWidth; px += 8, out += 4) {
+      uint64_t ink;
+      memcpy(&ink, inkRow + px, 8);
+      if (ink == kAllFollow) {
+        memcpy(out, &expand[fbRow[px >> 3]], 4);
+        continue;
+      }
+      for (int k = 0; k < 4; ++k) {
+        out[k] = static_cast<uint8_t>((shown(grayUnder(px + 2 * k, py)) << 4) | shown(grayUnder(px + 2 * k + 1, py)));
+      }
     }
   }
   // FAST drives the pixels that changed; the cleanup modes drive every pixel.

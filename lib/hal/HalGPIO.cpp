@@ -128,6 +128,12 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+  tapPressEdge = false;
+  if (tapPhase == 2) {
+    tapPhase = 0;
+  } else if (tapPhase == 1 && millis() - tapDownMs >= tapHoldMs) {
+    tapPhase = 2;
+  }
   const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
   capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
   previousCapacitivePageButtons = pageButtons;
@@ -188,17 +194,44 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
-bool HalGPIO::wasTouchTap(float& nx, float& ny) const { return inputMgr.wasTouchTap(nx, ny); }
+bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
+  if (tapPhase == 2) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+  return inputMgr.wasTouchTap(nx, ny);
+}
 
-bool HalGPIO::wasTouchDown(float& nx, float& ny) const { return inputMgr.wasTouchPressedAt(nx, ny); }
+bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
+  if (tapPressEdge) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+  return inputMgr.wasTouchPressedAt(nx, ny);
+}
 
-bool HalGPIO::wasTouchReleased() const { return inputMgr.wasTouchReleased(); }
+bool HalGPIO::wasTouchReleased() const { return tapPhase == 2 || inputMgr.wasTouchReleased(); }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
+  if (tapPhase == 1) {
+    nx = tapNx;
+    ny = tapNy;
+    heldMs = millis() - tapDownMs;
+    return true;
+  }
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
 }
 
-bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const { return inputMgr.isTouchHeldAt(nx, ny); }
+bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
+  if (tapPhase == 1) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+  return inputMgr.isTouchHeldAt(nx, ny);
+}
 
 bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wasTouchLongPress(nx, ny); }
 
@@ -217,7 +250,7 @@ bool HalGPIO::wasPinch(float& scale) const {
   return inputMgr.wasMultiTouchPinch(scale, nx, ny, durationMs);
 }
 
-bool HalGPIO::wasTouchActivity() const { return inputMgr.wasTouchActivity(); }
+bool HalGPIO::wasTouchActivity() const { return tapPhase != 0 || inputMgr.wasTouchActivity(); }
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
