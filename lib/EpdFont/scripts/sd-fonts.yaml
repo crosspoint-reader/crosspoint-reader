@@ -634,7 +634,7 @@ families:
   # (Taiwan) forms. Hong Kong readers can use the TC fonts.
 
   - name: NotoSerifSC
-    description: "Chinese serif (Song), Simplified (Hanzi, Latin)"
+    description: "Simplified Chinese serif (Song)"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -643,7 +643,7 @@ families:
       bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Bold.otf"}
 
   - name: NotoSerifTC
-    description: "Chinese serif (Ming), Traditional (Hanzi, Latin)"
+    description: "Traditional Chinese serif (Ming)"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -652,7 +652,7 @@ families:
       bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Bold.otf"}
 
   - name: NotoSansSC
-    description: "Chinese sans-serif (Hei), Simplified (Hanzi, Latin)"
+    description: "Simplified Chinese sans-serif (Hei)"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -661,7 +661,7 @@ families:
       bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf"}
 
   - name: NotoSansTC
-    description: "Chinese sans-serif (Hei), Traditional (Hanzi, Latin)"
+    description: "Traditional Chinese sans-serif (Hei)"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -673,7 +673,7 @@ families:
   # heaviest weight. The SC font's license reserves the names "LXGW" and
   # "霞鹜" for the original, so the converted families are named WenKai.
   - name: WenKaiSC
-    description: "Chinese Kai (brush) style, Simplified (Hanzi, Kana, Latin)"
+    description: "Simplified Chinese Kai (brush) style"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -682,7 +682,7 @@ families:
       bold:    {url: "https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Medium.ttf"}
 
   - name: WenKaiTC
-    description: "Chinese Kai (brush) style, Traditional (Hanzi, Kana, Latin)"
+    description: "Traditional Chinese Kai (brush) style"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
@@ -696,7 +696,7 @@ families:
 
   # Taiwanese textbook style, based on Klee One. Only one weight exists.
   - name: Iansui
-    description: "Chinese textbook (Kai) style, Traditional (Hanzi, Kana, Latin)"
+    description: "Traditional Chinese handwriting style"
     scripts: [chinese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
