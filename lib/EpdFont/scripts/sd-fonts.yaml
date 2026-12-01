@@ -58,7 +58,7 @@ scriptGroups:
   - {tag: georgian, label: Georgian}
   - {tag: armenian, label: Armenian}
   - {tag: ethiopic, label: Ethiopic}
-  - {tag: cjk, label: CJK}
+  - {tag: japanese, label: Japanese}
   - {tag: hangul, label: Korean}
   - {tag: cherokee, label: Cherokee}
   - {tag: tifinagh, label: Tifinagh}
@@ -630,14 +630,68 @@ families:
 
   # ── Japanese ───────────────────────────────────────────────────────────
   # Subset Japanese fonts cover the kanji block with gaps, which splits it
-  # into more than the 4096 intervals SdCardFont accepts. Noto Sans CJK JP
-  # covers the whole block and converts to 107 per style.
+  # into more than the 4096 intervals SdCardFont accepts. Noto Sans JP (from
+  # the full Noto Sans CJK JP files) covers the whole block and converts
+  # to 113 per style.
 
-  - name: NotoSansCJKJP
+  - name: NotoSansJP
     description: "Japanese sans-serif with full kanji coverage (Kanji, Kana, Latin)"
-    scripts: [cjk]
+    scripts: [japanese]
     intervals: cjk,latin-ext,punctuation,reading,symbols
     sizes: [8, 10, 12, 14, 16, 18]
     styles:
       regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"}
       bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Bold.otf"}
+
+  - name: NotoSerifJP
+    description: "Japanese serif (Mincho) with full kanji coverage (Kanji, Kana, Latin)"
+    scripts: [japanese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Bold.otf"}
+
+  - name: BIZUDMincho
+    description: "Japanese Mincho by Morisawa with thicker thin strokes (Kanji, Kana, Latin)"
+    scripts: [japanese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    # Noto fills the kanji this font lacks. Without it the font splits into
+    # more than 4096 intervals and the device can't load it.
+    fallback:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Bold.otf"}
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudmincho/BIZUDMincho-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudmincho/BIZUDMincho-Bold.ttf"}
+
+  - name: BIZUDGothic
+    description: "Japanese Gothic (sans-serif) by Morisawa (Kanji, Kana, Latin)"
+    scripts: [japanese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    # Noto fills the kanji this font lacks. Without it the font splits into
+    # more than 4096 intervals and the device can't load it.
+    fallback:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/Japanese/NotoSansCJKjp-Bold.otf"}
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudgothic/BIZUDGothic-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudgothic/BIZUDGothic-Bold.ttf"}
+
+  # Textbook (Kyokasho) style. SemiBold for both styles: Regular is too thin
+  # on e-ink, and SemiBold is the heaviest weight Klee One has.
+  - name: KleeOne
+    description: "Japanese textbook-style (Kyokasho) handwriting font (Kanji, Kana, Latin)"
+    scripts: [japanese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    # Noto fills the kanji this font lacks. Without it the font splits into
+    # more than 4096 intervals and the device can't load it.
+    fallback:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/Japanese/NotoSerifCJKjp-Bold.otf"}
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf"}
