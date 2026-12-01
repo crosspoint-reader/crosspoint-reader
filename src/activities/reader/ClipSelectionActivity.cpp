@@ -433,6 +433,12 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   result.startWordIndex = words[first].pageWordIndex;
   result.endWordIndex = words[last].pageWordIndex;
   result.wordCount = static_cast<uint16_t>(last - first + 1);
+  if (first == last) {
+    result.wordX = words[first].x;
+    result.wordY = words[first].y;
+    result.wordWidth = words[first].width;
+    result.wordHeight = words[first].height;
+  }
   result.cursorAtStart = selected < rangeStart;
   result.startOffset = UINT32_MAX;
   result.endOffset = 0;

@@ -151,6 +151,10 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
   scope.endScanAndPrewarm();
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
+  if (highlightWidth > 0) {
+    renderer.fillRectDither(highlightX, highlightY, highlightWidth, highlightHeight, Color::LightGray,
+                            GfxRenderer::DitherMode::PreserveInk);
+  }
 
   if (popup != Popup::None) {
     GUI.drawPopup(renderer, I18N.get(popupMsg));
