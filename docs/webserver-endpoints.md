@@ -301,8 +301,9 @@ Applied 2 setting(s)
 ### `GET /api/fonts`
 
 Lists installed SD-card font families. On devices that load TTF/OTF/TTC files,
-these families appear with `sizes: [0]`. The `0` means that the font file has
-no fixed point size; the reader offers 12, 14, 16, and 18 pt.
+these families appear with `sizes: [0]`. The `0` means the font supports every whole
+point size in the reader’s selectable range, from 8 pt up to a device-dependent
+maximum.
 
 ```bash
 curl http://crosspoint.local/api/fonts

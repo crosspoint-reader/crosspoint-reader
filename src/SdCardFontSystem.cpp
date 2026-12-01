@@ -17,6 +17,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "BoardFontSizes.h"
 #include "BookFontSystem.h"
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
@@ -144,14 +145,10 @@ struct UiFontSize {
   int fontId;
   uint8_t pointSize;
 };
-// The drawn size of a UI point size on this board.
-constexpr uint8_t uiPointSize(const int base) {
-  return static_cast<uint8_t>(base * BoardConfig::DEFAULT_DEVICE.uiScale + 0.5f);
-}
 constexpr UiFontSize kUiFontSizes[] = {
-    {SMALL_FONT_ID, uiPointSize(8)},
-    {UI_10_FONT_ID, uiPointSize(10)},
-    {UI_12_FONT_ID, uiPointSize(12)},
+    {SMALL_FONT_ID, scaledFontPointSize(8)},
+    {UI_10_FONT_ID, scaledFontPointSize(10)},
+    {UI_12_FONT_ID, scaledFontPointSize(12)},
 };
 
 // The size of a bitmap family to load for a UI slot. Bitmap families ship
@@ -976,8 +973,7 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
   // Keep sizes inherited from other families within the selectable vector range.
-  snapFontPointSizeTo(
-      snapToNearestPointSize(VECTOR_READER_POINT_SIZES, std::size(VECTOR_READER_POINT_SIZES), SETTINGS.fontPointSize));
+  snapFontPointSizeTo(std::clamp(SETTINGS.fontPointSize, MIN_VECTOR_READER_POINT_SIZE, MAX_VECTOR_READER_POINT_SIZE));
   const uint8_t size = SETTINGS.fontPointSize;
 
   // Already loaded, same family + size, and disk unchanged → nothing to do.

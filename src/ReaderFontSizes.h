@@ -11,11 +11,6 @@
 
 #include "fontIds.h"
 
-// Reader font size is stored as an actual point size (see CrossPointSettings::
-// fontPointSize), not an abstract Small/Medium/Large slot. The selectable sizes
-// therefore come from whichever family is active: the built-in or vector set
-// below, or the .cpfont files a user installed for an SD family.
-
 // The built-in Noto Sans family is compiled in at exactly these
 // point sizes (see the global font objects in main.cpp).
 inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {12, 14, 16, 18};
@@ -43,16 +38,6 @@ inline int builtinReaderFontVariant(const int fontId, const float scale) {
   }
   return 0;
 }
-
-// Vector (.ttf/.otf) fonts offer every whole point size from 8 through 22.
-// The Metalio E-Ink4-Plus's denser panel draws a point smaller, so it goes on to
-// 33 (22 at its 1.5 UI scale).
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-inline constexpr uint8_t VECTOR_READER_POINT_SIZES[] = {8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-                                                        21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33};
-#else
-inline constexpr uint8_t VECTOR_READER_POINT_SIZES[] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
-#endif
 
 // Point sizes selectable for the active reader font, ascending: the vector set
 // or installed .cpfont sizes for a known SD family, otherwise the built-in set.

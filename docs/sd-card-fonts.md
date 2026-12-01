@@ -87,10 +87,13 @@ file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
-Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
-with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
-uploads as well as `.cpfont` files. To remove a loose font file, delete that
-file from the SD card. The Fonts page can delete families stored in subfolders.
+Direct fonts offer every whole point size from 8 pt up to a device-dependent
+maximum. The maximum is 22 pt at the standard UI scale and increases on boards
+with a larger UI scale.
+
+On devices with external RAM, the **Fonts** tab in File Transfer accepts `.ttf`
+and `.otf` uploads as well as `.cpfont` files. To remove a loose font file, delete
+that file from the SD card. The Fonts page can delete families stored in subfolders.
 
 ## Menu Fonts
 
