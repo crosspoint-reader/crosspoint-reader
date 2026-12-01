@@ -105,8 +105,12 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
   return success;
 }
 
-bool Txt::streamTxtToHtml(const std::string& filepath, Print& out) {
-  if (isFb2(filepath)) return Fb2::streamHtml(filepath, TxtToHtml::cacheVersionTag(filepath), out);
+bool Txt::streamTxtToHtml(const std::string& filepath, Print& out, const std::string& cachePath,
+                          const std::string& itemHref) {
+  if (isFb2(filepath)) {
+    return Fb2::streamHtml(filepath, cachePath, TxtToHtml::cacheVersionTag(filepath), Fb2::parseChunkHref(itemHref),
+                           out);
+  }
   const uint32_t t0 = millis();
   HalFile src;
   if (!Storage.openFileForRead("TXT", filepath, src)) {
@@ -203,7 +207,13 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
     return false;
   }
 
-  bookMetadataCache->createSpineEntry("content.html");
+  if (fb2.chunkStarts.empty()) {
+    bookMetadataCache->createSpineEntry("content.html");
+  } else {
+    for (size_t i = 0; i < fb2.chunkStarts.size(); ++i) {
+      bookMetadataCache->createSpineEntry(Fb2::chunkHref(static_cast<int>(i)));
+    }
+  }
 
   if (!bookMetadataCache->endContentOpfPass()) {
     LOG_ERR("TXT", "Could not end writing content.opf pass");
@@ -218,10 +228,10 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
   std::string title = FsHelpers::getFileNameWithoutExtension(filepath);
   if (!fb2.title.empty()) title = fb2.title;
   if (fb2.toc.empty()) {
-    bookMetadataCache->createTocEntry(title, "content.html", "", 0);
+    bookMetadataCache->createTocEntry(title, fb2.chunkStarts.empty() ? "content.html" : Fb2::chunkHref(0), "", 0);
   } else {
     for (const auto& item : fb2.toc) {
-      bookMetadataCache->createTocEntry(item.title, "content.html", item.anchor, item.level);
+      bookMetadataCache->createTocEntry(item.title, Fb2::chunkHref(item.chunk), item.anchor, item.level);
     }
   }
 
@@ -243,6 +253,16 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
   std::string companionCover = fb2.coverPath.empty() ? findCompanionCoverImage(filepath) : fb2.coverPath;
   if (!companionCover.empty()) {
     bookMetadata.coverItemHref = companionCover;
+  }
+
+  if (!fb2.chunkStarts.empty()) {
+    // Each chunk's size is its span of the source file, which keeps progress proportional to the book.
+    std::vector<uint32_t> sizes(fb2.chunkStarts.size());
+    for (size_t i = 0; i < sizes.size(); ++i) {
+      const uint32_t end = i + 1 < sizes.size() ? fb2.chunkStarts[i + 1] : fb2.sourceSize;
+      sizes[i] = end > fb2.chunkStarts[i] ? end - fb2.chunkStarts[i] : 0;
+    }
+    bookMetadataCache->setFixedSpineSizes(std::move(sizes));
   }
 
   if (!bookMetadataCache->buildBookBin(filepath, bookMetadata)) {

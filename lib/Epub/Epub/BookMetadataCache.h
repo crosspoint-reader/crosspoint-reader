@@ -100,6 +100,8 @@ class BookMetadataCache {
  public:
   BookMetadata coreMetadata;
 
+  std::vector<uint32_t> fixedSpineSizes;
+
   explicit BookMetadataCache(std::string cachePath)
       : cachePath(std::move(cachePath)), lutOffset(0), spineCount(0), tocCount(0), loaded(false), buildMode(false) {}
   ~BookMetadataCache() = default;
@@ -114,6 +116,9 @@ class BookMetadataCache {
   bool endTocPass();
   bool endWrite();
   bool cleanupTmpFiles() const;
+
+  // Per-spine-item sizes for books that are not read from a zip (FB2 chunks); used by the next buildBookBin.
+  void setFixedSpineSizes(std::vector<uint32_t> sizes) { fixedSpineSizes = std::move(sizes); }
 
   // Post-processing to update mappings and sizes
   bool buildBookBin(const std::string& epubPath, const BookMetadata& metadata);

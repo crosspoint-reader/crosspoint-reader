@@ -7,35 +7,54 @@
 #include <XmlParserUtils.h>
 #include <strings.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <unordered_map>
+
+#include "Fb2Encodings.h"
 
 namespace {
 
-// windows-1251 is the usual non-UTF-8 encoding of Russian FB2 files; expat only knows UTF-8/16 and Latin-1.
-constexpr uint16_t kCp1251Upper[64] = {
-    0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A,
-    0x040C, 0x040B, 0x040F, 0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0000, 0x2122,
-    0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F, 0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6,
-    0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407, 0x00B0, 0x00B1, 0x0406, 0x0456,
-    0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457};
+// Single-byte encodings older FB2 files use (windows-1251 and KOI8-R are the common Russian ones); expat itself
+// only knows UTF-8, UTF-16 and Latin-1.
+bool encodingNameMatches(const char* names, const char* wanted) {
+  const size_t n = strlen(wanted);
+  for (const char* p = names; *p;) {
+    const char* end = strchr(p, ' ');
+    const size_t len = end ? static_cast<size_t>(end - p) : strlen(p);
+    if (len == n && strncasecmp(p, wanted, n) == 0) return true;
+    if (!end) break;
+    p = end + 1;
+  }
+  return false;
+}
 
 int XMLCALL unknownEncoding(void*, const XML_Char* name, XML_Encoding* info) {
-  if (strcasecmp(name, "windows-1251") != 0 && strcasecmp(name, "cp1251") != 0) return XML_STATUS_ERROR;
-  for (int i = 0; i < 128; ++i) info->map[i] = i;
-  for (int i = 0; i < 64; ++i) info->map[0x80 + i] = kCp1251Upper[i] != 0 ? kCp1251Upper[i] : -1;
-  for (int i = 0; i < 64; ++i) info->map[0xC0 + i] = 0x0410 + i;
-  info->data = nullptr;
-  info->convert = nullptr;
-  info->release = nullptr;
-  return XML_STATUS_OK;
+  for (const auto& enc : fb2enc::kEncodings) {
+    if (!encodingNameMatches(enc.names, name)) continue;
+    for (int i = 0; i < 128; ++i) info->map[i] = i;
+    for (int i = 0; i < 128; ++i) info->map[0x80 + i] = enc.upper[i] != 0 ? enc.upper[i] : -1;
+    info->data = nullptr;
+    info->convert = nullptr;
+    info->release = nullptr;
+    return XML_STATUS_OK;
+  }
+  return XML_STATUS_ERROR;
 }
 
 constexpr int kMaxDepth = 64;
 constexpr int kMaxSectionDepth = 32;
 constexpr size_t kReadChunk = 4096;
 constexpr size_t kFlushSize = 4096;
+constexpr uint32_t kChunkBytes = 24 * 1024;  // source bytes per chunk, rounded up to the next section start
+constexpr size_t kMaxLinkIds = 8000;
+constexpr const char* kIdFile = "/fb2ids.txt";
 
-constexpr const char* kHeadOpen[6] = {"<h1>", "<h2>", "<h3>", "<h4>", "<h5>", "<h6>"};
+// FB2 headings are centred.
+constexpr const char* kHeadOpen[6] = {"<h1 style=\"text-align:center\">", "<h2 style=\"text-align:center\">",
+                                      "<h3 style=\"text-align:center\">", "<h4 style=\"text-align:center\">",
+                                      "<h5 style=\"text-align:center\">", "<h6 style=\"text-align:center\">"};
 constexpr const char* kHeadClose[6] = {"</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>"};
 
 enum class Mode : uint8_t { Scan, Emit };
@@ -47,6 +66,7 @@ enum Kind : uint8_t {
   K_CAPTURE,  // text goes to Parser::cap
   K_AUTHOR,
   K_COVERPAGE,
+  K_ANNOTATION,
   K_BINARY,
   K_BODY,
   K_SECTION,
@@ -106,16 +126,22 @@ class Fb2Parser {
 
   bool run(HalFile& src);
 
+  void setTargetChunk(const int target) { targetChunk = target; }
+
   void writeHeader(const char* versionTag, const std::string& stem) {
+    framing = true;
     put("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
     put(versionTag);
     put("\n<!DOCTYPE html>\n<html>\n<head><title>");
     putEscaped(stem.data(), stem.size());
     put("</title></head>\n<body>\n");
+    framing = false;
   }
 
   void writeFooter() {
+    framing = true;
     put("\n</body>\n</html>\n");
+    framing = false;
     flush();
   }
 
@@ -135,6 +161,10 @@ class Fb2Parser {
   bool inTitleInfo = false;
   bool titleInfoSeen = false;
   bool inCoverpage = false;
+  bool inAnnotation = false;
+  std::string* sink = nullptr;  // redirects output while the annotation is buffered
+  std::string annotationHtml;
+  std::string seriesNumber;
   bool inBinary = false;
   int bodyDepth = 0;
   bool notesBody = false;
@@ -161,31 +191,44 @@ class Fb2Parser {
 
   std::string outBuf;
 
+  XML_Parser xmlParser = nullptr;
+  int chunk = 0;
+  uint32_t chunkStart = 0;
+  int targetChunk = -1;  // Emit: the one chunk to write; -1 writes everything
+  bool framing = false;  // writing the HTML head/foot, which every chunk carries
+  HalFile idFile;
+  bool idFileOpen = false;
+  std::string idBuf;
+  std::unordered_map<std::string, uint16_t> idChunk;  // Emit: chunk holding each linkable id
+
+  bool emitting() const { return mode == Mode::Emit && (framing || targetChunk < 0 || chunk == targetChunk); }
+
   void put(const char* s) {
-    if (mode != Mode::Emit || !s) return;
-    outBuf.append(s);
+    if (!emitting() || !s) return;
+    (sink ? *sink : outBuf).append(s);
     maybeFlush();
   }
 
   void putEscaped(const char* s, const size_t len) {
-    if (mode != Mode::Emit) return;
+    if (!emitting()) return;
+    std::string& dst = sink ? *sink : outBuf;
     for (size_t i = 0; i < len; ++i) {
       const char c = s[i];
       switch (c) {
         case '&':
-          outBuf.append("&amp;");
+          dst.append("&amp;");
           break;
         case '<':
-          outBuf.append("&lt;");
+          dst.append("&lt;");
           break;
         case '>':
-          outBuf.append("&gt;");
+          dst.append("&gt;");
           break;
         case '"':
-          outBuf.append("&quot;");
+          dst.append("&quot;");
           break;
         default:
-          if (static_cast<unsigned char>(c) >= 0x20 || c == '\n' || c == '\t') outBuf.push_back(c);
+          if (static_cast<unsigned char>(c) >= 0x20 || c == '\n' || c == '\t') dst.push_back(c);
           break;
       }
     }
@@ -212,6 +255,12 @@ class Fb2Parser {
   }
 
   void startBody(const char* name, const char** atts);
+  void startChunkIfDue();
+  void openIdFile();
+  void recordId(const char* id);
+  void closeIdFile();
+  void loadIdMap();
+  void writeLink(const char* href);
   void startDescription(const char* name, const char** atts);
   void startBinary(const char** atts);
   void endFrame(const Frame& f);
@@ -232,19 +281,92 @@ class Fb2Parser {
   void closeOpenFrames();
 };
 
+// A new chunk starts at the first section once the current one holds enough source bytes. Sections add no
+// wrapper tags, so no element is open at that point and each chunk is well formed on its own.
+void Fb2Parser::startChunkIfDue() {
+  if (!xmlParser) return;
+  const auto offset = static_cast<uint32_t>(XML_GetCurrentByteIndex(xmlParser));
+  if (offset < chunkStart + kChunkBytes) return;
+  ++chunk;
+  chunkStart = offset;
+  if (mode == Mode::Scan) {
+    info->chunkStarts.push_back(offset);
+  } else if (targetChunk >= 0 && chunk > targetChunk) {
+    XML_StopParser(xmlParser, XML_FALSE);  // everything wanted has been written
+  }
+}
+
+void Fb2Parser::openIdFile() {
+  if (mode != Mode::Scan || !cachePath) return;
+  idFileOpen = Storage.openFileForWrite("FB2", *cachePath + kIdFile, idFile);
+}
+
+// One "chunk<TAB>id" line per linkable id, so later chunks can point links at the right file.
+void Fb2Parser::recordId(const char* id) {
+  if (!idFileOpen) return;
+  idBuf += std::to_string(chunk);
+  idBuf.push_back('\t');
+  idBuf += id;
+  idBuf.push_back('\n');
+  if (idBuf.size() >= 2048) {
+    idFile.write(reinterpret_cast<const uint8_t*>(idBuf.data()), idBuf.size());
+    idBuf.clear();
+  }
+}
+
+void Fb2Parser::closeIdFile() {
+  if (!idFileOpen) return;
+  if (!idBuf.empty()) idFile.write(reinterpret_cast<const uint8_t*>(idBuf.data()), idBuf.size());
+  idFile.close();
+  idFileOpen = false;
+}
+
+void Fb2Parser::loadIdMap() {
+  if (mode != Mode::Emit || !cachePath || targetChunk < 0) return;
+  HalFile f;
+  if (!Storage.openFileForRead("FB2", *cachePath + kIdFile, f)) return;
+  char buf[512];
+  std::string line;
+  int n;
+  while ((n = f.read(buf, sizeof(buf))) > 0) {
+    for (int i = 0; i < n; ++i) {
+      if (buf[i] != '\n') {
+        line.push_back(buf[i]);
+        continue;
+      }
+      const size_t tab = line.find('\t');
+      if (tab != std::string::npos && idChunk.size() < kMaxLinkIds) {
+        idChunk.emplace(line.substr(tab + 1), static_cast<uint16_t>(atoi(line.c_str())));
+      }
+      line.clear();
+    }
+  }
+  f.close();
+}
+
+// Internal links name an id; the reader needs the file that holds it when that is another chunk.
+void Fb2Parser::writeLink(const char* href) {
+  if (href[0] == '#') {
+    const auto it = idChunk.find(href + 1);
+    if (it != idChunk.end() && it->second != chunk) {
+      put(Fb2::chunkHref(it->second).c_str());
+    }
+  }
+  putEscaped(href, strlen(href));
+}
+
 void Fb2Parser::start(const char* name, const char** atts) {
   if (inBinary || overflow > 0) {
     push(K_OTHER, nullptr);
     return;
   }
-  if (bodyDepth > 0) {
+  if (bodyDepth > 0 || inAnnotation) {
     startBody(name, atts);
   } else if (strcmp(name, "body") == 0) {
     ++bodyDepth;
     const char* bodyName = attrValue(atts, "name");
     notesBody = bodyName && strcmp(bodyName, "notes") == 0;
-    put("<div>");
-    push(K_BODY, "</div>");
+    push(K_BODY, nullptr);
   } else if (strcmp(name, "binary") == 0) {
     startBinary(atts);
   } else {
@@ -289,6 +411,19 @@ void Fb2Parser::startDescription(const char* name, const char** atts) {
              strcmp(name, "nickname") == 0) {
     cap = name[0] == 'f' ? &first : name[0] == 'm' ? &middle : name[0] == 'l' ? &last : &nick;
     push(K_CAPTURE, nullptr);
+  } else if (strcmp(name, "sequence") == 0) {
+    const char* seq = attrValue(atts, "name");
+    if (seq && info->series.empty()) {
+      info->series = seq;
+      const char* number = attrValue(atts, "number");
+      seriesNumber = number ? number : "";
+    }
+    push(K_OTHER, nullptr);
+  } else if (strcmp(name, "annotation") == 0) {
+    inAnnotation = true;
+    sink = &annotationHtml;
+    put("<div>");
+    push(K_ANNOTATION, nullptr);
   } else if (strcmp(name, "coverpage") == 0) {
     inCoverpage = true;
     push(K_COVERPAGE, nullptr);
@@ -378,14 +513,16 @@ void Fb2Parser::startBody(const char* name, const char** atts) {
   const char* idAttr = attrValue(atts, "id");
 
   if (strcmp(name, "section") == 0) {
+    startChunkIfDue();
+    if (idAttr && idAttr[0]) recordId(idAttr);
     ++sectionCount;
     std::string anchor = idAttr && idAttr[0] ? std::string(idAttr) : "s" + std::to_string(sectionCount);
     if (sectionDepth < kMaxSectionDepth) sectionAnchorNames[sectionDepth] = anchor;
     ++sectionDepth;
     put("<div id=\"");
     putEscaped(anchor.data(), anchor.size());
-    put("\">");
-    push(K_SECTION, "</div>");
+    put("\"></div>");
+    push(K_SECTION, nullptr);
   } else if (strcmp(name, "title") == 0) {
     const int level = sectionDepth == 0 ? 0 : (sectionDepth < 5 ? sectionDepth : 5);
     inTitle = true;
@@ -403,6 +540,7 @@ void Fb2Parser::startBody(const char* name, const char** atts) {
       push(K_TEXT, nullptr);
     } else {
       if (idAttr && idAttr[0]) {
+        recordId(idAttr);
         put("<p id=\"");
         putEscaped(idAttr, strlen(idAttr));
         put("\">");
@@ -413,22 +551,27 @@ void Fb2Parser::startBody(const char* name, const char** atts) {
       push(K_TEXT, "</p>");
     }
   } else if (strcmp(name, "v") == 0) {
-    put("<p>");
+    put("<p style=\"text-indent:0;margin-left:1.5em\">");
     ++textDepth;
     push(K_TEXT, "</p>");
   } else if (strcmp(name, "subtitle") == 0) {
-    put("<p><strong>");
+    put("<p style=\"text-align:center;font-weight:bold\">");
     ++textDepth;
-    push(K_TEXT, "</strong></p>");
+    push(K_TEXT, "</p>");
   } else if (strcmp(name, "text-author") == 0) {
-    put("<p><em>");
+    put("<p style=\"text-align:right;font-style:italic\">");
     ++textDepth;
-    push(K_TEXT, "</em></p>");
-  } else if (strcmp(name, "epigraph") == 0 || strcmp(name, "cite") == 0) {
-    put("<blockquote>");
+    push(K_TEXT, "</p>");
+  } else if (strcmp(name, "epigraph") == 0) {
+    put("<blockquote style=\"margin-left:2em;font-style:italic\">");
     push(K_OTHER, "</blockquote>");
-  } else if (strcmp(name, "poem") == 0 || strcmp(name, "stanza") == 0 || strcmp(name, "annotation") == 0 ||
-             strcmp(name, "table") == 0) {
+  } else if (strcmp(name, "cite") == 0) {
+    put("<blockquote style=\"margin-left:1.5em\">");
+    push(K_OTHER, "</blockquote>");
+  } else if (strcmp(name, "stanza") == 0) {
+    put("<div style=\"margin-bottom:0.6em\">");
+    push(K_OTHER, "</div>");
+  } else if (strcmp(name, "poem") == 0 || strcmp(name, "annotation") == 0 || strcmp(name, "table") == 0) {
     put("<div>");
     push(K_OTHER, "</div>");
   } else if (strcmp(name, "emphasis") == 0) {
@@ -456,7 +599,7 @@ void Fb2Parser::startBody(const char* name, const char** atts) {
     const char* href = hrefValue(atts);
     if (href) {
       put("<a href=\"");
-      putEscaped(href, strlen(href));
+      writeLink(href);
       put("\">");
     } else {
       put("<a>");
@@ -492,15 +635,31 @@ void Fb2Parser::endFrame(const Frame& f) {
       inDescription = false;
       // Title page ahead of the first section.
       if (mode == Mode::Emit && !info->title.empty()) {
-        put("<h1>");
+        put(kHeadOpen[0]);
         putEscaped(info->title.data(), info->title.size());
         put("</h1>");
         if (!info->author.empty()) {
-          put("<p>");
+          put("<p style=\"text-align:center\">");
           putEscaped(info->author.data(), info->author.size());
           put("</p>");
         }
+        if (!info->series.empty()) {
+          put("<p style=\"text-align:center;font-style:italic\">");
+          putEscaped(info->series.data(), info->series.size());
+          if (!seriesNumber.empty()) {
+            put(", #");
+            putEscaped(seriesNumber.data(), seriesNumber.size());
+          }
+          put("</p>");
+        }
+        put(annotationHtml.c_str());
       }
+      annotationHtml.clear();
+      break;
+    case K_ANNOTATION:
+      put("</div>");
+      sink = nullptr;
+      inAnnotation = false;
       break;
     case K_TITLE_INFO:
       inTitleInfo = false;
@@ -543,7 +702,7 @@ void Fb2Parser::endFrame(const Frame& f) {
         std::string title = collapseSpace(titleText);
         if (!title.empty()) {
           info->toc.push_back(Fb2::TocItem{std::move(title), sectionAnchorNames[sectionDepth - 1],
-                                           static_cast<uint8_t>(sectionDepth - 1)});
+                                           static_cast<uint8_t>(sectionDepth - 1), static_cast<uint16_t>(chunk)});
         }
       }
       break;
@@ -566,7 +725,7 @@ void Fb2Parser::chars(const char* s, const int len) {
     if (coverOpen) decodeBase64(s, len);
     return;
   }
-  if (bodyDepth == 0 || textDepth == 0) return;
+  if ((bodyDepth == 0 && !inAnnotation) || textDepth == 0) return;
   if (mode == Mode::Scan) {
     if (inTitle) titleText.append(s, len);
     return;
@@ -589,6 +748,9 @@ bool Fb2Parser::run(HalFile& src) {
     LOG_ERR("FB2", "Could not allocate XML parser");
     return false;
   }
+  xmlParser = parser;
+  openIdFile();
+  loadIdMap();
   XML_SetUserData(parser, this);
   XML_SetElementHandler(parser, onStart, onEnd);
   XML_SetCharacterDataHandler(parser, onChars);
@@ -609,15 +771,20 @@ bool Fb2Parser::run(HalFile& src) {
       break;
     }
     if (XML_ParseBuffer(parser, n, n == 0) == XML_STATUS_ERROR) {
-      // Keep what was parsed: a book cut short by one bad byte is still readable.
-      LOG_ERR("FB2", "Parse error at line %lu: %s", static_cast<unsigned long>(XML_GetCurrentLineNumber(parser)),
-              XML_ErrorString(XML_GetErrorCode(parser)));
+      // An abort is the normal end of a chunk. Any other error keeps what was parsed: a book cut short by one
+      // bad byte is still readable.
+      if (XML_GetErrorCode(parser) != XML_ERROR_ABORTED) {
+        LOG_ERR("FB2", "Parse error at line %lu: %s", static_cast<unsigned long>(XML_GetCurrentLineNumber(parser)),
+                XML_ErrorString(XML_GetErrorCode(parser)));
+      }
       break;
     }
     if (n == 0) break;
   }
   destroyXmlParser(parser);
+  xmlParser = nullptr;
   closeOpenFrames();
+  closeIdFile();
   flush();
   return ok;
 }
@@ -635,6 +802,8 @@ bool Fb2::scan(const std::string& filepath, const std::string& cachePath, Info& 
     LOG_ERR("FB2", "OOM: FB2 scan parser");
     return false;
   }
+  info.chunkStarts.assign(1, 0);
+  info.sourceSize = static_cast<uint32_t>(src.size());
   const bool ok = parser->run(src);
   src.close();
   info.title = collapseSpace(info.title);
@@ -642,23 +811,34 @@ bool Fb2::scan(const std::string& filepath, const std::string& cachePath, Info& 
   return ok;
 }
 
-bool Fb2::streamHtml(const std::string& filepath, const char* versionTag, Print& out) {
+bool Fb2::streamHtml(const std::string& filepath, const std::string& cachePath, const char* versionTag, const int chunk,
+                     Print& out) {
   HalFile src;
   if (!Storage.openFileForRead("FB2", filepath, src)) {
     LOG_ERR("FB2", "Failed to open %s", filepath.c_str());
     return false;
   }
   Info info;
-  auto parser = makeUniqueNoThrow<Fb2Parser>(Mode::Emit, &out, nullptr, &info);
+  auto parser = makeUniqueNoThrow<Fb2Parser>(Mode::Emit, &out, &cachePath, &info);
   if (!parser) {
     LOG_ERR("FB2", "OOM: FB2 stream parser");
     return false;
   }
+  parser->setTargetChunk(chunk);
   parser->writeHeader(versionTag, FsHelpers::getFileNameWithoutExtension(filepath));
   const bool ok = parser->run(src);
   parser->writeFooter();
   src.close();
   return ok && parser->outputOk;
+}
+
+std::string Fb2::chunkHref(const int chunk) { return "c" + std::to_string(chunk) + ".html"; }
+
+int Fb2::parseChunkHref(const std::string& href) {
+  int chunk = 0;
+  char tail = 0;
+  if (sscanf(href.c_str(), "c%d.htm%c", &chunk, &tail) == 2 && tail == 'l' && chunk >= 0) return chunk;
+  return 0;
 }
 
 std::string Fb2::findCachedCover(const std::string& cachePath) {

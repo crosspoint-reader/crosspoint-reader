@@ -14,22 +14,34 @@ class Fb2 {
     std::string title;
     std::string anchor;  // id of the section's <div> in the generated HTML
     uint8_t level;
+    uint16_t chunk;  // index of the chunk (spine item) holding the section
   };
 
   struct Info {
     std::string title;
     std::string author;
     std::string language;
+    std::string series;     // first <sequence> name, empty if none
     std::string coverPath;  // cover image extracted into the cache directory, empty if none
     std::vector<TocItem> toc;
+    // The book is split into chunks at section starts so a chapter can be built without converting everything
+    // before it. chunkStarts holds each chunk's byte offset in the .fb2 file; chunkStarts[0] is 0.
+    std::vector<uint32_t> chunkStarts;
+    uint32_t sourceSize = 0;
   };
 
   // Pass 1, run once when the cache is built: metadata, table of contents, and the embedded cover (saved as
   // cover.jpg / cover.png in cachePath). A malformed file yields whatever was parsed before the error.
   static bool scan(const std::string& filepath, const std::string& cachePath, Info& info);
 
-  // Pass 2: stream the book body as HTML. Section ids match the anchors reported by scan().
-  static bool streamHtml(const std::string& filepath, const char* versionTag, Print& out);
+  // Pass 2: stream one chunk of the book as HTML. Section ids match the anchors reported by scan(); links to
+  // other chunks are written as c<N>.html#id using the id table scan() left in cachePath.
+  static bool streamHtml(const std::string& filepath, const std::string& cachePath, const char* versionTag, int chunk,
+                         Print& out);
+
+  // Spine item name of a chunk ("c0.html") and the reverse; parseChunkHref returns 0 for unknown names.
+  static std::string chunkHref(int chunk);
+  static int parseChunkHref(const std::string& href);
 
   // Cover extracted by scan(), or an empty string.
   static std::string findCachedCover(const std::string& cachePath);

@@ -15,7 +15,9 @@ class Txt {
   static bool isFb2(std::string_view path);
   static bool validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize);
   static void invalidateCache(const std::string& cachePath);
-  static bool streamTxtToHtml(const std::string& filepath, Print& out);
+  // itemHref names the spine item (an FB2 chunk such as "c3.html"); cachePath is the book's cache directory.
+  static bool streamTxtToHtml(const std::string& filepath, Print& out, const std::string& cachePath = "",
+                              const std::string& itemHref = "");
   static std::string findCompanionCoverImage(const std::string& filepath);
   // Cover for the cover thumbnail: the image extracted from an FB2 at cache build, else the companion image.
   static std::string findCoverImage(const std::string& filepath, const std::string& cachePath);

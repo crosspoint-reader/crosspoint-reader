@@ -327,6 +327,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     lastSpineTocIndex = spineEntry.tocIndex;
 
     size_t itemSize = rawSize;
+    if (!isZip && static_cast<size_t>(i) < fixedSpineSizes.size()) itemSize = fixedSpineSizes[i];
     if (isZip) {
       itemSize = spineSizes ? (*spineSizes)[i] : 0;
       if (itemSize == 0) {

@@ -501,7 +501,13 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Try to load existing cache first
   if (bookMetadataCache->load()) {
     if (Txt::isTxtOrMd(filepath)) {
-      if (!Txt::validateCache(filepath, cachePath, bookMetadataCache->getCumulativeSize(0))) {
+      // FB2 caches hold one spine item per chunk: the last cumulative size is the whole file, and a cache from
+      // before chunking (a single "content.html") has to be rebuilt.
+      const int lastSpine = bookMetadataCache->getSpineCount() - 1;
+      const bool fb2Stale = Txt::isFb2(filepath) && (lastSpine < 0 || getSpineItem(0).href != "c0.html");
+      const size_t cachedSize = Txt::isFb2(filepath) && lastSpine >= 0 ? bookMetadataCache->getCumulativeSize(lastSpine)
+                                                                       : bookMetadataCache->getCumulativeSize(0);
+      if (fb2Stale || !Txt::validateCache(filepath, cachePath, cachedSize)) {
         LOG_DBG("EBP", "TXT/MD cache invalid or outdated: %s", filepath.c_str());
         if (!buildIfMissing) {
           return false;
@@ -1172,7 +1178,7 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::streamTxtToHtml(filepath, out);
+    return Txt::streamTxtToHtml(filepath, out, cachePath, itemHref);
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);
@@ -1208,6 +1214,14 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
 }
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
+  if (Txt::isFb2(filepath) && bookMetadataCache && bookMetadataCache->isLoaded()) {
+    // An FB2 chunk is a span of the source file: its size is the step between cumulative sizes.
+    for (int i = 0; i < getSpineItemsCount(); i++) {
+      if (getSpineItem(i).href != itemHref) continue;
+      if (size) *size = getCumulativeSpineItemSize(i) - (i > 0 ? getCumulativeSpineItemSize(i - 1) : 0);
+      return true;
+    }
+  }
   if (Txt::isTxtOrMd(filepath)) {
     HalFile f;
     if (Storage.openFileForRead("EBP", filepath, f)) {
