@@ -653,6 +653,77 @@ CrossPoint selects the SIL Open Font License 1.1 option.
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
+NotoSerifSC and NotoSerifTC
+Source: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/LICENSE
+========================================================================
+
+© 2017-2024 Adobe (http://www.adobe.com/).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+NotoSansSC and NotoSansTC
+Source: https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/LICENSE
+========================================================================
+
+© 2014-2021 Adobe (http://www.adobe.com/).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+WenKaiSC (converted from LXGW WenKai)
+Source: https://raw.githubusercontent.com/lxgw/LxgwWenKai/v1.530/OFL.txt
+========================================================================
+
+Copyright 2021-2026 LXGW (https://github.com/lxgw/LxgwWenKai), with Reserved Font Name '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW'.
+Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+WenKaiTC (converted from LXGW WenKai TC)
+Source: https://raw.githubusercontent.com/lxgw/LxgwWenkaiTC/v1.530/OFL.txt
+========================================================================
+
+Copyright 2022-2026 The LXGW WenKai Project Authors (https://github.com/lxgw/LxgwWenkaiTC)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+Iansui
+Source: https://raw.githubusercontent.com/ButTaiwan/iansui/v1.020/OFL.txt
+========================================================================
+
+Copyright 2025 The Iansui Project Authors (https://github.com/ButTaiwan/iansui).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
 NotoSansBengali
 Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notosansbengali/OFL.txt
 ========================================================================
