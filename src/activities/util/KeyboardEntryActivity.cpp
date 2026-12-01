@@ -10,9 +10,6 @@
 #include "HapticFeedback.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
-#if CROSSPOINT_TYPING_SELFTEST
-#include "util/TypingSelfTest.h"  // TEMPORARY synthetic-typing harness
-#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -556,21 +553,15 @@ void KeyboardEntryActivity::requestFullUpdate() {
 }
 
 void KeyboardEntryActivity::loop() {
-  // An expired flash: clear it and repaint the key at rest through a window
-  // pass over just that key, so the last key of a burst cannot linger gray
-  // on the glass. Kept separate from requestFullUpdate(): this is the one
-  // request that wants the windowed repaint.
+  // An expired flash: drop it and repaint the whole screen through a full
+  // pass. The row-windowed scan under-drives its window on this panel — a
+  // windowed clear left the key resting gray while the front buffer believed
+  // it white, so nothing ever re-drove it — so the windowed key clear stays
+  // dormant until that scan is calibrated.
   if (flashArmed && millis() - flashArmedAt > FLASH_HOLD_MS) {
     interactions.clearFlash();
     flashArmed = false;
-    if (flashRectValid) {
-      clearKeyRect = flashRect;
-      clearKeyPending = true;
-      flashRectValid = false;
-      requestUpdate();
-    } else {
-      requestFullUpdate();  // no rect: repaint the full screen at rest
-    }
+    requestFullUpdate();
   }
 
   int tx = 0;
@@ -601,10 +592,6 @@ void KeyboardEntryActivity::loop() {
     int hx = 0;
     int hy = 0;
     const bool inContact = mappedInput.isScreenTouchHeld(hx, hy);
-#if CROSSPOINT_TYPING_SELFTEST
-    if (pressedDown || tapped || inContact)  // TEMPORARY harness probe
-      LOG_INF("TST", "kb touch down=%d tapped=%d held=%d at (%d,%d)", pressedDown, tapped, inContact, tx, ty);
-#endif
 
     const fui::TouchHoldRouter::Result result =
         touchRouter.update(interactions, pressedDown, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
@@ -615,17 +602,17 @@ void KeyboardEntryActivity::loop() {
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
         // Arm the buffer's tap flash so the full repaint showing the typed
-        // character also grays the key it came from. A frame countdown would
-        // clear it before a fast second tap's repaint ever paints (see the
-        // header note); the hold is on a wall clock, cleared in loop() above.
+        // character also flashes the key it came from. A frame countdown
+        // would clear it before a fast second tap's repaint ever paints (see
+        // the header note); the hold is on a wall clock, cleared in loop().
         interactions.setFlash(result.event.action, result.event.value);
         flashArmed = true;
         flashArmedAt = millis();
         fui::Rect rect;
         const bool foundRect = findPublishedRect(result.event.action, result.event.value, rect);
-        // The clear 400 ms later windows over this rect, so it must describe
-        // the layout that clear will paint: a layer-switching tap leaves it
-        // unset and its expiry falls back to a full repaint.
+        // The dormant windowed clear would repaint this rect; it only may if
+        // this tap kept the grid stable (a layer-switching tap leaves it
+        // unset). Kept armed for when the windowed scan is calibrated.
         flashRectValid = foundRect && gridSignature() == gridBefore;
         if (flashRectValid) flashRect = rect;
         // This tap owes the screen a full pass; render() only takes the
@@ -1059,27 +1046,22 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
   props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
   if (urlPanel) props.uniformKeyWidth = false;  // Shortcut rows stretch independently.
-  if (!mappedInput.hasTouch()) props.background = fui::Paint::none();
-  frame.target().fill(kbRect, props.background);
+  // The SDK's default panel fill is a light-gray dither behind the keys. This
+  // panel's fast refresh paths cannot drive gray ink back to full white, so a
+  // gray field in the keyboard band rests as visible speckle. Keys carry
+  // their own borders, so leave the band on the screen's white.
+  props.background = fui::Paint::none();
+  // Same reason for the tap flash: the default focused-style dither leaves gray
+  // pixels behind, so flash solid black instead. The whole flash cycle then
+  // drives only black/white pixels, which the fast DU pass converges cleanly
+  // in both directions.
+  props.flashStyle = fui::KeyFlashStyle::BlackFill;
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
   fui::keyboard(frame, keysRect, props);
   interactions.publish();
   interactionsReady = true;
-#if CROSSPOINT_TYPING_SELFTEST
-  {  // TEMPORARY harness: export the key hit rects for the synthetic typer.
-    const freeink::ui::Interaction* published = interactions.publishedData();
-    const int count = static_cast<int>(interactions.publishedCount());
-    int out = 0;
-    for (int i = 0; i < count && out < 80; ++i) {
-      const auto& rect = published[i].rect;
-      typing_selftest::keys[out++] = {rect.x, rect.y, rect.width, rect.height, published[i].value};
-    }
-    typing_selftest::keyCount = out;
-    typing_selftest::onKeysPublished();
-  }
-#endif
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
@@ -1105,8 +1087,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   static constexpr int kPad = 2;  // cover the key's border stroke
   const int x = static_cast<int>(clearKeyRect.x) - kPad;
   const int y = static_cast<int>(clearKeyRect.y) - kPad;
-  if (!renderer.displayGrayFrameLogicalRect(x, y, clearKeyRect.width + 2 * kPad,
-                                            clearKeyRect.height + 2 * kPad)) {
+  if (!renderer.displayGrayFrameLogicalRect(x, y, clearKeyRect.width + 2 * kPad, clearKeyRect.height + 2 * kPad)) {
     renderer.displayBufferAsync();
   }
 }
