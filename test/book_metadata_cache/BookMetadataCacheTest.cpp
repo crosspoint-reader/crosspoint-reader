@@ -151,3 +151,25 @@ TEST(BookMetadataCacheSizes, SpineIndexForSizeMatchesLinearScan) {
     }
   }
 }
+
+// A nav title with soft hyphens (Calibre adds them to every HTML file) is stored without them.
+TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
+  const ScopedTempDir tempDir;
+  zipEntrySizes.clear();
+  zipEntrySizes[chapterHref(0)] = 1000;
+  BookMetadataCache cache(tempDir.path().string());
+  ASSERT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+  cache.createSpineEntry(chapterHref(0));
+  ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+  cache.createTocEntry(
+      "\xC2\xAD"
+      "Ca\xC2\xADp\xC3\xADtu\xC2\xADlo 1\xC2\xAD"
+      // A soft hyphen between a letter and its combining mark must not stop them composing.
+      " caf"
+      "e\xC2\xAD\xCC\x81",
+      chapterHref(0), "", 1);
+  ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
+  ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
+  ASSERT_TRUE(cache.load());
+  EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
+}

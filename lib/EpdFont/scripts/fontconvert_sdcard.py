@@ -58,7 +58,12 @@ INTERVAL_PRESETS = {
     "ipa-chars":   [(0x0250, 0x02AF), (0x02B0, 0x02FF)],
     "punctuation": [(0x2000, 0x206F)],
     "cjk":         [(0x3000, 0x303F), (0x3040, 0x309F), (0x30A0, 0x30FF),
-                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF)],
+                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF),
+                    (0x3190, 0x319F),    # Kanbun reading marks: ㆑ ㆒
+                    (0x31F0, 0x31FF),    # Small katakana for Ainu: ㇰ ㇱ
+                    (0x3300, 0x33FF),    # CJK Compatibility: ㍉ ㎡
+                    (0xFE45, 0xFE46),    # Sesame emphasis dots: ﹅ ﹆
+                    (0x20B9F, 0x20B9F)], # 𠮟, the one jōyō kanji outside the main block
     "hangul":      [(0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F)],
     "cherokee":    [(0x13A0, 0x13FF), (0xAB70, 0xABBF)],
     "tifinagh":    [(0x2D30, 0x2D7F)],
@@ -66,7 +71,10 @@ INTERVAL_PRESETS = {
     # shaping_blob.SCRIPTS) is added below.
     # Symbol blocks commonly seen in scifi/popsci/literary fiction.
 
-    "symbols":     [(0x2070, 0x209F), (0x20A0, 0x20CF), (0x2150, 0x218F),
+    "symbols":     [(0x2070, 0x209F), (0x20A0, 0x20CF),
+                    (0x2100, 0x214F),    # Letterlike Symbols: ℃ №
+                    (0x2150, 0x218F),
+                    (0x2460, 0x24FF),    # Enclosed Alphanumerics: ① ⓪ Ⓐ ⑴
                     (0x2190, 0x21FF), (0x2200, 0x22FF), (0x2500, 0x257F),
                     (0x25A0, 0x25FF), (0x2600, 0x26FF), (0x2700, 0x27BF)],
     # Composite preset for English-language literary fiction including scifi/popsci.
