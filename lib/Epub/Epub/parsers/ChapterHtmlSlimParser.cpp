@@ -2067,9 +2067,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 // re-apply the same margins to the next text paragraph.
                 if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
                   BlockStyle resetStyle;
-                  resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
-                                             ? CssTextAlign::Justify
-                                             : static_cast<CssTextAlign>(self->paragraphAlignment);
+                  resetStyle.alignment =
+                      BlockStyle::defaultAlignment(static_cast<CssTextAlign>(self->paragraphAlignment));
                   self->currentTextBlock->setBlockStyle(resetStyle);
                 }
 
@@ -2267,8 +2266,13 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       auto blockStyle = userAlignmentBlockStyle;
       self->applyBlockFontScale(blockStyle, cssStyle, name);
       self->openBoxScope(blockStyle, cssStyle);
-      const auto accumulated =
+      auto accumulated =
           self->blockStyleStack.back().getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Horizontal);
+      // Ragged prose follows text direction after the book's block alignment is inherited.
+      if (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::PreferRagged) &&
+          accumulated.alignment == CssTextAlign::Left) {
+        accumulated.textAlignDefined = false;
+      }
       self->pushBlockStyle(accumulated);
       self->startNewTextBlock(accumulated.withoutBottom());
       if (!self->currentTextBlock) {
@@ -3037,9 +3041,7 @@ bool ChapterHtmlSlimParser::beginParse() {
   // The user's paragraph alignment is set as the default so child elements without explicit
   // text-align inherit it correctly through getCombinedBlockStyle.
   BlockStyle rootBlockStyle;
-  rootBlockStyle.alignment = (this->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
-                                 ? CssTextAlign::Justify
-                                 : static_cast<CssTextAlign>(this->paragraphAlignment);
+  rootBlockStyle.alignment = BlockStyle::defaultAlignment(static_cast<CssTextAlign>(paragraphAlignment));
   blockStyleStack.clear();
   blockStyleStack.reserve(8);
   blockStyleStack.push_back(rootBlockStyle);
@@ -3061,7 +3063,8 @@ bool ChapterHtmlSlimParser::beginParse() {
   tableLineVisibleOffsets.clear();
 
   auto paragraphAlignmentBlockStyle = BlockStyle();
-  paragraphAlignmentBlockStyle.textAlignDefined = true;
+  paragraphAlignmentBlockStyle.textAlignDefined =
+      paragraphAlignment != static_cast<uint8_t>(CssTextAlign::PreferRagged);
   const auto align = rootBlockStyle.alignment;
   paragraphAlignmentBlockStyle.alignment = align;
   startNewTextBlock(paragraphAlignmentBlockStyle);
