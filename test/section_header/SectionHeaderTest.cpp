@@ -95,13 +95,22 @@ TEST(SectionHeader, EveryTextSettingCounts) {
   EXPECT_FALSE(sameTypography(base, other));
 }
 
-TEST(SectionHeader, ViewportIsTheReadersToCompare) {
-  // Home can't know the reader's viewport (orientation, status bar); the reader still rebuilds.
-  const ReaderRenderSpec base = spec(1.2f);
-  ReaderRenderSpec other = base;
-  other.viewportWidth -= 20;
-  EXPECT_TRUE(sameTypography(base, other));
-  EXPECT_FALSE(sameLayout(base, other));
+// lpla's second case: finished in portrait, then the reader was switched to landscape.
+TEST(SectionHeader, HomeDropsTheLastPageAfterAnOrientationChange) {
+  const CachedSection cached = roundTrip(spec(1.2f), 4);
+  ReaderRenderSpec landscape = spec(1.2f);
+  landscape.viewportWidth = cached.spec.viewportHeight;
+  landscape.viewportHeight = cached.spec.viewportWidth;
+  EXPECT_FALSE(sectionheader::finalLayoutFor(true, cached.spec, cached.pageCount, landscape, 4));
+}
+
+TEST(SectionHeader, HomeDropsTheLastPageAfterAMarginChange) {
+  const CachedSection cached = roundTrip(spec(1.2f), 4);
+  ReaderRenderSpec narrower = spec(1.2f);
+  narrower.viewportWidth -= 20;
+  narrower.viewportHeight -= 20;
+  EXPECT_TRUE(sameTypography(cached.spec, narrower));
+  EXPECT_FALSE(sectionheader::finalLayoutFor(true, cached.spec, cached.pageCount, narrower, 4));
 }
 
 TEST(SectionHeader, PartialOrRecountedLayoutsAreNotTheEnd) {

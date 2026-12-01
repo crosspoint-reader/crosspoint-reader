@@ -121,7 +121,7 @@ class Section {
   // True when a partial file was loaded: pageCount is a watermark, not the chapter total.
   bool isPartial() const { return partial_; }
   // Whether spine's section file on disk is a finished layout of exactly `pageCount` pages, made with
-  // the text settings in `settings` (see sectionheader::finalLayoutFor()).
+  // the settings and viewport in `settings` (see sectionheader::finalLayoutFor()).
   static bool hasFinalFile(const std::string& cachePath, int spineIndex, uint16_t pageCount,
                            const ReaderRenderSpec& settings);
 

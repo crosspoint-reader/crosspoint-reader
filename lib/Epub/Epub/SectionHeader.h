@@ -45,12 +45,11 @@ void readSpec(In& in, ReaderRenderSpec& spec) {
 }
 
 // Whether a cached section still holds a book's last page for Home: a finished layout, of the
-// saved page count, made with the current text settings. The reader would rebuild a file whose
-// settings differ, and its page count with it. The viewport is not compared: it depends on the
-// reader's orientation and status bar, which Home does not know.
+// saved page count, made with the current settings and viewport. The reader would rebuild a file
+// whose layout differs, and its page count with it.
 inline bool finalLayoutFor(const bool finished, const ReaderRenderSpec& file, const uint16_t filePageCount,
                            const ReaderRenderSpec& settings, const uint16_t savedPageCount) {
-  return finished && filePageCount == savedPageCount && sameTypography(file, settings);
+  return finished && filePageCount == savedPageCount && sameLayout(file, settings);
 }
 
 }  // namespace sectionheader
