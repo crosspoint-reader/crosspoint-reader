@@ -124,6 +124,12 @@ struct BlockStyle {
     return result;
   }
 
+  static CssTextAlign defaultAlignment(CssTextAlign preference) {
+    if (preference == CssTextAlign::None || preference == CssTextAlign::PreferJustify) return CssTextAlign::Justify;
+    if (preference == CssTextAlign::PreferRagged) return CssTextAlign::Left;
+    return preference;
+  }
+
   // Create a BlockStyle from CSS style properties, resolving CssLength values to pixels
   // emSize is the current font line height, used for em/rem unit conversion
   // paragraphAlignment is the user's paragraphAlignment setting preference
@@ -150,11 +156,13 @@ struct BlockStyle {
       blockStyle.textIndentDefined = true;
     }
     blockStyle.textAlignDefined = cssStyle.hasTextAlign();
-    // User setting overrides CSS, unless "Book's Style" alignment setting is selected
-    if (paragraphAlignment == CssTextAlign::None) {
-      blockStyle.alignment = blockStyle.textAlignDefined ? cssStyle.textAlign : CssTextAlign::Justify;
-    } else {
-      blockStyle.alignment = paragraphAlignment;
+    blockStyle.alignment = defaultAlignment(paragraphAlignment);
+    const bool preferProse =
+        paragraphAlignment == CssTextAlign::PreferJustify || paragraphAlignment == CssTextAlign::PreferRagged;
+    const bool centeredOrRight =
+        cssStyle.textAlign == CssTextAlign::Center || cssStyle.textAlign == CssTextAlign::Right;
+    if (blockStyle.textAlignDefined && (paragraphAlignment == CssTextAlign::None || (preferProse && centeredOrRight))) {
+      blockStyle.alignment = cssStyle.textAlign;
     }
     blockStyle.pageBreakBefore = cssStyle.hasPageBreakBefore() && cssStyle.pageBreakBefore;
     blockStyle.pageBreakAfter = cssStyle.hasPageBreakAfter() && cssStyle.pageBreakAfter;
