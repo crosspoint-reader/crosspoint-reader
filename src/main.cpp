@@ -34,7 +34,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -974,6 +977,13 @@ void setup() {
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
 }
 
+static bool parseSerialNumber(const char* start, const char* end, long& value) {
+  char* next;
+  errno = 0;
+  value = strtol(start, &next, 10);
+  return next != start && next == end && errno != ERANGE && value >= 0;
+}
+
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
@@ -1068,24 +1078,30 @@ void loop() {
                                     : key == "PREV"  ? RemoteButton::Previous
                                                      : RemoteButton::None;
         logSerial.print(mappedInputManager.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
-      } else if (cmd.startsWith("LIGHT ")) {
+      } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
         // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
-        const long percent = cmd.substring(6).toInt();
-        if (Frontlight.present() && percent >= 0 && percent <= 100) {
+        long percent;
+        if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
+            percent <= 100) {
           if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
           Frontlight.setOn(percent > 0);
           logSerial.print("LIGHT_OK\n");
         } else {
           logSerial.print("LIGHT_ERR\n");
         }
-      } else if (cmd.startsWith("TAP ")) {
+      } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
         // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
         // top left, held ms milliseconds (default: lifted on the next loop pass).
         float fx = -1.0f;
         float fy = -1.0f;
-        unsigned long holdMs = 0;
-        if (sscanf(cmd.c_str() + 4, "%f %f %lu", &fx, &fy, &holdMs) >= 2 && fx >= 0 && fx <= 1 && fy >= 0 &&
-            fy <= 1) {
+        long holdMs = 0;
+        int afterX = 0, afterY = 0;
+        const char* args = cmd.c_str() + 3;
+        const char* end = cmd.c_str() + cmd.length();
+        if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
+            isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+            (args + afterY == end ||
+             (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
           // Inverse of GfxRenderer::tapToLogical's orientation mapping.
           float nx = fx;
           float ny = fy;
@@ -1105,8 +1121,7 @@ void loop() {
             default:
               break;
           }
-          gpio.injectTap(nx, ny, holdMs);
-          logSerial.print("TAP_OK\n");
+          logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
         } else {
           logSerial.print("TAP_ERR\n");
         }
@@ -1117,8 +1132,7 @@ void loop() {
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed ||
-                         mappedInputManager.hasRemoteClick();
+                         halTiltSensor.hadActivity() || remoteActed || mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {

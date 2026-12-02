@@ -208,7 +208,7 @@ bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
   return inputMgr.wasTouchPressedAt(nx, ny);
 }
 
-bool HalGPIO::wasTouchReleased() const { return tapPhase == 2 || inputMgr.wasTouchReleased(); }
+bool HalGPIO::wasTouchReleased() const { return tapPhase == 2 || (tapPhase == 0 && inputMgr.wasTouchReleased()); }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
   if (tapPhase == 1) {
@@ -233,7 +233,7 @@ bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wa
 
 void HalGPIO::suppressTouchContact() { inputMgr.suppressTouchContact(); }
 
-unsigned long HalGPIO::lastTouchHeldMs() const { return inputMgr.lastTouchHeldMs(); }
+unsigned long HalGPIO::lastTouchHeldMs() const { return tapPhase == 2 ? tapHoldMs : inputMgr.lastTouchHeldMs(); }
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);

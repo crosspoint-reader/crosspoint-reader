@@ -136,13 +136,15 @@ class HalGPIO {
   bool wasTouchActivity() const;
   // Serial test hook: touch down at normalized panel coordinates, held for
   // holdMs (at least this loop pass), then lifted as a tap.
-  void injectTap(float nx, float ny, unsigned long holdMs) {
+  bool injectTap(float nx, float ny, unsigned long holdMs) {
+    if (tapPhase != 0) return false;
     tapNx = nx;
     tapNy = ny;
     tapPhase = 1;
     tapPressEdge = true;
     tapDownMs = millis();
     tapHoldMs = holdMs;
+    return true;
   }
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
