@@ -325,6 +325,8 @@ for i_start, i_end in intervals:
         face = load_glyph(code_point)
         if face is None:  # only an unmapped TAB gets here
             face = load_glyph(ord(' '))
+            if face is None:
+                sys.exit("U+0009 is emitted with the space's advance, but no font maps U+0020")
             all_glyphs.append((GlyphProps(
                 width = 0, height = 0,
                 advance_x = fp4_from_ft16_16(face.glyph.linearHoriAdvance),
