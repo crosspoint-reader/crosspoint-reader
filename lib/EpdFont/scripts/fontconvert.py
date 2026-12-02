@@ -299,11 +299,15 @@ for i_start, i_end in unmerged_intervals:
         continue
     unvalidated_intervals.append((i_start, i_end))
 
+# A tab draws as blank space. When no font in the stack maps U+0009, it is
+# still emitted, as an empty glyph with the space's advance (see below).
+TAB = 0x09
+
 for i_start, i_end in unvalidated_intervals:
     start = i_start
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
-        if face is None:
+        if face is None and code_point != TAB:
             if start < code_point:
                 intervals.append((start, code_point - 1))
             start = code_point + 1
@@ -319,6 +323,18 @@ all_glyphs = []
 for i_start, i_end in intervals:
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
+        if face is None:  # only an unmapped TAB gets here
+            face = load_glyph(ord(' '))
+            if face is None:
+                sys.exit("U+0009 is emitted with the space's advance, but no font maps U+0020")
+            all_glyphs.append((GlyphProps(
+                width = 0, height = 0,
+                advance_x = fp4_from_ft16_16(face.glyph.linearHoriAdvance),
+                left = 0, top = 0,
+                data_length = 0, data_offset = total_size,
+                code_point = code_point,
+            ), b""))
+            continue
         bitmap = face.glyph.bitmap
 
         # Build out 4-bit greyscale bitmap
@@ -364,7 +380,7 @@ for i_start, i_end in intervals:
                 px = px << (4 - (bitmap.width * bitmap.rows) % 4) * 2
                 pixels2b.append(px)
         else:
-            # Downsample to 1-bit bitmap - treat any 2+ as black
+            # Downsample to 1-bit bitmap - treat 6+ (of 15, about 38% coverage) as black
             pixelsbw = []
             px = 0
             pitch = (bitmap.width // 2) + (bitmap.width % 2)
@@ -372,7 +388,7 @@ for i_start, i_end in intervals:
                 for x in range(bitmap.width):
                     px = px << 1
                     bm = pixels4g[y * pitch + (x // 2)]
-                    px += 1 if ((x & 1) == 0 and bm & 0xE > 0) or ((x & 1) == 1 and bm & 0xE0 > 0) else 0
+                    px += 1 if (bm >> ((x & 1) * 4)) & 0xF >= 6 else 0
 
                     if (y * bitmap.width + x) % 8 == 7:
                         pixelsbw.append(px)

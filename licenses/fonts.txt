@@ -485,11 +485,11 @@ http://scripts.sil.org/OFL
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
-Ubuntu and Ubuntu-Vietnamese
+Ubuntu Sans and Ubuntu-Vietnamese
 Source: lib/EpdFont/builtinFonts/source/Ubuntu
 ========================================================================
 
-Copyright 2011 Canonical Ltd.  Licensed under the Ubuntu Font Licence 1.0
+Copyright 2011, 2022, 2023 Canonical Ltd.  Licensed under the Ubuntu Font Licence 1.0
 
 -------------------------------
 UBUNTU FONT LICENCE Version 1.0
