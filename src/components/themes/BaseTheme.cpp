@@ -1076,9 +1076,8 @@ void BaseTheme::drawTopBar(GfxRenderer& renderer, std::string title, const int t
   int rightWidth = 0;
 
   // Battery sits in its corner, the clock next to it on the inner side.
-  int batteryWidth = 0;
   if (sb.showBattery) {
-    batteryWidth = metrics.batteryWidth;
+    int batteryWidth = metrics.batteryWidth;
     if (sb.showBatteryPercent) {
       const uint16_t percentage = powerManager.getBatteryPercentage();
       batteryWidth +=
@@ -1148,7 +1147,7 @@ void BaseTheme::drawBottomBar(GfxRenderer& renderer, const float bookProgress, c
   drawBarTitle(renderer, std::move(title), textY, leftWidth, rightWidth, marginLeft, marginRight);
 }
 
-void BaseTheme::drawReaderProgressBar(GfxRenderer& renderer, const size_t progressPercent) {
+void BaseTheme::drawReaderProgressBar(const GfxRenderer& renderer, const size_t progressPercent) {
   const auto sb = SETTINGS.statusBarSpec();
   if (!sb.showsProgressBar()) return;
   int marginTop, marginRight, marginBottom, marginLeft;

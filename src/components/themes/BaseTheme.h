@@ -307,7 +307,7 @@ class BaseTheme {
                             std::string title, int textY, bool isPageBookmarked = false,
                             bool pageCountEstimated = false);
   // Progress bar on the top or bottom screen edge, per the setting; progress is 0..100.
-  static void drawReaderProgressBar(GfxRenderer& renderer, size_t progress);
+  static void drawReaderProgressBar(const GfxRenderer& renderer, size_t progress);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;
