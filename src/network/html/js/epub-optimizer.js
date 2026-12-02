@@ -222,6 +222,22 @@ function safeSerialize(doc, originalContent) {
 }
 
 /**
+ * Repair malformed XHTML (e.g. unclosed tags, bare & or void elements) by
+ * reparsing through the browser's HTML5 parser and serializing back to XML.
+ * Returns { doc, text } only if the result passes strict XHTML parsing.
+ */
+function repairMalformedXhtml(xhtml, originalContent, parser) {
+  // Strip any leading XML declaration so the HTML5 parser doesn't turn it into
+  // a bogus <!--?xml ...?--> comment; safeSerialize restores it from originalContent.
+  const htmlInput = xhtml.replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, '');
+  const htmlDoc = parser.parseFromString(htmlInput, 'text/html');
+  const repaired = safeSerialize(htmlDoc, originalContent);
+  const xmlDoc = parser.parseFromString(repaired, 'application/xhtml+xml');
+  if (xmlDoc.querySelector('parsererror')) return null;
+  return { doc: xmlDoc, text: repaired };
+}
+
+/**
  * Extract main identifier from OPF for NCX sync. DOMParser with regex fallback.
  */
 function extractIdentifier(opfContent) {
@@ -1449,8 +1465,18 @@ async function convertEpubFile(file, progressCallback) {
     // Use DOMParser for all img modifications: remove width/height and handle split images
     try {
       const parser = new DOMParser();
-      const doc = parser.parseFromString(t, 'application/xhtml+xml');
-      const parseError = doc.querySelector('parsererror');
+      let doc = parser.parseFromString(t, 'application/xhtml+xml');
+      let parseError = doc.querySelector('parsererror');
+
+      if (parseError) {
+        const repaired = repairMalformedXhtml(t, content, parser);
+        if (repaired) {
+          doc = repaired.doc;
+          t = repaired.text;
+          parseError = null;
+          logFix('Malformed XHTML', escapeHtml(xhtmlPath.split('/').pop()));
+        }
+      }
 
       if (!parseError) {
         let modified = false;
