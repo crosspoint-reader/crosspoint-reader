@@ -125,12 +125,14 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   tapPressEdge = false;
   if (tapPhase == 2) {
     tapPhase = 0;
   } else if (tapPhase == 1 && millis() - tapDownMs >= tapHoldMs) {
     tapPhase = 2;
   }
+#endif
   const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
   capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
   previousCapacitivePageButtons = pageButtons;
@@ -191,41 +193,54 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
 bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase == 2) {
     nx = tapNx;
     ny = tapNy;
     return true;
   }
+#endif
   return inputMgr.wasTouchTap(nx, ny);
 }
 
 bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPressEdge) {
     nx = tapNx;
     ny = tapNy;
     return true;
   }
+#endif
   return inputMgr.wasTouchPressedAt(nx, ny);
 }
 
-bool HalGPIO::wasTouchReleased() const { return tapPhase == 2 || (tapPhase == 0 && inputMgr.wasTouchReleased()); }
+bool HalGPIO::wasTouchReleased() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase != 0) return tapPhase == 2;
+#endif
+  return inputMgr.wasTouchReleased();
+}
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase == 1) {
     nx = tapNx;
     ny = tapNy;
     heldMs = millis() - tapDownMs;
     return true;
   }
+#endif
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
 }
 
 bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase == 1) {
     nx = tapNx;
     ny = tapNy;
     return true;
   }
+#endif
   return inputMgr.isTouchHeldAt(nx, ny);
 }
 
@@ -233,13 +248,23 @@ bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wa
 
 void HalGPIO::suppressTouchContact() { inputMgr.suppressTouchContact(); }
 
-unsigned long HalGPIO::lastTouchHeldMs() const { return tapPhase == 2 ? tapHoldMs : inputMgr.lastTouchHeldMs(); }
+unsigned long HalGPIO::lastTouchHeldMs() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 2) return tapHoldMs;
+#endif
+  return inputMgr.lastTouchHeldMs();
+}
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 
-bool HalGPIO::wasTouchActivity() const { return tapPhase != 0 || inputMgr.wasTouchActivity(); }
+bool HalGPIO::wasTouchActivity() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase != 0) return true;
+#endif
+  return inputMgr.wasTouchActivity();
+}
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
