@@ -3355,7 +3355,15 @@ function getWsUrl() {
 // Upload file via WebSocket (faster, binary protocol)
 function uploadFileWebSocket(file, onProgress, onComplete, onError) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(getWsUrl());
+    let ws;
+    try {
+      ws = new WebSocket(getWsUrl());
+    } catch (err) {
+      // A browser refuses ws:// from an HTTPS page; the caller then uploads over HTTP.
+      console.error('[WS] Could not open:', err);
+      reject(new Error('WebSocket connection failed'));
+      return;
+    }
     currentUploadWs = ws;
     let uploadStarted = false;
     let sendingChunks = false;
