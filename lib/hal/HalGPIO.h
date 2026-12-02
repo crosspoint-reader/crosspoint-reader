@@ -47,6 +47,13 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+  // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
+  float tapNx = 0.0f;
+  float tapNy = 0.0f;
+  uint8_t tapPhase = 0;
+  unsigned long tapDownMs = 0;
+  unsigned long tapHoldMs = 0;
+  bool tapPressEdge = false;
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };
@@ -127,6 +134,16 @@ class HalGPIO {
   unsigned long lastTouchHeldMs() const;
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
   bool wasTouchActivity() const;
+  // Serial test hook: touch down at normalized panel coordinates, held for
+  // holdMs (at least this loop pass), then lifted as a tap.
+  void injectTap(float nx, float ny, unsigned long holdMs) {
+    tapNx = nx;
+    tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+  }
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
   // Verify that the physical power button remains held through input debounce.
