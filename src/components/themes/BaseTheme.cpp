@@ -1092,9 +1092,11 @@ void BaseTheme::drawTopBar(GfxRenderer& renderer, std::string title, const int t
   char timeBuf[9];
   if (sb.showClock && halClock.isAvailable() && halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h)) {
     const int clockWidth = renderer.getTextWidth(SMALL_FONT_ID, timeBuf);
-    int& cluster = sb.batteryRight ? rightWidth : leftWidth;
+    // The clock has its own corner setting. Beside the battery it goes on the inner side of it.
+    const bool clockRight = !sb.clockOnLeft;
+    int& cluster = clockRight ? rightWidth : leftWidth;
     const int gap = cluster > 0 ? clusterGap : 0;
-    const int clockX = sb.batteryRight ? rightX - cluster - gap - clockWidth : leftX + cluster + gap;
+    const int clockX = clockRight ? rightX - cluster - gap - clockWidth : leftX + cluster + gap;
     renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
     cluster += gap + clockWidth;
   }

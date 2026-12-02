@@ -30,6 +30,10 @@ const StrId batteryPositionNames[LEFT_RIGHT_ITEMS] = {StrId::STR_DIR_LEFT, StrId
 constexpr int EDGE_ITEMS = CrossPointSettings::PROGRESS_BAR_POSITION_COUNT;
 const StrId edgeNames[EDGE_ITEMS] = {StrId::STR_BOTTOM, StrId::STR_TOP};
 
+// Index == CrossPointSettings::STATUS_BAR_CLOCK_MODE: hidden, or the corner of the status bar the clock sits in.
+constexpr int CLOCK_ITEMS = CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT;
+const StrId clockNames[CLOCK_ITEMS] = {StrId::STR_HIDE, StrId::STR_DIR_RIGHT, StrId::STR_DIR_LEFT};
+
 const int verticalPreviewTextPadding = 40;
 
 }  // namespace
@@ -50,6 +54,7 @@ void StatusBarSettingsActivity::onEnter() {
   if (SETTINGS.statusBarProgressBarThickness >= PROGRESS_BAR_THICKNESS_ITEMS) {
     SETTINGS.statusBarProgressBarThickness = CrossPointSettings::STATUS_BAR_PROGRESS_BAR_THICKNESS::PROGRESS_BAR_NORMAL;
   }
+  if (SETTINGS.statusBarClock >= CLOCK_ITEMS) SETTINGS.statusBarClock = CrossPointSettings::STATUS_BAR_CLOCK_HIDE;
   if (SETTINGS.statusBarBatteryPosition >= LEFT_RIGHT_ITEMS) {
     SETTINGS.statusBarBatteryPosition = CrossPointSettings::BATTERY_LEFT;
   }
@@ -142,10 +147,11 @@ void StatusBarSettingsActivity::handleSelection() {
       SETTINGS.statusBarBatteryPosition = (SETTINGS.statusBarBatteryPosition + 1) % LEFT_RIGHT_ITEMS;
       break;
     case Row::Clock:
-      SETTINGS.statusBarClock = SETTINGS.statusBarClock != CrossPointSettings::STATUS_BAR_CLOCK_HIDE
-                                    ? CrossPointSettings::STATUS_BAR_CLOCK_HIDE
-                                    : CrossPointSettings::STATUS_BAR_CLOCK_RIGHT;
-      break;
+      optionPopup.show(StrId::STR_CLOCK, clockNames, CLOCK_ITEMS, SETTINGS.statusBarClock, [this](int idx) {
+        SETTINGS.statusBarClock = idx;
+        SETTINGS.saveToFile();
+      });
+      return;
     case Row::TopTitle:
       optionPopup.show(StrId::STR_TOP_BAR_TITLE, titleNames, TITLE_ITEMS, SETTINGS.statusBarTitle, [this](int idx) {
         SETTINGS.statusBarTitle = idx;
@@ -219,6 +225,8 @@ std::string StatusBarSettingsActivity::rowValueText(const Row row) const {
   switch (row) {
     case Row::BatteryPosition:
       return I18N.get(batteryPositionNames[SETTINGS.statusBarBatteryPosition]);
+    case Row::Clock:
+      return I18N.get(clockNames[SETTINGS.statusBarClock]);
     case Row::TopTitle:
       return I18N.get(titleNames[SETTINGS.statusBarTitle]);
     case Row::BottomTitle:
@@ -264,9 +272,6 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
     switch (rows_[i]) {
       case Row::Battery:
         GUI.setCheckboxRow(rowItems_[i], SETTINGS.statusBarBattery);
-        break;
-      case Row::Clock:
-        GUI.setCheckboxRow(rowItems_[i], SETTINGS.statusBarClock != CrossPointSettings::STATUS_BAR_CLOCK_HIDE);
         break;
       case Row::PageCount:
         GUI.setCheckboxRow(rowItems_[i], SETTINGS.statusBarChapterPageCount);

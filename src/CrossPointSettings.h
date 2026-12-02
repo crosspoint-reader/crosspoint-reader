@@ -281,7 +281,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t statusBarBottomTitle = HIDE_TITLE;
   uint8_t statusBarProgressBarPosition = PROGRESS_BAR_BOTTOM;
   // Clock display in status bar (any board whose RTC probe succeeds)
-  uint8_t statusBarClock = STATUS_BAR_CLOCK_RIGHT;  // on/off; the clock sits next to the battery
+  uint8_t statusBarClock = STATUS_BAR_CLOCK_LEFT;  // Hide, or the corner of the status bar the clock sits in
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48
   // (48 = UTC+0). Superseded by clockTimezone; read once by
   // timezones::activeIndex() when clockTimezone is unset.
@@ -516,6 +516,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // Reader layout (EPUB, FB2): each item belongs to exactly one bar.
     bool batteryRight = false;
     bool showClock = false;
+    bool clockOnLeft = false;
     uint8_t topTitleMode = HIDE_TITLE;     // STATUS_BAR_TITLE
     uint8_t bottomTitleMode = HIDE_TITLE;  // STATUS_BAR_TITLE
     bool progressAtTop = false;

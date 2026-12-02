@@ -32,8 +32,10 @@ Each item belongs to exactly one bar, so nothing is crowded. Settings > Reader h
 the bottom bar) and, as its own entry, **Progress Bar**:
 
 - **Status bar** (always at the top): battery (icon and percentage), clock, and a title (book or chapter). The battery
-  sits in a corner of your choice, left or right, with the clock beside it: left is battery then clock, right is clock
-  then battery. The clock needs a Picco with a working real-time clock; set the time under Settings > System > Clock.
+  sits in the left or right corner, as you choose. The clock has its own setting: hidden, left or right. On the same
+  side as the battery, the clock sits beside it on the inner side (battery then clock on the left, clock then battery
+  on the right); on the other side it takes that corner. The clock needs a Picco with a working real-time clock; set
+  the time under Settings > System > Clock.
 - **Bottom bar:** chapter page count in the left corner, book progress percentage in the right corner, and its own
   title setting in the middle.
 - **Progress bar:** book or chapter progress, thickness, and which screen edge it sits on (top or bottom), separately

@@ -340,6 +340,7 @@ CrossPointSettings::StatusBarSpec CrossPointSettings::statusBarSpec() const {
   spec.bottomTitleMode = statusBarBottomTitle;
   spec.batteryRight = statusBarBatteryPosition == BATTERY_RIGHT;
   spec.showClock = statusBarClock != STATUS_BAR_CLOCK_HIDE;
+  spec.clockOnLeft = statusBarClock == STATUS_BAR_CLOCK_LEFT;
   spec.progressAtTop = statusBarProgressBarPosition == PROGRESS_BAR_TOP;
   spec.showBattery = statusBarBattery != 0;
   spec.showBatteryPercent = hideBatteryPercentage == HIDE_NEVER;
