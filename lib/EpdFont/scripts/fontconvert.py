@@ -299,11 +299,15 @@ for i_start, i_end in unmerged_intervals:
         continue
     unvalidated_intervals.append((i_start, i_end))
 
+# A tab draws as blank space. When no font in the stack maps U+0009, it is
+# still emitted, as an empty glyph with the space's advance (see below).
+TAB = 0x09
+
 for i_start, i_end in unvalidated_intervals:
     start = i_start
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
-        if face is None:
+        if face is None and code_point != TAB:
             if start < code_point:
                 intervals.append((start, code_point - 1))
             start = code_point + 1
@@ -319,6 +323,16 @@ all_glyphs = []
 for i_start, i_end in intervals:
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
+        if face is None:  # only an unmapped TAB gets here
+            face = load_glyph(ord(' '))
+            all_glyphs.append((GlyphProps(
+                width = 0, height = 0,
+                advance_x = fp4_from_ft16_16(face.glyph.linearHoriAdvance),
+                left = 0, top = 0,
+                data_length = 0, data_offset = total_size,
+                code_point = code_point,
+            ), b""))
+            continue
         bitmap = face.glyph.bitmap
 
         # Build out 4-bit greyscale bitmap
