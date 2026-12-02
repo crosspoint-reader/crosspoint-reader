@@ -334,7 +334,13 @@ CrossPointSettings::StatusBarSpec CrossPointSettings::statusBarSpec() const {
   StatusBarSpec spec;
   spec.showChapterPageCount = statusBarChapterPageCount != 0;
   spec.showBookProgressPercent = statusBarBookProgressPercentage != 0;
-  spec.titleMode = statusBarTitle;
+  // The old single bar (XTC overlay) shows whichever title is set.
+  spec.titleMode = statusBarTitle != HIDE_TITLE ? statusBarTitle : statusBarBottomTitle;
+  spec.topTitleMode = statusBarTitle;
+  spec.bottomTitleMode = statusBarBottomTitle;
+  spec.batteryRight = statusBarBatteryPosition == BATTERY_RIGHT;
+  spec.showClock = statusBarClock != STATUS_BAR_CLOCK_HIDE;
+  spec.progressAtTop = statusBarProgressBarPosition == PROGRESS_BAR_TOP;
   spec.showBattery = statusBarBattery != 0;
   spec.showBatteryPercent = hideBatteryPercentage == HIDE_NEVER;
   spec.clockMode = statusBarClock;
@@ -343,7 +349,6 @@ CrossPointSettings::StatusBarSpec CrossPointSettings::statusBarSpec() const {
   spec.progressBarHeightPx =
       statusBarProgressBar != HIDE_PROGRESS ? static_cast<uint8_t>((statusBarProgressBarThickness + 1) * 2) : 0;
   spec.xtcMode = xtcStatusBarMode;
-  spec.atTop = statusBarPosition == STATUS_BAR_POSITION_TOP;
   return spec;
 }
 

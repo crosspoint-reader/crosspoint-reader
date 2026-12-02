@@ -26,11 +26,22 @@ Settings > UI Theme > **Lyra Carousel**. It keeps Lyra's menus and replaces the 
 The carousel shows the five most recent books. Covers are generated at a larger size, so the first visit to Home may take
 a moment.
 
-### Status bar at the top (EPUB)
+### Reader bars: top bar, bottom bar, progress bar (EPUB and FB2)
 
-Settings > Customise Status Bar > **Status Bar Position**: Bottom (default) or Top. At the top, the progress bar runs
-along the top edge and the text line sits below it. The page text moves down by the same amount, so the page keeps its
-size and cached chapters do not need rebuilding. This applies to EPUB books only; XTC has its own Top/Bottom option.
+Settings > Customise Status Bar has three screens. Each item belongs to exactly one bar, so nothing is crowded:
+
+- **Top bar:** battery (icon and percentage), clock, and a title (book or chapter). The battery sits in a corner of your
+  choice, left or right, with the clock beside it: left is battery then clock, right is clock then battery. The clock
+  needs a Picco with a working real-time clock; set the time under Settings > System > Clock.
+- **Bottom bar:** chapter page count in the left corner, book progress percentage in the right corner, and its own
+  title setting in the middle.
+- **Progress bar:** book or chapter progress, thickness, and which screen edge it sits on (top or bottom), separately
+  from the two bars.
+
+The top and bottom bar screens show a live preview of that bar. A bar with nothing switched on is hidden and takes no
+space, so the page grows to fill it; changing how much space the bars take rebuilds the cached chapters once. The
+bookmark icon sits next to the page count, and the auto page turn and Bluetooth messages replace the bottom (or top)
+title while they are active. XTC books keep their own Hide/Bottom/Top setting and one combined bar.
 
 ### FB2 books
 

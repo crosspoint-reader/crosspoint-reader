@@ -862,8 +862,7 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
                               const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated,
-                              const bool atTop) {
+                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -875,16 +874,12 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   const auto screenHeight = renderer.getScreenHeight();
   const int statusBarHeight =
       fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getInstance().getStatusBarHeight();
-  // At the top the progress bar hugs the screen edge and the text line sits below it.
-  const int topBarBlock = UITheme::getInstance().getProgressBarHeight();
-  auto textY = atTop ? orientedMarginTop + topBarBlock + 2
-                     : screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom - 4 +
-                           BoardConfig::ACTIVE.statusBarOffsetY;
+  auto textY =
+      screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom - 4 + BoardConfig::ACTIVE.statusBarOffsetY;
 
-  // The side clusters sit in the corners on the status bar's side: clear the panel's rounded corners too.
-  const int corner = atTop ? BoardConfig::ACTIVE.cornerRadius
-                           : (BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
-                                                                          : BoardConfig::ACTIVE.cornerRadius);
+  // The side clusters sit in the bottom corners: clear the panel's rounded corners too.
+  const int corner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
+                                                                 : BoardConfig::ACTIVE.cornerRadius;
   const int leftClusterX = metrics.statusBarHorizontalMargin + std::max(orientedMarginLeft, corner) + 1;
   const int rightClusterX =
       renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - std::max(orientedMarginRight, corner);
@@ -929,14 +924,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       // Chapter progress
       progress = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) * 100 : 0;
     }
-    if (atTop) {
-      const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
-      const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
-      const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
-      const int barWidth = progressBarMaxWidth * progress / 100;
-      // Fills the top inset too, mirroring the bottom bar.
-      renderer.fillRect(barMarginLeft, 0, barWidth, orientedMarginTop + sb.progressBarHeightPx, true);
-    } else if (BoardConfig::isEegoA4() && fillMargin) {
+    if (BoardConfig::isEegoA4() && fillMargin) {
       // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling
       // the bottom inset. Its top row sits edgeGap px above the panel edge and
       // it fills down to the edge, so no gap shows under it at any viewing
@@ -1041,6 +1029,156 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
                       titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + orientedMarginLeft +
                           (availableTitleSpace - titleWidth) / 2,
                       textY, title.c_str());
+  }
+}
+
+namespace {
+// Title in the middle of a bar: centred on the screen when it fits between the two corner clusters, otherwise
+// centred in the room that is left, and cut to fit.
+void drawBarTitle(const GfxRenderer& renderer, std::string title, const int textY, const int leftClusterWidth,
+                  const int rightClusterWidth, const int marginLeft, const int marginRight) {
+  if (title.empty()) return;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int usableWidth =
+      renderer.getScreenWidth() - (metrics.statusBarHorizontalMargin * 2) - marginLeft - marginRight;
+  const int titleMarginLeft = leftClusterWidth + 30;
+  const int titleMarginRight = rightClusterWidth + 30;
+
+  int titleMarginLeftAdjusted = std::max(titleMarginLeft, titleMarginRight);
+  int availableTitleSpace = usableWidth - 2 * titleMarginLeftAdjusted;
+  int titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+  if (titleWidth > availableTitleSpace) {
+    availableTitleSpace = usableWidth - titleMarginLeft - titleMarginRight;
+    titleMarginLeftAdjusted = titleMarginLeft;
+  }
+  if (titleWidth > availableTitleSpace) {
+    title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), availableTitleSpace);
+    titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+  }
+  renderer.drawText(
+      SMALL_FONT_ID,
+      titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + marginLeft + (availableTitleSpace - titleWidth) / 2,
+      textY, title.c_str());
+}
+}  // namespace
+
+void BaseTheme::drawTopBar(GfxRenderer& renderer, std::string title, const int textY) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  const auto sb = SETTINGS.statusBarSpec();
+
+  const int corner = BoardConfig::ACTIVE.cornerRadius;
+  const int leftX = metrics.statusBarHorizontalMargin + std::max(marginLeft, corner) + 1;
+  const int rightX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - std::max(marginRight, corner);
+  constexpr int clusterGap = 10;
+  int leftWidth = 0;
+  int rightWidth = 0;
+
+  // Battery sits in its corner, the clock next to it on the inner side.
+  int batteryWidth = 0;
+  if (sb.showBattery) {
+    batteryWidth = metrics.batteryWidth;
+    if (sb.showBatteryPercent) {
+      const uint16_t percentage = powerManager.getBatteryPercentage();
+      batteryWidth +=
+          batteryPercentSpacing + renderer.getTextWidth(SMALL_FONT_ID, (std::to_string(percentage) + "%").c_str());
+    }
+    const int batteryX = sb.batteryRight ? rightX - batteryWidth : leftX;
+    GUI.drawBatteryLeft(renderer, Rect{batteryX, textY, metrics.batteryWidth, metrics.batteryHeight},
+                        sb.showBatteryPercent);
+    (sb.batteryRight ? rightWidth : leftWidth) = batteryWidth;
+  }
+
+  char timeBuf[9];
+  if (sb.showClock && halClock.isAvailable() && halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h)) {
+    const int clockWidth = renderer.getTextWidth(SMALL_FONT_ID, timeBuf);
+    int& cluster = sb.batteryRight ? rightWidth : leftWidth;
+    const int gap = cluster > 0 ? clusterGap : 0;
+    const int clockX = sb.batteryRight ? rightX - cluster - gap - clockWidth : leftX + cluster + gap;
+    renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
+    cluster += gap + clockWidth;
+  }
+
+  drawBarTitle(renderer, std::move(title), textY, leftWidth, rightWidth, marginLeft, marginRight);
+}
+
+void BaseTheme::drawBottomBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
+                              const int pageCount, std::string title, const int textY, const bool isPageBookmarked,
+                              const bool pageCountEstimated) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  const auto sb = SETTINGS.statusBarSpec();
+
+  const int corner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
+                                                                 : BoardConfig::ACTIVE.cornerRadius;
+  const int leftX = metrics.statusBarHorizontalMargin + std::max(marginLeft, corner) + 1;
+  const int rightX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - std::max(marginRight, corner);
+  int leftWidth = 0;
+  int rightWidth = 0;
+
+  // Chapter page count in the left corner; a "~" marks a count that is still being worked out.
+  if (sb.showChapterPageCount) {
+    char countStr[24];
+    snprintf(countStr, sizeof(countStr), "%d/%d", currentPage, pageCount);
+    renderer.drawText(SMALL_FONT_ID, leftX, textY, countStr);
+    leftWidth = renderer.getTextWidth(SMALL_FONT_ID, countStr);
+    if (pageCountEstimated) {
+      const int estimateY = textY + (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
+      renderer.drawText(UI_10_FONT_ID, leftX + leftWidth + 2, estimateY, "~");
+      leftWidth += 2 + renderer.getTextWidth(UI_10_FONT_ID, "~");
+    }
+  }
+
+  if (isPageBookmarked) {
+    const int gap = leftWidth > 0 ? bookmarkStatusIconGap : 0;
+    drawBookmarkStatusIcon(renderer, leftX + leftWidth + gap, textY + 5);
+    leftWidth += bookmarkStatusIconWidth + gap;
+  }
+
+  // Book percentage in the right corner.
+  if (sb.showBookProgressPercent) {
+    char percentStr[8];
+    snprintf(percentStr, sizeof(percentStr), "%.0f%%", bookProgress);
+    rightWidth = renderer.getTextWidth(SMALL_FONT_ID, percentStr);
+    renderer.drawText(SMALL_FONT_ID, rightX - rightWidth, textY, percentStr);
+  }
+
+  drawBarTitle(renderer, std::move(title), textY, leftWidth, rightWidth, marginLeft, marginRight);
+}
+
+void BaseTheme::drawReaderProgressBar(GfxRenderer& renderer, const size_t progressPercent) {
+  const auto sb = SETTINGS.statusBarSpec();
+  if (!sb.showsProgressBar()) return;
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  const size_t progress = std::min<size_t>(progressPercent, 100);
+  const int screenWidth = renderer.getScreenWidth();
+  const int screenHeight = renderer.getScreenHeight();
+
+  if (sb.progressAtTop) {
+    // Fills the top inset too, mirroring the bottom bar.
+    renderer.fillRect(0, 0, static_cast<int>(screenWidth * progress / 100), marginTop + sb.progressBarHeightPx, true);
+  } else if (BoardConfig::isEegoA4()) {
+    // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling the bottom inset. Its top row sits
+    // edgeGap px above the panel edge and it fills down to the edge, so no gap shows under it at any viewing
+    // angle. Both ends stop where the rounded corners start to cut in.
+    constexpr int edgeGap = 7;
+    const int radius = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
+                                                                   : BoardConfig::ACTIVE.cornerRadius;
+    const int barY = screenHeight - edgeGap - sb.progressBarHeightPx;
+    const int d = std::max(0, radius - edgeGap);
+    const int intrusion =
+        radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
+    const int barLeft = std::max(marginLeft, intrusion + 1);
+    const int barRight = screenWidth - std::max(marginRight, intrusion + 1);
+    const int barWidth = std::max(0, barRight - barLeft) * static_cast<int>(progress) / 100;
+    renderer.fillRect(barLeft, barY, barWidth, sb.progressBarHeightPx + edgeGap, true);
+  } else {
+    const int barY = screenHeight - marginBottom - sb.progressBarHeightPx + 1;
+    renderer.fillRect(0, barY, static_cast<int>(screenWidth * progress / 100),
+                      sb.progressBarHeightPx + marginBottom - 1, true);
   }
 }
 

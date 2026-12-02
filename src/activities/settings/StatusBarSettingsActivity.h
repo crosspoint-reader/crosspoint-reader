@@ -4,38 +4,56 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
-// Reader status bar configuration activity
+// Reader bar configuration: a menu of three screens (top bar, bottom bar, progress bar). The top and bottom bar
+// screens show a live preview of that bar.
 class StatusBarSettingsActivity final : public UiListActivity {
  public:
   explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
-  // Must equal ITEM_COUNT in the .cpp (static_assert'd there) — the max
-  // possible row count (RTC-equipped devices show all of them).
-  static constexpr int MAX_STATUS_BAR_ITEMS = 9;
+  // The most rows any screen shows.
+  static constexpr int MAX_ROWS = 4;
 
   void onEnter() override;
   void render(RenderLock&&) override;
 
  private:
+  enum class Page : uint8_t { Menu, Top, Bottom, Progress };
+  enum class Row : uint8_t {
+    OpenTop,
+    OpenBottom,
+    OpenProgress,
+    Battery,
+    BatteryPosition,
+    Clock,
+    TopTitle,
+    BottomTitle,
+    PageCount,
+    BookPercent,
+    ProgressMode,
+    ProgressThickness,
+    ProgressPosition,
+  };
+
   OptionPopup optionPopup;
+  Page page = Page::Menu;
+  Row rows_[MAX_ROWS]{};
+  int rowCount = 0;
 
-  // Decided in onEnter() based on halClock.isAvailable() so clock entries are hidden on X4.
-  int visibleItemCount = 0;
-
-  int listCount() const override { return visibleItemCount; }
+  int listCount() const override { return rowCount; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
+  void onBackButton() override;
 
-  std::string rowValueText(int index);
-
+  void showPage(Page next);
   void handleSelection();
+  static StrId rowLabelId(Row row);
+  std::string rowValueText(Row row) const;
+  bool previewShown() const { return page == Page::Top || page == Page::Bottom; }
+  const char* pageTitle() const;
 
-  // Row storage: MAX_STATUS_BAR_ITEMS is a compile-time constant, so
-  // fixed-capacity storage avoids any heap allocation for the row list.
-  // Labels are set once in onEnter() (visibleItemCount is decided there);
-  // buildScreen() only refreshes the live value text (rowValues_) by
-  // assigning into the existing strings (no array growth).
-  std::string rowValues_[MAX_STATUS_BAR_ITEMS];
-  freeink::ui::ListItem rowItems_[MAX_STATUS_BAR_ITEMS]{};
+  // Fixed-capacity row storage: no heap allocation for the list. Labels are set when a page is shown;
+  // buildScreen() only refreshes the live value text.
+  std::string rowValues_[MAX_ROWS];
+  freeink::ui::ListItem rowItems_[MAX_ROWS]{};
 };

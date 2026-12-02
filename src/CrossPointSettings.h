@@ -60,7 +60,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     XTC_STATUS_BAR_MODE_COUNT
   };
 
-  enum STATUS_BAR_POSITION { STATUS_BAR_POSITION_BOTTOM = 0, STATUS_BAR_POSITION_TOP = 1, STATUS_BAR_POSITION_COUNT };
+  // Reader bars: a top bar (battery, clock, title), a bottom bar (page count, percentage, title) and a progress bar
+  // that sits on either edge.
+  enum STATUS_BAR_BATTERY_POSITION { BATTERY_LEFT = 0, BATTERY_RIGHT = 1, STATUS_BAR_BATTERY_POSITION_COUNT };
+  enum PROGRESS_BAR_POSITION { PROGRESS_BAR_BOTTOM = 0, PROGRESS_BAR_TOP = 1, PROGRESS_BAR_POSITION_COUNT };
 
   enum STATUS_BAR_CLOCK_MODE {
     STATUS_BAR_CLOCK_HIDE = 0,
@@ -271,12 +274,14 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t statusBarBookProgressPercentage = 1;
   uint8_t statusBarProgressBar = HIDE_PROGRESS;
   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
-  uint8_t statusBarTitle = CHAPTER_TITLE;
+  uint8_t statusBarTitle = HIDE_TITLE;  // top bar
   uint8_t statusBarBattery = 1;
   uint8_t xtcStatusBarMode = XTC_STATUS_BAR_HIDE;
-  uint8_t statusBarPosition = STATUS_BAR_POSITION_BOTTOM;  // EPUB reader only
+  uint8_t statusBarBatteryPosition = BATTERY_LEFT;  // top bar: corner the battery sits in; the clock is next to it
+  uint8_t statusBarBottomTitle = HIDE_TITLE;
+  uint8_t statusBarProgressBarPosition = PROGRESS_BAR_BOTTOM;
   // Clock display in status bar (any board whose RTC probe succeeds)
-  uint8_t statusBarClock = STATUS_BAR_CLOCK_HIDE;
+  uint8_t statusBarClock = STATUS_BAR_CLOCK_RIGHT;  // on/off; the clock sits next to the battery
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48
   // (48 = UTC+0). Superseded by clockTimezone; read once by
   // timezones::activeIndex() when clockTimezone is unset.
@@ -507,7 +512,20 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     uint8_t progressBarMode = HIDE_PROGRESS;  // STATUS_BAR_PROGRESS_BAR
     uint8_t progressBarHeightPx = 0;          // (thickness+1)*2; 0 when the bar is hidden
     uint8_t xtcMode = XTC_STATUS_BAR_HIDE;    // XTC_STATUS_BAR_MODE
-    bool atTop = false;                       // EPUB reader: bar above the page
+
+    // Reader layout (EPUB, FB2): each item belongs to exactly one bar.
+    bool batteryRight = false;
+    bool showClock = false;
+    uint8_t topTitleMode = HIDE_TITLE;     // STATUS_BAR_TITLE
+    uint8_t bottomTitleMode = HIDE_TITLE;  // STATUS_BAR_TITLE
+    bool progressAtTop = false;
+    // Hardware-agnostic layout reservation passes clockAvailable=true; drawing passes halClock.isAvailable().
+    bool topBarVisible(bool clockAvailable) const {
+      return showBattery || (showClock && clockAvailable) || topTitleMode != HIDE_TITLE;
+    }
+    bool bottomBarVisible() const {
+      return showChapterPageCount || showBookProgressPercent || bottomTitleMode != HIDE_TITLE;
+    }
 
     bool showsProgressBar() const { return progressBarMode != HIDE_PROGRESS; }
     bool showsTitle() const { return titleMode != HIDE_TITLE; }

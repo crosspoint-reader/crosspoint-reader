@@ -192,6 +192,50 @@ int UITheme::getReaderStatusBarHeight() {
   return getStatusBarHeight() - (BoardConfig::isEegoA4() ? getProgressBarHeight() : 0);
 }
 
+namespace {
+// Edge space of the progress bar, as the old single bar counted it.
+int progressBlockHeight(const CrossPointSettings::StatusBarSpec& sb, const ThemeMetrics& metrics) {
+  return sb.showsProgressBar() ? sb.progressBarHeightPx + metrics.progressBarMarginTop : 0;
+}
+}  // namespace
+
+int UITheme::getReaderTopReserve() {
+  const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
+  const auto sb = SETTINGS.statusBarSpec();
+  // Layout reservation is hardware-agnostic: assume a clock is present.
+  return (sb.topBarVisible(true) ? metrics.statusBarVerticalMargin : 0) +
+         (sb.progressAtTop ? progressBlockHeight(sb, metrics) : 0);
+}
+
+int UITheme::getReaderBottomReserve() {
+  const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
+  const auto sb = SETTINGS.statusBarSpec();
+  int progress = sb.progressAtTop ? 0 : progressBlockHeight(sb, metrics);
+  // The EEGO A4 draws its progress bar inside the bottom inset, so the bar takes no page space.
+  if (BoardConfig::isEegoA4()) progress = 0;
+  return (sb.bottomBarVisible() ? metrics.statusBarVerticalMargin : 0) + progress;
+}
+
+int UITheme::getReaderTopBarY(const GfxRenderer& renderer) {
+  const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
+  const auto sb = SETTINGS.statusBarSpec();
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  // The progress bar hugs the screen edge and the text line sits below it.
+  return marginTop + (sb.progressAtTop ? progressBlockHeight(sb, metrics) : 0) + 2;
+}
+
+int UITheme::getReaderBottomBarY(const GfxRenderer& renderer, const bool laneForced) {
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  int reserve = getReaderBottomReserve();
+  if (laneForced && !SETTINGS.statusBarSpec().bottomBarVisible()) {
+    reserve += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
+  }
+  // The text line sits at the top of the bottom block; statusBarOffsetY lowers it toward the edge.
+  return renderer.getScreenHeight() - marginBottom - reserve - 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+}
+
 // Centered text implementation that takes the safe area into account
 void UITheme::drawCenteredText(const GfxRenderer& renderer, Rect screen, int fontId, int y, const char* text,
                                bool black, EpdFontFamily::Style style) {

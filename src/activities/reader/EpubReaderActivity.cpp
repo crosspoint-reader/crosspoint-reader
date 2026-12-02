@@ -6,6 +6,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalClock.h>
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
@@ -731,8 +732,7 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
-  if (SETTINGS.statusBarSpec().atTop) orientedMarginTop += statusBarTopReserve();
+  orientedMarginTop += SETTINGS.screenMargin + UITheme::getReaderTopReserve();
   orientedMarginLeft += SETTINGS.screenMargin;
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
@@ -1534,8 +1534,8 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   pageTurnDuration = (1UL * 60 * 1000) / PAGE_TURN_RATES[selectedPageTurnOption];
   automaticPageTurnActive = true;
 
-  const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
-  if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
+  // Auto turn shows its message in the bottom bar; with that bar hidden the page area changes.
+  if (!SETTINGS.statusBarSpec().bottomBarVisible()) {
     RenderLock lock;
     if (section) {
       rememberCurrentContentOffset();
@@ -1768,23 +1768,18 @@ void EpubReaderActivity::renderBook() {
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
-  const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
-
-  if (SETTINGS.statusBarSpec().atTop) {
-    // Status bar above the page: its lane moves from the bottom margin to the top one.
-    orientedMarginTop += statusBarTopReserve();
-    orientedMarginBottom += SETTINGS.screenMargin;
-  } else if (automaticPageTurnActive &&
-             (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
-    orientedMarginBottom +=
-        SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
-  } else {
-    // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
-    const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
-                               ? std::max(0, statusBarHeight - BoardConfig::ACTIVE.statusBarOffsetY)
-                               : statusBarHeight;
-    orientedMarginBottom += SETTINGS.screenMargin + statusLane;
+  // The top reserve moved into orientedMarginTop above. The bottom bar's line sits at the bottom edge; auto page
+  // turn shows its message there, so a hidden bar keeps a lane for it.
+  const bool bottomBarVisible = SETTINGS.statusBarSpec().bottomBarVisible();
+  int bottomReserve = UITheme::getReaderBottomReserve();
+  if (automaticPageTurnActive && !bottomBarVisible) {
+    bottomReserve += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   }
+  if (bottomBarVisible || automaticPageTurnActive) {
+    // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
+    bottomReserve = std::max(0, bottomReserve - BoardConfig::ACTIVE.statusBarOffsetY);
+  }
+  orientedMarginBottom += SETTINGS.screenMargin + bottomReserve;
 
   const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
   const uint16_t viewportHeight = renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom;
@@ -2624,54 +2619,67 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   return highlightedWords != 0;
 }
 
-int EpubReaderActivity::statusBarTopReserve() const {
-  const int height = UITheme::getReaderStatusBarHeight();
-  if (automaticPageTurnActive && (height == 0 || height == UITheme::getInstance().getProgressBarHeight())) {
-    return height + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
-  }
-  return height;
-}
-
 void EpubReaderActivity::renderStatusBar() const {
   const int currentPage = section ? section->currentPage + 1 : 1;
   const float pageCount = section ? section->estimatedTotalPages() : 1;
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
   const float bookProgress = epub ? (epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100) : 0;
-
-  std::string title;
-  int textYOffset = 0;
   const auto sb = SETTINGS.statusBarSpec();
 
-  const auto note = linkNoteTitle.draw(sb.showsTitle(), bleturner::linkNote());
+  // The chapter or book title a bar's title setting asks for.
+  const auto titleFor = [&](const uint8_t mode) -> std::string {
+    if (mode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
+      // The lookup reads book.bin; a page render draws the bars several times.
+      if (statusTitleSpine != currentSpineIndex && epub) {
+        const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
+        statusTitle = tocIndex != -1 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
+        statusTitleSpine = currentSpineIndex;
+      }
+      return epub ? statusTitle : tr(STR_UNNAMED);
+    }
+    if (mode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) return epub ? epub->getTitle() : "";
+    return "";
+  };
+  std::string topTitle = titleFor(sb.topTitleMode);
+  std::string bottomTitle = titleFor(sb.bottomTitleMode);
+
+  // The Bluetooth link note stands in for the title of the top bar, or the bottom bar when only that one has a
+  // title. Auto page turn shows its message in the bottom bar.
+  const bool topHasTitle = sb.topTitleMode != CrossPointSettings::STATUS_BAR_TITLE::HIDE_TITLE;
+  const bool bottomHasTitle = sb.bottomTitleMode != CrossPointSettings::STATUS_BAR_TITLE::HIDE_TITLE;
+  const auto note = linkNoteTitle.draw(topHasTitle || bottomHasTitle, bleturner::linkNote());
+  std::string message;
   if (note == bleturner::LinkNote::Connected) {
     const auto peer = bleturner::linked();
     char connected[64];
     snprintf(connected, sizeof(connected), tr(STR_BT_CONNECTED_TO), peer.name[0] != '\0' ? peer.name : peer.addr);
-    title = connected;
+    message = connected;
   } else if (note == bleturner::LinkNote::LowMemory) {
-    title = tr(STR_BT_LOW_MEMORY);
+    message = tr(STR_BT_LOW_MEMORY);
   } else if (note != bleturner::LinkNote::None) {
-    title = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
+    message = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
+  }
+  if (!message.empty()) {
+    (topHasTitle ? topTitle : bottomTitle) = std::move(message);
   } else if (automaticPageTurnActive) {
-    title = tr(STR_AUTO_TURN_ENABLED) + std::to_string(60 * 1000 / pageTurnDuration);
-    const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
-    if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
-      textYOffset += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
-    }
-  } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
-    // The lookup reads book.bin; a page render draws the bar several times.
-    if (statusTitleSpine != currentSpineIndex && epub) {
-      const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-      statusTitle = tocIndex != -1 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
-      statusTitleSpine = currentSpineIndex;
-    }
-    title = epub ? statusTitle : tr(STR_UNNAMED);
-  } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
-    title = epub ? epub->getTitle() : "";
+    bottomTitle = tr(STR_AUTO_TURN_ENABLED) + std::to_string(60 * 1000 / pageTurnDuration);
   }
 
-  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    section ? section->isBuilding() : false, sb.atTop);
+  if (sb.showsProgressBar()) {
+    const size_t progress = sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS
+                                ? static_cast<size_t>(bookProgress)
+                                : (pageCount > 0 ? static_cast<size_t>(currentPage / pageCount * 100) : 0);
+    GUI.drawReaderProgressBar(renderer, progress);
+  }
+  if (sb.topBarVisible(halClock.isAvailable())) {
+    GUI.drawTopBar(renderer, std::move(topTitle), UITheme::getReaderTopBarY(renderer));
+  }
+  const bool bottomBarVisible = sb.bottomBarVisible();
+  if (bottomBarVisible || automaticPageTurnActive) {
+    GUI.drawBottomBar(renderer, bookProgress, currentPage, static_cast<int>(pageCount), std::move(bottomTitle),
+                      UITheme::getReaderBottomBarY(renderer, automaticPageTurnActive && !bottomBarVisible),
+                      currentPageBookmarked && bottomBarVisible, section ? section->isBuilding() : false);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -296,7 +296,18 @@ class BaseTheme {
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
                             std::string title, const int paddingBottom = 0, const int textYOffset = 0,
                             const bool fillMargin = true, const bool isPageBookmarked = false,
-                            const bool pageCountEstimated = false, const bool atTop = false);
+                            const bool pageCountEstimated = false);
+
+  // Reader bars (EPUB, FB2). Each draws on the text line at textY; the reader gets that from
+  // UITheme::getReaderTopBarY()/getReaderBottomBarY(), the settings previews pass their own.
+  // Top bar: battery in its corner with the clock beside it, and the title in the middle.
+  static void drawTopBar(GfxRenderer& renderer, std::string title, int textY);
+  // Bottom bar: page count in the left corner, book percentage in the right, title in the middle.
+  static void drawBottomBar(GfxRenderer& renderer, float bookProgress, int currentPage, int pageCount,
+                            std::string title, int textY, bool isPageBookmarked = false,
+                            bool pageCountEstimated = false);
+  // Progress bar on the top or bottom screen edge, per the setting; progress is 0..100.
+  static void drawReaderProgressBar(GfxRenderer& renderer, size_t progress);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;
