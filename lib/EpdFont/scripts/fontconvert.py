@@ -364,7 +364,7 @@ for i_start, i_end in intervals:
                 px = px << (4 - (bitmap.width * bitmap.rows) % 4) * 2
                 pixels2b.append(px)
         else:
-            # Downsample to 1-bit bitmap - treat any 2+ as black
+            # Downsample to 1-bit bitmap - treat 6+ (of 15, about 38% coverage) as black
             pixelsbw = []
             px = 0
             pitch = (bitmap.width // 2) + (bitmap.width % 2)
@@ -372,7 +372,7 @@ for i_start, i_end in intervals:
                 for x in range(bitmap.width):
                     px = px << 1
                     bm = pixels4g[y * pitch + (x // 2)]
-                    px += 1 if ((x & 1) == 0 and bm & 0xE > 0) or ((x & 1) == 1 and bm & 0xE0 > 0) else 0
+                    px += 1 if (bm >> ((x & 1) * 4)) & 0xF >= 6 else 0
 
                     if (y * bitmap.width + x) % 8 == 7:
                         pixelsbw.append(px)
