@@ -5,8 +5,8 @@ e-reader firmware, focused on the **Boox Picco** (ESP32-S3, 3.97" 800x480 e-ink,
 and adds a few things upstream does not have. Everything else works as in CrossPoint; see the upstream
 [user guide](USER_GUIDE.md) and the other files in [docs/](docs/).
 
-This is an unofficial fork. Upstream does not support it, and parts of it have never run on real hardware. Back up the
-stock firmware before flashing, and report problems here, not upstream.
+This is an unofficial fork, built and used on a Picco. Upstream does not support it, so report problems here, not
+upstream. Back up the stock firmware before flashing.
 
 Based on upstream 2.1.0. The version shown in Settings > About is `2.1.0-rc+<commit>` for builds from the
 release-candidate workflow.
