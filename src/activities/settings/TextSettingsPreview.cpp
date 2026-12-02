@@ -26,9 +26,8 @@ namespace {
 void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, int textWidth) {
   layout.lines.clear();
 
-  BlockStyle style;
-  style.alignment = BlockStyle::defaultAlignment(static_cast<CssTextAlign>(SETTINGS.paragraphAlignment));
-  style.textAlignDefined = SETTINGS.paragraphAlignment != CrossPointSettings::PREFER_RAGGED;
+  auto style = BlockStyle::fromCssStyle({}, 0, static_cast<CssTextAlign>(SETTINGS.paragraphAlignment));
+  style.textAlignDefined = style.proseAlignment == CssTextAlign::None;
 
   ParsedText parsed(SETTINGS.hyphenationEnabled != 0, SETTINGS.focusReadingEnabled != 0, style,
                     SETTINGS.paragraphIndentSpaces);

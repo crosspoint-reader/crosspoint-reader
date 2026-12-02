@@ -282,7 +282,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Screen Margin**: Controls the screen margins in Reading Mode between 5 and 40 pixels in 5-pixel increments.
 
-- **Reader Paragraph Alignment**: In **Text Settings → Layout → Alignment**, choose **Justify** (default), **Left**, **Center**, **Right**, or **Book's Style**. **Prefer Justify** and **Prefer Ragged** apply to paragraphs the book leaves unspecified, left-aligns, or justifies. **Prefer Ragged** leaves the text unjustified and aligns it to the start: left for LTR, right for RTL. With **Embedded Style** on, both preferences preserve center and right alignment where the reader recognizes it.
+- **Reader Paragraph Alignment**: In **Text Settings → Layout → Alignment**, choose **Justify** (default), **Left**, **Center**, **Right**, or **Book's Style**. **Prefer Justify** and **Prefer Ragged** apply to paragraphs the book leaves unspecified, justifies, or aligns to their starting edge (left for left-to-right text, right for right-to-left text). **Prefer Ragged** leaves the text unjustified at that starting edge. With **Embedded Style** on, both preferences preserve centered and opposite-edge alignment where the reader recognizes it.
 
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
 
