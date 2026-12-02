@@ -62,9 +62,11 @@ state
 out again; `wait` matches log lines that arrive after it starts. Run
 `python3 scripts/device_control.py --help` for every command. The console needs a
 development build (`pio run -e default`, or another environment without `gh_release`
-in its name): release builds keep only `SCREENSHOT` and refuse the rest. The raw protocol
-is one line per command, `CMD:<NAME> ...`, answered with `CMD_OK <NAME> ...` or
-`CMD_ERR <NAME> <reason>`; the grammar is in `src/util/SerialCommand.h`.
+in its name): release builds keep only `SCREENSHOT` and the input hooks `KEY`, `TAP` and
+`LIGHT`, and refuse the rest. The raw protocol is one line per command, `CMD:<NAME> ...`,
+answered with `CMD_OK <NAME> ...` or `CMD_ERR <NAME> <reason>`; the grammar is in
+`src/util/SerialCommand.h`. The input hooks are parsed in `src/SerialConsole.cpp`, answer
+`KEY_OK`, `TAP_ERR` and so on, and are not sent by `device_control.py`.
 
 ## Useful bug report contents
 

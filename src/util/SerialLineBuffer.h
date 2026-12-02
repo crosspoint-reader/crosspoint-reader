@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <string_view>
 
-// Assembles newline-terminated lines from bytes that arrive in any split, in a
-// fixed buffer. A line longer than the buffer keeps its first N bytes and is
+// Assembles lines ended by LF, CR or CRLF from bytes that arrive in any split,
+// in a fixed buffer. A line longer than the buffer keeps its first N bytes and is
 // flagged, so the caller can still name the command it refuses. Pure, so it is
 // host-tested; SerialConsole feeds it from the log serial.
 template <size_t N>
@@ -18,7 +18,7 @@ class SerialLineBuffer {
       overflowed_ = false;
       done_ = false;
     }
-    if (byte == '\n') {
+    if (byte == '\n' || byte == '\r') {
       done_ = true;
       return true;
     }

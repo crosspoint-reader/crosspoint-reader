@@ -21,7 +21,7 @@ TEST(SerialCommand, BareCommandsTakeNoArgument) {
 }
 
 TEST(SerialCommand, TerminalLineEndingsAndPaddingAreIgnored) {
-  // Serial terminals send CRLF; readStringUntil('\n') leaves the CR.
+  // A stray CR or padding around the command is ignored.
   EXPECT_EQ(parseSerialCommand("PING\r").type, Type::Ping);
   EXPECT_EQ(parseSerialCommand("  STATE  \r\n").type, Type::State);
   const auto cmd = parseSerialCommand("CLICK   CONFIRM\r");
@@ -100,7 +100,7 @@ bool feedAll(SerialLineBuffer<16>& buffer, std::string_view bytes) {
   return ended;
 }
 
-TEST(SerialLineBuffer, ALineEndsOnlyAtTheNewline) {
+TEST(SerialLineBuffer, ALineEndsOnlyAtItsLineEnding) {
   SerialLineBuffer<16> buffer;
   EXPECT_FALSE(feedAll(buffer, "CMD:PI"));
   EXPECT_FALSE(feedAll(buffer, "NG"));
@@ -111,8 +111,10 @@ TEST(SerialLineBuffer, ALineEndsOnlyAtTheNewline) {
 
 TEST(SerialLineBuffer, TheNextLineStartsClean) {
   SerialLineBuffer<16> buffer;
-  ASSERT_TRUE(feedAll(buffer, "CMD:STATE\r\n"));
-  EXPECT_EQ(buffer.line(), "CMD:STATE\r");  // the parser trims the CR
+  ASSERT_TRUE(feedAll(buffer, "CMD:STATE\r"));  // some terminals send CR alone
+  EXPECT_EQ(buffer.line(), "CMD:STATE");
+  ASSERT_TRUE(feedAll(buffer, "\n"));  // the LF of a CRLF ends an empty line
+  EXPECT_EQ(buffer.line(), "");
   ASSERT_TRUE(feedAll(buffer, "CMD:HOME\n"));
   EXPECT_EQ(buffer.line(), "CMD:HOME");
   ASSERT_TRUE(feedAll(buffer, "\n"));
