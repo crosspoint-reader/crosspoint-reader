@@ -577,12 +577,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
   std::string dictionaryPath;
   const bool lookupAvailable = DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath);
-  // A long-press whose only action is Look Up looks up a highlighted word instead of removing its clipping.
-  std::array<ClippingResult::Action, 3> longPressActions{};
-  const bool longPressOnlyLooksUp =
-      initialX >= 0 && ClipSelectionActivity::availableActions(lookupAvailable, true, longPressActions) == 1 &&
-      longPressActions[0] == ClippingResult::Action::Lookup;
-  const bool longPressRemovesClipping = initialX >= 0 && CLIPPINGS.hasClippings() && !longPressOnlyLooksUp;
+  // A long-press that runs its only action at once does that on a highlighted word instead of removing the clipping.
+  const bool longPressRemovesClipping =
+      initialX >= 0 && CLIPPINGS.hasClippings() && !ClipSelectionActivity::longPressRunsAtOnce(lookupAvailable);
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;

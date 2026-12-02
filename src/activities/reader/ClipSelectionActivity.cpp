@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#include <iterator>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -42,18 +43,21 @@ constexpr SelectionAction SELECTION_ACTIONS[] = {
     {ClippingResult::Action::Clip, StrId::STR_CLIP, &CrossPointSettings::longPressClipAction, false},
     {ClippingResult::Action::Bookmark, StrId::STR_BOOKMARK_OPTION, &CrossPointSettings::longPressBookmarkAction, true}};
 
+const SelectionAction* findAction(const ClippingResult::Action action) {
+  const auto* end = std::end(SELECTION_ACTIONS);
+  const auto* entry = std::find_if(std::begin(SELECTION_ACTIONS), end,
+                                   [action](const SelectionAction& e) { return e.action == action; });
+  return entry == end ? nullptr : entry;
+}
+
 bool runsAlone(const ClippingResult::Action action) {
-  for (const auto& entry : SELECTION_ACTIONS) {
-    if (entry.action == action) return entry.runsAlone;
-  }
-  return false;
+  const auto* entry = findAction(action);
+  return entry && entry->runsAlone;
 }
 
 const char* actionLabel(const ClippingResult::Action action) {
-  for (const auto& entry : SELECTION_ACTIONS) {
-    if (entry.action == action) return I18N.get(entry.label);
-  }
-  return "";
+  const auto* entry = findAction(action);
+  return entry ? I18N.get(entry->label) : "";
 }
 
 const char* cleanWordStart(const char* text) {
@@ -142,7 +146,7 @@ void ClipSelectionActivity::onEnter() {
     selected = rangeStart = hit;
     ignoreInitialTouch = true;
     // A single action runs now: the long-press suppresses the rest of the contact, so no release will arrive.
-    if (mode == Mode::Clip && actionTotal == 1 && runsAlone(actions[0])) {
+    if (mode == Mode::Clip && longPressRunsAtOnce(lookupAvailable)) {
       confirmSelection(actions[0]);
       return;
     }
@@ -487,6 +491,11 @@ uint8_t ClipSelectionActivity::availableActions(const bool lookupAvailable, cons
   }
   // Every usable action is turned off: offer them all rather than none.
   return count == 0 && fromLongPress ? availableActions(lookupAvailable, false, out) : count;
+}
+
+bool ClipSelectionActivity::longPressRunsAtOnce(const bool lookupAvailable) {
+  std::array<ClippingResult::Action, 3> actions{};
+  return availableActions(lookupAvailable, true, actions) == 1 && runsAlone(actions[0]);
 }
 
 void ClipSelectionActivity::buildActions(const bool fromLongPress) {

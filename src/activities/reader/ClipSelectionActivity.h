@@ -41,6 +41,8 @@ class ClipSelectionActivity final : public Activity {
   // Buttons a touch selection offers, in display order. A long-press applies the Long-Press settings; if none of
   // the enabled actions is usable, every usable action is offered.
   static uint8_t availableActions(bool lookupAvailable, bool fromLongPress, std::array<ClippingResult::Action, 3>& out);
+  // True when a long-press runs its only action at once instead of showing the buttons.
+  static bool longPressRunsAtOnce(bool lookupAvailable);
 
   void onEnter() override;
   void loop() override;
