@@ -1,301 +1,123 @@
-# CrossPoint Reader
+# CrossPoint Reader for the Boox Picco
 
-[![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
+A personal fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), the open-source
+e-reader firmware, focused on the **Boox Picco** (ESP32-S3, 3.97" 800x480 e-ink, touch). It tracks upstream `develop`
+and adds a few things upstream does not have. Everything else works as in CrossPoint; see the upstream
+[user guide](USER_GUIDE.md) and the other files in [docs/](docs/).
 
-CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
+This is an unofficial fork. Upstream does not support it, and parts of it have never run on real hardware. Back up the
+stock firmware before flashing, and report problems here, not upstream.
 
-### Now running on:
+Based on upstream 2.1.0. The version shown in Settings > About is `2.1.0-rc+<commit>` for builds from the
+release-candidate workflow.
 
-- **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
-- **ESP32C61-based** OnePage Reader
+## What is different from upstream
 
-Check [our Devices page](https://crosspointreader.com/devices) for the full list.
+### Lyra Carousel theme
 
-![CrossPoint Reader running on Xteink device](./docs/images/cover.jpg)
+Settings > UI Theme > **Lyra Carousel**. It keeps Lyra's menus and replaces the home-screen cover area:
 
-> If you're planning to buy an Xteink device, consider purchasing an **X3/X4 Developer Edition** through https://crosspointreader.com. CrossPoint receives a small share of each sale, helping fund development costs.
+- the focused book is large and centred, with its title above it and page dots, author and progress below;
+- up to two covers on each side taper out to the screen edges;
+- the menu is one horizontal row of icons with a label under each;
+- tap the focused cover to open it, tap a side cover to bring it to the centre, or swipe left and right;
+- the front step buttons are labelled Left/Right on the home screen.
 
-## What can CrossPoint do?
+The carousel shows the five most recent books. Covers are generated at a larger size, so the first visit to Home may take
+a moment.
 
-- **Reader engine**: EPUB 2/3 rendering with embedded-style option, image handling, hyphenation, kerning, adaptive table layouts, native CJK ruby annotations, chapter navigation, footnotes, bookmarks, dictionary lookups ([StarDict](docs/dictionary.md)), go-to-percent, auto page turn, orientation control, focus reading, KOReader progress sync and more.
+### Status bar at the top (EPUB)
 
-- **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`.
+Settings > Customise Status Bar > **Status Bar Position**: Bottom (default) or Top. At the top, the progress bar runs
+along the top edge and the text line sits below it. The page text moves down by the same amount, so the page keeps its
+size and cached chapters do not need rebuilding. This applies to EPUB books only; XTC has its own Top/Bottom option.
 
-- **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
+### FB2 books
 
-- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+Plain `.fb2` files open in the normal EPUB reader, so fonts, hyphenation, bookmarks, footnotes and progress work as for
+EPUB. The file is converted to HTML on the fly:
 
-- **Screenshots.**
+- **Encodings:** UTF-8, UTF-16, windows-1251, windows-1252, KOI8-R, KOI8-U, ISO-8859-5 and CP866. Files with no
+  declaration, or one that says UTF-8 when the bytes are not, are detected from the text.
+- **Chapters:** the table of contents comes from the section titles. The book is split into chunks of about 24 KB at
+  section starts and each chunk is built on its own, so jumping to a chapter and resuming do not convert the whole book.
+  Links across chunks (footnotes) are rewritten to point at the right one.
+- **Metadata and cover:** title, author and language are read from the file. The embedded cover is extracted on first
+  open. A `<book name>.jpg/png` or `cover.jpg/png` next to the book is used when there is no embedded cover.
+- **Title page:** series (name and number) and the annotation are shown before the first chapter.
+- **Styling:** centred headings, right-aligned text authors, indented epigraphs, poems and quotes. These use inline
+  styles, so they follow the reader's "Embedded Style" setting.
 
-- **Custom fonts**: install your favorite fonts on the SD card.
+Not supported yet: `.fb2.zip`, pictures inside the text (they are skipped), and genre. The Library list shows the file
+name until a book has been opened once.
 
-- **Tilt page turn (X3 and Sticky)**.
+### Other changes
 
-- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+- Russian translation completed for the strings that were missing.
+- CI and release workflows build **only Picco** (`picco` / `picco-gh_release` / `picco-gh_release_rc`) instead of every
+  supported device.
+- Host unit tests for the FB2 converter in [test/fb2](test/fb2).
 
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+## Getting firmware for the Picco
 
-- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
+The easy way is to let GitHub build it:
 
-- **Wireless workflows**:
-  
-  - File transfer web UI
-  - EPUB Optimizer
-  - Web settings UI/API (edit many device settings from browser)
-  - WebSocket fast uploads
-  - WebDAV handler
-  - AP mode (hotspot) and STA mode (join existing Wi-Fi), both with QR helpers
-  - Calibre wireless connect flow
-  - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
-  - OTA update checks and installs from GitHub releases
+1. On GitHub, open the **Actions** tab of this repository (enable workflows if asked).
+2. Pick **Compile Release Candidate**, click **Run workflow**, choose `develop`, and enter a release name, for example
+   `2.1.0-picco`.
+3. When the run finishes, download the artifact `crosspoint-<release name>-picco` from the bottom of the run page and
+   unzip it. It contains one file, `crosspoint-<release name>-picco.bin`.
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
+Each push to `develop` also runs **CI (build)**, which builds the Picco firmware and runs the lint and unit-test jobs.
 
-- **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
+## Flashing
 
-- **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
+1. Open https://crosspointreader.com/#flash-tools in Chrome or Edge and connect the Picco over USB-C.
+2. Use the flasher's backup option first and keep the file.
+3. Choose **Custom .bin** and select the `.bin` you built. Only flash a file built for the Picco; a file for another
+   device can damage it.
+4. After the Picco restarts, check Settings > About: it should show the commit your build came from.
 
-### Coming soon:
+To go back to the official firmware, flash the latest official release from the same page.
 
-- More themes.
+## Building locally
 
-- Much more! stay tuned.
-
----
-
-## USB-locked devices (Xteink Unlocker)
-
-Some Xteink units purchased from third-party stores (e.g. AliExpress) ship with USB flashing locked from the factory.
-If your device is locked, you will need to use the **Xteink Unlocker** tool available at
-https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
-
-**You do not need this tool if you bought your device directly from xteink.com.** Those units are not locked.
-
-**Not sure if your device is locked?** Power it on, connect the USB-C cable, and try flashing via the web flasher first (see
-[Install firmware](#install-firmware) below). If the browser's serial device picker does not show your device, try a different
-USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
-
-> ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
-> **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
-> Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
-> stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
-> the firmware you flashed doesn't support OTA, **there is no way out**.
-
-## Install firmware
-
-### Web installer (recommended)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Go to https://crosspointreader.com/#flash-tools, select your device (X3, X4, Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono), and choose an official CrossPoint release.
-
-### Web installer (specific version)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Download the firmware file for your device from [Releases](https://github.com/crosspoint-reader/crosspoint-reader/releases), or compile yourself.
-3. Go to https://crosspointreader.com/#flash-tools, select your device, click "Custom .bin" and upload the firmware file.
-
-### Revert to Official Firmware
-
-To revert to the official firmware, you can also flash the latest official firmware using https://crosspointreader.com/#flash-tools.
-
-### Command line
-
-1. Install [`esptool`](https://github.com/espressif/esptool):
+You need git, Python and [PlatformIO](https://platformio.org/).
 
 ```bash
-pip install esptool
+git clone --recursive https://github.com/georgearn/crosspoint-reader-picco
+cd crosspoint-reader-picco
+pio run -e picco
 ```
 
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+The firmware is written to `.pio/build/picco/firmware.bin`. `pio run -e picco -t upload` flashes over USB-C and writes
+only the app partition, so the stock bootloader and recovery partition are kept.
+
+Host unit tests (they need the submodules from `--recursive`):
 
 ```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
+cmake -S test -B build/test
+cmake --build build/test
+ctest --test-dir build/test
 ```
 
-5. Flash an X3 or X4:
+Run `clang-format` 21 on changed C++ files; CI checks formatting.
+
+## Keeping up with upstream
 
 ```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
+git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader
+git fetch upstream develop
+git merge upstream/develop
 ```
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
+Files most likely to conflict are the ones this fork changes on purpose: `.github/workflows/release_candidate.yml`,
+`ci.yml` and `release.yml` (Picco-only matrices), and `lib/Txt/TxtToHtml.cpp` (the FB2 cache version tag). Keep upstream's
+version of each and re-apply the Picco-only matrix or the FB2 tag line. After a merge, run
+`python3 scripts/gen_i18n.py` to check that no Russian strings are missing.
 
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+## Credits and license
 
-### Manual
-
-See [Development quick start](#development-quick-start) below.
-
----
-
-## Custom SD-card fonts
-
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
-
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
-
-To make `.cpfont` files:
-
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
-
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
-
----
-
-## Documentation
-
-- [User Guide](./USER_GUIDE.md)
-- [Web server usage](./docs/webserver.md)
-- [Web server endpoints](./docs/webserver-endpoints.md)
-- [Project scope](./SCOPE.md)
-- [Contributing docs](./docs/contributing/README.md)
-- [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
-
----
-
-## Development quick start
-
-### Prerequisites
-
-- [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.8+
-- `clang-format` 21
-- USB-C cable supporting data transfer
-
-### Setup
-
-```bash
-git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader
-cd crosspoint-reader
-
-# if cloned without --recursive:
-git submodule update --init --recursive
-```
-
-### Nix/NixOS
-
-Nix/NixOS users can enter the development shell with either `nix develop` (flakes) or `nix-shell`:
-
-```bash
-nix develop -f nix
-# or
-nix-shell nix
-```
-
-To flash a connected ESP32-C3 device, enable PlatformIO's udev rules in your NixOS configuration:
-
-```nix
-services.udev.packages = with pkgs; [ platformio-core.udev ];
-```
-
-After rebuilding the system configuration, reconnect the device or reload udev rules.
-
-### Build / flash / monitor
-
-```bash
-pio run --target upload
-```
-
-### Contributor pre-PR checks
-
-```bash
-./bin/clang-format-fix
-pio check -e default
-pio run -e default
-```
-
-### Debugging
-
-After flashing the new features, it’s recommended to capture detailed logs from the serial port.
-
-First, make sure all required Python packages are installed:
-
-```python
-python3 -m pip install pyserial colorama matplotlib
-```
-
-After that run the script:
-
-```sh
-# For Linux
-# This was tested on Debian and should work on most Linux systems.
-python3 scripts/debugging_monitor.py
-
-# For macOS
-python3 scripts/debugging_monitor.py /dev/cu.usbmodem2101
-```
-
-Minor adjustments may be required for Windows.
-
----
-
-## Internals
-
-CrossPoint Reader is pretty aggressive about caching data down to the SD card to minimise RAM usage. The ESP32-C3 only has ~380KB of usable RAM, so we have to be careful. A lot of the decisions made in the design of the firmware were based on this constraint.
-
-### Data caching
-
-The first time chapters of a book are loaded, they are cached to the SD card. Subsequent loads are served from the
-cache. This cache directory exists at `.crosspoint` on the SD card. The structure is as follows:
-
-```text
-.crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
-│   ├── progress.bin     # reading position (chapter, page, etc.)
-│   ├── cover.bmp        # generated cover image
-│   ├── book.bin         # metadata: title, author, spine, TOC
-│   ├── css_rules.cache  # parsed CSS rule cache
-│   ├── img_*            # rendered image cache files
-│   └── sections/        # per-chapter layout cache
-│       ├── 0.bin
-│       ├── 1.bin
-│       └── ...
-├── settings.json        # device settings
-├── state.json           # resume/runtime state
-└── recent.json          # recent books list
-```
-
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
-
-For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
-
----
-
-## Contributing
-
-Contributions are welcome. If you're new to the codebase, start with the [contributing docs](./docs/contributing/README.md). For things to work on, check the [ideas discussion board](https://github.com/crosspoint-reader/crosspoint-reader/discussions/categories/ideas) — leave a comment before starting so we don't duplicate effort.
-
-Everyone here is a volunteer, so please be respectful and patient. For governance and community expectations, see [GOVERNANCE.md](./GOVERNANCE.md).
-
----
-
-## Community forks
-
-One of the best things about open source is that anyone can take the code in a different direction. If you need something outside CrossPoint's [scope](./SCOPE.md), check out the community forks:
-
-- [CrossInk](https://github.com/uxjulia/CrossInk) — UX focused with minimal reading stats and broader customizations for the reading experience.
-
-- [papyrix-reader](https://github.com/bigbag/papyrix-reader) — Adds FB2 and MD format support. Actively maintained with Arabic script support. Custom themes.
-
-- [inx](https://github.com/obijuankenobiii/inx) — Completely reimagines the user interface with tabbed navigation.
-
-- [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) — More faithful CSS styling and background work for slightly snappier interaction. Weather information panel. Markdown support.
-
-**Note:** Many of these features will make their way into CrossPoint over time. Each project chooses its own priorities and tradeoffs.
-
-Want to build your own device? Be sure to check out the [Silkscreen](https://silkscreenreader.com) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
-
----
-
-CrossPoint Reader is **not affiliated with Xteink or any device manufacturer**.
+All of the firmware is the work of the CrossPoint Reader contributors; this fork only adds the changes above. It is
+released under the same [MIT license](LICENSE). Upstream also publishes a full device list, an installer and the
+documentation at https://crosspointreader.com.

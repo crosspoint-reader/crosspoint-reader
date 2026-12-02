@@ -46,6 +46,7 @@ int XMLCALL unknownEncoding(void*, const XML_Char* name, XML_Encoding* info) {
 constexpr int kMaxDepth = 64;
 constexpr int kMaxSectionDepth = 32;
 constexpr size_t kReadChunk = 4096;
+constexpr size_t kSniffBytes = 2048;  // must not exceed kReadChunk
 constexpr size_t kFlushSize = 4096;
 constexpr uint32_t kChunkBytes = 24 * 1024;  // source bytes per chunk, rounded up to the next section start
 constexpr size_t kMaxLinkIds = 8000;
@@ -743,7 +744,17 @@ void Fb2Parser::closeOpenFrames() {
 }
 
 bool Fb2Parser::run(HalFile& src) {
-  XML_Parser parser = XML_ParserCreate(nullptr);
+  // The first block decides the encoding, then it is fed to the parser ahead of the rest of the file.
+  std::string head(kSniffBytes, '\0');
+  const int headLen = src.read(head.data(), head.size());
+  if (headLen < 0) {
+    LOG_ERR("FB2", "Read error");
+    return false;
+  }
+  const char* forcedEncoding = Fb2::sniffEncoding(reinterpret_cast<const uint8_t*>(head.data()), headLen);
+  if (forcedEncoding) LOG_DBG("FB2", "Undeclared or wrong encoding, using %s", forcedEncoding);
+
+  XML_Parser parser = XML_ParserCreate(forcedEncoding);
   if (!parser) {
     LOG_ERR("FB2", "Could not allocate XML parser");
     return false;
@@ -757,6 +768,7 @@ bool Fb2Parser::run(HalFile& src) {
   XML_SetUnknownEncodingHandler(parser, unknownEncoding, nullptr);
 
   bool ok = true;
+  bool firstBlock = true;
   for (;;) {
     void* buf = XML_GetBuffer(parser, kReadChunk);
     if (!buf) {
@@ -764,7 +776,14 @@ bool Fb2Parser::run(HalFile& src) {
       ok = false;
       break;
     }
-    const int n = src.read(buf, kReadChunk);
+    int n;
+    if (firstBlock) {
+      firstBlock = false;
+      n = headLen;
+      memcpy(buf, head.data(), n);
+    } else {
+      n = src.read(buf, kReadChunk);
+    }
     if (n < 0) {
       LOG_ERR("FB2", "Read error");
       ok = false;
@@ -839,6 +858,52 @@ int Fb2::parseChunkHref(const std::string& href) {
   char tail = 0;
   if (sscanf(href.c_str(), "c%d.htm%c", &chunk, &tail) == 2 && tail == 'l' && chunk >= 0) return chunk;
   return 0;
+}
+
+const char* Fb2::sniffEncoding(const uint8_t* data, const size_t len) {
+  if (len >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) return nullptr;  // UTF-8 BOM
+  if (len >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF))) return nullptr;
+
+  // A declaration naming anything but UTF-8 is trusted.
+  const std::string prefix(reinterpret_cast<const char*>(data), len < 200 ? len : 200);
+  const size_t decl = prefix.find("encoding=");
+  if (decl != std::string::npos && decl + 9 < prefix.size()) {
+    const char quote = prefix[decl + 9];
+    const size_t end = prefix.find(quote, decl + 10);
+    if (end != std::string::npos && (quote == '"' || quote == '\'')) {
+      const std::string name = prefix.substr(decl + 10, end - decl - 10);
+      if (strcasecmp(name.c_str(), "utf-8") != 0 && strcasecmp(name.c_str(), "utf8") != 0) return nullptr;
+    }
+  }
+
+  // Valid UTF-8 (a sequence cut off by the end of the block counts as valid) keeps the declared encoding.
+  size_t highBytes = 0;
+  size_t cyrillicLower1251 = 0;  // 0xE0-0xFF is lower-case Cyrillic in windows-1251 ...
+  size_t cyrillicLowerKoi = 0;   // ... and 0xC0-0xDF in KOI8-R
+  size_t cyrillicAny = 0;
+  bool validUtf8 = true;
+  for (size_t i = 0; i < len;) {
+    const uint8_t b = data[i];
+    if (b < 0x80) {
+      ++i;
+      continue;
+    }
+    ++highBytes;
+    const size_t follow = (b & 0xE0) == 0xC0 ? 1 : (b & 0xF0) == 0xE0 ? 2 : (b & 0xF8) == 0xF0 ? 3 : 0;
+    bool sequenceOk = follow > 0;
+    for (size_t k = 1; sequenceOk && k <= follow && i + k < len; ++k) sequenceOk = (data[i + k] & 0xC0) == 0x80;
+    if (!sequenceOk) validUtf8 = false;
+    if (b >= 0xC0) {
+      ++cyrillicAny;
+      if (b >= 0xE0) ++cyrillicLower1251;
+      if (b < 0xE0) ++cyrillicLowerKoi;
+    }
+    i += sequenceOk ? follow + 1 : 1;
+  }
+  if (validUtf8 || highBytes == 0) return nullptr;
+
+  if (cyrillicAny * 2 < highBytes) return "windows-1252";  // accented Latin text, not Cyrillic
+  return cyrillicLowerKoi > cyrillicLower1251 ? "koi8-r" : "windows-1251";
 }
 
 std::string Fb2::findCachedCover(const std::string& cachePath) {

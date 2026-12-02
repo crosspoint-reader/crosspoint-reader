@@ -2,6 +2,7 @@
 
 #include <Print.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -45,4 +46,9 @@ class Fb2 {
 
   // Cover extracted by scan(), or an empty string.
   static std::string findCachedCover(const std::string& cachePath);
+
+  // Encoding to force when the file's own declaration cannot be trusted: files with no declaration, or one
+  // saying UTF-8, whose bytes are not valid UTF-8 (a common mislabel for Russian books). Returns nullptr to
+  // keep whatever the file declares. data should be the first few KB.
+  static const char* sniffEncoding(const uint8_t* data, size_t len);
 };
