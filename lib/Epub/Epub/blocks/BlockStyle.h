@@ -46,6 +46,15 @@ struct BlockStyle {
   bool pageBreakAfter = false;
   // Headings: keep the block's last lines on the page with whatever follows. Layout-time only.
   bool keepWithNext = false;
+  // Layout-only; apply after CSS inheritance and text direction detection.
+  CssTextAlign proseAlignment = CssTextAlign::None;
+
+  [[nodiscard]] CssTextAlign resolvedParagraphAlignment() const {
+    if (proseAlignment == CssTextAlign::None) return alignment;
+    const auto start = isRtl ? CssTextAlign::Right : CssTextAlign::Left;
+    if (textAlignDefined && alignment != start && alignment != CssTextAlign::Justify) return alignment;
+    return proseAlignment == CssTextAlign::PreferJustify ? CssTextAlign::Justify : start;
+  }
 
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
@@ -159,9 +168,8 @@ struct BlockStyle {
     blockStyle.alignment = defaultAlignment(paragraphAlignment);
     const bool preferProse =
         paragraphAlignment == CssTextAlign::PreferJustify || paragraphAlignment == CssTextAlign::PreferRagged;
-    const bool centeredOrRight =
-        cssStyle.textAlign == CssTextAlign::Center || cssStyle.textAlign == CssTextAlign::Right;
-    if (blockStyle.textAlignDefined && (paragraphAlignment == CssTextAlign::None || (preferProse && centeredOrRight))) {
+    if (preferProse) blockStyle.proseAlignment = paragraphAlignment;
+    if (blockStyle.textAlignDefined && (paragraphAlignment == CssTextAlign::None || preferProse)) {
       blockStyle.alignment = cssStyle.textAlign;
     }
     blockStyle.pageBreakBefore = cssStyle.hasPageBreakBefore() && cssStyle.pageBreakBefore;
