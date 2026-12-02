@@ -2,17 +2,25 @@
 
 #include <Epub.h>
 #include <FsHelpers.h>
+#include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
+#include <HalGPIO.h>
 #include <HalMemory.h>
 #include <HalSerialBulkRead.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
+#include <cctype>
+#include <cerrno>
 #include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
 #include "CrossPointState.h"
+#include "MappedInputManager.h"
 #include "SerialFileCommands.h"
 #include "SilentRestart.h"
 #include "activities/Activity.h"
@@ -96,6 +104,83 @@ void sendScreenshot() {
   }
   logSerial.printf("SCREENSHOT_END\n");
   if (sent < bufferSize) LOG_ERR("CON", "Screenshot stalled after %u of %u bytes", sent, bufferSize);
+}
+
+bool parseSerialNumber(const char* start, const char* end, long& value) {
+  char* next;
+  errno = 0;
+  value = strtol(start, &next, 10);
+  return next != start && next == end && errno != ERANGE && value >= 0;
+}
+
+// KEY, LIGHT and TAP, in every build, with their own replies. Returns false for
+// any other command.
+bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxRenderer& renderer,
+                  MappedInputManager& mappedInput) {
+  if (parsed.name != "KEY" && parsed.name != "LIGHT" && parsed.name != "TAP") return false;
+  String cmd(line.data(), line.size());
+  cmd.trim();
+  if (cmd == "KEY" || cmd.startsWith("KEY ")) {
+    // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+    String key = cmd.substring(4);
+    key.trim();
+    key.toUpperCase();
+    const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                                : key == "BACK"  ? RemoteButton::Back
+                                : key == "HOME"  ? RemoteButton::Home
+                                : key == "NEXT"  ? RemoteButton::Next
+                                : key == "PREV"  ? RemoteButton::Previous
+                                                 : RemoteButton::None;
+    logSerial.print(mappedInput.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
+  } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
+    // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+    long percent;
+    if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
+        percent <= 100) {
+      if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+      Frontlight.setOn(percent > 0);
+      logSerial.print("LIGHT_OK\n");
+    } else {
+      logSerial.print("LIGHT_ERR\n");
+    }
+  } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
+    // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+    // top left, held ms milliseconds (default: lifted on the next loop pass).
+    float fx = -1.0f;
+    float fy = -1.0f;
+    long holdMs = 0;
+    int afterX = 0, afterY = 0;
+    const char* args = cmd.c_str() + 3;
+    const char* end = cmd.c_str() + cmd.length();
+    if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
+        isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+        (args + afterY == end ||
+         (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+      // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+      float nx = fx;
+      float ny = fy;
+      switch (renderer.getOrientation()) {
+        case GfxRenderer::Portrait:
+          nx = fy;
+          ny = 1.0f - fx;
+          break;
+        case GfxRenderer::PortraitInverted:
+          nx = 1.0f - fy;
+          ny = fx;
+          break;
+        case GfxRenderer::LandscapeClockwise:
+          nx = 1.0f - fx;
+          ny = 1.0f - fy;
+          break;
+        default:
+          break;
+      }
+      logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+    } else {
+      logSerial.print("TAP_ERR\n");
+    }
+  }
+  return true;
 }
 
 #ifdef ENABLE_SERIAL_CONTROL
@@ -233,7 +318,7 @@ bool runCommand(const SerialCommand& cmd) {
 
 }  // namespace
 
-bool pollSerialConsole() {
+bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
   HalSerialBulkRead::restoreReceiving();
 #ifdef ENABLE_SERIAL_CONTROL
   finishHome();
@@ -243,19 +328,21 @@ bool pollSerialConsole() {
 #if defined(ENABLE_SERIAL_CONTROL) || defined(ENABLE_SERIAL_FILES)
   static SerialLineBuffer<serialxfer::MAX_LINE_LENGTH> input;
 #else
-  static SerialLineBuffer<32> input;  // CMD:SCREENSHOT is all such a build takes
+  static SerialLineBuffer<64> input;  // room for CMD:TAP with a hold time
 #endif
   while (logSerial.available() > 0) {
     const int byte = logSerial.read();
     if (byte < 0 || !input.feed(static_cast<char>(byte))) continue;
     const std::string_view text = input.line();
     if (text.substr(0, 4) != "CMD:") continue;
-    const SerialCommand cmd = parseSerialCommand(text.substr(4));
+    const std::string_view body = text.substr(4);
+    const SerialCommand cmd = parseSerialCommand(body);
     if (input.overflowed()) {
       replyErr(cmd, "line too long");
       continue;
     }
     // One command per main-loop pass, so an injected click reaches its frame.
+    if (runInputHook(cmd, body, renderer, mappedInput)) return true;
     return runCommand(cmd);
   }
   return false;
