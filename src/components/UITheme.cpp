@@ -19,6 +19,7 @@
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#include "fontIds.h"
 
 UITheme UITheme::instance;
 
@@ -199,12 +200,13 @@ int progressBlockHeight(const CrossPointSettings::StatusBarSpec& sb, const Theme
 }
 }  // namespace
 
-int UITheme::getReaderTopReserve() {
+int UITheme::getReaderTopReserve(const GfxRenderer& renderer) {
   const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
   const auto sb = SETTINGS.statusBarSpec();
+  // The top line sits just under the screen edge (getReaderTopBarY), so its lane must hold the whole text height.
+  const int lane = std::max(metrics.statusBarVerticalMargin, renderer.getLineHeight(SMALL_FONT_ID) + 6);
   // Layout reservation is hardware-agnostic: assume a clock is present.
-  return (sb.topBarVisible(true) ? metrics.statusBarVerticalMargin : 0) +
-         (sb.progressAtTop ? progressBlockHeight(sb, metrics) : 0);
+  return (sb.topBarVisible(true) ? lane : 0) + (sb.progressAtTop ? progressBlockHeight(sb, metrics) : 0);
 }
 
 int UITheme::getReaderBottomReserve() {

@@ -8,7 +8,8 @@
 // screens show a live preview of that bar.
 class StatusBarSettingsActivity final : public UiListActivity {
  public:
-  explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  // progressOnly opens straight onto the progress bar screen, as its own entry in the Reader settings.
+  explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool progressOnly = false);
 
   // The most rows any screen shows.
   static constexpr int MAX_ROWS = 4;
@@ -21,7 +22,6 @@ class StatusBarSettingsActivity final : public UiListActivity {
   enum class Row : uint8_t {
     OpenTop,
     OpenBottom,
-    OpenProgress,
     Battery,
     BatteryPosition,
     Clock,
@@ -35,6 +35,7 @@ class StatusBarSettingsActivity final : public UiListActivity {
   };
 
   OptionPopup optionPopup;
+  const bool progressOnly;
   Page page = Page::Menu;
   Row rows_[MAX_ROWS]{};
   int rowCount = 0;

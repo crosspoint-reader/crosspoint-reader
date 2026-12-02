@@ -54,7 +54,7 @@ class UITheme {
 
   // Reader bars (EPUB, FB2). The reserves are the page-margin space each screen edge gives to its bar and/or the
   // progress bar; the Y helpers give the bars' text lines (`renderer` supplies the viewable insets).
-  static int getReaderTopReserve();
+  static int getReaderTopReserve(const GfxRenderer& renderer);
   static int getReaderBottomReserve();
   static int getReaderTopBarY(const GfxRenderer& renderer);
   // laneForced: the bottom bar is hidden but a message (auto page turn) needs its line anyway.

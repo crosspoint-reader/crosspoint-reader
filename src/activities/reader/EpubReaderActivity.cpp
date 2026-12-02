@@ -732,7 +732,7 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin + UITheme::getReaderTopReserve();
+  orientedMarginTop += SETTINGS.screenMargin + UITheme::getReaderTopReserve(renderer);
   orientedMarginLeft += SETTINGS.screenMargin;
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
@@ -1764,11 +1764,11 @@ void EpubReaderActivity::renderBook() {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginTop += SETTINGS.screenMargin + UITheme::getReaderTopReserve(renderer);
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
-  // The top reserve moved into orientedMarginTop above. The bottom bar's line sits at the bottom edge; auto page
+  // The bottom bar's line sits at the bottom edge; auto page
   // turn shows its message there, so a hidden bar keeps a lane for it.
   const bool bottomBarVisible = SETTINGS.statusBarSpec().bottomBarVisible();
   int bottomReserve = UITheme::getReaderBottomReserve();

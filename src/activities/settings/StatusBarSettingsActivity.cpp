@@ -34,8 +34,9 @@ const int verticalPreviewTextPadding = 40;
 
 }  // namespace
 
-StatusBarSettingsActivity::StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("StatusBarSettings", renderer, mappedInput) {}
+StatusBarSettingsActivity::StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                     const bool progressOnly)
+    : UiListActivity("StatusBarSettings", renderer, mappedInput), progressOnly(progressOnly) {}
 
 void StatusBarSettingsActivity::onEnter() {
   UiListActivity::onEnter();
@@ -56,7 +57,7 @@ void StatusBarSettingsActivity::onEnter() {
     SETTINGS.statusBarProgressBarPosition = CrossPointSettings::PROGRESS_BAR_BOTTOM;
   }
 
-  showPage(Page::Menu);
+  showPage(progressOnly ? Page::Progress : Page::Menu);
 }
 
 // Rows of each screen, in order. The clock row only exists on devices where the RTC probe found hardware; time,
@@ -70,7 +71,6 @@ void StatusBarSettingsActivity::showPage(const Page next) {
     case Page::Menu:
       add(Row::OpenTop);
       add(Row::OpenBottom);
-      add(Row::OpenProgress);
       break;
     case Page::Top:
       add(Row::Battery);
@@ -91,6 +91,8 @@ void StatusBarSettingsActivity::showPage(const Page next) {
   }
 
   for (int i = 0; i < rowCount; i++) {
+    // Start from a clean item: a row that was a checkbox on the previous screen must not keep its checkbox.
+    rowItems_[i] = fui::ListItem{};
     rowItems_[i].label = I18N.get(rowLabelId(rows_[i]));
     rowItems_[i].actionValue = static_cast<int16_t>(i);
   }
@@ -105,7 +107,7 @@ bool StatusBarSettingsActivity::handleCustomInput() {
 }
 
 void StatusBarSettingsActivity::onBackButton() {
-  if (page != Page::Menu) {
+  if (page != Page::Menu && !progressOnly) {
     showPage(Page::Menu);
     requestUpdate();
     return;
@@ -132,19 +134,13 @@ void StatusBarSettingsActivity::handleSelection() {
     case Row::OpenBottom:
       showPage(Page::Bottom);
       return;
-    case Row::OpenProgress:
-      showPage(Page::Progress);
-      return;
     case Row::Battery:
       SETTINGS.statusBarBattery = (SETTINGS.statusBarBattery + 1) % 2;
       break;
     case Row::BatteryPosition:
-      optionPopup.show(StrId::STR_BATTERY_POSITION, batteryPositionNames, LEFT_RIGHT_ITEMS,
-                       SETTINGS.statusBarBatteryPosition, [this](int idx) {
-                         SETTINGS.statusBarBatteryPosition = idx;
-                         SETTINGS.saveToFile();
-                       });
-      return;
+      // Two choices: a tap flips them, as every other two-value setting does.
+      SETTINGS.statusBarBatteryPosition = (SETTINGS.statusBarBatteryPosition + 1) % LEFT_RIGHT_ITEMS;
+      break;
     case Row::Clock:
       SETTINGS.statusBarClock = SETTINGS.statusBarClock != CrossPointSettings::STATUS_BAR_CLOCK_HIDE
                                     ? CrossPointSettings::STATUS_BAR_CLOCK_HIDE
@@ -184,12 +180,8 @@ void StatusBarSettingsActivity::handleSelection() {
                        });
       return;
     case Row::ProgressPosition:
-      optionPopup.show(StrId::STR_PROGRESS_BAR_POSITION, edgeNames, EDGE_ITEMS, SETTINGS.statusBarProgressBarPosition,
-                       [this](int idx) {
-                         SETTINGS.statusBarProgressBarPosition = idx;
-                         SETTINGS.saveToFile();
-                       });
-      return;
+      SETTINGS.statusBarProgressBarPosition = (SETTINGS.statusBarProgressBarPosition + 1) % EDGE_ITEMS;
+      break;
   }
   SETTINGS.saveToFile();
 }
@@ -200,7 +192,6 @@ StrId StatusBarSettingsActivity::rowLabelId(const Row row) {
       return StrId::STR_TOP_BAR;
     case Row::OpenBottom:
       return StrId::STR_BOTTOM_BAR;
-    case Row::OpenProgress:
     case Row::ProgressMode:
       return StrId::STR_PROGRESS_BAR;
     case Row::Battery:
