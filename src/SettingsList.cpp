@@ -138,9 +138,6 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          StrId::STR_CAT_READER));
   emit(SettingInfo::Toggle(StrId::STR_SAVE_VOCABULARY_LOOKUPS, &CrossPointSettings::vocabularyHistoryEnabled,
                            "vocabularyHistoryEnabled", StrId::STR_CAT_READER));
-  if (BoardConfig::hasTouch())
-    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_LOOKUP, &CrossPointSettings::longPressLookup, "longPressLookup",
-                             StrId::STR_CAT_READER));
   // --- Controls ---
 #if FREEINK_CAP_HAPTIC
   emit(SettingInfo::Enum(StrId::STR_VIBRATION, &CrossPointSettings::vibration,
@@ -183,9 +180,17 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
                            {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
                            StrId::STR_CAT_CONTROLS));
-  if (!BoardConfig::hasTouch())
+  if (BoardConfig::hasTouch()) {
+    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_LOOKUP, &CrossPointSettings::longPressLookupAction,
+                             "longPressLookupAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_CLIP, &CrossPointSettings::longPressClipAction,
+                             "longPressClipAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_BOOKMARK, &CrossPointSettings::longPressBookmarkAction,
+                             "longPressBookmarkAction", StrId::STR_CAT_CONTROLS));
+  } else {
     emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,
                              "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
+  }
   emit(SettingInfo::Toggle(StrId::STR_SIDE_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::sideButtonFollowOrientation,
                            "sideButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,

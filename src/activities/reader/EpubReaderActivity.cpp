@@ -575,11 +575,14 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const int pageNumber = section->currentPage;
   const uint16_t pageCount = section->pageCount;
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
-  // With Long-Press to Look Up, a long-press on a highlight looks the word up instead of removing the clipping.
   std::string dictionaryPath;
-  const bool longPressRemovesClipping =
-      initialX >= 0 && CLIPPINGS.hasClippings() &&
-      !(SETTINGS.longPressLookup && DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath));
+  const bool lookupAvailable = DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath);
+  // A long-press whose only action is Look Up looks up a highlighted word instead of removing its clipping.
+  std::array<ClippingResult::Action, 3> longPressActions{};
+  const bool longPressOnlyLooksUp =
+      initialX >= 0 && ClipSelectionActivity::availableActions(lookupAvailable, true, longPressActions) == 1 &&
+      longPressActions[0] == ClippingResult::Action::Lookup;
+  const bool longPressRemovesClipping = initialX >= 0 && CLIPPINGS.hasClippings() && !longPressOnlyLooksUp;
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
@@ -627,7 +630,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   std::string author = epub->getAuthor();
 
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode);
+                                                           marginTop, lookupAvailable, initialX, initialY, mode);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");

@@ -97,7 +97,9 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
+             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+             field == &CrossPointSettings::longPressLookupAction || field == &CrossPointSettings::longPressClipAction ||
+             field == &CrossPointSettings::longPressBookmarkAction;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -117,9 +119,13 @@ void SettingsActivity::rebuildSettings() {
   sdFontSystem.refreshIfDirty();
 
   // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
-  // SD card since the last visit. Only the Reader section shows the row.
+  // SD card since the last visit. Reader shows the Dictionary row; Taps and
+  // gestures shows Long-Press: Look Up only when a dictionary is installed.
   std::vector<DictionaryEntry> dictionaries;
-  if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
+  if (section == SettingsSection::Reader ||
+      (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Touch)) {
+    DictionaryRegistry::discover(dictionaries);
+  }
 
   auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
 

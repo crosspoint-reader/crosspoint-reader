@@ -369,7 +369,7 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
       if (!dictionaryPending) return;
       visitDictionary();
     }
-    if (s.valuePtr == &CrossPointSettings::longPressLookup && !hasDictionaries) return;
+    if (s.valuePtr == &CrossPointSettings::longPressLookupAction && !hasDictionaries) return;
     if (dictionaryPending && s.category == StrId::STR_CAT_CONTROLS) visitDictionary();
     if (!wants(s.key)) return;
     buildFontOptions(s, registry);

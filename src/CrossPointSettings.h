@@ -388,8 +388,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   char dictionaryName[128] = "";
   // Save successful dictionary lookups to vocabulary history (default off).
   uint8_t vocabularyHistoryEnabled = 0;
-  // Touch: look up a long-pressed word immediately instead of showing the action buttons (default off).
-  uint8_t longPressLookup = 0;
+  // Touch: actions offered after a long-press selects text (default all on). With exactly one on, it runs at once.
+  uint8_t longPressLookupAction = 1;
+  uint8_t longPressClipAction = 1;
+  uint8_t longPressBookmarkAction = 1;
   // Master switch for all SD-card plugin discovery/execution. New installs keep
   // this disabled; settings migration enables it when pre-existing plugin files
   // are found so a firmware update never silently disables an existing setup.
