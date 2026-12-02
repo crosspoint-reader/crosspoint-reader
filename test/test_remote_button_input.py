@@ -14,6 +14,7 @@ power_actions = "enum SHORT_PWRBTN {" + settings_header.split(
 methods = []
 for signature, following in (
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
+    ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
@@ -83,6 +84,7 @@ struct HalHaptics {
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
+bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -91,6 +93,11 @@ int main() {
   GfxRenderer renderer;
   MappedInputManager input(gpio, renderer);
   using Button = MappedInputManager::Button;
+  input.update();
+  assert(input.injectRemoteClick(RemoteButton::Home));
+  assert(input.wasHomeGesture() && !input.wasReleased(Button::Back));
+  input.update();
+  assert(!input.wasHomeGesture());
   struct Mapping { RemoteButton remote; Button button; Button other; };
   for (const auto mapping : {
       Mapping{RemoteButton::Confirm, Button::Confirm, Button::Back},

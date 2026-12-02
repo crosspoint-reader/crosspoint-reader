@@ -1,7 +1,7 @@
 #pragma once
 
 // One logical click per main-loop frame; never carry it into a newly opened screen.
-enum class RemoteButton { None, Confirm, Back, Next, Previous };
+enum class RemoteButton { None, Confirm, Back, Next, Previous, Home };
 
 struct RemoteButtonInput {
   RemoteButton button = RemoteButton::None;
