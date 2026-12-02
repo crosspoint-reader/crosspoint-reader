@@ -60,6 +60,7 @@ scriptGroups:
   - {tag: ethiopic, label: Ethiopic}
   - {tag: japanese, label: Japanese}
   - {tag: hangul, label: Korean}
+  - {tag: chinese, label: Chinese}
   - {tag: cherokee, label: Cherokee}
   - {tag: tifinagh, label: Tifinagh}
 
@@ -627,6 +628,86 @@ families:
     styles:
       regular: {url: "https://raw.githubusercontent.com/fonts-archive/MaruBuri/977eeff68d1d40bcef341f09c1f56cce1903bb8a/MaruBuri-SemiBold.otf"}
       bold:    {url: "https://raw.githubusercontent.com/fonts-archive/MaruBuri/977eeff68d1d40bcef341f09c1f56cce1903bb8a/MaruBuri-Bold.otf"}
+
+  # ── Chinese ────────────────────────────────────────────────────────────
+  # SC fonts use Simplified Chinese glyph forms, TC fonts Traditional
+  # (Taiwan) forms. Hong Kong readers can use the TC fonts.
+
+  - name: NotoSerifSC
+    description: "Simplified Chinese serif (Song)"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Bold.otf"}
+
+  - name: NotoSerifTC
+    description: "Traditional Chinese serif (Ming)"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Bold.otf"}
+
+  - name: NotoSansSC
+    description: "Simplified Chinese sans-serif (Hei)"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf"}
+
+  - name: NotoSansTC
+    description: "Traditional Chinese sans-serif (Hei)"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Bold.otf"}
+
+  # Kai (brush) style: LXGW WenKai, based on Klee One. Medium for bold, the
+  # heaviest weight. The SC font's license reserves the names "LXGW" and
+  # "霞鹜" for the original, so the converted families are named WenKai.
+  - name: WenKaiSC
+    description: "Simplified Chinese Kai (brush) style"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Regular.ttf"}
+      bold:    {url: "https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Medium.ttf"}
+
+  - name: WenKaiTC
+    description: "Traditional Chinese Kai (brush) style"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    # Noto fills the 2562 hanzi this font lacks, so they don't show as boxes.
+    fallback:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Bold.otf"}
+    styles:
+      regular: {url: "https://github.com/lxgw/LxgwWenkaiTC/releases/download/v1.530/LXGWWenKaiTC-Regular.ttf"}
+      bold:    {url: "https://github.com/lxgw/LxgwWenkaiTC/releases/download/v1.530/LXGWWenKaiTC-Medium.ttf"}
+
+  # Taiwanese textbook style, based on Klee One. Only one weight exists.
+  - name: Iansui
+    description: "Traditional Chinese handwriting style"
+    scripts: [chinese]
+    intervals: cjk,latin-ext,punctuation,reading,symbols
+    sizes: [8, 10, 12, 14, 16, 18]
+    # Noto fills the hanzi this font lacks. Without it the font splits into
+    # more than 4096 intervals and the device can't load it.
+    fallback:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Regular.otf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/OTF/TraditionalChinese/NotoSerifCJKtc-Bold.otf"}
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/ButTaiwan/iansui/v1.020/fonts/ttf/Iansui-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/ButTaiwan/iansui/v1.020/fonts/ttf/Iansui-Regular.ttf"}
 
   # ── Japanese ───────────────────────────────────────────────────────────
   # Subset Japanese fonts cover the kanji block with gaps, which splits it
