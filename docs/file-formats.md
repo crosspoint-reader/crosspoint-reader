@@ -89,6 +89,23 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## `sections/book_pages.bin`
+
+### Version 1
+
+The page count of every spine item for one layout, used for book-wide page
+numbers in the status bar. It is written only while the status bar shows book
+page numbers. A file with another version, layout key or spine item count is
+ignored and replaced. It lives in `sections/`, so every wipe of the section
+cache also removes it.
+
+```
+u8  version = 1
+u32 layoutKey            // BookPageCounts::layoutKeyFor(): layout settings + section file version
+u16 spineCount
+u16 pages[spineCount]    // 0xFFFF: not counted yet
+```
+
 ## `section.bin`
 
 ### Version 86
@@ -414,9 +431,10 @@ changing their cached word-style flags and page layout.
 
 ### Version 44
 
-Each file in `sections/*.bin` stores one laid-out spine section. The header is
-also the cache-busting key: if any layout-affecting setting differs from the
-current reader settings, the section is discarded and rebuilt.
+Each file in `sections/*.bin`, except `book_pages.bin`, stores one laid-out
+spine section. The header is also the cache-busting key: if any
+layout-affecting setting differs from the current reader settings, the section
+is discarded and rebuilt.
 
 Version 44 appends the internal-link rectangles produced during text layout to
 each serialized page. The reader uses these rectangles for touch navigation;

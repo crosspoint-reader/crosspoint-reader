@@ -823,9 +823,9 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
   renderer.displayWindow(barX, barY, barWidth, barHeight);
 }
 
-void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
-                              const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
+void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const StatusBarPages& bookPages,
+                              const StatusBarPages& chapterPages, std::string title, const int paddingBottom,
+                              const int textYOffset, const bool fillMargin, const bool isPageBookmarked) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -849,36 +849,58 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   int leftClusterWidth = 0;
   int rightClusterWidth = 0;
 
-  if (sb.showBookProgressPercent || sb.showChapterPageCount) {
-    // Right aligned text for progress counter
-    char progressStr[32];
+  // Page numbers and book progress, each with an optional "~" estimate marker
+  // drawn in the next UI font size.
+  struct ProgressItem {
+    char text[24];
+    bool estimated;
+  };
+  constexpr int estimateGap = 2;
+  const int estimateWidth = renderer.getTextWidth(UI_10_FONT_ID, "~") + estimateGap;
+  const int estimateY = textY + (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
+  const int itemGap = 2 * renderer.getSpaceWidth(SMALL_FONT_ID);
+  const auto itemsWidth = [&](const ProgressItem* items, const int count) {
+    int width = 0;
+    for (int i = 0; i < count; i++) {
+      width += (i > 0 ? itemGap : 0) + (items[i].estimated ? estimateWidth : 0) +
+               renderer.getTextWidth(SMALL_FONT_ID, items[i].text);
+    }
+    return width;
+  };
+  const auto drawItems = [&](int x, const ProgressItem* items, const int count) {
+    for (int i = 0; i < count; i++) {
+      if (i > 0) x += itemGap;
+      if (items[i].estimated) {
+        renderer.drawText(UI_10_FONT_ID, x, estimateY, "~");
+        x += estimateWidth;
+      }
+      renderer.drawText(SMALL_FONT_ID, x, textY, items[i].text);
+      x += renderer.getTextWidth(SMALL_FONT_ID, items[i].text);
+    }
+  };
+  ProgressItem leftItems[2];
+  ProgressItem rightItems[3];
+  int leftCount = 0;
+  int rightCount = 0;
+  const auto addPages = [&](const uint8_t mode, const StatusBarPages& pages) {
+    if (mode == CrossPointSettings::PAGE_NUMBERS_HIDE) return;
+    ProgressItem& item =
+        mode == CrossPointSettings::PAGE_NUMBERS_LEFT ? leftItems[leftCount++] : rightItems[rightCount++];
+    snprintf(item.text, sizeof(item.text), "%d/%d", pages.page, pages.total);
+    item.estimated = pages.estimated;
+  };
+  addPages(sb.chapterPagesMode, chapterPages);
+  if (bookPages.total > 0) addPages(sb.bookPagesMode, bookPages);
+  if (sb.showBookProgressPercent) {
+    ProgressItem& item = rightItems[rightCount++];
     // Not "%.0f": newlib keeps the buffers of a float conversion for the task's lifetime, and this
     // first runs during chapter layout, where they split the largest free heap block.
-    const int bookPercent = static_cast<int>(bookProgress + 0.5f);
-
-    // Draw the estimate marker separately so it can use the next UI font size.
-    const bool showEstimate = pageCountEstimated && sb.showChapterPageCount;
-
-    if (sb.showBookProgressPercent && sb.showChapterPageCount) {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d  %d%%", currentPage, pageCount, bookPercent);
-    } else if (sb.showBookProgressPercent) {
-      snprintf(progressStr, sizeof(progressStr), "%d%%", bookPercent);
-    } else {
-      snprintf(progressStr, sizeof(progressStr), "%d/%d", currentPage, pageCount);
-    }
-
-    int progressTextWidth = renderer.getTextWidth(SMALL_FONT_ID, progressStr);
-    const int estimateWidth = showEstimate ? renderer.getTextWidth(UI_10_FONT_ID, "~") : 0;
-    constexpr int estimateGap = 2;
-    const int estimateSpacing = showEstimate ? estimateGap : 0;
-    const int progressX = rightClusterX - estimateWidth - estimateSpacing - progressTextWidth;
-    if (showEstimate) {
-      const int estimateY = textY + (renderer.getLineHeight(SMALL_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
-      renderer.drawText(UI_10_FONT_ID, progressX, estimateY, "~");
-    }
-    renderer.drawText(SMALL_FONT_ID, progressX + estimateWidth + estimateSpacing, textY, progressStr);
-
-    rightClusterWidth += estimateWidth + estimateSpacing + progressTextWidth;
+    snprintf(item.text, sizeof(item.text), "%d%%", static_cast<int>(bookProgress + 0.5f));
+    item.estimated = false;
+  }
+  if (rightCount > 0) {
+    rightClusterWidth = itemsWidth(rightItems, rightCount);
+    drawItems(rightClusterX - rightClusterWidth, rightItems, rightCount);
   }
 
   // Draw Progress Bar
@@ -888,7 +910,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       progress = static_cast<size_t>(bookProgress);
     } else {
       // Chapter progress
-      progress = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) * 100 : 0;
+      progress = (chapterPages.total > 0) ? (static_cast<float>(chapterPages.page) / chapterPages.total) * 100 : 0;
     }
     if (BoardConfig::isEegoA4() && fillMargin) {
       // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling
@@ -934,6 +956,12 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     }
 
     leftClusterWidth += batteryWidth;
+  }
+
+  if (leftCount > 0) {
+    const int gap = leftClusterWidth > 0 ? 10 : 0;
+    drawItems(leftClusterX + leftClusterWidth + gap, leftItems, leftCount);
+    leftClusterWidth += gap + itemsWidth(leftItems, leftCount);
   }
 
   // Draw Clock (any board whose RTC probe succeeded)

@@ -2,6 +2,7 @@
 
 #include <BoardConfig.h>
 #include <Epub.h>
+#include <Epub/BookPageCounts.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
@@ -165,6 +166,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportWidth = 0;
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
+  // Set by a render that could not lay out more of the chapter, for loop() to drop queued forward
+  // turns. Guarded by the render lock.
+  bool chapterExtensionFailed = false;
 
   // Where the book opened, on page 0, when no saved position was read. -1 once one is read or saved.
   int fallbackSpineIndex = -1;
@@ -188,10 +192,70 @@ class EpubReaderActivity final : public ReaderActivity {
   // One bounded build step on the loop task, in a frame whose input did nothing. Lays out about
   // BACKGROUND_BUILD_PAGES_PER_TICK pages (one 1 KB parse step may add more) and hands the loop
   // back as soon as a button is down, so a short press is seen before more pages are built.
-  // Returns true if a repaint was requested (caller should skip idle prewarm for this frame).
+  // Returns true if it built or failed: the frame is spent.
   bool backgroundBuildTick();
-  void idlePrewarmTick();
+  // After a build step lent the framebuffer: put the page back into it without a panel refresh.
+  // Returns true if it fell back to requesting a repaint.
+  bool restoreLentPageBuffer();
+  // The message and status bar of a chapter without pages, drawn into a cleared framebuffer.
+  void drawEmptyChapter() const;
+  // The current chapter's page count is final.
+  bool chapterLaidOut() const;
+  // Returns true if it prewarmed a page this frame.
+  bool idlePrewarmTick();
+
+  // Book-wide page numbers in the status bar. The page counts of every chapter for the current
+  // layout fill in by laying out the other chapters, one at a time, in idle loop frames. The table
+  // is allocated only while the status bar shows book page numbers.
+  BookPageCounts bookPages;
+  // The other chapter being counted. It builds only while `section` is not building: two builds
+  // would share the book's CSS parser.
+  std::unique_ptr<Section> bookPagesSection;
+  // Next spine item to count, and the one being counted while bookPagesSection is set.
+  int bookPagesCursor = 0;
+  // The last loop() did a step of the count and nothing else.
+  bool loopOnlyCountedPages = false;
+  // Current chapter when freeing cached glyphs did not make room to start a count. Not tried again until
+  // the reader is in another chapter, so page turns do not lose their prewarmed glyphs for nothing.
+  int bookPagesReclaimFailedSpine = -1;
+  // Chapter found to need a build while no build may start yet.
+  int bookPagesUncachedSpine = -1;
+  // How long the reader must stay on a page before a build starts for counting. Starting one can
+  // block page turns while a large chapter is unzipped.
+  static constexpr unsigned long BOOK_PAGES_START_DELAY_MS = 1000;
+  // Chapters that failed to count in this visit. A failed chapter is tried again only after the
+  // others; after MAX_BOOK_PAGES_FAILURES counting stops until the book is opened again.
+  uint8_t bookPagesFailures = 0;
+  static constexpr uint8_t MAX_BOOK_PAGES_FAILURES = 3;
+  // Key of a layout whose table could not be allocated, so the allocation is not retried each frame.
+  uint32_t bookPagesFailedKey = 0;
+  // Layout the current section was loaded or built with.
+  std::optional<ReaderRenderSpec> sectionSpec;
+  // Requires the render lock. Opens the table for the current layout, or frees it when book page
+  // numbers are not shown.
+  void syncBookPages();
+  // Requires the render lock. Every reader build calls this first: two builds would share the
+  // book's CSS parser. The pages laid out so far stay in a partial section file.
+  void stopBookPagesBuild() { bookPagesSection.reset(); }
+  // Requires the render lock. For a layout change: the pages laid out so far are of no use.
+  void dropBookPagesBuild();
+  // Requires the render lock. Frees the count of this chapter and moves on to the next one.
+  void failBookPagesCount(int spine);
+  // Requires the render lock. False if the heap is too low to count. While a chapter is being counted,
+  // or when one may start, frees cached glyphs first, then the chapter being counted.
+  bool bookPagesHeapGate(bool mayStartBuild = false);
+  // Requires the render lock. The rest of the current chapter could not start to build. Returns true
+  // if its pages are gone too: the section is freed and a render that loads it again is requested.
+  bool partialRebuildFailed();
+  // Requires the render lock. Starts a build for counting. May lend the framebuffer.
+  bool startIdleBuild(Section& target);
+  // One counting step. Returns true if it did work this frame.
+  bool bookPagesTick();
+  BookPagePosition currentBookPage() const;
+  void releaseBackgroundWork() override;
   bool anyButtonPressed() const;
+  // A button or finger is down, or a page turn is queued.
+  bool inputActive() const;
   // A background build failed in this spine. The error would likely recur, so from then on the
   // spine is built only as far as the reader goes; pages from earlier build steps stay readable.
   int backgroundBuildFailedSpine = -1;
@@ -340,6 +404,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool skipLoopDelay() override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout.
   bool preventAutoSleep() override { return automaticPageTurnActive; }
+  // Counting book pages does not keep the device awake; it goes on when the book is open again.
+  bool lastLoopWasIdle() const override { return loopOnlyCountedPages; }
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;

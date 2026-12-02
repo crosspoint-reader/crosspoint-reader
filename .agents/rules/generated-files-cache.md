@@ -53,7 +53,8 @@ release conversion downloads source fonts, so verify asset hashes before publish
 
 ### Cache Structure on SD Card
 
-Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`.
+Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`;
+`sections/book_pages.bin` holds the book-wide page counts.
 The directory key combines the path hash with the source file size and FAT modification time.
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.

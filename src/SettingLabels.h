@@ -36,6 +36,14 @@ static_assert(std::size(STATUS_BAR_TITLE_IDS) == CrossPointSettings::STATUS_BAR_
 inline constexpr StrId XTC_STATUS_BAR_IDS[] = {StrId::STR_HIDE, StrId::STR_BOTTOM, StrId::STR_TOP};
 static_assert(std::size(XTC_STATUS_BAR_IDS) == CrossPointSettings::XTC_STATUS_BAR_MODE_COUNT);
 
+inline constexpr auto STATUS_BAR_PAGE_NUMBERS_IDS = [] {
+  std::array<StrId, CrossPointSettings::STATUS_BAR_PAGE_NUMBERS_COUNT> ids{};
+  ids[CrossPointSettings::PAGE_NUMBERS_HIDE] = StrId::STR_HIDE;
+  ids[CrossPointSettings::PAGE_NUMBERS_RIGHT] = StrId::STR_DIR_RIGHT;
+  ids[CrossPointSettings::PAGE_NUMBERS_LEFT] = StrId::STR_DIR_LEFT;
+  return ids;
+}();
+
 inline constexpr auto STATUS_BAR_CLOCK_IDS = [] {
   std::array<StrId, CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT> ids{};
   ids[CrossPointSettings::STATUS_BAR_CLOCK_HIDE] = StrId::STR_HIDE;

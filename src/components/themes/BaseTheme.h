@@ -216,6 +216,13 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .capsuleRadius = 0};
 }
 
+// A page number and page count shown in the status bar.
+struct StatusBarPages {
+  int page = 0;
+  int total = 0;
+  bool estimated = false;
+};
+
 class BaseTheme {
  public:
   virtual ~BaseTheme() = default;
@@ -286,10 +293,11 @@ class BaseTheme {
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int count = 3, int firstAction = 0);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
-  static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
-                            std::string title, const int paddingBottom = 0, const int textYOffset = 0,
-                            const bool fillMargin = true, const bool isPageBookmarked = false,
-                            const bool pageCountEstimated = false);
+  // bookPages is not drawn while its total is 0.
+  static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const StatusBarPages& bookPages,
+                            const StatusBarPages& chapterPages, std::string title, const int paddingBottom = 0,
+                            const int textYOffset = 0, const bool fillMargin = true,
+                            const bool isPageBookmarked = false);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;

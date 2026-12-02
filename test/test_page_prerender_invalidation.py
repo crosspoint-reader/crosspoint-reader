@@ -52,6 +52,11 @@ struct Reader {
   std::unique_ptr<Section> section = std::make_unique<Section>();
   int currentSpineIndex = 3, cachedSpineIndex = 0, cachedChapterTotalPageCount = 0, nextPageNumber = 0;
   void rememberCurrentContentOffset() {}
+  // Book page counting, which the code under test stops or restarts.
+  int renderSpec = 0, sectionSpec = 0, bookPagesCursor = 0;
+  void syncBookPages() {}
+  void stopBookPagesBuild() {}
+  void dropBookPagesBuild() {}
 
   void applyReaderTextSettings() {""" + apply_settings + r"""
   }

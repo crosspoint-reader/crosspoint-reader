@@ -2974,6 +2974,50 @@ TEST(TextSpacingLayout, CachedPageRestoresSpacing) {
   EXPECT_EQ(lines, 1u);
 }
 
+TEST(PageDeserialize, ContentMatchesFullLoadWithoutFootnotesAndLinks) {
+  Page page;
+  page.elements.push_back(std::make_unique<PageHorizontalRule>(100, 2, 4, 12));
+  page.elements.push_back(std::make_unique<PageHorizontalRule>(60, 1, 8, 40));
+  page.addFootnote("1", "notes.xhtml#n1");
+  ASSERT_TRUE(page.addLink("chapter2.xhtml", 10, 20, 30, 12));
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "page.bin").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_TRUE(page.serialize(file));
+  }
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  const auto full = Page::deserialize(file);
+  ASSERT_NE(full, nullptr);
+  EXPECT_EQ(file.position(), file.size());
+  ASSERT_EQ(full->footnotes.size(), 1u);
+  EXPECT_STREQ(full->footnotes[0].href, "notes.xhtml#n1");
+  ASSERT_EQ(full->links.size(), 1u);
+  EXPECT_STREQ(full->links[0].href, "chapter2.xhtml");
+
+  ASSERT_TRUE(file.seek(0));
+  const auto content = Page::deserializeContent(file);
+  ASSERT_NE(content, nullptr);
+  EXPECT_TRUE(content->footnotes.empty());
+  EXPECT_TRUE(content->links.empty());
+  // Written again, the content gives the same bytes as in the full page.
+  const auto bytesOf = [&](Page& source, const char* name) {
+    source.footnotes.clear();
+    source.links.clear();
+    const auto copyPath = (tempDir.path() / name).string();
+    HalFile copy;
+    EXPECT_TRUE(copy.open(copyPath.c_str(), "wb"));
+    EXPECT_TRUE(source.serialize(copy));
+    copy.close();
+    std::ifstream in(copyPath, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  ASSERT_EQ(content->elements.size(), 2u);
+  EXPECT_EQ(bytesOf(*content, "content.bin"), bytesOf(*full, "full.bin"));
+}
+
 TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
   parser.setTextSpacing(-1, 150);
   parser.beginParse();

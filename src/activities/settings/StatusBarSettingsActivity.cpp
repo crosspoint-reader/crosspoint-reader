@@ -21,6 +21,7 @@ namespace {
 // System > Clock.
 enum MenuItem {
   ITEM_CHAPTER_PAGE_COUNT = 0,
+  ITEM_BOOK_PAGE_COUNT,
   ITEM_BOOK_PROGRESS_PERCENTAGE,
   ITEM_PROGRESS_BAR,
   ITEM_PROGRESS_BAR_THICKNESS,
@@ -38,6 +39,7 @@ static_assert(FULL_MENU_ITEMS == StatusBarSettingsActivity::MAX_STATUS_BAR_ITEMS
 
 const StrId menuNames[FULL_MENU_ITEMS] = {
     StrId::STR_CHAPTER_PAGE_COUNT,
+    StrId::STR_BOOK_PAGE_COUNT,
     StrId::STR_BOOK_PROGRESS_PERCENTAGE,
     StrId::STR_PROGRESS_BAR,
     StrId::STR_PROGRESS_BAR_THICKNESS,
@@ -47,6 +49,7 @@ const StrId menuNames[FULL_MENU_ITEMS] = {
     StrId::STR_CLOCK,
 };
 
+constexpr int PAGE_NUMBERS_ITEMS = CrossPointSettings::STATUS_BAR_PAGE_NUMBERS_COUNT;
 constexpr int PROGRESS_BAR_ITEMS = CrossPointSettings::STATUS_BAR_PROGRESS_BAR_COUNT;
 constexpr int PROGRESS_BAR_THICKNESS_ITEMS = CrossPointSettings::STATUS_BAR_PROGRESS_BAR_THICKNESS_COUNT;
 constexpr int TITLE_ITEMS = CrossPointSettings::STATUS_BAR_TITLE_COUNT;
@@ -64,7 +67,15 @@ void StatusBarSettingsActivity::onEnter() {
 
   visibleItemCount = halClock.isAvailable() ? FULL_MENU_ITEMS : BASE_MENU_ITEMS;
 
-  // Clamp statusBarProgressBar and statusBarTitle in case of corrupt/migrated data
+  // Clamp enum settings in case of corrupt/migrated data
+  if (SETTINGS.statusBarChapterPageCount >= PAGE_NUMBERS_ITEMS) {
+    SETTINGS.statusBarChapterPageCount = CrossPointSettings::STATUS_BAR_PAGE_NUMBERS::PAGE_NUMBERS_RIGHT;
+  }
+
+  if (SETTINGS.statusBarBookPageCount >= PAGE_NUMBERS_ITEMS) {
+    SETTINGS.statusBarBookPageCount = CrossPointSettings::STATUS_BAR_PAGE_NUMBERS::PAGE_NUMBERS_HIDE;
+  }
+
   if (SETTINGS.statusBarProgressBar >= PROGRESS_BAR_ITEMS) {
     SETTINGS.statusBarProgressBar = CrossPointSettings::STATUS_BAR_PROGRESS_BAR::HIDE_PROGRESS;
   }
@@ -110,7 +121,10 @@ void StatusBarSettingsActivity::activateIndex(const int index) {
 void StatusBarSettingsActivity::handleSelection() {
   switch (nav.selected) {
     case ITEM_CHAPTER_PAGE_COUNT:
-      SETTINGS.statusBarChapterPageCount = (SETTINGS.statusBarChapterPageCount + 1) % 2;
+      SETTINGS.statusBarChapterPageCount = (SETTINGS.statusBarChapterPageCount + 1) % PAGE_NUMBERS_ITEMS;
+      break;
+    case ITEM_BOOK_PAGE_COUNT:
+      SETTINGS.statusBarBookPageCount = (SETTINGS.statusBarBookPageCount + 1) % PAGE_NUMBERS_ITEMS;
       break;
     case ITEM_BOOK_PROGRESS_PERCENTAGE:
       SETTINGS.statusBarBookProgressPercentage = (SETTINGS.statusBarBookProgressPercentage + 1) % 2;
@@ -156,6 +170,10 @@ void StatusBarSettingsActivity::handleSelection() {
 
 std::string StatusBarSettingsActivity::rowValueText(const int index) {
   switch (index) {
+    case ITEM_CHAPTER_PAGE_COUNT:
+      return I18N.get(STATUS_BAR_PAGE_NUMBERS_IDS[SETTINGS.statusBarChapterPageCount]);
+    case ITEM_BOOK_PAGE_COUNT:
+      return I18N.get(STATUS_BAR_PAGE_NUMBERS_IDS[SETTINGS.statusBarBookPageCount]);
     case ITEM_PROGRESS_BAR:
       return I18N.get(PROGRESS_BAR_IDS[SETTINGS.statusBarProgressBar]);
     case ITEM_PROGRESS_BAR_THICKNESS:
@@ -192,7 +210,6 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
     rowValues_[i] = rowValueText(i);
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
   }
-  GUI.setCheckboxRow(rowItems_[ITEM_CHAPTER_PAGE_COUNT], SETTINGS.statusBarChapterPageCount);
   GUI.setCheckboxRow(rowItems_[ITEM_BOOK_PROGRESS_PERCENTAGE], SETTINGS.statusBarBookProgressPercentage);
   GUI.setCheckboxRow(rowItems_[ITEM_BATTERY], SETTINGS.statusBarBattery);
 
@@ -232,7 +249,7 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
   }
 
   // Anchor the preview as a footer directly above the button hints.
-  GUI.drawStatusBar(renderer, 75, 8, 32, title, metrics.buttonHintsHeight, 0, false);
+  GUI.drawStatusBar(renderer, 75, {240, 320, false}, {8, 32, false}, title, metrics.buttonHintsHeight, 0, false, false);
 
   renderer.drawCenteredText(UI_10_FONT_ID,
                             renderer.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() -

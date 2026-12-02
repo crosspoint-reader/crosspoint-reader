@@ -32,6 +32,9 @@ class Activity {
   virtual void onExit();
   // Last chance to queue activity-owned state before sleep events are drained.
   virtual void prepareForSleep() {}
+  // Free memory held by background work that can be done again later. Called with the render
+  // lock held, before another activity is pushed on top and before the page turner radio starts.
+  virtual void releaseBackgroundWork() {}
   virtual void loop() {}
 
   virtual void render(RenderLock&&) {}
@@ -45,6 +48,8 @@ class Activity {
 
   virtual bool skipLoopDelay() { return false; }
   virtual bool preventAutoSleep() { return false; }
+  // The last loop() only did background work that must not delay auto-sleep.
+  virtual bool lastLoopWasIdle() const { return false; }
   // Exclusive storage activities suspend global controls and normal activity
   // transitions so no filesystem code races a raw SD-card owner.
   virtual bool requiresExclusiveStorageLoop() const { return false; }
