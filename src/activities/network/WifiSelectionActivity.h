@@ -19,22 +19,24 @@ struct WifiNetworkInfo {
   std::string ssid;
   int32_t rssi;
   bool isEncrypted;
+  bool isEnterprise = false;
   bool hasSavedPassword;             // Whether we have saved credentials for this network
   bool isHiddenPlaceholder = false;  // Synthetic "Add hidden network..." list entry
 };
 
 // WiFi selection states
 enum class WifiSelectionState {
-  AUTO_CONNECTING,    // Trying to connect to the last known network
-  SCANNING,           // Scanning for networks
-  NETWORK_LIST,       // Displaying available networks
-  HIDDEN_SSID_ENTRY,  // Entering SSID for a hidden network
-  PASSWORD_ENTRY,     // Entering password for selected network
-  CONNECTING,         // Attempting to connect
-  CONNECTED,          // Successfully connected
-  SAVE_PROMPT,        // Asking user if they want to save the password
-  CONNECTION_FAILED,  // Connection failed
-  FORGET_PROMPT       // Asking user if they want to forget the network
+  AUTO_CONNECTING,      // Trying to connect to the last known network
+  SCANNING,             // Scanning for networks
+  NETWORK_LIST,         // Displaying available networks
+  HIDDEN_SSID_ENTRY,    // Entering SSID for a hidden network
+  ENTERPRISE_USERNAME,  // Entering username for a WPA2-Enterprise network
+  PASSWORD_ENTRY,       // Entering password for selected network
+  CONNECTING,           // Attempting to connect
+  CONNECTED,            // Successfully connected
+  SAVE_PROMPT,          // Asking user if they want to save the password
+  CONNECTION_FAILED,    // Connection failed
+  FORGET_PROMPT         // Asking user if they want to forget the network
 };
 
 /**
@@ -68,6 +70,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Selected network for connection
   std::string selectedSSID;
   bool selectedRequiresPassword = false;
+  bool selectedIsEnterprise = false;
 
   // Connection result
   std::string connectedIP;
@@ -75,6 +78,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
 
   // Password to potentially save (from keyboard or saved credentials)
   std::string enteredPassword;
+  std::string enterpriseUsername;
 
   // Cached MAC address string for display
   std::string cachedMacAddress;
@@ -100,6 +104,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
 
   // Connection timeout
   static constexpr unsigned long CONNECTION_TIMEOUT_MS = 15000;
+  static constexpr unsigned long ENTERPRISE_CONNECTION_TIMEOUT_MS = 30000;
   static constexpr unsigned long AUTO_CONNECTION_TIMEOUT_MS = 7000;
   unsigned long connectionStartTime = 0;
 
@@ -127,6 +132,8 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   void processWifiScanResults();
   void appendHiddenNetworkEntry();
   void selectNetwork(int index);
+  void startEnterpriseLogin();
+  void saveSelectedLogin();
   void promptHiddenSsid();
   void promptPasswordEntry();
   void attemptConnection();

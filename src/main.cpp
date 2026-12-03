@@ -57,6 +57,7 @@
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/EnterpriseWifi.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
@@ -439,8 +440,26 @@ static bool joinWifiForSleep(const bool showPopup) {
     LOG_INF("SLP", "Joining %s", network.ssid.c_str());
     WiFi.disconnect(true, true);
     delay(100);
-    WiFi.begin(network.ssid.c_str(), network.password.c_str());
-    const unsigned long joinDeadline = millis() + 10000;
+    const bool isEnterprise = enterprise::isMarkerPassword(network.password);
+    if (isEnterprise) {
+      enterprise::Login saved;
+      if (!enterprise::recall(network.ssid, saved)) {
+        LOG_INF("SLP", "Enterprise credentials missing for %s", network.ssid.c_str());
+        continue;
+      }
+      const std::string err = enterprise::connect(network.ssid, saved);
+      if (!err.empty()) {
+        LOG_INF("SLP", "Enterprise join failed for %s: %s", network.ssid.c_str(), err.c_str());
+        continue;
+      }
+    } else {
+      if (!enterprise::leave()) {
+        LOG_INF("SLP", "Failed to clear enterprise state before %s", network.ssid.c_str());
+        continue;
+      }
+      WiFi.begin(network.ssid.c_str(), network.password.c_str());
+    }
+    const unsigned long joinDeadline = millis() + (isEnterprise ? 30000UL : 10000UL);
     while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
       delay(100);
     }
