@@ -42,7 +42,17 @@ inline std::string printable(uint8_t key, uint8_t mods, bool caps, bool turkish)
     return std::string(1, row[key - 0x1e]);
   }
   if (key == 0x2c) return " ";
+  // USB HID numeric keypad (0x54..0x63); 0x58 (KP Enter) is handled by the caller.
+  if (key >= 0x59 && key <= 0x61) {
+    return std::string(1, static_cast<char>('1' + (key - 0x59)));
+  }
   switch (key) {
+    case 0x54: return "/";
+    case 0x55: return "*";
+    case 0x56: return "-";
+    case 0x57: return "+";
+    case 0x62: return "0";
+    case 0x63: return ".";
     case 0x2d: return turkish ? (shift ? "?" : "*") : (shift ? "_" : "-");
     case 0x2e: return turkish ? (shift ? "_" : "-") : (shift ? "+" : "=");
     case 0x2f: return turkish ? (upper ? "Ğ" : "ğ") : (shift ? "{" : "[");
