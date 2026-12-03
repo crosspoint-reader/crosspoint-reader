@@ -192,7 +192,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(buildLongPressMenuSetting());
   if (CrossPointSettings::hasPowerDoubleClick()) emit(buildDoublePowerButtonSetting());
   emit(buildShortPowerButtonSetting());
-  if (BoardConfig::isEegoA4() || BoardConfig::isX4Pro())
+  if (HalGPIO::canMeasureWakeHold())
     emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_WAKE, &CrossPointSettings::longPressWake, "longPressWake",
                              StrId::STR_CAT_CONTROLS));
   // Always persisted; isHiddenOnDevice() hides it when the IMU probe fails.

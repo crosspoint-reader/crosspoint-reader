@@ -79,11 +79,9 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024)
 
 GfxRenderer renderer(display);
 MappedInputManager mappedInputManager(gpio, renderer);
-#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO
 static WakeHoldWatch wakeHoldWatch;
 static esp_timer_handle_t wakeHoldTimer = nullptr;
 static bool wakeHoldWatchRan = true;
-#endif
 ActivityManager activityManager(renderer, mappedInputManager);
 FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
@@ -748,10 +746,12 @@ void setup() {
     eegoWakeHeld = gpio.isPowerButtonPhysicallyPressed();
   }
 
-#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO
   // Always Long Press to Wake reads its setting further down, after the SD card. Watch the button
   // from here so the hold is continuous and a release after kWakeHoldMs still counts as held.
-  if (wakeupReason == HalGPIO::WakeupReason::PowerButton && wakeHoldVerified && !isSilentReboot) {
+  // Picco: plugging in USB pulses the wake line, which is not a press to hold.
+  const bool wakeHoldApplies = wakeupReason == HalGPIO::WakeupReason::PowerButton && HalGPIO::canMeasureWakeHold() &&
+                               !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected());
+  if (wakeHoldApplies && wakeHoldVerified && !isSilentReboot) {
     const esp_timer_create_args_t timerArgs = {
         .callback =
             [](void*) {
@@ -770,7 +770,6 @@ void setup() {
       wakeHoldWatchRan = false;
     }
   }
-#endif
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -846,12 +845,10 @@ void setup() {
   trustedtime::init();
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
-#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO
   // Always Long Press to Wake: with the setting on, a press that is not held goes straight back to
   // sleep, before the light or display come up. The hold is timed from boot and has been watched
   // since the wake was verified, so only the rest of kWakeHoldMs is waited out here.
-  const bool needsWakeHold = wakeNeedsLongPress(SETTINGS.longPressWake != 0,
-                                                wakeupReason == HalGPIO::WakeupReason::PowerButton, isSilentReboot);
+  const bool needsWakeHold = wakeNeedsLongPress(SETTINGS.longPressWake != 0, wakeHoldApplies, isSilentReboot);
   // Sampled here as well, so the hold is still checked if the timer could not start.
   while (needsWakeHold && wakeHoldVerified && wakeHoldWatch.held() && millis() < kWakeHoldMs) {
     wakeHoldWatch.sample(gpio.isPowerButtonDown(), millis());
@@ -869,7 +866,6 @@ void setup() {
       powerManager.startDeepSleep(gpio);
     }
   }
-#endif
 
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
