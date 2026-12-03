@@ -41,18 +41,23 @@ TEST(EnterpriseWifiConfig, MethodAndPhase2ParsingIsCaseInsensitive) {
   EXPECT_EQ(enterprise::parsePhase2(nullptr), enterprise::TtlsPhase2::Mschapv2);
 }
 
-TEST(EnterpriseWifiConfig, CertPathValidationEnforcesSafePemOrCrtPaths) {
+TEST(EnterpriseWifiConfig, CertPathValidationRequiresProtectedCertsTree) {
   EXPECT_TRUE(enterprise::isSafeCertPath("/.crosspoint/certs/eduroam-ca.pem"));
-  EXPECT_TRUE(enterprise::isSafeCertPath("/.crosspoint/certs/RADIUS.CRT"));
+  EXPECT_TRUE(enterprise::isSafeCertPath("/.CrossPoint/Certs/RADIUS.CRT"));
+  EXPECT_TRUE(enterprise::isSafeCertPath("/.crosspoint/certs/sub/chain.pem"));
+  EXPECT_FALSE(enterprise::isSafeCertPath("/Books/radius-ca.pem"));
+  EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/certs2/ca.pem"));
+  EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/certs/../secret.pem"));
+  EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/certs/CA~1.PEM"));
   EXPECT_FALSE(enterprise::isSafeCertPath("relative/ca.pem"));
-  EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/../secret.pem"));
   EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/certs/ca.txt"));
-  EXPECT_FALSE(enterprise::isSafeCertPath("/.pem"));
+  EXPECT_FALSE(enterprise::isSafeCertPath("/.crosspoint/certs/.pem"));
   EXPECT_FALSE(enterprise::isSafeCertPath(""));
 }
 
-TEST(EnterpriseWifiConfig, MarkerPasswordMatchesOnlySentinel) {
+TEST(EnterpriseWifiConfig, MarkerPasswordCannotCollideWithAsciiPsk) {
   EXPECT_TRUE(enterprise::isMarkerPassword(enterprise::kMarkerPassword));
   EXPECT_FALSE(enterprise::isMarkerPassword(""));
+  EXPECT_FALSE(enterprise::isMarkerPassword("__enterprise__"));
   EXPECT_FALSE(enterprise::isMarkerPassword("regular-wifi-password"));
 }

@@ -12,9 +12,9 @@ bool isSupported();
 // Returns true if /.crosspoint/enterprise.json explicitly defines a profile for `ssid`.
 bool hasProfile(const std::string& ssid);
 
-// Loads the profile for `ssid` from /.crosspoint/enterprise.json when present;
-// falls back to default PEAP/MSCHAPv2 parameters otherwise.
-bool loadProfile(const std::string& ssid, Profile& out);
+// Loads the profile for `ssid` from /.crosspoint/enterprise.json when present.
+// Returns ProfileStatus::Error if the file exists but cannot be read or parsed.
+ProfileStatus loadProfile(const std::string& ssid, Profile& out);
 
 // Atomic NVS storage for enterprise (username, password) credentials.
 bool recall(const std::string& ssid, Login& login);

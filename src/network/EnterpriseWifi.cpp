@@ -14,7 +14,6 @@
 
 #include <cstring>
 #include <ctime>
-#include <vector>
 
 namespace enterprise {
 
@@ -58,20 +57,20 @@ bool matchesEntrySsid(const JsonObjectConst entry, const std::string& ssid) {
   return false;
 }
 
-bool findProfileInFile(const std::string& ssid, Profile& out) {
+ProfileStatus findProfileInFile(const std::string& ssid, Profile& out) {
   if (ssid.empty() || !Storage.exists(kProfileFilePath)) {
-    return false;
+    return ProfileStatus::NotFound;
   }
-  std::vector<char> buf(kMaxProfileBytes + 1, '\0');
-  const size_t n = Storage.readFileToBuffer(kProfileFilePath, buf.data(), buf.size(), kMaxProfileBytes);
-  if (n == 0) {
-    return false;
+  std::string raw;
+  if (!Storage.readFileToString("EAP", kProfileFilePath, kMaxProfileBytes, raw)) {
+    LOG_ERR("EAP", "Failed to read %s", kProfileFilePath);
+    return ProfileStatus::Error;
   }
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, buf.data(), n);
+  const DeserializationError err = deserializeJson(doc, raw);
   if (err) {
     LOG_ERR("EAP", "Failed to parse %s: %s", kProfileFilePath, err.c_str());
-    return false;
+    return ProfileStatus::Error;
   }
   const JsonArrayConst networks = doc["networks"].as<JsonArrayConst>();
   for (const JsonObjectConst entry : networks) {
@@ -84,9 +83,9 @@ bool findProfileInFile(const std::string& ssid, Profile& out) {
     out.caCertPath = entry["ca_cert"] | "";
     out.domainName = entry["domain"] | "";
     out.disableTimeCheck = entry["disable_time_check"] | false;
-    return true;
+    return ProfileStatus::Loaded;
   }
-  return false;
+  return ProfileStatus::NotFound;
 }
 
 }  // namespace
@@ -101,10 +100,10 @@ bool isSupported() {
 
 bool hasProfile(const std::string& ssid) {
   Profile unused;
-  return findProfileInFile(ssid, unused);
+  return findProfileInFile(ssid, unused) == ProfileStatus::Loaded;
 }
 
-bool loadProfile(const std::string& ssid, Profile& out) {
+ProfileStatus loadProfile(const std::string& ssid, Profile& out) {
   out = Profile{};
   out.ssid = ssid;
   return findProfileInFile(ssid, out);
@@ -166,20 +165,18 @@ std::string connect(const std::string& ssid, const Login& login) {
   if (!isValidLogin(login)) return "Check username and password";
 
   Profile profile;
-  loadProfile(ssid, profile);
+  if (loadProfile(ssid, profile) == ProfileStatus::Error) {
+    return "Invalid enterprise.json";
+  }
 
   std::string pemData;
   if (!profile.caCertPath.empty()) {
     if (!isSafeCertPath(profile.caCertPath) || !Storage.exists(profile.caCertPath.c_str())) {
       return "CA certificate not found";
     }
-    std::vector<char> certBuf(kMaxCaCertBytes + 1, '\0');
-    const size_t certLen =
-        Storage.readFileToBuffer(profile.caCertPath.c_str(), certBuf.data(), certBuf.size(), kMaxCaCertBytes);
-    if (certLen == 0) {
+    if (!Storage.readFileToString("EAP", profile.caCertPath, kMaxCaCertBytes, pemData) || pemData.empty()) {
       return "Failed to read CA certificate";
     }
-    pemData.assign(certBuf.data(), certLen);
     if (!profile.disableTimeCheck && time(nullptr) < kMinValidEpoch) {
       return "Set device clock first";
     }
