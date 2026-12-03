@@ -115,7 +115,7 @@ void helperChecks() {
     assert(Storage.files["/sleep.bmp"] == old);
   }
   // Parser edge cases must be rejected before Bitmap reads beyond the DIB.
-  for (const int edge : {0, 1, 2, 3, 4}) {
+  for (const int edge : {0, 1, 2, 3, 4, 5}) {
     std::string bad = fresh;
     if (edge == 0) le32(bad, 22, 0x80000000u);   // negating INT32_MIN overflows
     if (edge == 1) le32(bad, 10, 54 + 256 * 4);  // pixel offset beyond file
@@ -125,6 +125,7 @@ void helperChecks() {
       le16(bad, 28, 32);
       le32(bad, 30, 3);  // BI_BITFIELDS without parsed masks
     }
+    if (edge == 5) le16(bad, 26, 2);  // planes must be 1
     reset();
     Storage.files["/sleep.bmp.part"] = bad;
     assert(!plugineventasset::validBmp("/sleep.bmp.part", 2, 2));
@@ -180,6 +181,32 @@ void helperChecks() {
   Storage.files["/sleep.bmp.bak"] = old;
   assert(plugineventasset::recover("/sleep.bmp"));
   assert(Storage.files["/sleep.bmp"] == old);
+
+  // An unreadable dest is not proof of corruption: keep both files.
+  reset();
+  Storage.files["/sleep.bmp"] = fresh;
+  Storage.files["/sleep.bmp.bak"] = old;
+  Storage.failOpen = "/sleep.bmp";
+  assert(!plugineventasset::recover("/sleep.bmp"));
+  assert(Storage.files["/sleep.bmp"] == fresh && Storage.files["/sleep.bmp.bak"] == old);
+  Storage.failOpen.clear();
+  assert(plugineventasset::recover("/sleep.bmp"));
+  assert(Storage.files["/sleep.bmp"] == fresh && !Storage.exists("/sleep.bmp.bak"));
+  reset();
+  Storage.files["/sleep.bmp"] = fresh;
+  Storage.files["/sleep.bmp.bak"] = old;
+  Storage.failRead = "/sleep.bmp";
+  assert(!plugineventasset::recover("/sleep.bmp"));
+  assert(Storage.files["/sleep.bmp"] == fresh && Storage.files["/sleep.bmp.bak"] == old);
+
+  // A header the decoder rejects for content (planes) is bad, so the backup is restored.
+  std::string planes = fresh;
+  le16(planes, 26, 2);
+  reset();
+  Storage.files["/sleep.bmp"] = planes;
+  Storage.files["/sleep.bmp.bak"] = old;
+  assert(plugineventasset::recover("/sleep.bmp"));
+  assert(Storage.files["/sleep.bmp"] == old && !Storage.exists("/sleep.bmp.bak"));
 
   // A failed SD removal must not discard the only valid backup.
   reset();
@@ -300,6 +327,15 @@ int main() {
   pluginhttp::replyStatus = 500;
   pluginevents::drain(nullptr, 4);
   assert(!Storage.exists("/sleep.bmp.bak") && Storage.files["/sleep.bmp"] == bmp(2));
+
+  // A newer dest that cannot be read now blocks the request and keeps both images.
+  setupDownload(checked, 500, "error");
+  Storage.files["/sleep.bmp"] = bmp(2);
+  Storage.files["/sleep.bmp.bak"] = bmp(1);
+  Storage.failOpen = "/sleep.bmp";
+  pluginevents::drain(nullptr, 4);
+  assert(pluginhttp::sends == 0 && Storage.files["/sleep.bmp"] == bmp(2));
+  assert(Storage.files["/sleep.bmp.bak"] == bmp(1) && Storage.files[queuePath] == queued);
 
   // Removing an invalid handler permits the existing queue cleanup.
   setupDownload(",\"format\":null", 200, bmp(2));

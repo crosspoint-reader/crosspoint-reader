@@ -7,6 +7,7 @@
 struct HalFile {
   const std::string* data = nullptr;
   size_t pos = 0;
+  bool failRead = false;
   explicit operator bool() const { return data != nullptr; }
   bool seek(uint64_t offset) {
     if (!data || offset > data->size()) return false;
@@ -17,7 +18,7 @@ struct HalFile {
     if (offset < 0 && static_cast<uint64_t>(-offset) > pos) return false;
     return seek(pos + offset);
   }
-  int read() { return !data || pos >= data->size() ? -1 : static_cast<unsigned char>((*data)[pos++]); }
+  int read() { return failRead || !data || pos >= data->size() ? -1 : static_cast<unsigned char>((*data)[pos++]); }
   size_t read(void* out, size_t count) {
     auto* bytes = static_cast<unsigned char*>(out);
     size_t n = 0;
@@ -33,12 +34,14 @@ struct HalFile {
 
 struct StorageStub {
   std::unordered_map<std::string, std::string> files;
-  std::string failRenameFrom, failRenameTo, failRemove;
+  std::string failRenameFrom, failRenameTo, failRemove, failOpen, failRead;
   bool openFileForRead(const char*, const std::string& path, HalFile& out) {
+    if (failOpen == path) return false;
     const auto it = files.find(path);
     if (it == files.end()) return false;
     out.data = &it->second;
     out.pos = 0;
+    out.failRead = failRead == path;
     return true;
   }
   bool readFileToString(const char*, const std::string& path, size_t cap, std::string& out) {

@@ -19,21 +19,26 @@ uint32_t le32(const uint8_t* bytes) {
   return value;
 }
 uint16_t le16(const uint8_t* bytes) { return static_cast<uint16_t>(bytes[0]) | (static_cast<uint16_t>(bytes[1]) << 8); }
-}  // namespace
 
-bool validBmp(const std::string& path, const int width, const int height) {
-  if (width < 0 || width > 2048 || height < 0 || height > 3072 || (width == 0) != (height == 0)) return false;
+// Unreadable: I/O, OOM, or the decoder rejected a header these checks accepted.
+enum class BmpCheck : uint8_t { Valid, Invalid, Unreadable };
+
+BmpCheck checkBmp(const std::string& path, const int width, const int height) {
+  if (width < 0 || width > 2048 || height < 0 || height > 3072 || (width == 0) != (height == 0)) {
+    return BmpCheck::Invalid;
+  }
   HalFile file;
-  if (!Storage.openFileForRead("PEVT", path, file)) return false;
+  if (!Storage.openFileForRead("PEVT", path, file)) return BmpCheck::Unreadable;
   const uint64_t size = file.fileSize64();
-  if (size < 54 || size > MAX_BYTES) return false;
+  if (size < 54 || size > MAX_BYTES) return BmpCheck::Invalid;
   uint8_t header[54];
-  if (file.read(header, sizeof(header)) != sizeof(header)) return false;
+  if (file.read(header, sizeof(header)) != sizeof(header)) return BmpCheck::Unreadable;
   const uint32_t offset = le32(header + 10);
   const uint32_t dibSize = le32(header + 14);
   const uint32_t rawWidth = le32(header + 18);
   const uint32_t rawHeight = le32(header + 22);
   const uint32_t imageHeight = rawHeight & 0x80000000u ? 0u - rawHeight : rawHeight;
+  const uint16_t planes = le16(header + 26);
   const uint16_t bpp = le16(header + 28);
   const uint32_t compression = le32(header + 30);
   uint32_t colors = le32(header + 46);
@@ -41,34 +46,49 @@ bool validBmp(const std::string& path, const int width, const int height) {
   if (le16(header) != 0x4d42 || le32(header + 2) != size || dibSize != 40 || rawWidth == 0 || rawWidth > 2048 ||
       rawHeight == 0x80000000u || imageHeight == 0 || imageHeight > 3072 ||
       (width && rawWidth != static_cast<uint32_t>(width)) || (height && imageHeight != static_cast<uint32_t>(height))) {
-    return false;
+    return BmpCheck::Invalid;
   }
   // The checked profile is the plain BI_RGB form our renderer writes; other encodings use the generic path.
-  if (compression != 0 || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32)) return false;
+  if (planes != 1 || compression != 0 || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32)) {
+    return BmpCheck::Invalid;
+  }
   if (colors == 0 && bpp <= 8) colors = 1u << bpp;
-  if (colors > 256 || offset < 54 + colors * 4 || offset > size) return false;
+  if (colors > 256 || offset < 54 + colors * 4 || offset > size) return BmpCheck::Invalid;
   const uint64_t rowBytes = (static_cast<uint64_t>(rawWidth) * bpp + 31) / 32 * 4;
-  if (rowBytes * imageHeight > size - offset) return false;
+  if (rowBytes * imageHeight > size - offset) return BmpCheck::Invalid;
 
   // Use the sleep-screen decoder; heap allocation keeps its palette off the task stack.
   auto bitmap = makeUniqueNoThrow<Bitmap>(file);
   if (!bitmap) {
     LOG_ERR("PEVT", "OOM checking BMP");
-    return false;
+    return BmpCheck::Unreadable;
   }
-  if (bitmap->parseHeaders() != BmpReaderError::Ok) return false;
-  if (bitmap->getWidth() != static_cast<int>(rawWidth) || bitmap->getHeight() != static_cast<int>(imageHeight)) {
-    return false;
+  // The checks above mirror every content rejection in Bitmap::parseHeaders (keep them in step),
+  // so a decoder mismatch here is a read error.
+  if (bitmap->parseHeaders() != BmpReaderError::Ok || bitmap->getWidth() != static_cast<int>(rawWidth) ||
+      bitmap->getHeight() != static_cast<int>(imageHeight)) {
+    return BmpCheck::Unreadable;
   }
-  return true;
+  return BmpCheck::Valid;
+}
+}  // namespace
+
+bool validBmp(const std::string& path, const int width, const int height) {
+  return checkBmp(path, width, height) == BmpCheck::Valid;
 }
 
 bool recover(const std::string& dest) {
   const std::string bak = dest + ".bak";
   if (!Storage.exists(bak.c_str())) return true;
-  if (Storage.exists(dest.c_str()) && validBmp(dest, 0, 0)) {
+  if (Storage.exists(dest.c_str())) {
+    const BmpCheck current = checkBmp(dest, 0, 0);
     // A valid destination takes precedence over a leftover backup.
-    return Storage.remove(bak.c_str());
+    if (current == BmpCheck::Valid) return Storage.remove(bak.c_str());
+    // Restore only over a destination proven bad; keep both after a read error.
+    if (current == BmpCheck::Unreadable) {
+      LOG_ERR("PEVT", "image check failed, backup kept: %s", dest.c_str());
+      return false;
+    }
   }
   if (!validBmp(bak, 0, 0)) {
     LOG_ERR("PEVT", "unusable image backup: %s", bak.c_str());
