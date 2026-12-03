@@ -9,8 +9,6 @@
 
 namespace plugineventasset {
 namespace {
-constexpr uint64_t MAX_BYTES = 1024 * 1024;
-
 uint32_t le32(const uint8_t* bytes) {
   uint32_t value = 0;
   for (unsigned shift = 0; shift < 32; shift += 8) {
@@ -24,13 +22,11 @@ uint16_t le16(const uint8_t* bytes) { return static_cast<uint16_t>(bytes[0]) | (
 enum class BmpCheck : uint8_t { Valid, Invalid, Unreadable };
 
 BmpCheck checkBmp(const std::string& path, const int width, const int height) {
-  if (width < 0 || width > 2048 || height < 0 || height > 3072 || (width == 0) != (height == 0)) {
-    return BmpCheck::Invalid;
-  }
+  if ((width || height) && !validSize(width, height)) return BmpCheck::Invalid;
   HalFile file;
   if (!Storage.openFileForRead("PEVT", path, file)) return BmpCheck::Unreadable;
   const uint64_t size = file.fileSize64();
-  if (size < 54 || size > MAX_BYTES) return BmpCheck::Invalid;
+  if (size < 54 || size > MAX_EVENT_DOWNLOAD) return BmpCheck::Invalid;
   uint8_t header[54];
   if (file.read(header, sizeof(header)) != sizeof(header)) return BmpCheck::Unreadable;
   const uint32_t offset = le32(header + 10);
@@ -73,6 +69,8 @@ BmpCheck checkBmp(const std::string& path, const int width, const int height) {
 }
 }  // namespace
 
+bool validSize(const int width, const int height) { return width > 0 && width <= 2048 && height > 0 && height <= 3072; }
+
 bool validBmp(const std::string& path, const int width, const int height) {
   return checkBmp(path, width, height) == BmpCheck::Valid;
 }
@@ -84,17 +82,19 @@ bool recover(const std::string& dest) {
     const BmpCheck current = checkBmp(dest, 0, 0);
     // A valid destination takes precedence over a leftover backup.
     if (current == BmpCheck::Valid) return Storage.remove(bak.c_str());
-    // Restore only over a destination proven bad; keep both after a read error.
+    // Restore only over a destination outside the checked profile; keep both after a read error.
     if (current == BmpCheck::Unreadable) {
       LOG_ERR("PEVT", "image check failed, backup kept: %s", dest.c_str());
       return false;
     }
+    if (!validBmp(bak, 0, 0)) {
+      LOG_ERR("PEVT", "unusable image backup: %s", bak.c_str());
+      return false;
+    }
+    if (!Storage.remove(dest.c_str())) return false;
   }
-  if (!validBmp(bak, 0, 0)) {
-    LOG_ERR("PEVT", "unusable image backup: %s", bak.c_str());
-    return false;
-  }
-  if (Storage.exists(dest.c_str()) && !Storage.remove(dest.c_str())) return false;
+  // With dest missing, .bak is the previous dest: restore it as it was, even
+  // when it is not in the checked profile.
   if (!Storage.rename(bak.c_str(), dest.c_str())) {
     LOG_ERR("PEVT", "image recovery failed: %s", dest.c_str());
     return false;
