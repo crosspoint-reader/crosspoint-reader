@@ -1,19 +1,16 @@
 #include "KeyboardEntryActivity.h"
 
-#include <BlePageTurner.h>
-#include <I18n.h>
-#include <WiFi.h>
-
-#include "HidText.h"
-
 #include <BidiUtils.h>
+#include <BlePageTurner.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <WiFi.h>
 
 #include <algorithm>
 #include <cstring>
 
 #include "HapticFeedback.h"
+#include "HidText.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"

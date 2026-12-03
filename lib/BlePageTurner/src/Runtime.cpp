@@ -660,7 +660,16 @@ bool service() {
     return false;
   }
   const Peer live = port::linked();
-  const char* addr = live.addr && live.addr[0] != '\0' ? live.addr : pairing.addr;
+  const char* liveAddr = live.addr ? live.addr : "";
+  const bool matchesAddr = strncmp(liveAddr, pairing.addr, sizeof(pairing.addr)) == 0;
+  const bool matchesName =
+      pairing.name[0] != '\0' && live.name != nullptr && strncmp(live.name, pairing.name, sizeof(pairing.name)) == 0;
+  const bool isPreviousChoice =
+      config->peerAddr[0] != '\0' && strncmp(liveAddr, config->peerAddr, sizeof(config->peerAddr)) == 0;
+  if (!matchesAddr && (!matchesName || isPreviousChoice)) {
+    return false;
+  }
+  const char* addr = liveAddr[0] != '\0' ? liveAddr : pairing.addr;
   const char* name = live.name && live.name[0] != '\0' ? live.name : pairing.name;
   strncpy(config->peerAddr, addr, sizeof(config->peerAddr) - 1);
   config->peerAddr[sizeof(config->peerAddr) - 1] = '\0';
