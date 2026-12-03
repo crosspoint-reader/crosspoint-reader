@@ -1049,8 +1049,7 @@ void loop() {
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed || consoleActed ||
-                         mappedInputManager.hasRemoteClick();
+                         halTiltSensor.hadActivity() || remoteActed || consoleActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {
@@ -1100,11 +1099,12 @@ void loop() {
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
-#ifndef CROSSPOINT_NO_AUTO_SLEEP
-#define CROSSPOINT_NO_AUTO_SLEEP 0
-#endif
+#if defined(CROSSPOINT_NO_AUTO_SLEEP) && CROSSPOINT_NO_AUTO_SLEEP
   // CROSSPOINT_NO_AUTO_SLEEP=1 keeps the device awake on a test bench; the power key still sleeps it.
-  const unsigned long sleepTimeoutMs = CROSSPOINT_NO_AUTO_SLEEP ? 0 : SETTINGS.getSleepTimeoutMs();
+  const unsigned long sleepTimeoutMs = 0;
+#else
+  const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
+#endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);

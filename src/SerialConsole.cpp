@@ -70,6 +70,7 @@ void sendScreenshot() {
   if (sent < bufferSize) LOG_ERR("CON", "Screenshot stalled after %u of %u bytes", sent, bufferSize);
 }
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 bool parseSerialNumber(const char* start, const char* end, long& value) {
   char* next;
   errno = 0;
@@ -77,8 +78,7 @@ bool parseSerialNumber(const char* start, const char* end, long& value) {
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
 
-// KEY, LIGHT and TAP, in every build, with their own replies. Returns false for
-// any other command.
+// KEY, LIGHT and TAP, with their own replies. Returns false for any other command.
 bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxRenderer& renderer,
                   MappedInputManager& mappedInput) {
   if (parsed.name != "KEY" && parsed.name != "LIGHT" && parsed.name != "TAP") return false;
@@ -146,6 +146,7 @@ bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxR
   }
   return true;
 }
+#endif  // CROSSPOINT_SERIAL_TEST_HOOKS
 
 #ifdef ENABLE_SERIAL_CONTROL
 bool homePending = false;
@@ -214,7 +215,7 @@ void restart(const SerialCommand& cmd) {
 
 void runCommand(const SerialCommand& cmd) {
 #ifndef ENABLE_SERIAL_CONTROL
-  // Release builds run only SCREENSHOT here; the input hooks ran before this.
+  // Release builds keep only the screenshot.
   if (cmd.type == SerialCommand::Type::Screenshot) return sendScreenshot();
   return replyErr(cmd, "serial control is not in this build");
 #else
@@ -256,16 +257,16 @@ void runCommand(const SerialCommand& cmd) {
 
 }  // namespace
 
-bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
+bool pollSerialConsole([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
 #ifdef ENABLE_SERIAL_CONTROL
   finishHome();
 #endif
   // Act only on a full line, so a slow or partial write never stalls the main
   // loop or runs a cut-off command.
-#ifdef ENABLE_SERIAL_CONTROL
-  static SerialLineBuffer<256> input;  // room for OPEN with a long path
+#if defined(ENABLE_SERIAL_CONTROL) || defined(CROSSPOINT_SERIAL_TEST_HOOKS)
+  static SerialLineBuffer<256> input;  // room for OPEN with a long path, or a TAP
 #else
-  static SerialLineBuffer<64> input;  // room for CMD:TAP with a hold time
+  static SerialLineBuffer<32> input;  // CMD:SCREENSHOT is all a release build takes
 #endif
   while (logSerial.available() > 0) {
     const int byte = logSerial.read();
@@ -278,7 +279,10 @@ bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
       replyErr(cmd, "line too long");
       continue;
     }
-    if (!runInputHook(cmd, body, renderer, mappedInput)) runCommand(cmd);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    if (runInputHook(cmd, body, renderer, mappedInput)) return true;
+#endif
+    runCommand(cmd);
     // One command per main-loop pass, so an injected click reaches its frame.
 #ifdef ENABLE_SERIAL_CONTROL
     return true;

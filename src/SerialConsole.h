@@ -8,10 +8,10 @@
 // mappedInputManager.update() and activityManager.loop(), so an injected click
 // reaches the screen in the same frame.
 //
-// SCREENSHOT and the input hooks KEY, TAP and LIGHT (in SerialConsole.cpp) work in
-// every build; the hooks answer KEY_OK, KEY_ERR and so on. Everything else needs
-// ENABLE_SERIAL_CONTROL, which only development environments set; release builds
-// answer the rest with CMD_ERR.
+// The other CMD: commands need ENABLE_SERIAL_CONTROL, which only development
+// environments set; release builds answer them with CMD_ERR. The input hooks
+// KEY, TAP and LIGHT (in SerialConsole.cpp) need CROSSPOINT_SERIAL_TEST_HOOKS
+// instead, also set only there, and answer KEY_OK, KEY_ERR and so on.
 class GfxRenderer;
 class MappedInputManager;
 
