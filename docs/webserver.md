@@ -57,8 +57,9 @@ Use either URL from a phone, tablet, or computer on the same network.
    with the password shown on the reader, or scan the reader's Wi-Fi QR code.
    The password is made at random the first time and saved on the SD card
    with the reader's other settings, so it stays the same each time, including
-   after a firmware update. To make a new one, use
-   **Settings > Connectivity > New Hotspot Password**.
+   after a firmware update. If it can't be saved, such as with no SD card, the
+   hotspot gets a new password each time, so check the one shown on the reader.
+   To make a new one, use **Settings > Connectivity > New Hotspot Password**.
 
 3. Open the URL shown on the reader. `http://crosspoint.local/` is preferred
    when supported; the fallback IP is typically `http://192.168.4.1/`. Some

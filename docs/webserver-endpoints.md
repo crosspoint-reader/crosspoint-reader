@@ -557,7 +557,8 @@ The final field is the WebSocket upload port.
 
 - Device creates a WPA2 hotspot named `CrossPoint-Reader`. Its password is
   random, kept obfuscated in `/.crosspoint/hotspot.json` and the same on every
-  start until renewed from Settings.
+  start until renewed from Settings. If the file can't be written, the
+  password lasts for that session only.
 - The device shows the password, a Wi-Fi QR code that includes it,
   and a URL QR code.
 - The fallback IP is typically `192.168.4.1`.
