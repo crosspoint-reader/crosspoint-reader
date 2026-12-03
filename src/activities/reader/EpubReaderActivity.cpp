@@ -2668,8 +2668,9 @@ void EpubReaderActivity::renderStatusBar() const {
 namespace {
 constexpr StrId kTextRowNames[] = {StrId::STR_FONT, StrId::STR_FONT_SIZE, StrId::STR_LINE_SPACING,
                                    StrId::STR_PARA_ALIGNMENT, StrId::STR_FOCUS_READING};
-constexpr StrId kAlignIds[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
-                               StrId::STR_BOOK_S_STYLE};
+constexpr StrId kAlignIds[] = {StrId::STR_JUSTIFY,      StrId::STR_ALIGN_LEFT,   StrId::STR_CENTER,
+                               StrId::STR_ALIGN_RIGHT,  StrId::STR_BOOK_S_STYLE, StrId::STR_PREFER_JUSTIFY,
+                               StrId::STR_PREFER_RAGGED};
 constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
 static_assert(std::size(kAlignIds) == CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT, "alignment labels");
 }  // namespace
