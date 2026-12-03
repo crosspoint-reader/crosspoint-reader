@@ -166,8 +166,10 @@ void KeyboardEntryActivity::onEnter() {
 }
 
 void KeyboardEntryActivity::onExit() {
-  if (keyboardStarted) bleturner::stopNow(2000);
-  if (restoreStation) WiFi.mode(WIFI_STA);
+  const bool bleStopped = !keyboardStarted || bleturner::stopNow(2000);
+  if (restoreStation && bleStopped) {
+    WiFi.mode(WIFI_STA);
+  }
   Activity::onExit();
 }
 
@@ -193,6 +195,8 @@ bool KeyboardEntryActivity::readHardwareKeyboard() {
   const bool turkish = I18N.getLanguage() == Language::TR;
   for (int n = 0; n < 16 && bleturner::readTextPress(key, mods); ++n) {
     if ((mods & 0x9d) != 0) continue;
+    togglePos = false;
+    if (cursorPos > text.size()) cursorPos = text.size();
     switch (key) {
       case 0x28:
       case 0x58:
@@ -205,7 +209,9 @@ bool KeyboardEntryActivity::readHardwareKeyboard() {
         backspaceUtf8();
         break;
       case 0x4c:
-        text.erase(cursorPos, utf8Next(text, cursorPos) - cursorPos);
+        if (cursorPos < text.size()) {
+          text.erase(cursorPos, utf8Next(text, cursorPos) - cursorPos);
+        }
         break;
       case 0x50:
         cursorPos = utf8Prev(text, cursorPos);
@@ -226,6 +232,7 @@ bool KeyboardEntryActivity::readHardwareKeyboard() {
         insertUtf8(hidtext::printable(key, mods, hardwareCaps, turkish).c_str());
         break;
     }
+    if (savedCursorPos > text.size()) savedCursorPos = text.size();
     changed = true;
   }
   const bool linked = bleturner::textPeerLinked();
