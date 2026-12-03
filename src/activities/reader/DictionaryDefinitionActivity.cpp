@@ -147,7 +147,9 @@ bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const boo
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
     next.text = htmlToPlainText(std::move(next.text), DICTIONARY_PLAIN_HEADWORD_MARKER);
   }
-  return wrapText(next);
+  const bool wrapped = wrapText(next);
+  if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdLayoutKernTables();
+  return wrapped;
 }
 
 void DictionaryDefinitionActivity::onExit() {
@@ -499,6 +501,7 @@ bool DictionaryDefinitionActivity::buildPlainSelectionPages() {
   scratch->visualWords.reserve(MAX_PLAIN_WORDS);
   scratch->visualRanges.reserve(MAX_PLAIN_WORDS);
   lookup->selectionPages.reserve(SELECTION_PAGE_WINDOW);
+  if (!prepareFont(content.text, fontId)) return false;
   for (int p = 0; p < pageCount; ++p) {
     auto page = makeUniqueNoThrow<Page>();
     if (!page) {
@@ -546,7 +549,9 @@ void DictionaryDefinitionActivity::startSelection(const int x, const int y) {
   }
   std::span<const std::unique_ptr<Page>> pages;
   if (content.pages.empty()) {
-    if (!buildPlainSelectionPages()) {
+    const bool built = buildPlainSelectionPages();
+    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdLayoutKernTables();
+    if (!built) {
       LOG_ERR("DICT", "Cannot allocate plain definition selection");
       lookup->selectionPages.clear();
       showMessage(StrId::STR_DICT_LOW_MEMORY);
