@@ -656,12 +656,16 @@ bool switchOff() {
 
 bool service() {
   port::poll();
-  if (pairing.addr[0] == '\0' || !port::connected() ||
-      strncmp(port::linked().addr, pairing.addr, sizeof(pairing.addr)) != 0) {
+  if (pairing.addr[0] == '\0' || !port::connected()) {
     return false;
   }
-  memcpy(config->peerAddr, pairing.addr, sizeof(config->peerAddr));
-  memcpy(config->peerName, pairing.name, sizeof(config->peerName));
+  const Peer live = port::linked();
+  const char* addr = live.addr && live.addr[0] != '\0' ? live.addr : pairing.addr;
+  const char* name = live.name && live.name[0] != '\0' ? live.name : pairing.name;
+  strncpy(config->peerAddr, addr, sizeof(config->peerAddr) - 1);
+  config->peerAddr[sizeof(config->peerAddr) - 1] = '\0';
+  strncpy(config->peerName, name, sizeof(config->peerName) - 1);
+  config->peerName[sizeof(config->peerName) - 1] = '\0';
   pairing = Pairing{};
   return true;
 }
@@ -697,6 +701,47 @@ uint8_t foundCount() { return port::foundCount(); }
 Peer found(const uint8_t index) { return port::found(index); }
 Peer linked() { return port::linked(); }
 bool takeConnectFailure(char* out, const size_t outLen) { return port::takeConnectFailure(out, outLen); }
+uint32_t pairingPasskey() { return port::pairingPasskey(); }
+
+bool textPeerSelected() { return config && config->enabled && config->peerAddr[0]; }
+
+bool beginTextInput() {
+  if (!textPeerSelected() || !switchOn()) return false;
+  drainRemote();  // A press from the preceding screen must never edit a field.
+  if (!port::armBondedReconnect(config->pick, config->peerAddr)) {
+    if (!textPeerLinked()) {
+      stopNow(1500);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool textPeerLinked() {
+  if (!textPeerSelected() || !port::connected()) return false;
+  const char* address = port::linked().addr;
+  return address && strcmp(config->peerAddr, address) == 0;
+}
+
+bool readTextPress(uint8_t& usage, uint8_t& modifiers) {
+  port::poll();
+  if (!textPeerLinked()) {
+    drainRemote();
+    return false;
+  }
+  port::RawEdge raw;
+  while (port::popRaw(raw)) {
+  }
+  port::KeyPress key;
+  while (port::popKey(key)) {
+    if (key.pressed) {
+      usage = key.keycode;
+      modifiers = key.mods;
+      return true;
+    }
+  }
+  return false;
+}
 
 bool pollEvent(Event& event) {
   port::KeyPress key;
