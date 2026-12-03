@@ -676,9 +676,9 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   // Check for timeout
-  const unsigned long timeoutMs =
-      selectedIsEnterprise ? ENTERPRISE_CONNECTION_TIMEOUT_MS
-                           : (autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS);
+  const unsigned long timeoutMs = selectedIsEnterprise
+                                      ? ENTERPRISE_CONNECTION_TIMEOUT_MS
+                                      : (autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS);
   if (millis() - connectionStartTime > timeoutMs) {
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
