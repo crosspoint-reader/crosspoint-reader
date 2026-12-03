@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Epub/SourceStamp.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
@@ -489,6 +490,11 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 
   if (!openProtection()) return false;
 
+  if (!SourceStamp::refresh(filepath, cachePath, buildIfMissing)) {
+    LOG_ERR("EBP", "Stale cache of a replaced book could not be removed: %s", filepath.c_str());
+    return false;
+  }
+
   // Initialize spine/TOC cache
   bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
   // Always create CssParser - needed for inline style parsing even without CSS files
@@ -690,13 +696,16 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
     return true;
   }
 
-  auto metadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+  // A replaced book whose stale cache could not be cleared is read from the
+  // package below instead of from book.bin.
+  const bool cacheUsable = SourceStamp::refresh(filepath, cachePath, false);
+  auto metadataCache = cacheUsable ? makeUniqueNoThrow<BookMetadataCache>(cachePath) : nullptr;
   if (metadataCache && metadataCache->load()) {
     title = metadataCache->coreMetadata.title;
     author = metadataCache->coreMetadata.author;
     return true;
   }
-  if (!metadataCache) {
+  if (cacheUsable && !metadataCache) {
     LOG_ERR("EBP", "Could not allocate metadata cache reader");
   }
   metadataCache.reset();
