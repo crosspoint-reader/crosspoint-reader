@@ -120,7 +120,9 @@ struct PageLine : PageElement {
 struct Page { std::vector<std::unique_ptr<PageElement>> elements; };
 struct FontCacheManager {
   bool released = false;
-  void releaseSdFontCaches() { released = true; }
+  bool layoutKern = false;
+  void releaseSdFontCaches() { released = true; layoutKern = false; }
+  void releaseSdLayoutKernTables() { layoutKern = false; }
 };
 struct Renderer {
   FontCacheManager cache;
@@ -129,6 +131,7 @@ struct Renderer {
   int preparedStyles = 0;
   FontCacheManager* getFontCacheManager() { return &cache; }
   int getTextAdvanceX(int, const char* text, EpdFontFamily::Style) const {
+    assert(cache.layoutKern);
     const auto* ptr = reinterpret_cast<const unsigned char*>(text);
     int width = 0;
     while (*ptr) { utf8NextCodepoint(&ptr); ++width; }
@@ -137,6 +140,7 @@ struct Renderer {
   bool isSdCardFont(int) const { return true; }
   void ensureSdCardFontReady(int, const char* text, int styles) {
     cache.released = false;
+    cache.layoutKern = true;
     maxPreparedBytes = std::max(maxPreparedBytes, std::strlen(text));
     ++prepareCalls;
     preparedStyles = styles;
@@ -386,6 +390,10 @@ int main() {
   view.content = {};
   view.content.text = "one two\n你好世\nthree four\nfive six\nseven eight\nnine ten\neleven";
   assert(view.prepareDefinition(view.content));
+  assert(!view.renderer.cache.layoutKern);
+  view.startSelection();
+  assert(!view.renderer.cache.layoutKern);
+  view.lookup->selectionPages.clear();
   assert(view.buildPlainSelectionPages() && view.lookup->selectionPages.size() == 3);
   const auto& lines = view.lookup->selectionPages[0]->elements;
   const auto& first = static_cast<const PageLine&>(*lines[0]);
