@@ -271,7 +271,7 @@ void HomeActivity::onEnter() {
                        hasContinueReading);
   } else if (hasContinueReading &&
              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
-    continueReadingProgress = loadBookProgress(recentBooks.front().path);
+    continueReadingProgress = loadBookProgress(recentBooks.front().path, renderer);
   }
 
   const auto base = static_cast<int>(recentBooks.size());

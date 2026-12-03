@@ -39,7 +39,7 @@ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const SlotTab
   app.on(SELECT, &CoverGridHomeUi::onAction, this);
   app.setScreen(&CoverGridHomeUi::screenFn, this);
   refreshCoverPaths();
-  progress = hasContinueReading && !books->empty() ? loadBookProgress(books->front().path) : -1;
+  progress = hasContinueReading && !books->empty() ? loadBookProgress(books->front().path, renderer) : -1;
   if (progress >= 0) snprintf(progressText, sizeof(progressText), "%d%%", progress);
 }
 

@@ -31,6 +31,21 @@ struct ReaderRenderSpec {
   PublisherFonts publisherFonts = PublisherFonts::Off;
 };
 
+// Whether two specs lay text out alike apart from the viewport: every settings-derived field.
+inline bool sameTypography(const ReaderRenderSpec& a, const ReaderRenderSpec& b) {
+  return a.fontId == b.fontId && a.lineCompression == b.lineCompression &&
+         a.extraParagraphSpacing == b.extraParagraphSpacing && a.paragraphIndentSpaces == b.paragraphIndentSpaces &&
+         a.paragraphAlignment == b.paragraphAlignment && a.hyphenationEnabled == b.hyphenationEnabled &&
+         a.embeddedStyle == b.embeddedStyle && a.imageRendering == b.imageRendering &&
+         a.focusReadingEnabled == b.focusReadingEnabled && a.characterSpacing == b.characterSpacing &&
+         a.wordSpacingPercent == b.wordSpacingPercent && a.publisherFonts == b.publisherFonts;
+}
+
+// Whether a section laid out with one spec is valid for the other: the same typography and viewport.
+inline bool sameLayout(const ReaderRenderSpec& a, const ReaderRenderSpec& b) {
+  return sameTypography(a, b) && a.viewportWidth == b.viewportWidth && a.viewportHeight == b.viewportHeight;
+}
+
 // Stable signature for clipping anchors. Page-local word ordinals are valid
 // only for the exact layout that produced them.
 inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
