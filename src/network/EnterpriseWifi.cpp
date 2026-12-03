@@ -72,17 +72,46 @@ ProfileStatus findProfileInFile(const std::string& ssid, Profile& out) {
     LOG_ERR("EAP", "Failed to parse %s: %s", kProfileFilePath, err.c_str());
     return ProfileStatus::Error;
   }
+  auto readOptString = [](const JsonObjectConst obj, const char* key, std::string& dst) -> bool {
+    const JsonVariantConst val = obj[key];
+    if (val.isUnbound() || val.isNull()) {
+      dst.clear();
+      return true;
+    }
+    if (!val.is<const char*>()) {
+      return false;
+    }
+    dst = val.as<const char*>();
+    return true;
+  };
+
   const JsonArrayConst networks = doc["networks"].as<JsonArrayConst>();
   for (const JsonObjectConst entry : networks) {
     if (!matchesEntrySsid(entry, ssid)) continue;
+    std::string methodStr;
+    std::string phase2Str;
+    std::string identityStr;
+    std::string caCertStr;
+    std::string domainStr;
+    if (!readOptString(entry, "method", methodStr) || !readOptString(entry, "phase2", phase2Str) ||
+        !readOptString(entry, "identity", identityStr) || !readOptString(entry, "ca_cert", caCertStr) ||
+        !readOptString(entry, "domain", domainStr)) {
+      LOG_ERR("EAP", "Invalid non-string field in %s for %s", kProfileFilePath, ssid.c_str());
+      return ProfileStatus::Error;
+    }
+    const JsonVariantConst dtc = entry["disable_time_check"];
+    if (!dtc.isUnbound() && !dtc.isNull() && !dtc.is<bool>()) {
+      LOG_ERR("EAP", "Invalid disable_time_check in %s for %s", kProfileFilePath, ssid.c_str());
+      return ProfileStatus::Error;
+    }
     out = Profile{};
     out.ssid = ssid;
-    out.method = parseMethod(entry["method"] | "peap");
-    out.phase2 = parsePhase2(entry["phase2"] | "mschapv2");
-    out.outerIdentity = entry["identity"] | "";
-    out.caCertPath = entry["ca_cert"] | "";
-    out.domainName = entry["domain"] | "";
-    out.disableTimeCheck = entry["disable_time_check"] | false;
+    out.method = parseMethod(methodStr.empty() ? "peap" : methodStr.c_str());
+    out.phase2 = parsePhase2(phase2Str.empty() ? "mschapv2" : phase2Str.c_str());
+    out.outerIdentity = std::move(identityStr);
+    out.caCertPath = std::move(caCertStr);
+    out.domainName = std::move(domainStr);
+    out.disableTimeCheck = dtc.is<bool>() ? dtc.as<bool>() : false;
     return ProfileStatus::Loaded;
   }
   return ProfileStatus::NotFound;

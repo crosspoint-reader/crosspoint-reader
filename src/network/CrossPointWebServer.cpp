@@ -2008,6 +2008,12 @@ void CrossPointWebServer::handlePostWifiNetwork() {
   bool hasPasswordField = doc["password"].is<const char*>() || doc["password"].is<std::string>();
   std::string password = doc["password"] | std::string("");
 
+  const auto targetCred = WIFI_STORE.findCredential(ssid);
+  if (targetCred && enterprise::isMarkerPassword(targetCred->password)) {
+    server->send(400, "text/plain", "Manage enterprise networks on the device");
+    return;
+  }
+
   if (doc["index"].is<int>()) {
     int idx = doc["index"].as<int>();
     if (idx < 0) {
