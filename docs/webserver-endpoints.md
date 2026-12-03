@@ -98,8 +98,9 @@ Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden/protected.
 
 The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
-`koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
-written by a plugin over the network, however the path is spelled.
+`koreader.json`, `hotspot.json`) can never be downloaded, uploaded, renamed,
+moved, deleted or written by a plugin over the network, however the path is
+spelled.
 
 ### `GET /download`
 
@@ -554,8 +555,11 @@ The final field is the WebSocket upload port.
 
 ### Access Point Mode (AP)
 
-- Device creates an open hotspot named `CrossPoint-Reader`.
-- The device shows a Wi-Fi QR code and URL QR code.
+- Device creates a WPA2 hotspot named `CrossPoint-Reader`. Its password is
+  random, kept obfuscated in `/.crosspoint/hotspot.json` and the same on every
+  start until renewed from Settings.
+- The device shows the password, a Wi-Fi QR code that includes it,
+  and a URL QR code.
 - The fallback IP is typically `192.168.4.1`.
 - `/api/status` returns `"mode": "AP"` and `"rssi": 0`.
 - The hotspot's DNS answers every name with the device's IP. A `GET` or `HEAD`

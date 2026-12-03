@@ -16,7 +16,7 @@ The web server is available while the device is in **File Transfer** or
 - Accept WebDAV clients and Calibre wireless uploads
 
 The server does not require authentication. Use it only on trusted private
-networks or in hotspot mode when you control who is connected.
+networks. In hotspot mode, joining the network needs the reader's password.
 
 ## Starting File Transfer
 
@@ -27,7 +27,7 @@ networks or in hotspot mode when you control who is connected.
 |------|----------|
 | **Join Network** | You want the reader to join an existing Wi-Fi network. |
 | **Calibre Wireless** | You want to receive books from the CrossPoint Calibre plugin workflow. |
-| **Create Hotspot** | You want the reader to create its own open Wi-Fi network. |
+| **Create Hotspot** | You want the reader to create its own Wi-Fi network. |
 
 ## Join Network Mode
 
@@ -53,11 +53,12 @@ Use either URL from a phone, tablet, or computer on the same network.
 ## Create Hotspot Mode
 
 1. Select **Create Hotspot**.
-2. Connect your phone or computer to the open Wi-Fi network:
-
-```text
-CrossPoint-Reader
-```
+2. Connect your phone or computer to the `CrossPoint-Reader` Wi-Fi network,
+   with the password shown on the reader, or scan the reader's Wi-Fi QR code.
+   The password is made at random the first time and saved on the SD card
+   with the reader's other settings, so it stays the same each time, including
+   after a firmware update. To make a new one, use
+   **Settings > Connectivity > New Hotspot Password**.
 
 3. Open the URL shown on the reader. `http://crosspoint.local/` is preferred
    when supported; the fallback IP is typically `http://192.168.4.1/`. Some
@@ -157,8 +158,8 @@ Endpoint details are documented in [webserver-endpoints.md](./webserver-endpoint
 - The WebSocket upload server runs on port 81.
 - There is no authentication.
 - Anyone on the same network can access the web interface while it is running.
+  In hotspot mode, that is anyone with the hotspot's password.
 - The server stops when you exit File Transfer or Calibre Wireless mode.
-- Hotspot mode creates an open network for connectivity fallback; disconnect when done.
 
 ## Tips
 
