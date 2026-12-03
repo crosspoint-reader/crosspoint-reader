@@ -458,8 +458,6 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
 
 }  // namespace
 
-void drain(GfxRenderer* renderer, const size_t maxEvents) { drain(renderer, maxEvents, {0, 0}); }
-
 void drain(GfxRenderer* renderer, const size_t maxEvents, const DrainLimits limits) {
   size_t remainingEvents = maxEvents;
   DrainBudget budget(limits.maxAttempts, limits.maxElapsedMs,

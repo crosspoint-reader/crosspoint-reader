@@ -254,7 +254,7 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
   if (responseHeaders) *responseHeaders = http.getHeaders();
   // Error statuses still return their body: OAuth device-code polling carries
   // its state ("authorization_pending") in 4xx response bodies.
-  if (overflow || status < 0 || !http.responseComplete() || (shouldAbort && shouldAbort())) {
+  if (overflow || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request failed: status=%d overflow=%d complete=%d %s", status, overflow,
             http.responseComplete(), url.c_str());
     return -1;
@@ -335,7 +335,7 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
     file.flush();
     // file closed at scope exit, before any Storage.remove of destPath
   }
-  if (!writeOk || status < 0 || !http.responseComplete() || (shouldAbort && shouldAbort())) {
+  if (!writeOk || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request (to file) failed: status=%d writeOk=%d complete=%d %s", status, writeOk,
             http.responseComplete(), url.c_str());
     Storage.remove(destPath);

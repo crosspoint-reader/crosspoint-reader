@@ -199,10 +199,11 @@ server and WiFi-selection drains retain their existing delivered-line limit.
 The SDK polls cancellation during HTTP waits and TLS handshakes, but its blocking
 DNS/TCP connect can exceed this window. WiFi join and SD I/O also have no hard
 bound from the drain. These settings do not guarantee wall-clock latency or
-energy use. When the HTTP helper observes cancellation at its checks, it rejects the
-response before file replacement. The elapsed window can still expire after
-the final check, during SD commit. File contents are not validated by this
-budget.
+energy use. Cancellation while a request is waiting or transferring fails that
+response, and a download does not replace the existing file. A response that
+completed is kept, even if the window expires right after it; the SD commit can
+also run past the window.
+File contents are not validated by this budget.
 
 A failed join, low battery or a failed delivery leaves queued events for a later
 drain. Delivery remains at-least-once: a remote effect can precede cancellation

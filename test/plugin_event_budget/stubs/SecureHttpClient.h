@@ -48,8 +48,10 @@ class SecureHttpClient {
     }
     fakeNow += r.delayMs;
     if (r.pollAbort && shouldAbort && shouldAbort()) {
+      // Like the SDK: a cancel during the body keeps the status, marks it incomplete.
+      if (r.body.size() > 1) onData(reinterpret_cast<const uint8_t*>(r.body.data()), r.body.size() / 2);
       aborted = true;
-      return -1;
+      return r.status;
     }
     if (!r.body.empty() && !onData(reinterpret_cast<const uint8_t*>(r.body.data()), r.body.size())) return -1;
     fakeNow += r.afterDataMs;

@@ -1,2 +1,5 @@
 #pragma once
-struct WifiPowerSaveGuard {};
+// User-provided constructor keeps -Wunused-variable quiet, as for the real guard.
+struct WifiPowerSaveGuard {
+  WifiPowerSaveGuard() {}
+};

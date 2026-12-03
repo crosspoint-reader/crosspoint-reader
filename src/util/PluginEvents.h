@@ -85,15 +85,14 @@ bool wantsConnectAny();
 void emit(Event e, const Var* vars, size_t varCount);
 
 // Replays queued events synchronously while WiFi is connected. maxEvents caps
-// delivered lines; failures stay queued. Opt-in limits share caller HTTP
-// operations and a cooperative deadline across all plugins, including auth
-// mint and retry. Blocking SDK DNS/TCP connect can exceed the deadline.
+// delivered lines; failures stay queued. Limits default to none (0 = off); all
+// plugins share the operation count and the deadline, including auth mint and
+// retry. Blocking SDK DNS/TCP connect can exceed the deadline.
 // A non-null renderer shows the handler's toast after a successful request.
 struct DrainLimits {
-  size_t maxAttempts;     // 0 disables the operation count limit
-  uint32_t maxElapsedMs;  // 0 disables the cooperative deadline
+  size_t maxAttempts = 0;     // 0 disables the operation count limit
+  uint32_t maxElapsedMs = 0;  // 0 disables the cooperative deadline
 };
-void drain(GfxRenderer* renderer, size_t maxEvents = 4);
-void drain(GfxRenderer* renderer, size_t maxEvents, DrainLimits limits);
+void drain(GfxRenderer* renderer, size_t maxEvents = 4, DrainLimits limits = {});
 
 }  // namespace pluginevents

@@ -1,7 +1,7 @@
 #include <HalStorage.h>
 #include <SecureHttpClient.h>
+#include <gtest/gtest.h>
 
-#include <cassert>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,183 +21,244 @@ std::vector<Entry> entries;
 std::vector<Entry> scanPlugins() { return entries; }
 std::string findPluginDir(const char*) { return {}; }
 }  // namespace PluginLocations
-static void setup(const std::vector<std::string>& names, const std::string& manifest, const std::string& outbox) {
+
+namespace {
+
+using freeink::SecureHttpClient;
+
+const std::string line = R"({"e":"sleep.enter","id":"stable-1","ts":1,"vars":{}})"
+                         "\n";
+const std::string second = R"({"e":"sleep.enter","id":"stable-2","ts":2,"vars":{}})"
+                           "\n";
+const std::string manifest = R"({"events":{"sleep.enter":{"request":{"url":"https://example.test/frame"}}}})";
+const std::string grant =
+    R"({"token":{"file":"token.json"},"auth":{"type":"password","request":{"url":"https://example.test/auth"}},"events":{"sleep.enter":{"request":{"url":"https://example.test/frame"}}}})";
+const std::string download =
+    R"({"events":{"sleep.enter":{"download":{"url":"https://example.test/frame","dest":"/frame.dat"}}}})";
+
+void setup(const std::vector<std::string>& names, const std::string& deviceJson, const std::string& outbox) {
   Storage.files.clear();
   PluginLocations::entries.clear();
   freeink::fakeNow = 0;
-  freeink::SecureHttpClient::sends = 0;
-  freeink::SecureHttpClient::sent.clear();
-  freeink::SecureHttpClient::beginDelayMs = 0;
-  freeink::SecureHttpClient::aborted = false;
+  SecureHttpClient::sends = 0;
+  SecureHttpClient::sent.clear();
+  SecureHttpClient::beginDelayMs = 0;
+  SecureHttpClient::aborted = false;
   for (const auto& name : names) {
     const std::string dir = "/plugins/" + name;
     PluginLocations::entries.push_back({name, dir, false, true, false});
-    Storage.files[dir + "/device.json"] = manifest;
+    Storage.files[dir + "/device.json"] = deviceJson;
     Storage.files[dir + "/events.jsonl"] = outbox;
   }
   pluginevents::refreshSubscriptions();
 }
-int main() {
-  using freeink::SecureHttpClient;
-  const std::string line = R"({"e":"sleep.enter","id":"stable-1","ts":1,"vars":{}})"
-                           "\n";
-  const std::string second = R"({"e":"sleep.enter","id":"stable-2","ts":2,"vars":{}})"
-                             "\n";
-  const std::string manifest = R"({"events":{"sleep.enter":{"request":{"url":"https://example.test/frame"}}}})";
-  // Failure consumes an attempt; the failed and following lines remain queued.
+
+TEST(PluginDrainBudget, FailedAttemptCountsAndKeepsQueue) {
   setup({"a", "b"}, manifest, line + line);
   SecureHttpClient::replies = {{500, "", 1000}, {200, "", 1000}, {200, "", 1000}};
   pluginevents::drain(nullptr, 4, {3, 5000});
-  assert(SecureHttpClient::sends == 3);
-  assert(Storage.files["/plugins/a/events.jsonl"] == line + line);
-  assert(!Storage.exists("/plugins/b/events.jsonl"));
+  EXPECT_EQ(SecureHttpClient::sends, 3u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line + line);
+  EXPECT_FALSE(Storage.exists("/plugins/b/events.jsonl"));
+}
 
-  // Global three-attempt cap stops later plugins, even with success backlog.
+TEST(PluginDrainBudget, AttemptCapStopsLaterPlugins) {
   setup({"a", "b"}, manifest, line + line + line);
   SecureHttpClient::replies = {{200, "", 1000}, {200, "", 1000}, {200, "", 1000}, {200, "", 1000}};
   pluginevents::drain(nullptr, 4, {3, 5000});
-  assert(SecureHttpClient::sends == 3);
-  assert(!Storage.exists("/plugins/a/events.jsonl"));
-  assert(Storage.files["/plugins/b/events.jsonl"] == line + line + line);
+  EXPECT_EQ(SecureHttpClient::sends, 3u);
+  EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+  EXPECT_EQ(Storage.files["/plugins/b/events.jsonl"], line + line + line);
+}
 
-  // One 401, one auth mint, one retry use all three slots; later line remains.
-  const std::string grant =
-      R"({"token":{"file":"token.json"},"auth":{"type":"password","request":{"url":"https://example.test/auth"}},"events":{"sleep.enter":{"request":{"url":"https://example.test/frame"}}}})";
+TEST(PluginDrainBudget, AuthMintAndRetryUseSlots) {
   setup({"a"}, grant, line + second);
   Storage.files["/plugins/a/token.json"] = R"({"token":"old"})";
   SecureHttpClient::replies = {
       {401, "", 1000}, {200, R"({"access_token":"new"})", 1000}, {200, "", 1000}, {200, "", 1000}};
   pluginevents::drain(nullptr, 4, {3, 5000});
-  assert(SecureHttpClient::sends == 3);
-  assert(Storage.files["/plugins/a/events.jsonl"] == second);
-  assert(Storage.files["/plugins/a/token.json"] == R"({"token":"new"})");
+  EXPECT_EQ(SecureHttpClient::sends, 3u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], second);
+  EXPECT_EQ(Storage.files["/plugins/a/token.json"], R"({"token":"new"})");
+}
 
-  // Deadline during slow response leaves outbox; no auth or retry starts.
+TEST(PluginDrainBudget, DeadlineDuringResponseStopsAuthAndRetry) {
   setup({"a"}, grant, line);
   SecureHttpClient::replies = {{401, "", 5000}, {200, "", 0}};
   pluginevents::drain(nullptr, 4, {3, 5000});
-  assert(SecureHttpClient::sends == 1);
-  assert(Storage.files["/plugins/a/events.jsonl"] == line);
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
 
-  // Attempt-only opt-in: time=0 does not disable the two-request cap.
+TEST(PluginDrainBudget, AttemptLimitWithoutDeadline) {
   setup({"a"}, manifest, line + line + line);
   SecureHttpClient::replies = {{200, "", 1000}, {200, "", 1000}, {200, "", 1000}};
   pluginevents::drain(nullptr, 4, {2, 0});
-  assert(SecureHttpClient::sends == 2);
-  assert(Storage.files["/plugins/a/events.jsonl"] == line);
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
 
-  // Deadline-only opt-in: attempts=0 is unlimited until the same clock expires.
+TEST(PluginDrainBudget, DeadlineWithoutAttemptLimit) {
   setup({"a"}, manifest, line + line + line);
   SecureHttpClient::replies = {{200, "", 2000}, {200, "", 3000}, {200, "", 0}};
   pluginevents::drain(nullptr, 4, {0, 5000});
-  assert(SecureHttpClient::sends == 2);
-  assert(Storage.files["/plugins/a/events.jsonl"] == line + line);
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line + line);
+}
 
-  // Legacy call has neither limit beyond its original delivered-line cap.
+TEST(PluginDrainBudget, DefaultLimitsKeepOnlyLineCap) {
   setup({"a"}, manifest, line + line + line);
   SecureHttpClient::replies = {{200, "", 6000}, {200, "", 6000}, {200, "", 6000}};
   pluginevents::drain(nullptr, 4);
-  assert(SecureHttpClient::sends == 3);
-  assert(!Storage.exists("/plugins/a/events.jsonl"));
+  EXPECT_EQ(SecureHttpClient::sends, 3u);
+  EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+}
 
-  // Successful prefix is removed; failed and later IDs remain in order.
+TEST(PluginDrainBudget, FailureKeepsOrder) {
   setup({"a"}, manifest, line + second + line);
   SecureHttpClient::replies = {{200, "", 1}, {500, "", 1}};
   pluginevents::drain(nullptr, 4, {4, 5000});
-  assert(SecureHttpClient::sends == 2);
-  assert(Storage.files["/plugins/a/events.jsonl"] == second + line);
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], second + line);
+}
 
-  // Immediate transport failure costs a slot; an untouched later plugin keeps its queue.
+TEST(PluginDrainBudget, TransportFailureCostsSlot) {
   setup({"a", "b"}, manifest, line + second);
   SecureHttpClient::replies = {{-1, "", 0}, {200, "", 0}};
   pluginevents::drain(nullptr, 4, {1, 5000});
-  assert(SecureHttpClient::sends == 1);
-  assert(Storage.files["/plugins/a/events.jsonl"] == line + second);
-  assert(Storage.files["/plugins/b/events.jsonl"] == line + second);
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line + second);
+  EXPECT_EQ(Storage.files["/plugins/b/events.jsonl"], line + second);
+}
 
-  // A deadline during mint prevents token persistence and a delivery retry.
+TEST(PluginDrainBudget, DeadlineDuringMintKeepsOldToken) {
   setup({"a"}, grant, line);
   Storage.files["/plugins/a/token.json"] = R"({"token":"old"})";
   SecureHttpClient::replies = {{401, "", 1000}, {200, R"({"access_token":"new"})", 4000}, {200, "", 0}};
   pluginevents::drain(nullptr, 4, {4, 5000});
-  assert(SecureHttpClient::sends == 2 && Storage.files["/plugins/a/events.jsonl"] == line);
-  assert(Storage.files["/plugins/a/token.json"] == R"({"token":"old"})");
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+  EXPECT_EQ(Storage.files["/plugins/a/token.json"], R"({"token":"old"})");
+}
 
-  // Auth cannot mint without a slot, nor retry after the mint uses the last one.
+TEST(PluginDrainBudget, AuthNeedsFreeSlots) {
   for (const size_t limit : {1, 2}) {
     setup({"a"}, grant, line);
     SecureHttpClient::replies = {{403, "", 1}, {200, R"({"access_token":"new"})", 1}, {200, "", 1}};
     pluginevents::drain(nullptr, 4, {limit, 5000});
-    assert(SecureHttpClient::sends == limit);
-    assert(Storage.files["/plugins/a/events.jsonl"] == line);
+    EXPECT_EQ(SecureHttpClient::sends, limit);
+    EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
   }
+}
 
-  // Failure of the mint also consumes its slot; no delivery retry follows.
+TEST(PluginDrainBudget, FailedMintStopsRetry) {
   setup({"a"}, grant, line);
   SecureHttpClient::replies = {{401, "", 1}, {500, "", 1}, {200, "", 1}};
   pluginevents::drain(nullptr, 4, {4, 5000});
-  assert(SecureHttpClient::sends == 2 && Storage.files["/plugins/a/events.jsonl"] == line);
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
 
-  // A completed server effect may miss its acknowledgement: replay keeps the ID.
+// The server may have acted on a request whose response was lost; the replay
+// must carry the same event ID so the server can deduplicate.
+TEST(PluginDrainBudget, ReplayAfterLostResponseKeepsId) {
   const std::string echo =
       R"({"events":{"sleep.enter":{"request":{"url":"https://example.test/{event.id}","body":"{event.id}"}}}})";
   setup({"a"}, echo, line);
-  SecureHttpClient::replies = {{200, "", 5000, 0, false}};
+  SecureHttpClient::replies = {{-1, "", 1}};
   pluginevents::drain(nullptr, 4, {4, 5000});
-  assert(Storage.files["/plugins/a/events.jsonl"] == line);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
   SecureHttpClient::replies.push_back({200, "", 1});
   pluginevents::drain(nullptr, 4, {4, 5000});
-  assert(SecureHttpClient::sent.size() == 2);
-  assert(SecureHttpClient::sent[0].url == "https://example.test/stable-1");
-  assert(SecureHttpClient::sent[1].body == SecureHttpClient::sent[0].body);
-  assert(!Storage.exists("/plugins/a/events.jsonl"));
+  ASSERT_EQ(SecureHttpClient::sent.size(), 2u);
+  EXPECT_EQ(SecureHttpClient::sent[0].url, "https://example.test/stable-1");
+  EXPECT_EQ(SecureHttpClient::sent[1].body, SecureHttpClient::sent[0].body);
+  EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+}
 
-  // Both a mid-response cancel and a late cancel retain bytes and the queued ID.
-  const std::string download =
-      R"({"events":{"sleep.enter":{"download":{"url":"https://example.test/frame","dest":"/frame.dat"}}}})";
-  for (const bool late : {false, true}) {
-    setup({"a"}, download, line);
-    Storage.files["/frame.dat"] = "previous bytes";
-    SecureHttpClient::replies = {{200, "partial replacement", late ? 1U : 5000U, late ? 5000U : 0U, !late}};
-    pluginevents::drain(nullptr, 4, {4, 5000});
-    assert(Storage.files["/frame.dat"] == "previous bytes");
-    assert(!Storage.exists("/frame.dat.part") && !Storage.exists("/frame.dat.bak"));
-    assert(Storage.files["/plugins/a/events.jsonl"] == line);
-  }
-  // Successful download on the last slot keeps the existing generic commit policy.
+TEST(PluginDrainBudget, CancelDuringDownloadKeepsPreviousFile) {
+  setup({"a"}, download, line);
+  Storage.files["/frame.dat"] = "previous bytes";
+  SecureHttpClient::replies = {{200, "partial replacement", 5000}};
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(Storage.files["/frame.dat"], "previous bytes");
+  EXPECT_FALSE(Storage.exists("/frame.dat.part"));
+  EXPECT_FALSE(Storage.exists("/frame.dat.bak"));
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
+
+TEST(PluginDrainBudget, CancelDuringResponseBodyKeepsQueue) {
+  setup({"a"}, manifest, line);
+  SecureHttpClient::replies = {{200, "acknowledged", 5000}};
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
+
+TEST(PluginDrainBudget, CompletedDownloadIsKeptAfterDeadline) {
+  setup({"a"}, download, line);
+  Storage.files["/frame.dat"] = "previous bytes";
+  SecureHttpClient::replies = {{200, "replacement", 1, 5000, false}};
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(Storage.files["/frame.dat"], "replacement");
+  EXPECT_FALSE(Storage.exists("/frame.dat.part"));
+  EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+}
+
+TEST(PluginDrainBudget, CompletedRequestIsKeptAfterDeadline) {
+  setup({"a"}, manifest, line + second);
+  SecureHttpClient::replies = {{200, "", 1, 5000, false}, {200, "", 1}};
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], second);
+}
+
+TEST(PluginDrainBudget, DownloadOnLastSlotCommits) {
   setup({"a"}, download, line);
   Storage.files["/frame.dat"] = "previous bytes";
   SecureHttpClient::replies = {{200, "replacement", 1}};
   pluginevents::drain(nullptr, 4, {1, 5000});
-  assert(Storage.files["/frame.dat"] == "replacement");
-  assert(!Storage.exists("/plugins/a/events.jsonl"));
+  EXPECT_EQ(Storage.files["/frame.dat"], "replacement");
+  EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+}
 
-  // The delivered-line cap is independent of unlimited attempt slots.
+TEST(PluginDrainBudget, LineCapIndependentOfAttempts) {
   setup({"a"}, manifest, line + second);
   SecureHttpClient::replies = {{200, "", 1}, {200, "", 1}};
-  pluginevents::drain(nullptr, 1, {0, 0});
-  assert(SecureHttpClient::sends == 1 && Storage.files["/plugins/a/events.jsonl"] == second);
+  pluginevents::drain(nullptr, 1);
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], second);
+}
 
-  // The real drain's uint32_t elapsed calculation survives millis() wrapping.
+TEST(PluginDrainBudget, ElapsedTimeSurvivesMillisWrap) {
   setup({"a"}, manifest, line + second);
   freeink::fakeNow = UINT32_MAX - 1000;
   SecureHttpClient::replies = {{200, "", 4000}, {200, "", 1000}};
   pluginevents::drain(nullptr, 4, {0, 5000});
-  assert(SecureHttpClient::sends == 2 && Storage.files["/plugins/a/events.jsonl"] == second);
+  EXPECT_EQ(SecureHttpClient::sends, 2u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], second);
+}
 
-  // Cancellation before begin and just after client setup never starts transport.
+TEST(PluginHttpAbort, CancelBeforeSendStartsNoTransport) {
   setup({}, manifest, "");
   String response;
   const pluginhttp::Headers headers;
-  assert(pluginhttp::request(nullptr, "https://example.test/", "GET", "", headers, response, 1024, nullptr,
-                             [] { return true; }) == -1);
-  assert(pluginhttp::requestToFile(nullptr, "https://example.test/", "GET", "", headers, "/new.part", 1024,
-                                   [] { return true; }) == -1);
+  EXPECT_EQ(pluginhttp::request(nullptr, "https://example.test/", "GET", "", headers, response, 1024, nullptr,
+                                [] { return true; }),
+            -1);
+  EXPECT_EQ(pluginhttp::requestToFile(nullptr, "https://example.test/", "GET", "", headers, "/new.part", 1024,
+                                      [] { return true; }),
+            -1);
   SecureHttpClient::beginDelayMs = 5000;
-  assert(pluginhttp::request(nullptr, "https://example.test/", "GET", "", headers, response, 1024, nullptr,
-                             [] { return freeink::fakeNow >= 5000; }) == -1);
+  EXPECT_EQ(pluginhttp::request(nullptr, "https://example.test/", "GET", "", headers, response, 1024, nullptr,
+                                [] { return freeink::fakeNow >= 5000; }),
+            -1);
   freeink::fakeNow = 0;
-  assert(pluginhttp::requestToFile(nullptr, "https://example.test/", "GET", "", headers, "/new.part", 1024,
-                                   [] { return freeink::fakeNow >= 5000; }) == -1);
-  assert(SecureHttpClient::sends == 0 && !Storage.exists("/new.part"));
+  EXPECT_EQ(pluginhttp::requestToFile(nullptr, "https://example.test/", "GET", "", headers, "/new.part", 1024,
+                                      [] { return freeink::fakeNow >= 5000; }),
+            -1);
+  EXPECT_EQ(SecureHttpClient::sends, 0u);
+  EXPECT_FALSE(Storage.exists("/new.part"));
 }
+
+}  // namespace
