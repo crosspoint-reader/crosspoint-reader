@@ -945,8 +945,9 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
   if (!text || *text == '\0') return {text, false};
   // Bidi reorders and mirrors codepoints but adds none from these ranges.
   const Utf8TextScan scan = utf8ScanText(text);
-  const char* plain =
-      scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL ? resolveBidiText(text, visualBuffer, baseDir) : text;
+  const char* plain = baseDir != BidiUtils::BidiBaseDir::VISUAL && (scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL)
+                          ? resolveBidiText(text, visualBuffer, baseDir)
+                          : text;
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
   if (!scan.complexScript) return {plain, false};
   const auto it = fonts.find(fontId);
