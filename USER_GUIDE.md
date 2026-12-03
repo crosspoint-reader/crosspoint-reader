@@ -5,24 +5,29 @@ Welcome to CrossPoint. Start with your first book below, then explore the readin
 This guide covers everyday use on button and touch devices. Some controls depend on your device. If you still need to install CrossPoint, see [Install firmware](README.md#install-firmware).
 
 - [Start reading](#start-reading)
-- [Find and manage books](#find-and-manage-books)
 - [While reading](#while-reading)
 - [Make reading comfortable](#make-reading-comfortable)
+- [Find and manage books](#find-and-manage-books)
 - [Transfer and sync](#transfer-and-sync)
 - [Settings reference](#settings-reference)
 - [Help and recovery](#help-and-recovery)
 
 ## Start reading
 
+CrossPoint needs an SD card to start. If the reader shows [SD card error](#sd-card-error), see the steps below.
+
+If your book is already on the card, open **Browse Files** from Home and [select your book](#open-a-book).
+
 ### Add your first book
 
-CrossPoint reads EPUB, XTC/XTCH, TXT, and Markdown (`.md`) books. Browse Files also opens BMP, PNG, and JPG/JPEG images. EPUBs can contain JPG, PNG, and GIF images. GIF files do not open as standalone images.
+CrossPoint reads EPUB, XTC/XTCH, TXT, and Markdown (`.md`) books.
 
 If your reader offers USB Drive, you can copy books over a USB data cable without removing the SD card:
 
 1. Open Home → File Transfer → USB Drive.
 2. Connect the reader to your computer and wait for the SD card to appear as a drive.
-3. Copy your books, then eject the drive on your computer. The reader restarts at Home.
+3. Copy your books to the drive.
+4. Eject the drive on your computer. The reader restarts at Home.
 
 See [USB Drive](#usb-drive) for supported models and transfer precautions.
 
@@ -68,56 +73,6 @@ To return to Browse Files from a book, hold Back. The Short Back to File Browser
 Hold Power for about half a second to sleep or wake the reader. CrossPoint reopens the last book when it wakes after sleeping in the reader. If you sleep from Home or another screen, it normally returns Home.
 
 The reader also sleeps after a period of inactivity. Change this in Settings → Display → Time to Sleep. You can pick 1 to 30 minutes, or Never. To use a short Power press for sleep, change Settings → Controls → Power button → Short click.
-
-## Find and manage books
-
-### Home
-
-Home gives you access to your recent reading, Browse Files, Library, File Transfer, and Settings. The Plugins entry appears when plugins are enabled. With saved OPDS servers and plugins disabled, Home shows OPDS Browser instead.
-
-When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
-
-### Library
-
-Library collects up to 4,096 supported books from the SD card. It shows titles and authors, so you do not need to remember folder names.
-
-| Tab | What it shows |
-| --- | --- |
-| Recent | Up to ten recently opened books first, followed by the rest in order of arrival on the SD card |
-| Title | Books grouped by the first letter of their title |
-| Author | Books grouped by author |
-
-An arrow beside the active tab shows its sort direction. Title and Author sort A–Z or Z–A. Titles that start with numbers or punctuation appear under `#`. Non-English letters have their own groups.
-
-When the Recent arrow points up, the oldest files appear first. Use Settings → Library → Hide New Files in Recent to see only books you opened. With that setting on, the downward arrow shows the most recently opened books first. The upward arrow shows the least recently opened books first. Search still includes unopened books.
-
-Open `My Clippings.txt` and `crash_report.txt` through Browse Files. Library excludes both files.
-
-With buttons, use the direction buttons to select a book, then press Confirm to open it. Hold a direction button to move a page at a time.
-
-Press Back to focus the tabs. Press Confirm to change tabs, or hold Confirm to reverse the sort direction. Use the button labeled Search to search, or Down to return to the list.
-
-With touch, tap a tab or book, swipe to scroll, and tap the Search icon to search. Tap the active tab again to reverse its sort direction. Swipe a book row sideways to reveal its delete button.
-
-In Title or Author, hold Confirm on a book, or long-press its row, to show the letter or author groups. Select a group to expand it. With buttons, Back restores your previous book selection. While searching these tabs with buttons, hold Confirm to delete the selected book or press Back to clear the search.
-
-In Recent, hold Confirm on a book, or long-press its row, to open its action menu. The menu offers Open, Delete, and Refresh Library. Use Remove from Recents on a book in the recently opened list to clear that entry and keep the file.
-
-Library builds its index the first time you open it. After File Transfer adds books, the index refreshes the next time you open Library. To pick up other file or metadata changes, choose Refresh Library from a Recent book's action menu. On touch devices, you can also tap the refresh icon in the Library header. Settings → Library → Refresh Library also works when the list is empty.
-
-Use Book Metadata controls whether Library reads titles and authors from inside books. Refreshing preserves the arrival order of books already in the index.
-
-Two other settings under Settings → Library act after you finish an EPUB. Clear Read Books from Recent List removes finished EPUBs from recent reading. Move Finished Books to Read Folder moves finished EPUBs to `/read` when you close them.
-
-### Browse Files
-
-Browse Files shows the folders and filenames on your SD card. The current folder path appears at the top. Hidden files and folders stay hidden unless you enable Settings → System → Show Hidden Files.
-
-File extensions are shown by default. Turn off Settings → System → Show File Extensions to give names more space. Files such as `book.epub` and `book.xtc` will then look alike.
-
-Use the direction buttons and Confirm, or tap a row, to open a folder or book. Hold a direction button to move a page at a time. Opening a BMP, PNG, or JPG/JPEG file shows the image viewer. Use the page buttons or horizontal swipes to view neighboring images.
-
-Hold Confirm on a selected item, or long-press its row, to open its action menu. Files offer Open, Delete, and Rename. Folders offer Open and Delete. Deletion asks you to confirm. To move files or manage them from a computer, use the [file transfer web interface](docs/webserver.md#file-manager).
 
 ## While reading
 
@@ -266,24 +221,9 @@ Control Center is the only on-device panel for adjusting brightness and warmth. 
 
 ### Sleep screen
 
-Choose Settings → Display → Sleep Screen to change what appears while the reader sleeps.
+Open **Settings → Display → Sleep Screen** to choose what the reader shows while it sleeps.
 
-| Mode | What appears |
-| --- | --- |
-| Dark / Light | The CrossPoint logo on a dark or white background |
-| Cover | The last opened book's cover, or Dark if no usable cover is available |
-| Custom | An image from the SD card, or Dark if no image is found |
-| Cover + Custom | The cover when sleeping from the reader, otherwise a custom image. A missing cover falls back to Custom |
-| Quick Resume | The current screen with a moon icon |
-| Transparent | An overlay image on the current screen |
-| Cover + Transparent | An overlay on the last book's cover, with the current screen as a fallback |
-| None | A blank screen |
-
-Quick Resume on Timeout preserves the current screen when the reader sleeps due to inactivity. Sleep Screen Cover Mode chooses Fit or Crop for covers and custom images. Sleep Screen Cover Filter offers grayscale, contrast, or inverted output.
-
-You can set a BMP or JPG/JPEG as a sleep image from the image viewer with Confirm or a long press. PNG can be selected this way when using a transparent sleep mode.
-
-See [custom sleep images](docs/sleep-images.md) for folders, image formats, transparent overlays, and fallback behavior.
+See [sleep screen modes and custom images](docs/sleep-images.md) for all choices.
 
 ### Bluetooth page turners
 
@@ -298,6 +238,40 @@ To assign a button:
 Assigning the same gesture again replaces its previous action. To clear a mapping, hold Confirm on its action or long-press the row. Back cancels learning. If the remote never reports a release, learning saves the press as a tap after 15 seconds.
 
 Confirm and Back work like device buttons in the reader. Page-turn actions move through items while a reader menu is open. Use Paired Remotes to forget a saved remote.
+
+## Find and manage books
+
+### Home
+
+Home gives you access to your recent reading, Browse Files, Library, File Transfer, and Settings. The Plugins entry appears when plugins are enabled. With saved OPDS servers and plugins disabled, Home shows OPDS Browser instead.
+
+When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
+
+### Library
+
+Open Library from Home to find books by title or author without opening folders.
+
+| Tab | What it shows |
+| --- | --- |
+| Recent | Recently opened books, followed by other books on the card |
+| Title | Books grouped by the first letter of their title |
+| Author | Books grouped by author |
+
+On touch devices, tap the Search icon. With buttons, press Back to select the tabs. Then press the button labeled Search.
+
+If a book is missing, open **Settings → Library → Refresh Library** to scan the SD card again.
+
+See the [Library guide](docs/library.md) for sorting, book actions, and settings.
+
+### Browse Files
+
+Browse Files shows the folders and filenames on your SD card. The current folder path appears at the top. Hidden files and folders stay hidden unless you enable Settings → System → Show Hidden Files.
+
+File extensions are shown by default. Turn off Settings → System → Show File Extensions to give names more space. Files such as `book.epub` and `book.xtc` will then look alike.
+
+Use the direction buttons and Confirm, or tap a row, to open a folder or book. Hold a direction button to move a page at a time. Browse Files opens BMP, PNG, and JPG/JPEG images in the image viewer. GIF files open only inside EPUBs. Use the page buttons or horizontal swipes to view neighboring images.
+
+Hold Confirm on a selected item, or long-press its row, to open its action menu. Files offer Open, Delete, and Rename. Folders offer Open and Delete. Deletion asks you to confirm. To move files or manage them from a computer, use the [file transfer web interface](docs/webserver.md#file-manager).
 
 ## Transfer and sync
 
@@ -327,9 +301,7 @@ See the [web interface guide](docs/webserver.md) for connection steps, the EPUB 
 
 ### Calibre
 
-Install the CrossPoint Reader plugin in Calibre. On the reader, open File Transfer → Calibre Wireless and join the same network as your computer. The plugin discovers the reader automatically. If discovery fails, set Host in the plugin configuration to the IP address shown on the reader. In Calibre, select EPUB books and choose Send to Device → Send to main memory.
-
-See [Calibre wireless setup](docs/calibre-wireless.md) for installation steps and screenshots. The current plugin can also delete books from the device. Browse Files and the web interface offer deletion too.
+To send books from Calibre over Wi-Fi, follow the [Calibre wireless setup guide](docs/calibre-wireless.md).
 
 ### OPDS catalogs
 
@@ -423,6 +395,12 @@ A short Confirm press still opens the reader menu when Menu long press is assign
 
 ## Help and recovery
 
+### SD card error
+
+If the reader shows “SD card error” at startup, put the reader to sleep. Remove the SD card. Insert it fully before you wake the reader.
+
+If the error returns, try to open the card on a computer. If the computer can read it, back up your files. Try a different SD card in the reader.
+
 ### The reader freezes or repeatedly restarts
 
 On devices with a Reset button, press and release Reset, then quickly hold Power for a few seconds to reboot.
@@ -451,7 +429,9 @@ See [network troubleshooting](docs/troubleshooting.md) for connection drops, fai
 
 ### Update CrossPoint
 
-Open Settings → System → Check for updates to update over Wi-Fi. You can also copy a `.bin` firmware file to the SD card and pick it with the SD firmware update action. For BOOX Picco, connect it to your computer over USB and use the [web installer](https://crosspointreader.com/install). For other devices, see [Install firmware](README.md#install-firmware).
+If you use a BOOX Picco, connect it to your computer with a USB data cable. Open the [web installer](https://crosspointreader.com/install) and select BOOX Picco. Follow the installer instructions.
+
+On other devices, open **Settings → System → Check for Updates** to update over Wi-Fi. To update from the card, copy the `.bin` file for your device to the SD card. Open **Settings → System → SD Card Firmware Update** and select the file. See [Install firmware](README.md#install-firmware) for other installation methods.
 
 ### Report a problem
 

@@ -24,6 +24,7 @@ REFERENCE_DOCS = [
     "docs/dictionary.md",
     "docs/sd-card-fonts.md",
     "docs/sleep-images.md",
+    "docs/library.md",
     "docs/webserver.md",
     "docs/calibre-wireless.md",
     "docs/progress-sync.md",
@@ -218,13 +219,10 @@ def preprocess_callouts(text: str) -> str:
 
 
 def strip_toc(text: str) -> str:
-    """Remove the inline TOC list that follows the H1 heading."""
-    return re.sub(
-        r'^(# CrossPoint User Guide\n)(.*?)(\n## )',
-        lambda m: m.group(1) + m.group(3),
-        text,
-        flags=re.DOTALL,
-    )
+    """Remove the introductory list of chapter links, keeping the prose."""
+    intro, first_heading, chapters = text.partition('\n## ')
+    intro = re.sub(r'^- \[[^\n]+\]\(#[\w-]+\)[ \t]*\n?', '', intro, flags=re.MULTILINE)
+    return intro + first_heading + chapters
 
 
 def split_chapters(html: str):

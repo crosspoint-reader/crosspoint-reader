@@ -2,6 +2,21 @@
 
 [Choose a sleep screen in the User Guide](../USER_GUIDE.md#sleep-screen).
 
+## Sleep screen modes
+
+| Mode | What appears |
+| --- | --- |
+| Dark / Light | The CrossPoint logo on a dark or white background |
+| Cover | The last book's cover, or Dark if the book has no usable cover |
+| Custom | An image from the SD card, or Dark if the card has no usable image |
+| Cover + Custom | The cover when you sleep from an open book. CrossPoint shows a custom image if the cover is missing or you sleep from another screen |
+| Quick Resume | The current screen with a moon icon |
+| Transparent | An image over the current screen, or Dark if the card has no usable overlay image |
+| Cover + Transparent | An image over the last book's cover. Without a cover, CrossPoint uses Transparent. Without an overlay image, CrossPoint shows the cover by itself |
+| None | A blank screen |
+
+Turn on **Quick Resume on Timeout** to keep the current screen when the reader sleeps after a period of inactivity.
+
 ## Cover settings
 
 When using **Custom**, **Cover**, **Cover + Custom** or **Cover + Transparent**, two additional settings apply:
@@ -35,10 +50,4 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 > - X3: Use a resolution of 528x792 pixels to match the device's screen resolution.
 
 > [!TIP]
-> You can set an image as the sleep screen cover directly from the BMP or JPG/JPEG image viewer in the **Browse Files** screen. On touch devices, long-press the image. PNG images can be selected this way in Transparent or Cover + Transparent mode.
-
-## Missing images
-
-If no valid custom image is found, Custom falls back to Dark. Transparent also falls back to Dark when no valid overlay is found.
-
-Cover + Transparent uses the last book cover even outside the reader. Without a cover, it uses Transparent behavior. Without a valid overlay, it shows the plain cover.
+> Open a BMP or JPG/JPEG image in **Browse Files**. Press Confirm or hold the image to use it as a sleep image. In **Transparent** or **Cover + Transparent** mode, you can also use a PNG image.
