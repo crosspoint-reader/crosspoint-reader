@@ -198,6 +198,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // their frames go out as 16-level images like any other screen's. Begun when
   // the chrome is painted, ended once that paint has been pushed.
   bool overlayGrayFrame = false;
+  // The page on screen went out with a grayscale pass (images or AA text).
+  bool pageShownWithGrays = false;
   void endOverlayGrayFrame();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
