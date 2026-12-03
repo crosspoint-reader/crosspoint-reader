@@ -345,8 +345,28 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
     # Collect raw kerning values in font design units
     raw_kern = {}  # (left_glyph_name, right_glyph_name) -> design_units
 
-    # 1. Legacy kern table
-    if 'kern' in font:
+    # Fonts often ship the same pairs in both the legacy kern table and the
+    # GPOS 'kern' feature (DejaVu Sans does). Shapers use one or the other,
+    # never both, so summing them doubles every pair. Like HarfBuzz, prefer
+    # GPOS; fall back to the legacy table when the GPOS 'kern' feature has no
+    # PairPos lookups (the only kind read below), so fonts whose GPOS kerning
+    # is contextual-only keep their legacy kerning.
+    kern_lookup_indices = set()
+    gpos_has_pairpos = False
+    if 'GPOS' in font:
+        gpos = font['GPOS'].table
+        if gpos.FeatureList:
+            for fr in gpos.FeatureList.FeatureRecord:
+                if fr.FeatureTag == 'kern':
+                    kern_lookup_indices.update(fr.Feature.LookupListIndex)
+        for li in kern_lookup_indices:
+            lookup = gpos.LookupList.Lookup[li]
+            for st in lookup.SubTable:
+                if getattr(st, 'ExtensionLookupType', lookup.LookupType) == 2:
+                    gpos_has_pairpos = True
+
+    # 1. Legacy kern table, only as a fallback
+    if 'kern' in font and not gpos_has_pairpos:
         for subtable in font['kern'].kernTables:
             if hasattr(subtable, 'kernTable'):
                 for (lg, rg), val in subtable.kernTable.items():
@@ -354,13 +374,8 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
                         raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
 
     # 2. GPOS 'kern' feature
-    if 'GPOS' in font:
+    if kern_lookup_indices:
         gpos = font['GPOS'].table
-        kern_lookup_indices = set()
-        if gpos.FeatureList:
-            for fr in gpos.FeatureList.FeatureRecord:
-                if fr.FeatureTag == 'kern':
-                    kern_lookup_indices.update(fr.Feature.LookupListIndex)
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
             for st in lookup.SubTable:
