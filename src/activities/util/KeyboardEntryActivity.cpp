@@ -166,7 +166,7 @@ void KeyboardEntryActivity::onEnter() {
 }
 
 void KeyboardEntryActivity::onExit() {
-  const bool bleStopped = !keyboardStarted || bleturner::stopNow(2000);
+  const bool bleStopped = (!keyboardStarted && !restoreStation) || bleturner::stopNow(2000);
   if (restoreStation && bleStopped) {
     WiFi.mode(WIFI_STA);
   }
