@@ -455,16 +455,18 @@ static bool joinWifiForSleep(const bool showPopup) {
   return true;
 }
 
+constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
+
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
 // now — over the live connection, or by bringing WiFi up when a plugin
 // subscribes (e.g. fetching a fresh /sleep.bmp so THIS sleep shows it — the
 // drain runs before goToSleep() renders the sleep screen). The connect path
-// is bounded (join deadline + drain event budget), skipped on low battery,
-// and sleep is never blocked on the network: a failed join or delivery just
-// sleeps with the previous image and the queued events retry on the next
-// drain (at-least-once). The caller's WiFi shutdown tears the radio down
-// either way. Deferrable events already queued (reader.exit) ride along in
-// the same drain.
+// is skipped on low battery. After joining, the drain runs within
+// SLEEP_DRAIN_LIMITS; blocking SDK DNS/TCP connect can exceed its deadline.
+// A failed join or delivery keeps the previous image, and queued events retry
+// on the next drain (at-least-once). The caller's WiFi shutdown tears the
+// radio down either way. Deferrable events already queued (reader.exit) ride
+// along in the same drain.
 static void deliverSleepPluginEvents(const bool allowNetwork) {
   // Activity-owned state must be queued before sleep.enter and before this
   // same-sleep drain. The hook is idempotent with ordinary activity teardown.
@@ -492,7 +494,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     return;
   }
   if (WiFi.status() == WL_CONNECTED) {
-    pluginevents::drain(&renderer);
+    pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
     return;
   }
   // Any connect-flagged queued event justifies the join, not only
@@ -502,7 +504,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
     return;
   }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer);
+  if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
