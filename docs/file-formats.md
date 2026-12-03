@@ -90,14 +90,32 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 77
+### Version 78
 
-Version 77 keeps the binary layout and rebuilds completed and partial sections.
+Version 78 keeps the binary layout and rebuilds completed and partial sections.
 SD-font layout now adds the positive kerning that drawing applies, so kerned
 words no longer overlap the next space. This applies to styles whose sparse kern
 table (row offsets plus 2 bytes per positive class pair) fits in 16 KB. Larger
 styles still measure unkerned. Negative kerning is not measured. Cached line
 breaks and word positions change. Book metadata and saved progress are kept.
+
+### Version 77
+
+The header gains a `publisherFonts` byte after `wordSpacingPercent` (0 off, 1 ignore
+body font, 2 all). On PSRAM boards, words and blocks whose CSS `font-family` names an
+`@font-face` font embedded in the book are laid out in that font; their font ids
+come from the family and point size, so cached pages reload them by id.
+
+Ignore Body Font keeps the reader font for the main body family. When no embedded
+font is declared on `html` or `body`, a bounded scan of ordinary paragraph text
+infers that family before layout, so paragraph-defined body fonts use the reader
+font from the first page.
+
+CSS cache version 20 uses defined-property bit 31 for `font-family` and appends the
+family's 32-bit hash to each style. `css_fonts.cache` lists the book's `@font-face`
+rules: a version byte (the CSS cache version), a face count, then per face the
+family hash (u32), flags (bit 0 bold, bit 1 italic), and a length-prefixed (u8)
+source path inside the EPUB.
 
 ### Version 75
 
