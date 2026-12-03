@@ -33,9 +33,7 @@ void EpubReaderBookmarksActivity::onEnter() {
     return;
   }
 
-  if (!BookmarkFile::load(epubPath, bookmarks)) {
-    bookmarks.shrink_to_fit();
-  }
+  BookmarkFile::load(epubPath, bookmarks);  // clears `bookmarks` first; a missing file leaves it empty
   LOG_DBG("EPB", "Loaded %d bookmarks for book: %s", static_cast<int>(bookmarks.size()), epubPath.c_str());
   rebuildBookmarkRowItems();
 }
@@ -169,10 +167,14 @@ void EpubReaderBookmarksActivity::startRename() {
     }
     std::string previousName = std::move(bookmarks[renameIndex].name);
     bookmarks[renameIndex].name = std::get<KeyboardResult>(result.data).text;
+    // The name is synced, so the bookmark must be uploaded again.
+    const bool previousSynced = bookmarks[renameIndex].synced;
+    bookmarks[renameIndex].synced = false;
     rebuildBookmarkRowItems();
     if (!BookmarkFile::save(epubPath, bookmarks)) {
       LOG_ERR("EPB", "Failed to save bookmarks after rename");
       bookmarks[renameIndex].name = std::move(previousName);
+      bookmarks[renameIndex].synced = previousSynced;
       rebuildBookmarkRowItems();
     }
     requestUpdate();
@@ -211,6 +213,13 @@ void EpubReaderBookmarksActivity::showDeleteConfirmation() {
   });
   requestUpdate();
 }
+
+#if FREEINK_CAP_TOUCH
+void EpubReaderBookmarksActivity::swipeDelete(const int index) {
+  nav.selected = index;
+  showDeleteConfirmation();
+}
+#endif
 
 void EpubReaderBookmarksActivity::deleteSelectedBookmark() {
   bookmarks.erase(bookmarks.begin() + nav.selected);
@@ -271,6 +280,9 @@ void EpubReaderBookmarksActivity::buildScreen(UiScreen& screen) {
   // Tap opens; long-press shows bookmark actions (physical buttons stay in loop()).
   props.inputMask = fui::InputTouch | fui::InputLongPress;
   syncListViewport(screen, props);
+#if FREEINK_CAP_TOUCH
+  configureSwipeDelete(screen, props);
+#endif
   screen.list(props);
 }
 

@@ -90,6 +90,246 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 77
+
+The header gains a `publisherFonts` byte after `wordSpacingPercent` (0 off, 1 ignore
+body font, 2 all). On PSRAM boards, words and blocks whose CSS `font-family` names an
+`@font-face` font embedded in the book are laid out in that font; their font ids
+come from the family and point size, so cached pages reload them by id.
+
+Ignore Body Font keeps the reader font for the main body family. When no embedded
+font is declared on `html` or `body`, a bounded scan of ordinary paragraph text
+infers that family before layout, so paragraph-defined body fonts use the reader
+font from the first page.
+
+CSS cache version 20 uses defined-property bit 31 for `font-family` and appends the
+family's 32-bit hash to each style. `css_fonts.cache` lists the book's `@font-face`
+rules: a version byte (the CSS cache version), a face count, then per face the
+family hash (u32), flags (bit 0 bold, bit 1 italic), and a length-prefixed (u8)
+source path inside the EPUB.
+
+### Version 75
+
+Version 75 shapes Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
+Tamil, Telugu, Kannada, Malayalam, Sinhala) in the book's language. Fonts with
+shaping data form conjuncts, reph and positioned marks from the font's
+OpenType tables (lib/OtShaper), and other fonts reorder pre-base vowel signs;
+both change word widths, so cached word positions from version 73 no longer
+match. TextBlock's former `hasFocus` byte became a flags byte: bit 1 adds a
+`displayBytes` count (after `paragraphStartWord`), a `displayOff[]` table and
+a `display[]` blob that hold each complex-script word in the form layout
+measured it in (ShapingTokens.h glyph, advance and offset tokens, or reordered
+vowel signs from a font without shaping data), so page renders draw exactly
+that without running the shaper. A word a shaping font could not shape while
+memory was short keeps the unshaped form it was measured in. Words without a
+display entry are resolved from `text[]` when drawn. Older completed and
+partial section caches rebuild automatically; book metadata and reading
+progress are kept.
+
+### Version 74
+
+Version 74 keeps the binary layout and rebuilds completed and partial sections.
+Runtime TrueType advances no longer round up before the final pixel snap, which
+can change cached line breaks and word positions. Bitmap fonts and `.cpfont`
+files are unchanged. Book metadata and saved progress are kept.
+
+### Version 73
+
+Version 73 keeps the binary layout and rebuilds completed and partial sections.
+TrueType vector fonts now render and advance the .notdef glyph for missing
+characters instead of omitting them. Cached line breaks and word positions change
+for text containing glyph fallbacks. Book metadata and saved progress are kept.
+
+### Version 72
+
+Version 72 makes ruby layout closer to how Chromium browser render text with
+ruby characters by default (`ruby-align: space-around; ruby-overhang: auto;`)
+Ruby annotation can overhang neighboring base text by at most the smaller of
+half the ruby edge-character width and 1/4 of the neighboring word width. When
+the ruby annotation is wider than its base text, spacing is inserted between
+every character in the base text as well as at the start and the end of the
+base text so that it becomes the same length as the ruby annotation.
+
+### Version 71
+
+Version 71 keeps the binary layout and rebuilds completed and partial sections.
+Focus split offsets now locate the bold prefix in RTL words and the regular
+suffix in LTR words. Book metadata and saved progress are kept.
+
+### Version 70
+
+Version 70 preserves the binary layout but rebuilds completed and partial
+sections because SD-font layout now rounds each scaled glyph advance to pixels,
+matching unkerned drawing. Cached line breaks and word positions change.
+Book metadata and saved progress are kept.
+
+### Version 69
+
+Version 69 preserves the binary layout but rebuilds completed and partial
+sections because line spacing now multiplies font size instead of the font's
+newline distance (`advanceY`). Clipping layout signatures also distinguish the
+new calculation so old page-local word ranges are not reused for a new layout.
+Book metadata and saved progress are kept.
+
+### Version 68
+
+Version 68 preserves the binary layout but rebuilds completed and partial
+sections to remove mid-line hyphens left by drop-cap layout. The lines beside
+the drop cap use bounded greedy wrapping; the rest keep their usual wrapping.
+Book metadata and saved progress are kept.
+
+### Version 67
+
+Version 67 preserves the binary layout but rebuilds completed and partial
+sections for corrected justification of visually reordered text with attached
+spaces. Book metadata and saved progress are kept.
+
+### Version 66
+
+Version 66 preserves the binary layout but rebuilds completed and partial
+sections to remove leading non-breaking spaces carried across soft line wraps.
+Explicit paragraph-leading spaces, book metadata, and saved progress are kept.
+
+### Version 65
+
+Version 65 preserves the binary layout but rebuilds completed and partial
+sections for corrected justification of non-breaking spaces after hyphens and
+ellipses. Book metadata and reading progress are unchanged.
+
+### Version 64
+
+Version 64 preserves the binary layout but rebuilds completed and partial
+sections for corrected explicit font-weight/font-style inheritance. It retains
+version 63's GIF rendering and paragraph-boundary fixes. CSS cache version 19 stores
+`inherit` as value 2 in the existing font-style and font-weight bytes; the
+winning declaration is resolved against the parent before applying the element's
+style. Older CSS caches are rebuilt. Book metadata and reading progress are
+unchanged.
+
+### Version 63
+
+Version 63 retains the version 60 rendering format and rebuilds completed and
+partial sections to include previously omitted GIFs and their alternative text.
+Earlier GIF/table development builds used versions 60 through 62; their caches
+also rebuild to preserve both the current rendering format and corrected
+paragraph boundaries. The partial-build sentinel remains derived from the final
+section version. Book metadata and saved progress are kept, but pagination can
+change as GIFs become visible.
+
+### Version 60
+
+The serialized layout is unchanged. Text that runs straight into a block or
+heading start (`text<div>…`) now stays in its own paragraph instead of being
+joined to the first word of the new block. Older completed and partial section
+caches rebuild automatically; book metadata and reading progress are kept.
+
+### Version 59
+
+The serialized layout is unchanged. Stored CSS rules now apply even below
+48 KiB free heap. Older completed and partial sections rebuild because they may
+contain missing styles, different line breaks, or content that should be hidden.
+Book metadata, CSS rule caches, and reading progress are kept.
+
+### Version 58
+
+The serialized layout is unchanged. Completed and partial sections rebuild for
+corrected rendering layout and footnote placement. Book metadata and reading
+progress are kept.
+
+### Version 57
+
+Version 57 combines the rendering layout below with line breaks after explicit
+hyphens and dashes. It invalidates version 56 caches from both branches, which
+used different layouts under the same version. Completed and partial sections
+are rebuilt.
+
+### Version 56
+
+Version 56 adds the rendering layout below on top of version 55.
+
+Each TextBlock's BlockStyle stores a signed 32-bit `fontId` after
+`characterSpacing`: the renderer font the line was laid out in, or 0 for the
+section font. Each TextBlock ends with a `hasWordFonts` flag. When set, it is
+followed by three signed 32-bit font ids and one slot byte per word: 0 draws the
+word in the block's font, `n` in font `n - 1`; bit 0x80 of a slot marks CSS
+small caps (the word text keeps its original case). Mixed-size words share the baseline
+of the tallest font. SD (.cpfont) and vector fonts use sized variants for
+headings, CSS font-size blocks, inline runs and drop caps. A font-size span
+holding a whole paragraph sizes that paragraph.
+
+Pages gain two element types. `TAG_PageDropCap` (4) is an initial letter drawn
+scaled up from a font's glyph: position (its `yPos` is the baseline of the last
+spanned line), the renderer font id, the scale in 1/256ths, the word style and
+up to 12 bytes of UTF-8 text. `TAG_PageBorderBox` (5) is a CSS border and/or
+background shade around one page's slice of a block element: position, size,
+width and style for the top, right, bottom and left edges (a side split off by a
+page break has width 0), and a shade flag.
+
+Layout changes keep headings with following content and avoid leaving a
+paragraph's first line alone at a page bottom or its last line alone at a page
+top. Preserved whitespace and inherited block emphasis affect word placement
+and styles. Inline `<br>` breaks omit paragraph spacing, while standalone and
+consecutive breaks add blank lines.
+
+Table columns are sized from a markup pre-scan rather than equal widths.
+Bordered tables frame each grid cell with `PageBorderBox` elements. Cells honor
+CSS padding in grid and stacked layouts. Plain-text rows share a 160-token /
+2 KB budget; rows containing blocks or images use full-width flow to preserve
+paragraphs and illustrations. Older sections are rebuilt for the serialized
+font data, page elements and layout changes.
+
+CSS cache version 16 adds a boolean `preserveWhitespace` byte after `initialLetter`
+and uses defined-property bit 30 for `white-space`.
+CSS cache version 17 stores rules in source order and retains nonadjacent repeated
+selectors so equal-specificity declarations cascade in stylesheet order.
+
+CSS cache version 18 adds a border-component byte after the four border sides.
+Bits 0-3 mark declared widths and bits 4-7 mark declared styles, in top, right,
+bottom, left order. Width and style declarations cascade independently.
+
+### Version 55
+
+Each TextBlock adds a uint16 `paragraphStartWord` after `textBytes`. It is the
+visual index of the paragraph's first logical word, or `UINT16_MAX` for a
+continuation line. Clipping uses this marker independently of source-offset
+gaps. Older completed and partial section caches rebuild automatically;
+book metadata and reading progress are kept.
+
+### Version 54
+
+The serialized layout is unchanged. Word source ranges and split offsets now
+include codepoints absorbed by NFC composition. The high bit of each word's
+style byte marks a discretionary hyphen, so clipping can remove it independently
+of source length. Rebuild completed and partial section caches to correct
+clipping spaces and anchors for decomposed text.
+
+### Version 53
+
+Each TextBlock arena starts with one 8-byte source range per word (two uint32
+chapter-visible Unicode-codepoint offsets, start inclusive and end exclusive).
+Ranges follow words through BiDi ordering and line wrapping. This version also
+includes the version 52 redaction layout changes. Older completed and partial
+section caches are rebuilt automatically; book and progress files are kept.
+
+### Version 52
+
+The serialized layout is unchanged. Missing full-block (`U+2588`) and black-square
+(`U+25A0`) symbols now use font-sized solid rectangles instead of replacement
+glyphs. Rebuild older sections so cached line breaks and word positions match
+their new widths.
+
+### Version 51
+
+The serialized layout is unchanged. Paragraph continuity and top spacing are
+preserved across soft flushes. Older sections are rebuilt for the updated layout.
+
+### Version 50
+
+The header adds `paragraphIndentSpaces` after `extraParagraphSpacing`. The value
+participates in cache validation, so sections with different indentation settings
+are rebuilt. Version 49 was used by pre-release builds with a different header
+layout and is skipped to prevent reuse of those caches.
+
 ### Version 48
 
 Version 48 keeps the version 47 serialized layout unchanged. It was bumped
@@ -200,7 +440,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 48
+#define EXPECTED_VERSION 74
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -220,7 +460,9 @@ fn format_string(String s) {
 enum PageElementTag : u8 {
     TAG_PageLine = 1,
     TAG_PageImage = 2,
-    TAG_PageHorizontalRule = 3
+    TAG_PageHorizontalRule = 3,
+    TAG_PageDropCap = 4,
+    TAG_PageBorderBox = 5
 };
 
 enum WordStyle : u8 {
@@ -231,7 +473,8 @@ enum WordStyle : u8 {
     UNDERLINE = 4,
     STRIKETHROUGH = 8,
     SUP = 16,
-    SUB = 32
+    SUB = 32,
+    DISCRETIONARY_HYPHEN = 128  // trailing hyphen inserted by line breaking
 };
 
 enum TextAlign : u8 {
@@ -258,27 +501,44 @@ struct BlockStyle {
     bool isRtl;
     bool directionDefined;
     s8 characterSpacing;
+    s32 fontId;
 };
 
 struct TextBlock {
     u16 wordCount;
-    u8 hasFocus;
+    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74)")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
+    u16 paragraphStartWord [[comment("Visual index of the paragraph's first logical word, 0xFFFF = continuation line")]];
+    if ((flags & 2) != 0) {
+        u16 displayBytes [[comment("Total size of display[], including one NUL per stored entry")]];
+    }
 
     if (wordCount > 0) {
+        u32 sourceRange[wordCount * 2] [[comment("Chapter codepoint range of each word: start, end (exclusive)")]];
         u16 textOff[wordCount] [[comment("Byte offset of word i's text within text[]")]];
         s16 wordXPos[wordCount];
-        if (hasFocus != 0) {
+        if ((flags & 1) != 0) {
             u16 wordFocusSuffixX[wordCount] [[comment("Suffix x offset from word start")]];
         }
+        if ((flags & 2) != 0) {
+            u16 displayOff[wordCount] [[comment("Offset within display[], 0xFFFF = resolve text[] when drawn")]];
+        }
         WordStyle wordStyle[wordCount];
-        if (hasFocus != 0) {
+        if ((flags & 1) != 0) {
             u8 wordFocusBoundary[wordCount] [[comment("UTF-8 byte boundary between bold prefix and suffix")]];
         }
         char text[textBytes] [[comment("All words back to back, each NUL-terminated")]];
+        if ((flags & 2) != 0) {
+            char display[displayBytes] [[comment("Measured form of complex-script words (shaped glyph tokens, or reordered text from a font without shaping data)")]];
+        }
     }
 
     BlockStyle blockStyle;
+    u8 hasWordFonts;
+    if (hasWordFonts != 0) {
+        s32 wordFonts[3];
+        u8 wordFontSlot[wordCount] [[comment("0 = block font, n = wordFonts[n - 1]; bit 0x80 = small caps")]];
+    }
 };
 
 struct ImageBlock {
@@ -307,6 +567,30 @@ struct PageHorizontalRule {
     u8 thickness;
 };
 
+struct PageDropCap {
+    s16 xPos;
+    s16 yPos;  // baseline of the last spanned line
+    s32 fontId;
+    u16 scale256;
+    WordStyle style;
+    u8 length;
+    char text[length];
+};
+
+struct BorderSide {
+    u8 width;
+    u8 style;  // 0 none, 1 solid, 2 double, 3 dotted, 4 dashed
+};
+
+struct PageBorderBox {
+    s16 xPos;
+    s16 yPos;
+    u16 width;
+    u16 height;
+    BorderSide sides[4];  // top, right, bottom, left
+    bool shaded;
+};
+
 struct PageElement {
     PageElementTag pageElementType;
     if (pageElementType == TAG_PageLine) {
@@ -315,6 +599,10 @@ struct PageElement {
         PageImage pageImage [[inline]];
     } else if (pageElementType == TAG_PageHorizontalRule) {
         PageHorizontalRule horizontalRule [[inline]];
+    } else if (pageElementType == TAG_PageDropCap) {
+        PageDropCap dropCap [[inline]];
+    } else if (pageElementType == TAG_PageBorderBox) {
+        PageBorderBox borderBox [[inline]];
     } else {
         std::error(std::format("Unknown page element type: {}", pageElementType));
     }
@@ -357,6 +645,7 @@ struct SectionBin {
     s32 fontId;
     float lineCompression;
     bool extraParagraphSpacing;
+    u8 paragraphIndentSpaces;
     u8 paragraphAlignment;
     u16 viewportWidth;
     u16 viewportHeight;
@@ -434,6 +723,7 @@ build-assigned discovery counter — breaks ties and carries books whose
 filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
+Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -507,3 +797,113 @@ make a real book disappear.
 
 `selfSize` is the expected file size. Comparing it against the real one is a free
 truncation guard: a build cut short by a power failure cannot pass.
+
+## `.cpfont` shaping section
+
+A style that shapes an Indic script carries a shaping section after every
+style's bitmap data. Its absolute file offset is the style TOC's last `u32`
+(`shapingOffset`); 0 means the style has none. Readers that predate the
+section never look past the bitmaps.
+
+The section header is little-endian:
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | `char[4]` | `CPSH` |
+| version | `u16` | 2 (the layout font carries `CPpl`; firmware ignores version 1) |
+| reserved | `u16` | 0 |
+| ppem26_6 | `u32` | size the section was built for, in 26.6 pixels |
+| blobLength | `u32` | bytes of layout font that follow |
+| blobHash | `u32` | FNV-1a of the layout font; keys its flash slot and shared face |
+
+The layout font that follows is an OpenType font holding only `head`, `hhea`,
+`maxp`, `hmtx`, `cmap`, `GDEF`, `GSUB`, `GPOS`, `CPpl` and (when it fits the
+128 KB flash slot) `CPac`. Its glyph order is the one the style's glyph tokens
+(U+F0000 + glyph ID) index.
+
+### `CPac`: lookup filters
+
+`CPac` lets `lib/OtShaper` skip lookups and subtables that cannot match
+without computing filters on the device. A font without it (or whose counts
+do not match its lookups) has them computed on the heap instead.
+
+Every field is big-endian except the digest records:
+
+| Field | Type | Meaning |
+|---|---|---|
+| version | `u16` | 1 |
+| reserved | `u16` | 0 |
+| gsubLookups, gposLookups | `u16` each | lookups in GSUB and GPOS |
+| gsubSubtables, gposSubtables | `u32` each | subtables across those lookups |
+
+Then, for GSUB and then GPOS:
+
+1. one digest record per lookup: the glyphs any of its subtables can start at;
+2. one `u32` per lookup: the index of its first subtable record;
+3. one digest record per subtable.
+
+A digest record is HarfBuzz's set digest: three 64-bit masks (bit
+`(glyph >> shift) & 63`, shifts 4, 0 and 6), stored as little-endian `u64`s
+so the device can copy them into memory as they are.
+
+### `CPpl`: shaping plans
+
+`CPpl` holds the plans `lib/OtShaper` would otherwise build from `GSUB` and
+`GPOS` on the device (`ot::Plan`): which lookups run, in which stages, with
+which masks. The converter (`shaping_blob.py`) stores one per script and pair
+of language systems a request of up to three language tags can select;
+identical plans are stored once. Firmware without TTF support reads plans
+only from here. Every field is big-endian:
+
+| Field | Type | Meaning |
+|---|---|---|
+| version | `u16` | 1 |
+| planCount | `u16` | plan records that follow |
+
+Each plan record is 14 bytes:
+
+| Field | Type | Meaning |
+|---|---|---|
+| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala) |
+| reserved | `u8` | 0 |
+| gsubKey, gposKey | `u32` each | the language system chosen in GSUB and GPOS: its tag, `dflt`, or 0 for the script's default |
+| offset | `u32` | from the start of `CPpl` to the plan |
+
+A plan:
+
+| Field | Type | Meaning |
+|---|---|---|
+| chosenScript | `u32` | the GSUB script tag the plan follows (`dev2`, `deva`, …) |
+| shaper | `u8` | 0 default, 1 Indic, 2 USE |
+| reserved | `u8[3]` | 0 |
+| globalMask | `u32` | mask of the features on by default |
+| masks | `u32[10]` | glyph mask bit of `rphf pref blwf abvf half pstf init isol medi fina` (0 = absent) |
+| wouldStages | `u8[5]` | GSUB stage of `rphf pref blwf pstf vatu`; 0xFF = absent |
+| reserved | `u8[3]` | 0 |
+
+Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
+`stageCount` stages (`u16` lookups before the stage ends, `u8` `ot::Pause`
+run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
+`u8` lookup flags, `u8` reserved, `u32` mask).
+
+## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
+
+Version 4 retains the version 3 header and page-local range fields. After each
+record's layout signature it stores `startOffset` and `endOffset` (uint32 chapter
+codepoint range, end exclusive; UINT32_MAX means unavailable), `syncRevision`
+(uint64), `pendingUpload` (one byte), and a 65-byte NUL-terminated sync ID. The
+chapter title, text length, and text follow. Versions 1–3 remain readable.
+
+Stable IDs are saved before upload. A sibling `.deleted` file stores fixed
+65-byte IDs awaiting server acknowledgement. Deletions are queued before the
+local record is removed and retried on the next enabled manual sync. A `.bak`
+file is recovered if power interrupted replacement of the main store.
+
+Clipping header strings are limited to 4 KiB on both reads and writes. A failed
+load leaves no usable index and disables writes until a successful load. The
+index is allocated with checked, bounded growth and released on unload.
+
+Book moves rename the store and its `.deleted` journal (plus recovery sidecars)
+together. The stored source path is informational and is refreshed on the next
+save; the current file path selects the store. Local book deletion cleans up all
+of these sidecars but preserves the independent `My Clippings.txt` export.

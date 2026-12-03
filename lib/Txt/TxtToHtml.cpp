@@ -8,7 +8,19 @@
 #include <cstring>
 
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
-  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 1 -->" : "<!-- TXT_CACHE_VERSION: 1 -->";
+  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
+}
+
+size_t TxtToHtml::escapedHtmlSize(const std::string_view text) {
+  size_t size = 0;
+  for (const char c : text) {
+    size += c == '&' ? 5 : (c == '<' || c == '>') ? 4 : 1;
+  }
+  return size;
+}
+
+void TxtToHtml::appendEscapedHtml(std::string& out, const std::string_view text) {
+  TxtToHtml::streamEscapedHtml([&out](std::string_view fragment) { out.append(fragment); }, text);
 }
 
 bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)(void* ctx, uint8_t* buf, size_t size),
@@ -49,22 +61,26 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   writeByte('\n');
   writeStr("<!DOCTYPE html>\n<html>\n<head><title>");
   std::string title = FsHelpers::getFileNameWithoutExtension(filename);
-  for (char c : title) {
-    if (c == '&')
-      writeStr("&amp;");
-    else if (c == '<')
-      writeStr("&lt;");
-    else if (c == '>')
-      writeStr("&gt;");
-    else
-      writeByte(static_cast<uint8_t>(c));
-  }
+  TxtToHtml::streamEscapedHtml(writeStr, title);
   writeStr("</title></head>\n<body>\n");
 
   bool isStart = true;
   bool atLineStart = true;
   size_t pendingSpaces = 0;
   int bytesRead = 0;
+
+  // The output is declared UTF-8 and expat stops at the first byte that is not
+  // valid UTF-8 or not an XML character, so a sequence is only copied once it
+  // is complete and valid; anything else becomes U+FFFD. Sequences may span reads.
+  uint8_t seq[4];
+  size_t seqLen = 0;
+  size_t seqNeed = 0;
+  uint32_t cp = 0;
+  auto writeReplacement = [&]() { writeStr("\xEF\xBF\xBD"); };
+  auto abandonSequence = [&]() {
+    if (seqNeed > 0) writeReplacement();
+    seqLen = seqNeed = 0;
+  };
 
   while ((bytesRead = readFn(readerCtx, inBuf.get(), IN_BUF_SIZE)) > 0) {
     int startIdx = 0;
@@ -77,6 +93,25 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
 
     for (int i = startIdx; i < bytesRead; i++) {
       uint8_t b = inBuf[i];
+      if (seqNeed > 0) {
+        if ((b & 0xC0) == 0x80) {
+          seq[seqLen++] = b;
+          cp = (cp << 6) | (b & 0x3F);
+          if (seqLen == seqNeed) {
+            const uint32_t minimum = seqNeed == 2 ? 0x80 : seqNeed == 3 ? 0x800 : 0x10000;
+            const bool valid =
+                cp >= minimum && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && cp != 0xFFFE && cp != 0xFFFF;
+            if (valid) {
+              for (size_t k = 0; k < seqLen; k++) writeByte(seq[k]);
+            } else {
+              writeReplacement();
+            }
+            seqLen = seqNeed = 0;
+          }
+          continue;
+        }
+        abandonSequence();  // then handle `b` on its own
+      }
       if (b == '\r') continue;
 
       if (b == '\n') {
@@ -104,19 +139,24 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
       }
       atLineStart = false;
 
-      if (b == '&') {
-        writeStr("&amp;");
-      } else if (b == '<') {
-        writeStr("&lt;");
-      } else if (b == '>') {
-        writeStr("&gt;");
+      if (b == '&' || b == '<' || b == '>') {
+        const char special = static_cast<char>(b);
+        TxtToHtml::streamEscapedHtml(writeStr, std::string_view(&special, 1));
       } else if (b < 0x20 && b != '\t') {
         writeByte(' ');
-      } else {
+      } else if (b < 0x80) {
         writeByte(b);
+      } else if (b >= 0xC2 && b <= 0xF4) {
+        seq[0] = b;
+        seqLen = 1;
+        seqNeed = b <= 0xDF ? 2 : b <= 0xEF ? 3 : 4;
+        cp = b & (b <= 0xDF ? 0x1F : b <= 0xEF ? 0x0F : 0x07);
+      } else {
+        writeReplacement();
       }
     }
   }
+  abandonSequence();
 
   if (bytesRead < 0) {
     LOG_ERR("TXT", "Read error while streaming TXT/MD: %.*s", static_cast<int>(filename.size()), filename.data());

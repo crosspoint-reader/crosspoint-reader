@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 #include <string>
@@ -29,8 +30,26 @@ class TextSettingsActivity final : public UiTabListActivity {
  private:
   // Row indices per tab. enum class (not plain enum) so a LayoutRow can't be
   // silently confused with a StyleRow of equal value.
-  enum class LayoutRow { LineSpacing, WordSpacing, CharacterSpacing, ParaSpacing, Alignment, ScreenMargin, Count };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
+  enum class LayoutRow {
+    LineSpacing,
+    WordSpacing,
+    CharacterSpacing,
+    ParaSpacing,
+    ParaIndentation,
+    Alignment,
+    ScreenMargin,
+    Count
+  };
+  enum class StyleRow {
+    FocusReading,
+    Hyphenation,
+    EmbeddedStyle,
+    AntiAliasing,
+#if CROSSPOINT_VECTOR_FONTS
+    PublisherFonts,  // option popup, not a checkbox
+#endif
+    Count
+  };
 
   // --- UiTabListActivity contract ---
   int listCount() const override;
@@ -57,11 +76,9 @@ class TextSettingsActivity final : public UiTabListActivity {
   void activateRow(int row);
 
   std::string layoutValueText(int row) const;
-  std::string styleValueText(int row) const;
+  bool styleRowChecked(int row) const;
   // Button-hint label for Confirm at the current ring position.
   const char* confirmLabelText() const;
-  // True when the focused list row is a setting the preview cannot reflect.
-  bool focusedRowHasNoPreview() const;
   void switchTab(int direction = 1);
 
   // Row storage for the active tab: rowItems_ (label/actionValue) is
@@ -97,7 +114,5 @@ class TextSettingsActivity final : public UiTabListActivity {
 
   ThemeMetrics metrics_ = {};
   int afterHeader = 0;
-  int bottomReserved = 0;
-  int usableHeight = 0;
   int previewHeight = 0;
 };

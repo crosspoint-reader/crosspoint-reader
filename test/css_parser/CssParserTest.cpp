@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "CssParser.h"
+#include "test/ScopedTempDir.h"
 
 namespace fs = std::filesystem;
 
@@ -18,28 +19,18 @@ constexpr size_t kMaxRules = 1500;
 constexpr size_t kMaxUniqueStyles = 256;
 constexpr size_t kCacheHeaderBytes = sizeof(uint8_t) * 2 + sizeof(uint16_t);
 constexpr size_t kStyleEnumPrefixBytes = 5;
-constexpr size_t kStyleLengthFieldCount = 11;
+constexpr size_t kStyleLengthFieldCount = 12;
 constexpr size_t kStyleLengthBytes = sizeof(decltype(CssLength::value)) + sizeof(uint8_t);
 
 class CssParserTest : public ::testing::Test {
  protected:
-  void SetUp() override {
-    const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-    directory_ = fs::temp_directory_path() / "crosspoint_css_parser_test" / info->name();
-    fs::remove_all(directory_);
-    fs::create_directories(directory_);
-    Storage.clearFailures();
-  }
+  void SetUp() override { Storage.clearFailures(); }
+  void TearDown() override { Storage.clearFailures(); }
 
-  void TearDown() override {
-    Storage.clearFailures();
-    fs::remove_all(directory_);
-  }
-
-  std::string cachePath() const { return directory_.string(); }
-  fs::path cacheFile() const { return directory_ / "css_rules.cache"; }
-  fs::path cacheTempFile() const { return directory_ / "css_rules.cache.tmp"; }
-  fs::path cacheBackupFile() const { return directory_ / "css_rules.cache.bak"; }
+  std::string cachePath() const { return directory_.path().string(); }
+  fs::path cacheFile() const { return directory_.path() / "css_rules.cache"; }
+  fs::path cacheTempFile() const { return directory_.path() / "css_rules.cache.tmp"; }
+  fs::path cacheBackupFile() const { return directory_.path() / "css_rules.cache.bak"; }
 
   std::vector<uint8_t> readCache() const {
     std::ifstream input(cacheFile(), std::ios::binary);
@@ -51,21 +42,21 @@ class CssParserTest : public ::testing::Test {
     output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   }
 
-  CssParser::ParseResult loadCss(CssParser& parser, const std::string& css) const {
-    const fs::path sourcePath = directory_ / "input.css";
+  CssParser::ParseResult loadCss(CssParser& parser, const std::string& css, std::string_view baseDir = {}) const {
+    const fs::path sourcePath = directory_.path() / "input.css";
     std::ofstream output(sourcePath, std::ios::binary);
     output.write(css.data(), static_cast<std::streamsize>(css.size()));
     output.close();
 
     HalFile source;
     EXPECT_TRUE(HalStorage::getInstance().openFileForRead("TST", sourcePath.string(), source));
-    return parser.loadFromStream(source);
+    return parser.loadFromStream(source, baseDir);
   }
 
-  fs::path directory_;
+  ScopedTempDir directory_;
 };
 
-TEST_F(CssParserTest, ResolvesCaseInsensitiveCascadeAndMergesDuplicates) {
+TEST_F(CssParserTest, ResolvesCaseInsensitiveCascadeAndRepeatedSelectors) {
   CssParser parser(cachePath());
   ASSERT_EQ(loadCss(parser,
                     "P { text-align: center; }\n"
@@ -74,7 +65,7 @@ TEST_F(CssParserTest, ResolvesCaseInsensitiveCascadeAndMergesDuplicates) {
                     ".note { margin-top: 2em; }\n"),
             CssParser::ParseResult::Complete);
 
-  EXPECT_EQ(parser.ruleCount(), 3u);
+  EXPECT_EQ(parser.ruleCount(), 4u);
   const CssStyle style = parser.resolveStyle("p", "NOTE");
   EXPECT_EQ(style.textAlign, CssTextAlign::Justify);
   EXPECT_EQ(style.fontWeight, CssFontWeight::Bold);
@@ -186,6 +177,49 @@ TEST_F(CssParserTest, CanonicalCacheRoundTripPreservesStyles) {
   EXPECT_FLOAT_EQ(paragraph.marginTop.value, 2.0f);
 }
 
+TEST_F(CssParserTest, FontInheritanceSurvivesCascadeAndCacheRoundTrip) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "p { font-weight:bold; font-style:italic; }"
+                    "#inherited { font-weight:inherit; font-style:INHERIT; }"
+                    ".inherited { font-weight:normal; font-style:normal; }"
+                    ".last { font-weight:bold; font-weight:inherit; font-style:italic; font-style:inherit; }"
+                    ".normal { font-weight:inherit; font-weight:normal; font-style:inherit; font-style:normal; }"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  for (const auto* parser : {&writer, &reader}) {
+    for (const auto style : {parser->resolveStyle("p", "inherited", "inherited"), parser->resolveStyle("p", "last")}) {
+      EXPECT_TRUE(style.hasFontStyle());
+      EXPECT_TRUE(style.hasFontWeight());
+      EXPECT_EQ(style.fontStyle, CssFontStyle::Inherit);
+      EXPECT_EQ(style.fontWeight, CssFontWeight::Inherit);
+    }
+    const auto normal = parser->resolveStyle("p", "normal");
+    EXPECT_EQ(normal.fontStyle, CssFontStyle::Normal);
+    EXPECT_EQ(normal.fontWeight, CssFontWeight::Normal);
+  }
+  const auto inlineStyle = CssParser::parseInlineStyle("font-weight:bold;font-weight:inherit;font-style:inherit");
+  EXPECT_EQ(inlineStyle.fontWeight, CssFontWeight::Inherit);
+  EXPECT_EQ(inlineStyle.fontStyle, CssFontStyle::Inherit);
+}
+
+TEST_F(CssParserTest, FontInheritanceCacheRejectsOldVersion) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, "p{font-weight:inherit;font-style:inherit}"), CssParser::ParseResult::Complete);
+  for (const bool complete : {false, true}) {
+    ASSERT_TRUE(writer.saveToCache(complete));
+    auto bytes = readCache();
+    ASSERT_FALSE(bytes.empty());
+    bytes[0] = CssParser::CSS_CACHE_VERSION - 1;
+    writeCache(bytes);
+    CssParser reader(cachePath());
+    EXPECT_EQ(reader.inspectCache(), CssParser::CacheStatus::Invalid);
+    EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Invalid);
+  }
+}
+
 TEST_F(CssParserTest, PartialCacheIsValidatedDuringInspection) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".a { font-weight: bold; }\n"), CssParser::ParseResult::Complete);
@@ -263,6 +297,257 @@ TEST_F(CssParserTest, CacheHydrationRejectsInvalidStyleEnumBytes) {
   }
 }
 
+TEST_F(CssParserTest, ParsesFontSizeUnitsAndKeywords) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    ".em { font-size: 1.5em; }\n"
+                    ".pct { font-size: 80%; }\n"
+                    ".px { font-size: 24px; }\n"
+                    ".pt { font-size: 18pt; }\n"
+                    ".kw { font-size: x-large; }\n"
+                    ".rel { font-size: smaller; }\n"
+                    ".bad { font-size: 2vw; }\n"),
+            CssParser::ParseResult::Complete);
+
+  const auto size = [&](const char* cls) { return parser.resolveStyle("p", cls).fontSize; };
+  EXPECT_FLOAT_EQ(size("em").value, 1.5f);
+  EXPECT_EQ(size("em").unit, CssUnit::Em);
+  EXPECT_FLOAT_EQ(size("pct").value, 0.8f);
+  EXPECT_EQ(size("pct").unit, CssUnit::Em);
+  EXPECT_FLOAT_EQ(size("px").value, 1.5f);
+  EXPECT_EQ(size("px").unit, CssUnit::Rem);
+  EXPECT_FLOAT_EQ(size("pt").value, 1.5f);
+  EXPECT_FLOAT_EQ(size("kw").value, 1.5f);
+  EXPECT_EQ(size("kw").unit, CssUnit::Rem);
+  EXPECT_FLOAT_EQ(size("rel").value, 0.83f);
+  EXPECT_FALSE(parser.resolveStyle("p", "bad").hasFontSize());
+}
+
+TEST_F(CssParserTest, MatchesIdAndCompoundClassSelectors) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    "#title { text-align: center; }\n"
+                    "h1#title { font-weight: bold; }\n"
+                    ".first.noindent { text-indent: 0; }\n"
+                    "p.b.a { font-style: italic; }\n"
+                    "*.star { text-align: right; }\n"),
+            CssParser::ParseResult::Complete);
+
+  const CssStyle title = parser.resolveStyle("h1", "", "Title");
+  EXPECT_EQ(title.textAlign, CssTextAlign::Center);
+  EXPECT_EQ(title.fontWeight, CssFontWeight::Bold);
+  EXPECT_FALSE(parser.resolveStyle("h2", "", "title").hasFontWeight());
+
+  EXPECT_TRUE(parser.resolveStyle("p", "noindent other first").hasTextIndent());
+  EXPECT_FALSE(parser.resolveStyle("p", "first").hasTextIndent());
+  EXPECT_EQ(parser.resolveStyle("p", "a b").fontStyle, CssFontStyle::Italic);
+  EXPECT_FALSE(parser.resolveStyle("div", "a b").hasFontStyle());
+  EXPECT_EQ(parser.resolveStyle("div", "star").textAlign, CssTextAlign::Right);
+}
+
+TEST_F(CssParserTest, MatchesDescendantAndChildSelectorsAgainstAncestors) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    "p { text-align: justify; }\n"
+                    ".poem p { text-align: left; }\n"
+                    "blockquote > p { font-style: italic; }\n"
+                    "p + p { font-weight: bold; }\n"
+                    "a:hover { font-weight: bold; }\n"),
+            CssParser::ParseResult::Complete);
+  EXPECT_EQ(parser.ruleCount(), 3u);
+
+  const CssAncestor body = CssParser::makeAncestor("body", "", "");
+  const CssAncestor poem = CssParser::makeAncestor("div", "Poem stanza", "");
+  const CssAncestor quote = CssParser::makeAncestor("blockquote", "", "");
+
+  const CssAncestor inPoem[] = {body, poem, CssParser::makeAncestor("div", "", "")};
+  EXPECT_EQ(parser.resolveStyle("p", "", "", inPoem, 3).textAlign, CssTextAlign::Left);
+
+  const CssAncestor plain[] = {body};
+  EXPECT_EQ(parser.resolveStyle("p", "", "", plain, 1).textAlign, CssTextAlign::Justify);
+  EXPECT_EQ(parser.resolveStyle("p", "").textAlign, CssTextAlign::Justify);
+
+  const CssAncestor directQuote[] = {body, quote};
+  EXPECT_EQ(parser.resolveStyle("p", "", "", directQuote, 2).fontStyle, CssFontStyle::Italic);
+  const CssAncestor nestedQuote[] = {body, quote, poem};
+  EXPECT_FALSE(parser.resolveStyle("p", "", "", nestedQuote, 3).hasFontStyle());
+  EXPECT_FALSE(parser.resolveStyle("p", "", "", nestedQuote, 3).hasFontWeight());
+}
+
+TEST_F(CssParserTest, AppliesRulesInSpecificityOrder) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    "#x { text-align: right; }\n"
+                    ".c { text-align: center; }\n"
+                    "div p { text-align: left; }\n"
+                    "p { text-align: justify; }\n"),
+            CssParser::ParseResult::Complete);
+  const CssAncestor ancestors[] = {CssParser::makeAncestor("div", "", "")};
+  EXPECT_EQ(parser.resolveStyle("p", "", "", ancestors, 1).textAlign, CssTextAlign::Left);
+  EXPECT_EQ(parser.resolveStyle("p", "c", "", ancestors, 1).textAlign, CssTextAlign::Center);
+  EXPECT_EQ(parser.resolveStyle("p", "c", "x", ancestors, 1).textAlign, CssTextAlign::Right);
+}
+
+TEST_F(CssParserTest, EqualSpecificityUsesSourceOrderAcrossStylesheetsAndCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".z { font-weight: bold; } .a { font-weight: normal; }"), CssParser::ParseResult::Complete);
+  for (const char* classes : {"z a", "a z"}) {
+    EXPECT_EQ(writer.resolveStyle("p", classes).fontWeight, CssFontWeight::Normal);
+  }
+  // A later rule for .z must not move its earlier font-weight declaration past .a.
+  ASSERT_EQ(loadCss(writer, ".z { font-style: italic; } div p { text-align: right; } body p { text-align: left; }"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  const CssAncestor ancestors[] = {CssParser::makeAncestor("body", "", ""), CssParser::makeAncestor("div", "", "")};
+  for (const CssParser* parser : {&writer, &reader}) {
+    for (const char* classes : {"z a", "a z"}) {
+      const auto style = parser->resolveStyle("p", classes, "", ancestors, 2);
+      EXPECT_EQ(style.fontWeight, CssFontWeight::Normal);
+      EXPECT_EQ(style.fontStyle, CssFontStyle::Italic);
+      EXPECT_EQ(style.textAlign, CssTextAlign::Left);
+    }
+  }
+  ASSERT_EQ(loadCss(reader, ".z { font-weight: bold; }"), CssParser::ParseResult::Complete);
+  for (const char* classes : {"z a", "a z"}) {
+    EXPECT_EQ(reader.resolveStyle("p", classes).fontWeight, CssFontWeight::Bold);
+  }
+}
+
+TEST_F(CssParserTest, RepeatedRulesBeyondOneMatchBatchKeepEarlierProperties) {
+  CssParser writer(cachePath());
+  std::string css = ".z { font-style: italic; }";
+  for (int i = 0; i < 20; ++i) {
+    css += ".z { font-weight: bold; } .a { font-weight: normal; }";
+  }
+  ASSERT_EQ(loadCss(writer, css), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  for (const CssParser* parser : {&writer, &reader}) {
+    for (const char* classes : {"z a", "a z"}) {
+      const auto style = parser->resolveStyle("p", classes);
+      EXPECT_EQ(style.fontWeight, CssFontWeight::Normal);
+      EXPECT_EQ(style.fontStyle, CssFontStyle::Italic);
+    }
+  }
+}
+
+TEST_F(CssParserTest, CacheRoundTripsContextualAndFontSizeRules) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".poem p { font-size: 0.9em; }\n#t.a.b { font-weight: bold; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  const CssAncestor ancestors[] = {CssParser::makeAncestor("div", "poem", "")};
+  const CssStyle style = reader.resolveStyle("p", "", "", ancestors, 1);
+  EXPECT_TRUE(style.hasFontSize());
+  EXPECT_FLOAT_EQ(style.fontSize.value, 0.9f);
+  EXPECT_EQ(reader.resolveStyle("span", "b a", "t").fontWeight, CssFontWeight::Bold);
+}
+
+TEST_F(CssParserTest, ParsesSmallCapsAndForcedPageBreaks) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".sc { font-variant: small-caps; }\n"
+                    ".asc { font-variant-caps: all-small-caps; }\n"
+                    ".normal { font-variant: normal; }\n"
+                    ".before { page-break-before: always; }\n"
+                    ".after { break-after: right; }\n"
+                    ".avoid { page-break-before: avoid; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_TRUE(reader.resolveStyle("span", "sc").smallCaps);
+  EXPECT_TRUE(reader.resolveStyle("span", "asc").smallCaps);
+  const CssStyle normal = reader.resolveStyle("span", "normal");
+  EXPECT_TRUE(normal.hasSmallCaps());
+  EXPECT_FALSE(normal.smallCaps);
+  EXPECT_TRUE(reader.resolveStyle("div", "before").pageBreakBefore);
+  EXPECT_TRUE(reader.resolveStyle("div", "after").pageBreakAfter);
+  const CssStyle avoid = reader.resolveStyle("div", "avoid");
+  EXPECT_TRUE(avoid.hasPageBreakBefore());
+  EXPECT_FALSE(avoid.pageBreakBefore);
+}
+
+TEST_F(CssParserTest, ParsesBordersAndBackgroundShade) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".all { border: 1px solid #000; }\n"
+                    ".top { border-top: thick double; }\n"
+                    ".edges { border-width: 2px 0; border-style: solid; }\n"
+                    ".nostyle { border-bottom: 1px; }\n"
+                    ".long { border-left-width: 3pt; border-left-style: dashed; }\n"
+                    ".gray { background-color: #eee; }\n"
+                    ".white { background-color: #fff; }\n"
+                    ".dark { background: black; }\n"
+                    ".rgb { background: rgb(200, 200, 200) url(x.png) no-repeat; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  const CssStyle all = reader.resolveStyle("div", "all");
+  EXPECT_TRUE(all.borderTop.visible() && all.borderRight.visible() && all.borderBottom.visible() &&
+              all.borderLeft.visible());
+  EXPECT_EQ(all.borderLeft.width, 1);
+  EXPECT_EQ(all.borderLeft.style, CssBorderStyle::Solid);
+
+  const CssStyle top = reader.resolveStyle("div", "top");
+  EXPECT_EQ(top.borderTop.width, 3);
+  EXPECT_EQ(top.borderTop.style, CssBorderStyle::Double);
+  EXPECT_FALSE(top.borderBottom.visible());
+
+  const CssStyle edges = reader.resolveStyle("div", "edges");
+  EXPECT_TRUE(edges.borderTop.visible());
+  EXPECT_TRUE(edges.borderBottom.visible());
+  EXPECT_FALSE(edges.borderLeft.visible());
+
+  EXPECT_FALSE(reader.resolveStyle("div", "nostyle").hasVisibleBorder());
+  const CssStyle dashed = reader.resolveStyle("div", "long");
+  EXPECT_EQ(dashed.borderLeft.width, 4);
+  EXPECT_EQ(dashed.borderLeft.style, CssBorderStyle::Dashed);
+
+  EXPECT_TRUE(reader.resolveStyle("div", "gray").shaded);
+  EXPECT_FALSE(reader.resolveStyle("div", "white").shaded);
+  EXPECT_FALSE(reader.resolveStyle("div", "dark").shaded);
+  EXPECT_TRUE(reader.resolveStyle("div", "rgb").shaded);
+}
+
+TEST_F(CssParserTest, StoresFirstLetterRulesSeparately) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "p::first-letter { font-size: 3em; float: left; }\n"
+                    ".chapter p:first-letter { initial-letter: 4 3; }\n"
+                    "p { text-indent: 1em; }\n"
+                    "p::before { content: 'x'; font-weight: bold; }\n"),
+            CssParser::ParseResult::Complete);
+  EXPECT_TRUE(writer.hasFirstLetterRules());
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_TRUE(reader.hasFirstLetterRules());
+  const CssStyle paragraph = reader.resolveStyle("p", "");
+  EXPECT_TRUE(paragraph.hasTextIndent());
+  EXPECT_FALSE(paragraph.hasFontSize());
+  EXPECT_FALSE(paragraph.hasFontWeight());
+
+  const CssStyle letter = reader.resolveStyle("p", "", "", nullptr, 0, true);
+  EXPECT_TRUE(letter.floatLeft);
+  EXPECT_FLOAT_EQ(letter.fontSize.value, 3.0f);
+  EXPECT_FALSE(letter.hasTextIndent());
+  EXPECT_EQ(letter.initialLetter, 0);
+
+  const CssAncestor chapter[] = {CssParser::makeAncestor("div", "chapter", "")};
+  EXPECT_EQ(reader.resolveStyle("p", "", "", chapter, 1, true).initialLetter, 4);
+}
+
 TEST_F(CssParserTest, CacheHydrationRejectsNonFiniteStyleLengths) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".a { margin-top: 2em; }\n"), CssParser::ParseResult::Complete);
@@ -290,3 +575,150 @@ TEST_F(CssParserTest, CacheHydrationRejectsNonFiniteStyleLengths) {
 }
 
 }  // namespace
+
+TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".mono { white-space: pre-wrap; } .normal { white-space: normal; }"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  auto style = reader.resolveStyle("p", "mono");
+  ASSERT_TRUE(style.defined.whiteSpace);
+  EXPECT_TRUE(style.preserveWhitespace);
+  style.applyOver(reader.resolveStyle("span", "normal"));
+  EXPECT_FALSE(style.preserveWhitespace);
+}
+
+TEST_F(CssParserTest, WhiteSpacePreservationValuesAndUnsupportedOverrides) {
+  for (const char* value : {"pre", "pre-wrap", "break-spaces", "PRE", "BREAK-SPACES !important"}) {
+    const std::string declaration = std::string("white-space: ") + value;
+    auto style = CssParser::parseInlineStyle(declaration);
+    EXPECT_TRUE(style.defined.whiteSpace) << value;
+    EXPECT_TRUE(style.preserveWhitespace) << value;
+    style.applyOver(CssParser::parseInlineStyle("white-space: normal"));
+    EXPECT_TRUE(style.defined.whiteSpace);
+    EXPECT_FALSE(style.preserveWhitespace);
+  }
+  const auto unsupported = CssParser::parseInlineStyle("white-space: nowrap");
+  EXPECT_FALSE(unsupported.defined.whiteSpace);
+  auto style = CssParser::parseInlineStyle("white-space: pre; white-space: nowrap");
+  EXPECT_TRUE(style.defined.whiteSpace);
+  EXPECT_TRUE(style.preserveWhitespace);
+  style.applyOver(unsupported);
+  EXPECT_TRUE(style.preserveWhitespace);
+}
+
+TEST_F(CssParserTest, BorderComponentsCascadeIndependentlyAndSurviveCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "p { border: 1px solid; } .wide { border-width: 2px; } "
+                    "div { border-width: 3px; } .solid { border-style: solid; } "
+                    ".top { border-top-width: 4px; border-left-style: dashed; } "
+                    ".none { border-style: none; }"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  for (const CssParser* parser : {&writer, &reader}) {
+    const auto wide = parser->resolveStyle("p", "wide");
+    EXPECT_TRUE(wide.hasVisibleBorder());
+    EXPECT_EQ(wide.borderTop.width, 2);
+    EXPECT_EQ(wide.borderTop.style, CssBorderStyle::Solid);
+    const auto solid = parser->resolveStyle("div", "solid");
+    EXPECT_TRUE(solid.hasVisibleBorder());
+    EXPECT_EQ(solid.borderLeft.width, 3);
+    const auto top = parser->resolveStyle("p", "top");
+    EXPECT_EQ(top.borderTop.width, 4);
+    EXPECT_EQ(top.borderTop.style, CssBorderStyle::Solid);
+    EXPECT_EQ(top.borderLeft.width, 1);
+    EXPECT_EQ(top.borderLeft.style, CssBorderStyle::Dashed);
+    EXPECT_FALSE(parser->resolveStyle("p", "none").hasVisibleBorder());
+  }
+  const auto inlineStyle = CssParser::parseInlineStyle("border-style: solid; border-width: 2px");
+  EXPECT_TRUE(inlineStyle.hasVisibleBorder());
+  EXPECT_EQ(inlineStyle.borderTop.width, 2);
+}
+
+TEST_F(CssParserTest, DescendantRetriesWholeChildChain) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser, "body > div p { font-weight: bold; } body > div > p { font-style: italic; }"),
+            CssParser::ParseResult::Complete);
+  const CssAncestor ancestors[] = {CssParser::makeAncestor("body", "", ""), CssParser::makeAncestor("div", "", ""),
+                                   CssParser::makeAncestor("div", "", "")};
+  const auto style = parser.resolveStyle("p", "", "", ancestors, 3);
+  EXPECT_EQ(style.fontWeight, CssFontWeight::Bold);
+  EXPECT_FALSE(style.hasFontStyle());
+}
+
+TEST_F(CssParserTest, CollectsFontFacesAndFontFamilies) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "@font-face { font-family: \"KubisHandscript\"; src: url(Fonts/kubis.otf); }\n"
+                    "@font-face { font-family: 'Garamond'; font-weight: bold; font-style: italic;\n"
+                    "  src: url('g.woff2') format('woff2'), url(\"../Fonts/g-bi.otf\") format(\"opentype\"); }\n"
+                    "@font-face { font-family: Web; src: url(w.woff) format(\"woff\"); }\n"
+                    "@media screen { .x { color: red; } }\n"
+                    ".end { font-family: \"kubishandscript\", serif; text-align: center; }\n"
+                    ".plain { font-family: serif; }\n",
+                    "OEBPS/Styles/"),
+            CssParser::ParseResult::Complete);
+
+  const auto& faces = writer.fontFaces();
+  ASSERT_EQ(faces.size(), 2u);  // the WOFF-only face is skipped
+  EXPECT_EQ(faces[0].family, CssParser::hashFontFamily("KUBISHANDSCRIPT"));
+  EXPECT_FALSE(faces[0].bold);
+  EXPECT_EQ(faces[0].href, "OEBPS/Styles/Fonts/kubis.otf");
+  EXPECT_EQ(faces[1].family, CssParser::hashFontFamily("garamond"));
+  EXPECT_TRUE(faces[1].bold);
+  EXPECT_TRUE(faces[1].italic);
+  EXPECT_EQ(faces[1].href, "OEBPS/Styles/../Fonts/g-bi.otf");
+
+  const CssStyle end = writer.resolveStyle("p", "end");
+  ASSERT_TRUE(end.defined.fontFamily);
+  EXPECT_EQ(end.fontFamily, faces[0].family);
+  EXPECT_EQ(end.textAlign, CssTextAlign::Center);
+  const CssStyle plain = writer.resolveStyle("p", "plain");
+  ASSERT_TRUE(plain.defined.fontFamily);
+  EXPECT_EQ(plain.fontFamily, 0u);
+
+  // Families survive the rule cache; faces survive their own file.
+  ASSERT_TRUE(writer.saveToCache(true));
+  ASSERT_TRUE(writer.saveFontFaces());
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.resolveStyle("p", "end").fontFamily, faces[0].family);
+  std::vector<CssFontFace> loaded;
+  ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
+  ASSERT_EQ(loaded.size(), 2u);
+  EXPECT_EQ(loaded[1].href, faces[1].href);
+  EXPECT_TRUE(loaded[1].bold && loaded[1].italic);
+}
+
+TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
+  const std::string baseDir = "OEBPS/Styles/";
+  for (const size_t pathLength : {255u, 256u}) {
+    SCOPED_TRACE(pathLength);
+    CssParser writer(cachePath());
+    const std::string url = std::string(pathLength - baseDir.size() - 4, 'a') + ".otf";
+    ASSERT_EQ(loadCss(writer,
+                      "@font-face { font-family: Long; src: url(" + url +
+                          "); }\n"
+                          "@font-face { font-family: Short; src: url(short.otf); }\n",
+                      baseDir),
+              CssParser::ParseResult::Complete);
+
+    const auto& faces = writer.fontFaces();
+    ASSERT_EQ(faces.size(), pathLength == 255u ? 2u : 1u);
+    if (pathLength == 255u) EXPECT_EQ(faces.front().href, baseDir + url);
+    EXPECT_EQ(faces.back().href, baseDir + "short.otf");
+
+    ASSERT_TRUE(writer.saveFontFaces());
+    std::vector<CssFontFace> loaded;
+    ASSERT_TRUE(CssParser::loadFontFaces(cachePath(), loaded));
+    ASSERT_EQ(loaded.size(), faces.size());
+    for (size_t i = 0; i < faces.size(); ++i) {
+      EXPECT_EQ(loaded[i].href, faces[i].href);
+    }
+  }
+}
