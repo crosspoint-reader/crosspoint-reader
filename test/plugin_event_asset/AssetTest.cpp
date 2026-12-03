@@ -145,12 +145,6 @@ TEST(PluginEventAsset, RecoverResolvesBackup) {
   EXPECT_TRUE(plugineventasset::recover("/sleep.bmp"));
   EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
   EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
-  // Corrupt dest is replaced by a good backup.
-  reset();
-  Storage.files["/sleep.bmp"] = "bad";
-  Storage.files["/sleep.bmp.bak"] = old;
-  EXPECT_TRUE(plugineventasset::recover("/sleep.bmp"));
-  EXPECT_EQ(Storage.files["/sleep.bmp"], old);
 }
 
 TEST(PluginEventAsset, MissingDestRestoresAnyBackup) {
@@ -165,47 +159,31 @@ TEST(PluginEventAsset, MissingDestRestoresAnyBackup) {
   EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
 }
 
-TEST(PluginEventAsset, UnreadableDestKeepsBothFiles) {
-  // An unreadable dest is not proof of corruption.
-  reset();
-  Storage.files["/sleep.bmp"] = fresh;
-  Storage.files["/sleep.bmp.bak"] = old;
-  Storage.failOpen = "/sleep.bmp";
-  EXPECT_FALSE(plugineventasset::recover("/sleep.bmp"));
-  EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
-  EXPECT_EQ(Storage.files["/sleep.bmp.bak"], old);
-  Storage.failOpen.clear();
-  EXPECT_TRUE(plugineventasset::recover("/sleep.bmp"));
-  EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
-  EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
-
-  reset();
-  Storage.files["/sleep.bmp"] = fresh;
-  Storage.files["/sleep.bmp.bak"] = old;
-  Storage.failRead = "/sleep.bmp";
-  EXPECT_FALSE(plugineventasset::recover("/sleep.bmp"));
-  EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
-  EXPECT_EQ(Storage.files["/sleep.bmp.bak"], old);
-}
-
-TEST(PluginEventAsset, InvalidDestIsReplacedByBackup) {
-  // A dest outside the checked profile (planes) is replaced by a valid backup.
+TEST(PluginEventAsset, ExistingDestWinsOverBackup) {
+  // Any existing dest is newer than a leftover backup and is kept without being read:
+  // outside the checked profile (124-byte DIB, planes), corrupt, or unreadable.
+  std::string dib124 = fresh;
+  le32(dib124, 14, 124);
   std::string planes = fresh;
   le16(planes, 26, 2);
-  reset();
-  Storage.files["/sleep.bmp"] = planes;
-  Storage.files["/sleep.bmp.bak"] = old;
-  EXPECT_TRUE(plugineventasset::recover("/sleep.bmp"));
-  EXPECT_EQ(Storage.files["/sleep.bmp"], old);
-  EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
+  for (const std::string& dest : {dib124, planes, std::string("bad"), fresh}) {
+    reset();
+    Storage.files["/sleep.bmp"] = dest;
+    Storage.files["/sleep.bmp.bak"] = old;
+    Storage.failOpen = "/sleep.bmp";
+    EXPECT_TRUE(plugineventasset::recover("/sleep.bmp"));
+    EXPECT_EQ(Storage.files["/sleep.bmp"], dest);
+    EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
+  }
 }
 
-TEST(PluginEventAsset, FailedRemovalKeepsOnlyBackup) {
+TEST(PluginEventAsset, FailedBackupRemovalKeepsBoth) {
   reset();
-  Storage.files["/sleep.bmp"] = "bad";
+  Storage.files["/sleep.bmp"] = fresh;
   Storage.files["/sleep.bmp.bak"] = old;
-  Storage.failRemove = "/sleep.bmp";
+  Storage.failRemove = "/sleep.bmp.bak";
   EXPECT_FALSE(plugineventasset::recover("/sleep.bmp"));
+  EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
   EXPECT_EQ(Storage.files["/sleep.bmp.bak"], old);
 }
 
@@ -394,15 +372,18 @@ TEST(PluginEventDownload, FailedCleanupIsFinishedNextDrain) {
   EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
 }
 
-TEST(PluginEventDownload, UnreadableNewerDestBlocksRequest) {
+TEST(PluginEventDownload, FailedRequestKeepsExistingDest) {
+  // A renderable image outside the checked profile (124-byte DIB) with an older
+  // checked backup left by a failed cleanup.
+  std::string dib124 = fresh;
+  le32(dib124, 14, 124);
   setupDownload(checked, 500, "error");
-  Storage.files["/sleep.bmp"] = fresh;
+  Storage.files["/sleep.bmp"] = dib124;
   Storage.files["/sleep.bmp.bak"] = old;
-  Storage.failOpen = "/sleep.bmp";
   pluginevents::drain(nullptr, 4);
-  EXPECT_EQ(SecureHttpClient::sends, 0u);
-  EXPECT_EQ(Storage.files["/sleep.bmp"], fresh);
-  EXPECT_EQ(Storage.files["/sleep.bmp.bak"], old);
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/sleep.bmp"], dib124);
+  EXPECT_FALSE(Storage.exists("/sleep.bmp.bak"));
   EXPECT_EQ(Storage.files[queuePath], queued);
 }
 

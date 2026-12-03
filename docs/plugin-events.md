@@ -170,9 +170,9 @@ HTTP 204 counts as delivered and leaves `dest` unchanged (no new image). Any
 other status (including other 2xx codes), a failed request, a response over the
 cap, invalid content, or a failed SD write or replacement keeps the event
 queued and preserves the previous image at `dest` or `dest.bak`. Before the
-next request the handler restores a backup left by an interrupted swap. A
-cleanup failure may retain both files until the next drain. This does not
-promise filesystem atomicity across power loss.
+next request the handler restores a backup left by an interrupted swap, or
+discards it when `dest` exists. A cleanup failure may retain both files until
+the next drain. This does not promise filesystem atomicity across power loss.
 
 A handler with an unknown, empty or non-string `format`, or invalid
 dimensions, is rejected when the drain reads the manifest, and an error is
