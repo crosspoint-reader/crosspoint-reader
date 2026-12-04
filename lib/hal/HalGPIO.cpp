@@ -303,6 +303,15 @@ bool HalGPIO::verifyPowerButtonWakeup() {
   return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
 }
 
+bool HalGPIO::canMeasureWakeHold() {
+  // Paper Mono, M5Paper v1.1 and boards with no power pin skip the wake check
+  // above; the Metalio boots after the button is released.
+  return !(BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0 ||
+           BoardConfig::isMetalioEInk4());
+}
+
+bool HalGPIO::isPowerButtonDown() const { return inputMgr.isPowerButtonPhysicallyPressed(); }
+
 bool HalGPIO::isUsbConnected() const {
   if (!deviceIsX3() && BoardConfig::ACTIVE.usbDetect >= 0) {
     return digitalRead(BoardConfig::ACTIVE.usbDetect) == (BoardConfig::ACTIVE.usbDetectActiveHigh ? HIGH : LOW);

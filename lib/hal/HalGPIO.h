@@ -156,6 +156,12 @@ class HalGPIO {
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
   bool verifyPowerButtonWakeup();
+  // False on boards where the power button cannot be read as held at boot, so a
+  // wake cannot be made to depend on a hold.
+  static bool canMeasureWakeHold();
+  // The power button's pin right now, with no debounce. Safe to call from a
+  // timer callback.
+  bool isPowerButtonDown() const;
 
   // Check if USB is connected
   bool isUsbConnected() const;
