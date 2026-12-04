@@ -7,8 +7,29 @@
 #include <unordered_map>
 struct HalFile {
   std::string* data = nullptr;
+  size_t pos = 0;
   bool isOpen() const { return data != nullptr; }
   explicit operator bool() const { return isOpen(); }
+  bool seek(uint64_t offset) {
+    if (!data || offset > data->size()) return false;
+    pos = static_cast<size_t>(offset);
+    return true;
+  }
+  bool seekCur(int64_t offset) {
+    if (offset < 0 && static_cast<uint64_t>(-offset) > pos) return false;
+    return seek(pos + offset);
+  }
+  int read() { return !data || pos >= data->size() ? -1 : static_cast<unsigned char>((*data)[pos++]); }
+  size_t read(void* out, size_t count) {
+    auto* bytes = static_cast<unsigned char*>(out);
+    size_t n = 0;
+    while (n < count) {
+      const int c = read();
+      if (c < 0) break;
+      bytes[n++] = static_cast<unsigned char>(c);
+    }
+    return n;
+  }
   size_t write(const char* p, size_t n) {
     if (!data) return 0;
     data->append(p, n);
@@ -31,9 +52,17 @@ struct StorageStub {
     out = it->second;
     return true;
   }
+  bool openFileForRead(const char*, const std::string& path, HalFile& f) {
+    const auto it = files.find(path);
+    if (it == files.end()) return false;
+    f.data = &it->second;
+    f.pos = 0;
+    return true;
+  }
   bool openFileForWrite(const char*, const std::string& path, HalFile& f) {
     files[path].clear();
     f.data = &files[path];
+    f.pos = 0;
     return true;
   }
   bool openFileForWrite(const char* t, const char* p, HalFile& f) { return openFileForWrite(t, std::string(p), f); }
