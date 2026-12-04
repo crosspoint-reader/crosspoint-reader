@@ -15,6 +15,17 @@
 
 namespace xtc {
 
+namespace {
+
+size_t pageBitmapSize(uint8_t bitDepth, uint16_t width, uint16_t height) {
+  if (bitDepth == 2) {
+    return static_cast<size_t>(width) * ((static_cast<size_t>(height) + 7) / 8) * 2;
+  }
+  return ((static_cast<size_t>(width) + 7) / 8) * height;
+}
+
+}  // namespace
+
 XtcParser::XtcParser()
     : m_isOpen(false),
       m_defaultWidth(DISPLAY_WIDTH),
@@ -22,13 +33,18 @@ XtcParser::XtcParser()
       m_bitDepth(1),
       m_hasChapters(false),
       m_chaptersLoaded(false),
-      m_lastError(XtcError::OK) {
+      m_lastError(XtcError::OK),
+      m_cachedPageIndex(0),
+      m_cachedPageInfo{},
+      m_cachedPageInfoValid(false) {
   memset(&m_header, 0, sizeof(m_header));
 }
 
 XtcParser::~XtcParser() { close(); }
 
 XtcError XtcParser::open(const char* filepath) {
+  m_cachedPageInfoValid = false;
+
   // Close if already open
   if (m_isOpen) {
     close();
@@ -101,6 +117,7 @@ XtcError XtcParser::open(const char* filepath) {
 void XtcParser::close() {
   closeFile();
   m_isOpen = false;
+  m_cachedPageInfoValid = false;
   m_chaptersLoaded = false;
   m_chapters.clear();
   m_title.clear();
@@ -117,6 +134,7 @@ bool XtcParser::ensureFileOpen() {
 }
 
 void XtcParser::closeFile() {
+  m_cachedPageInfoValid = false;
   if (m_file.isOpen()) {
     m_file.close();
   }
@@ -274,6 +292,73 @@ bool XtcParser::readPageTableEntry(uint32_t pageIndex, PageInfo& info) {
   return true;
 }
 
+XtcError XtcParser::readValidatedPageInfo(uint32_t pageIndex, PageInfo& info) {
+  if (pageIndex >= m_header.pageCount) {
+    return XtcError::PAGE_OUT_OF_RANGE;
+  }
+
+  PageInfo tableInfo;
+  if (!readPageTableEntry(pageIndex, tableInfo)) {
+    return XtcError::READ_ERROR;
+  }
+
+  // The table and payload header must agree; either source alone can be corrupt.
+  if (tableInfo.width == 0 || tableInfo.height == 0 || tableInfo.size == 0) {
+    return XtcError::CORRUPTED_HEADER;
+  }
+
+  if (!ensureFileOpen()) {
+    return XtcError::FILE_NOT_FOUND;
+  }
+
+  const uint64_t fileSize = m_file.fileSize64();
+  if (tableInfo.offset > fileSize || sizeof(XtgPageHeader) > fileSize - tableInfo.offset) {
+    return XtcError::READ_ERROR;
+  }
+
+  if (!m_file.seek64(tableInfo.offset)) {
+    return XtcError::READ_ERROR;
+  }
+
+  XtgPageHeader pageHeader;
+  if (m_file.read(reinterpret_cast<uint8_t*>(&pageHeader), sizeof(pageHeader)) != sizeof(pageHeader)) {
+    return XtcError::READ_ERROR;
+  }
+
+  const uint32_t expectedMagic = (m_bitDepth == 2) ? XTH_MAGIC : XTG_MAGIC;
+  if (pageHeader.magic != expectedMagic) {
+    return XtcError::INVALID_MAGIC;
+  }
+
+  if (pageHeader.width == 0 || pageHeader.height == 0 || pageHeader.width != tableInfo.width ||
+      pageHeader.height != tableInfo.height) {
+    return XtcError::CORRUPTED_HEADER;
+  }
+
+  const size_t bitmapSize = pageBitmapSize(m_bitDepth, pageHeader.width, pageHeader.height);
+  if (bitmapSize == 0 || pageHeader.dataSize != bitmapSize) {
+    return XtcError::CORRUPTED_HEADER;
+  }
+
+  // The page table entry must contain this page's header and bitmap. Otherwise
+  // a short entry could read into the next page while still fitting the file.
+  const uint64_t declaredPageBytes = static_cast<uint64_t>(sizeof(XtgPageHeader)) + pageHeader.dataSize;
+  if (declaredPageBytes > tableInfo.size) {
+    return XtcError::CORRUPTED_HEADER;
+  }
+
+  const uint64_t payloadOffset = tableInfo.offset + sizeof(XtgPageHeader);
+  if (payloadOffset > fileSize || bitmapSize > fileSize - payloadOffset) {
+    return XtcError::READ_ERROR;
+  }
+
+  info = tableInfo;
+  info.width = pageHeader.width;
+  info.height = pageHeader.height;
+  info.bitDepth = m_bitDepth;
+  return XtcError::OK;
+}
+
 XtcError XtcParser::readChapters() {
   m_chapters.clear();
 
@@ -399,7 +484,36 @@ const std::vector<ChapterInfo>& XtcParser::getChapters() {
   return m_chapters;
 }
 
-bool XtcParser::getPageInfo(uint32_t pageIndex, PageInfo& info) { return readPageTableEntry(pageIndex, info); }
+bool XtcParser::getPageInfo(uint32_t pageIndex, PageInfo& info) {
+  const XtcError err = readValidatedPageInfo(pageIndex, info);
+  if (err != XtcError::OK) {
+    m_cachedPageInfoValid = false;
+    m_lastError = err;
+    return false;
+  }
+
+  // Keep the validated result for one immediate load of the same page.
+  m_cachedPageIndex = pageIndex;
+  m_cachedPageInfo = info;
+  m_cachedPageInfoValid = true;
+  return true;
+}
+
+XtcError XtcParser::readOrTakeValidatedPageInfo(uint32_t pageIndex, PageInfo& info) {
+  if (pageIndex >= m_header.pageCount) {
+    m_cachedPageInfoValid = false;
+    return XtcError::PAGE_OUT_OF_RANGE;
+  }
+
+  if (m_cachedPageInfoValid && m_cachedPageIndex == pageIndex) {
+    info = m_cachedPageInfo;
+    m_cachedPageInfoValid = false;
+    return XtcError::OK;
+  }
+
+  m_cachedPageInfoValid = false;
+  return readValidatedPageInfo(pageIndex, info);
+}
 
 size_t XtcParser::loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) {
   if (!m_isOpen) {
@@ -408,13 +522,16 @@ size_t XtcParser::loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSiz
   }
 
   if (pageIndex >= m_header.pageCount) {
+    m_cachedPageInfoValid = false;
     m_lastError = XtcError::PAGE_OUT_OF_RANGE;
     return 0;
   }
 
   PageInfo page;
-  if (!readPageTableEntry(pageIndex, page)) {
-    m_lastError = XtcError::READ_ERROR;
+  const XtcError pageError = readOrTakeValidatedPageInfo(pageIndex, page);
+  if (pageError != XtcError::OK) {
+    LOG_DBG("XTC", "Invalid page %u: %s", pageIndex, errorToString(pageError));
+    m_lastError = pageError;
     return 0;
   }
 
@@ -423,53 +540,24 @@ size_t XtcParser::loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSiz
     return 0;
   }
 
-  // Seek to page data
-  if (!m_file.seek64(page.offset)) {
-    LOG_DBG("XTC", "Failed to seek to page %u at offset %llu", pageIndex, static_cast<unsigned long long>(page.offset));
-    m_lastError = XtcError::READ_ERROR;
-    return 0;
-  }
+  const size_t bitmapSize = pageBitmapSize(page.bitDepth, page.width, page.height);
 
-  // Read page header (XTG for 1-bit, XTH for 2-bit - same structure)
-  XtgPageHeader pageHeader;
-  size_t headerRead = m_file.read(reinterpret_cast<uint8_t*>(&pageHeader), sizeof(XtgPageHeader));
-  if (headerRead != sizeof(XtgPageHeader)) {
-    LOG_DBG("XTC", "Failed to read page header for page %u", pageIndex);
-    m_lastError = XtcError::READ_ERROR;
-    return 0;
-  }
-
-  // Verify page magic (XTG for 1-bit, XTH for 2-bit)
-  const uint32_t expectedMagic = (m_bitDepth == 2) ? XTH_MAGIC : XTG_MAGIC;
-  if (pageHeader.magic != expectedMagic) {
-    LOG_DBG("XTC", "Invalid page magic for page %u: 0x%08X (expected 0x%08X)", pageIndex, pageHeader.magic,
-            expectedMagic);
-    m_lastError = XtcError::INVALID_MAGIC;
-    return 0;
-  }
-
-  // Calculate bitmap size based on bit depth
-  // XTG (1-bit): Row-major, ((width+7)/8) * height bytes
-  // XTH (2-bit): Two column-major bit planes; each column occupies ceil(height/8) bytes
-  size_t bitmapSize;
-  if (m_bitDepth == 2) {
-    bitmapSize = static_cast<size_t>(pageHeader.width) * ((static_cast<size_t>(pageHeader.height) + 7) / 8) * 2;
-  } else {
-    bitmapSize = ((pageHeader.width + 7) / 8) * pageHeader.height;
-  }
-
-  if (pageHeader.dataSize != bitmapSize) {
-    LOG_DBG("XTC", "Page %u payload size mismatch: declared %lu, expected %lu", pageIndex,
-            static_cast<unsigned long>(pageHeader.dataSize), static_cast<unsigned long>(bitmapSize));
-    m_lastError = XtcError::CORRUPTED_HEADER;
-    return 0;
-  }
-
-  // Check buffer size
+  // Check buffer size before reading or indexing the caller's buffer.
   if (bufferSize < bitmapSize) {
     LOG_DBG("XTC", "Buffer too small: need %u, have %u", bitmapSize, bufferSize);
     m_lastError = XtcError::MEMORY_ERROR;
     return 0;
+  }
+
+  // Validation leaves the file at the payload unless it was closed meanwhile.
+  const uint64_t payloadOffset = page.offset + sizeof(XtgPageHeader);
+  if (!m_file.isOpen() || static_cast<uint64_t>(m_file.position()) != payloadOffset) {
+    if (!m_file.seek64(payloadOffset)) {
+      LOG_DBG("XTC", "Failed to seek to page %u payload at offset %llu", pageIndex,
+              static_cast<unsigned long long>(payloadOffset));
+      m_lastError = XtcError::READ_ERROR;
+      return 0;
+    }
   }
 
   // Read bitmap data
@@ -492,45 +580,30 @@ XtcError XtcParser::loadPageStreaming(uint32_t pageIndex,
   }
 
   if (pageIndex >= m_header.pageCount) {
+    m_cachedPageInfoValid = false;
     return XtcError::PAGE_OUT_OF_RANGE;
   }
 
   PageInfo page;
-  if (!readPageTableEntry(pageIndex, page)) {
-    return XtcError::READ_ERROR;
+  const XtcError pageError = readOrTakeValidatedPageInfo(pageIndex, page);
+  if (pageError != XtcError::OK) {
+    LOG_DBG("XTC", "Invalid page %u: %s", pageIndex, errorToString(pageError));
+    // Streaming loaders historically report any bad page header as a read error.
+    return pageError == XtcError::INVALID_MAGIC ? XtcError::READ_ERROR : pageError;
   }
 
   if (!ensureFileOpen()) {
     return XtcError::FILE_NOT_FOUND;
   }
 
-  // Seek to page data
-  if (!m_file.seek64(page.offset)) {
-    return XtcError::READ_ERROR;
-  }
+  const size_t bitmapSize = pageBitmapSize(page.bitDepth, page.width, page.height);
 
-  // Read and skip page header (XTG for 1-bit, XTH for 2-bit)
-  XtgPageHeader pageHeader;
-  size_t headerRead = m_file.read(reinterpret_cast<uint8_t*>(&pageHeader), sizeof(XtgPageHeader));
-  const uint32_t expectedMagic = (m_bitDepth == 2) ? XTH_MAGIC : XTG_MAGIC;
-  if (headerRead != sizeof(XtgPageHeader) || pageHeader.magic != expectedMagic) {
-    return XtcError::READ_ERROR;
-  }
-
-  // Calculate bitmap size based on bit depth
-  // XTG (1-bit): Row-major, ((width+7)/8) * height bytes
-  // XTH (2-bit): Two column-major bit planes; each column occupies ceil(height/8) bytes
-  size_t bitmapSize;
-  if (m_bitDepth == 2) {
-    bitmapSize = static_cast<size_t>(pageHeader.width) * ((static_cast<size_t>(pageHeader.height) + 7) / 8) * 2;
-  } else {
-    bitmapSize = ((pageHeader.width + 7) / 8) * pageHeader.height;
-  }
-
-  if (pageHeader.dataSize != bitmapSize) {
-    LOG_DBG("XTC", "Page %u payload size mismatch: declared %lu, expected %lu", pageIndex,
-            static_cast<unsigned long>(pageHeader.dataSize), static_cast<unsigned long>(bitmapSize));
-    return XtcError::CORRUPTED_HEADER;
+  // Validation leaves the file at the payload unless it was closed meanwhile.
+  const uint64_t payloadOffset = page.offset + sizeof(XtgPageHeader);
+  if (!m_file.isOpen() || static_cast<uint64_t>(m_file.position()) != payloadOffset) {
+    if (!m_file.seek64(payloadOffset)) {
+      return XtcError::READ_ERROR;
+    }
   }
 
   // Read in chunks

@@ -74,6 +74,14 @@ class Xtc {
   uint8_t getBitDepth() const;  // 1 = XTC (1-bit), 2 = XTCH (2-bit)
 
   /**
+   * Get validated geometry for one page
+   * @param pageIndex Page index (0-based)
+   * @param info Receives table and payload geometry when they agree
+   * @return true on success
+   */
+  bool getPageInfo(uint32_t pageIndex, xtc::PageInfo& info) const;
+
+  /**
    * Load page bitmap data
    * @param pageIndex Page index (0-based)
    * @param buffer Output buffer

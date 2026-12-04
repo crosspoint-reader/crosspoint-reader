@@ -2,14 +2,66 @@
 
 #include <Xtc.h>
 
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "ReaderActivity.h"
+#include "XtcZoomBuild.h"
+#if XTC_ZOOM_SUPPORTED
+#include "XtcZoom.h"
+#endif
 
 class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
-  uint32_t currentPage = 0;
+  std::atomic<uint32_t> currentPage{0};
+#if XTC_ZOOM_SUPPORTED
+  // Page changes queue progress under the render lock; completed renders persist it.
+  std::atomic<uint32_t> pendingProgressPage{UINT32_MAX};
+  std::atomic<bool> closing{false};
+  bool chapterMenuTracking = false;
+  xtczoom::ViewState zoom;
+  uint32_t zoomPage = UINT32_MAX;
+  std::atomic<bool> viewportDirty{true};
+  static constexpr uint8_t kFrontLeftOwned = 1u << 0;
+  static constexpr uint8_t kFrontRightOwned = 1u << 1;
+  uint8_t frontPressOwnedMask = 0;
+
+  struct ButtonHold {
+    bool tracked = false;
+    bool longHandled = false;
+    bool zoomOwned = false;
+    unsigned long startedAt = 0;
+  };
+  struct ButtonSample {
+    bool pressed = false;
+    bool pressEdge = false;
+    bool releaseEdge = false;
+    bool longHandled = false;
+    bool zoomOwned = false;
+    unsigned long heldMs = 0;
+  };
+  ButtonHold backHold;
+  ButtonHold confirmHold;
+  // Consuming a front gesture must not hide an independent side page turn.
+  bool zoomFrontOnlyConsumed = false;
+
+  static uint8_t frontOwnershipBit(const xtczoom::Button button) {
+    switch (button) {
+      case xtczoom::Button::FrontLeft:
+        return kFrontLeftOwned;
+      case xtczoom::Button::FrontRight:
+        return kFrontRightOwned;
+      default:
+        return 0;
+    }
+  }
+
+  ButtonSample sampleZoomButton(MappedInputManager::Button button, ButtonHold& hold);
+#endif
 
   enum class StatusBarOverlayPosition { Bottom, Top };
   struct StatusBarInfo {
@@ -17,21 +69,70 @@ class XtcReaderActivity final : public ReaderActivity {
     int pageCount;
     std::string title;
   };
+  struct StatusBarBand {
+    bool visible = false;
+    int clearY = 0;
+    int clearHeight = 0;
+    int paddingBottom = 0;
+  };
+#if XTC_ZOOM_SUPPORTED
+  struct ViewportBounds {
+    int32_t originX = 0;
+    int32_t originY = 0;
+    uint16_t width = 0;
+    uint16_t height = 0;
+  };
+#endif
 
-  void renderPage();
+  void renderPage(uint32_t page);
   void openChapterSelection();
-  void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position) const;
-  StatusBarInfo getStatusBarInfo() const;
-  void saveProgress() const;
+  StatusBarBand getStatusBarBand(StatusBarOverlayPosition position) const;
+#if XTC_ZOOM_SUPPORTED
+  ViewportBounds pageViewportBounds(uint8_t bitDepth) const;
+#endif
+  void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position, uint32_t page) const;
+  StatusBarInfo getStatusBarInfo(uint32_t page) const;
+  bool saveProgress(uint32_t page) const;
   void loadProgress();
+#if XTC_ZOOM_SUPPORTED
+  void markPageChanged(uint32_t page);
+  bool pageTurnLocked(bool isForward);
+  bool skipPagesLocked(int amount);
+  bool handleZoomInput();
+  bool ensurePageViewportLocked();
+  bool applyZoomEventLocked(const xtczoom::ButtonEvent& event, bool& viewportChanged);
+  void reconcileFrontOwnership();
+  bool processFrontEdgesLocked(bool frontsOwned, bool& viewportChanged);
+  void syncPageViewport(uint32_t page, uint16_t pageWidth, uint16_t pageHeight, uint8_t bitDepth);
+#endif
 
   bool loadBook() override;
   std::string getBookTitle() const override { return xtc ? xtc->getTitle() : ""; }
   std::string getBookAuthor() const override { return xtc ? xtc->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return xtc ? xtc->getThumbBmpPath() : ""; }
   bool handleFormatInput() override;
+#if XTC_ZOOM_SUPPORTED
+  bool suppressesFrontPageTurn() const override {
+    return frontPressOwnedMask != 0 || (zoom.active && !isAtEndOfBook());
+  }
+  bool suppressesBackNavigation() const override {
+    return backHold.zoomOwned ||
+           (zoom.active && !isAtEndOfBook() && mappedInput.isPressed(MappedInputManager::Button::Back));
+  }
+  bool usesZoomButtonInput() const override {
+    return zoom.active || frontPressOwnedMask != 0 || backHold.zoomOwned || confirmHold.zoomOwned ||
+           mappedInput.hasZoomOwnedInput();
+  }
+  // Zoom redraws preserve dwell on the actual page, not its rounded progress.
+  bool getSessionPageIdentity(uint32_t& identity) const override {
+    identity = currentPage.load();
+    return true;
+  }
+#endif
   void renderBook() override;
   void applyInitialOrientation() override;
+  void onExit() override;
+  void prepareForSleep() override;
 
  public:
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
@@ -41,6 +142,7 @@ class XtcReaderActivity final : public ReaderActivity {
 
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;
+  bool remotePageTurn(bool forward, bool chapter) override;
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
 

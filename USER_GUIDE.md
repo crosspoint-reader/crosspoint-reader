@@ -40,6 +40,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
+    - [XTC and XTCH Page Zoom](#xtc-and-xtch-page-zoom)
     - [Auto Page Turn](#auto-page-turn)
     - [Tilt Page Turn (X3 only)](#tilt-page-turn-x3-only)
     - [Links and footnotes](#links-and-footnotes)
@@ -680,6 +681,24 @@ If the **Short click** setting is set to "Page Turn", you can also turn to the n
 
 This feature can be disabled in the **[Controls Settings](#363-controls)** to help avoid changing chapters by mistake.
 
+### XTC and XTCH Page Zoom
+
+This feature is available on the **Xteink X3 and original X4** e-readers,
+including X3 units that use the newer UC8279 display controller. It is not
+available on the **X4 Pro** or **X4 Classic**. On supported devices, **long
+press Confirm** in an XTC or XTCH book to enter or leave fixed 2× zoom. While
+zoomed, **short press Back** pans left, **short press Confirm** pans right,
+**front Left** pans up, and **front Right** pans down. Zoom shows one of four
+corner views. Left/Right cycle through the corners in row order; Up/Down cycle
+in column order. Navigation wraps past the page edges in every direction.
+
+The side page buttons keep turning pages normally. Zoom stays enabled after a
+page turn, and the new page starts at the top-left corner. **Long press Back** or **long press
+Confirm** leaves zoom; the release after either long press is ignored.
+
+See [docs/controls.md](docs/controls.md#xtc-and-xtch-page-zoom) for the full
+control reference.
+
 ### Auto Page Turn
 
 Auto Page Turn automatically advances pages at a set interval, useful for hands-free reading. This feature can be enabled and configured from the **[Reader Menu](#5-reader-menu)** while reading an EPUB.
@@ -701,6 +720,10 @@ Words on the current page can be looked up in an offline StarDict dictionary sto
 See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and where to find dictionaries.
 
 ### System Navigation
+
+These controls describe EPUB reading. XTC and XTCH use Confirm for chapter
+selection; while zoomed, Back and Confirm pan instead. See
+[XTC and XTCH Page Zoom](#xtc-and-xtch-page-zoom).
 
 * **Return to Home:** Press the **Back** button to close the book and return to the **[Home](#31-home-screen)** screen.
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.

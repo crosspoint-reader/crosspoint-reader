@@ -11,6 +11,7 @@
 
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
+#include "XtcZoomBuild.h"
 #include "activities/ActivityManager.h"
 
 namespace ReaderUtils {
@@ -72,25 +73,69 @@ struct PageTurnResult {
   bool prev;
   bool next;
   bool fromTilt;
+  // Zoom-owned input uses the triggering button's age; legacy callers use SDK group age.
+  unsigned long heldMs;
 };
 
-inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
+inline PageTurnResult detectPageTurn(const MappedInputManager& input, const bool includeFrontButtons = true,
+                                     const bool zoomOwnedInput = false) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
   const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
   const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
   const auto frontButtons = getFrontPageTurnButtons(input);
+#if defined(XTC_ZOOM_SUPPORTED) && XTC_ZOOM_SUPPORTED
+  if (zoomOwnedInput) {
+    const auto pageButtonTriggered = [&](const MappedInputManager::Button button, unsigned long& age) {
+      if (usePress) return input.wasPressed(button);
+      if (input.wasLongPressedByButtonAge(button, SKIP_HOLD_MS)) {
+        age = input.getButtonHeldTime(button);
+        return true;
+      }
+      if (input.wasReleasedForZoom(button)) {
+        age = input.getButtonReleasedTime(button);
+        return true;
+      }
+      return false;
+    };
+    unsigned long prevSideAge = 0, prevFrontAge = 0, nextSideAge = 0, nextFrontAge = 0;
+    const bool prevSide = pageButtonTriggered(MappedInputManager::Button::PageBack, prevSideAge);
+    const bool prevFront = includeFrontButtons && pageButtonTriggered(frontButtons.previous, prevFrontAge);
+    const bool nextSide = pageButtonTriggered(MappedInputManager::Button::PageForward, nextSideAge);
+    const bool nextFront = includeFrontButtons && pageButtonTriggered(frontButtons.next, nextFrontAge);
+    const bool prev = tiltPrev || prevSide || prevFront;
+    const bool powerTurn =
+        SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN && input.wasPowerSingleClick();
+    const bool next =
+        input.homeButtonAction() == HomeButtonAction::NextPage || tiltNext || nextSide || powerTurn || nextFront;
+    unsigned long heldMs = 0;
+    if (prevSide) {
+      heldMs = prevSideAge;
+    } else if (prevFront) {
+      heldMs = prevFrontAge;
+    } else if (nextSide) {
+      heldMs = nextSideAge;
+    } else if (nextFront) {
+      heldMs = nextFrontAge;
+    }
+    return {prev, next, tiltPrev || tiltNext, heldMs};
+  }
+#else
+  (void)zoomOwnedInput;
+#endif
+  // Legacy callers retain shared hold age and short-circuit trigger evaluation.
   const auto pageButtonTriggered = [&](const MappedInputManager::Button button) {
     if (usePress) return input.wasPressed(button);
     return input.wasLongPressed(button, SKIP_HOLD_MS) || input.wasReleased(button);
   };
   const bool prev = tiltPrev || (pageButtonTriggered(MappedInputManager::Button::PageBack) ||
-                                 pageButtonTriggered(frontButtons.previous));
+                                 (includeFrontButtons && pageButtonTriggered(frontButtons.previous)));
   const bool powerTurn =
       SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN && input.wasPowerSingleClick();
   const bool next = input.homeButtonAction() == HomeButtonAction::NextPage || tiltNext ||
                     pageButtonTriggered(MappedInputManager::Button::PageForward) || powerTurn ||
-                    pageButtonTriggered(frontButtons.next);
-  return {prev, next, tiltPrev || tiltNext};
+                    (includeFrontButtons && pageButtonTriggered(frontButtons.next));
+  const unsigned long heldMs = (prev || next) ? input.getHeldTime() : 0;
+  return {prev, next, tiltPrev || tiltNext, heldMs};
 }
 
 struct TouchPageTurn {
