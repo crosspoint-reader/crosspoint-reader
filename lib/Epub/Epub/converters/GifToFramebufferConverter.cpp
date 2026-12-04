@@ -10,6 +10,7 @@
 #include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <OrderedDither.h>
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 #include <ImagePackedWriter.h>
@@ -21,7 +22,6 @@
 #include <cstring>
 
 #include "DirectPixelWriter.h"
-#include "DitherUtils.h"
 #include "PixelCache.h"
 
 namespace {
@@ -172,7 +172,7 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
         const uint8_t gray = grayRow[srcX];
         uint8_t ditheredGray;
         if (useDithering) {
-          ditheredGray = applyBayerDither4Level(gray, outX, outY);
+          ditheredGray = imageops::applyOrderedDither4Level(gray, outX, outY);
         } else {
           ditheredGray = gray / 85;
           if (ditheredGray > 3) ditheredGray = 3;

@@ -12,7 +12,7 @@ namespace imageops {
 // Exact in-place use is supported; otherwise spans must not overlap. No alignment
 // or padding is required. For count == 0, pointers may be null.
 // Stateless, allocation-free task code; not safe while the flash cache is off.
-void ditherBayer4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y);
+void ditherOrdered4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y);
 
 // Convert exactly 64 row-major bytes, each 0..3, to 16 plane bytes:
 // planes[c] = low bits of column c, planes[8+c] = high bits; row 0 is bit 7.
