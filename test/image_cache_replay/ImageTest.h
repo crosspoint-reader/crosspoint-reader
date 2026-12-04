@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "../image_ops/BlueNoiseReference.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
 
@@ -125,10 +126,7 @@ class ImageTest : public ::testing::Test {
     return result;
   }
 
-  int dither(int gray, int x, int y) const {
-    const int adjusted = gray + (BAYER[(config.y + y) % 4][(config.x + x) % 4] - 8) * 5;
-    return std::clamp(adjusted, 0, 255) / 64;
-  }
+  int dither(int gray, int x, int y) const { return blueNoiseReference(gray, config.x + x, config.y + y); }
 
   void expectCache(const Bytes& expected) const {
     const auto it = FileTest::files.find(config.cachePath);

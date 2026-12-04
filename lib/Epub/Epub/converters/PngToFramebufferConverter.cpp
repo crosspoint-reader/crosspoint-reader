@@ -6,6 +6,7 @@
 #include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <OrderedDither.h>
 #include <PNGdec.h>
 
 #include <algorithm>
@@ -19,7 +20,6 @@
 #endif
 
 #include "DirectPixelWriter.h"
-#include "DitherUtils.h"
 #include "PixelCache.h"
 
 namespace {
@@ -496,7 +496,7 @@ int pngDrawCallback(PNGDRAW* pDraw) {
 
           uint8_t ditheredGray;
           if (useDithering) {
-            ditheredGray = applyBayerDither4Level(gray, outX, outY);
+            ditheredGray = imageops::applyOrderedDither4Level(gray, outX, outY);
           } else {
             ditheredGray = gray >> 6;
           }
