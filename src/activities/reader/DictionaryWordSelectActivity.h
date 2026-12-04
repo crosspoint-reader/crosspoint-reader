@@ -26,6 +26,14 @@ class DictionaryWordSelectActivity final : public Activity {
         lookupText(std::move(lookupText)),
         vocabulary(std::move(vocabulary)) {}
 
+  // Keep the looked-up word shaded on the page while the lookup runs.
+  void setHighlight(const int16_t x, const int16_t y, const int16_t width, const int16_t height) {
+    highlightX = x;
+    highlightY = y;
+    highlightWidth = width;
+    highlightHeight = height;
+  }
+
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -39,6 +47,10 @@ class DictionaryWordSelectActivity final : public Activity {
   const int marginLeft;
   const int marginTop;
   int fontId = 0;
+  int16_t highlightX = 0;
+  int16_t highlightY = 0;
+  int16_t highlightWidth = 0;
+  int16_t highlightHeight = 0;
 
   std::string lookupText;
   VocabularyContext vocabulary;

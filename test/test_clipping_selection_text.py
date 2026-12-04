@@ -10,7 +10,7 @@ reader_source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_tex
 header = (ROOT / "src/activities/reader/ClipSelectionActivity.h").read_text()
 word_box = "struct WordBox {" + header.split("struct WordBox {", 1)[1].split("  };", 1)[0] + "};"
 action_helpers = "\n".join(line for line in header.splitlines()
-                           if "int firstAction() const" in line or "int actionCount() const" in line)
+                           if "int actionCount() const" in line)
 clean_word = "const char* cleanWordStart" + source.split("const char* cleanWordStart", 1)[1].split(
     "}  // namespace", 1
 )[0]
@@ -254,7 +254,7 @@ struct Theme {
   int confirmLabel = -1;
   void drawButtonHints(Renderer&, int, int confirm, int, int) { ++hints; confirmLabel = confirm; }
   void drawSelectionHandle(const Renderer&, Rect, bool) const {}
-  void drawSelectionActions(const Renderer&, Rect, int = 3, int = 0) const {}
+  void drawSelectionActions(const Renderer&, Rect, std::span<const char* const>) const {}
 } GUI;
 using UITheme = Theme;
 struct Input {
@@ -301,6 +301,8 @@ struct ClipSelectionActivity {
   enum class Mode { Clip, Lookup, DefinitionLookup };
   Mode mode = Mode::Clip;
   bool lookupAvailable = true;
+  std::array<const char*, 3> actionLabels{};
+  uint8_t actionTotal = 3;
   Renderer renderer;
   Input mappedInput;
   std::vector<std::unique_ptr<Page>> pages;
