@@ -601,8 +601,15 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   const uint32_t indexingStart = millis();
 
   // Section files are keyed by spine index only and come from whatever file the old index
-  // described (e.g. a book replaced before a cache version bump), so they go with it.
-  Storage.removeDir((cachePath + "/sections").c_str());
+  // described (e.g. a book replaced before a cache version bump), so they go with it. If they
+  // can't be removed, stop: the new index would record the new file and never retry.
+  const std::string sectionsDir = cachePath + "/sections";
+  if (Storage.exists(sectionsDir.c_str()) && !Storage.removeDir(sectionsDir.c_str())) {
+    LOG_ERR("EBP", "Could not remove old section caches");
+    return false;
+  }
+  // The CSS rules come from the same file and carry no stamp of their own.
+  cssParser->deleteCache();
 
   // Begin building cache - stream entries to disk immediately
   if (!bookMetadataCache->beginWrite()) {
