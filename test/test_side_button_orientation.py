@@ -55,6 +55,9 @@ class GfxRenderer {
 };
 struct CrossPointSettings {
   enum { PORTRAIT, LANDSCAPE_CW, INVERTED, LANDSCAPE_CCW, ORIENTATION_COUNT };
+  static constexpr uint8_t invertRotation(uint8_t o) {
+    return (ORIENTATION_COUNT - o % ORIENTATION_COUNT) % ORIENTATION_COUNT;
+  }
   enum { OFF };
   enum SHORT_PWRBTN { PAGE_TURN };
   uint8_t orientation = PORTRAIT, longPressButtonBehavior = OFF, shortPwrBtn = 255;
@@ -100,10 +103,10 @@ struct PreviewScreen {
 };
 void checkPreview(GfxRenderer& renderer) {
   using R = fui::Rotation;
-  // Rows are the open panel, columns the requested reading orientation.
+  // Rows are the open panel (renderer value), columns the requested reading orientation (setting value).
   constexpr R expected[4][4] = {
-      {R::None, R::CCW90, R::R180, R::CW90}, {R::CW90, R::None, R::CCW90, R::R180},
-      {R::R180, R::CW90, R::None, R::CCW90}, {R::CCW90, R::R180, R::CW90, R::None},
+      {R::None, R::CW90, R::R180, R::CCW90}, {R::CW90, R::R180, R::CCW90, R::None},
+      {R::R180, R::CCW90, R::None, R::CW90}, {R::CCW90, R::None, R::CW90, R::R180},
   };
   constexpr fui::Rect iconRect{0, 0, 32, 32};
   constexpr int id = 2;

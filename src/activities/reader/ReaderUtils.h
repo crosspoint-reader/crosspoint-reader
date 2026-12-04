@@ -38,19 +38,24 @@ inline bool isRtlBookLanguage(std::string_view tag) {
          (first == 'f' && second == 'a');
 }
 
+static_assert(CrossPointSettings::invertRotation(CrossPointSettings::LANDSCAPE_CW) ==
+                  GfxRenderer::Orientation::LandscapeCounterClockwise,
+              "reading and renderer orientations must stay inverse rotations");
+
 inline void applyOrientation(GfxRenderer& renderer, const uint8_t orientation) {
   switch (orientation) {
     case CrossPointSettings::ORIENTATION::PORTRAIT:
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
       break;
+    // Turning the text clockwise means turning the device counter-clockwise.
     case CrossPointSettings::ORIENTATION::LANDSCAPE_CW:
-      renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+      renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
       break;
     case CrossPointSettings::ORIENTATION::INVERTED:
       renderer.setOrientation(GfxRenderer::Orientation::PortraitInverted);
       break;
     case CrossPointSettings::ORIENTATION::LANDSCAPE_CCW:
-      renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
+      renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
       break;
     default:
       break;
