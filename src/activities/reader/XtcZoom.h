@@ -46,9 +46,7 @@ inline int32_t centeredOffset(uint16_t imageDimension, uint16_t viewportDimensio
   return (scaledDimension(imageDimension) - static_cast<int32_t>(viewportDimension)) / 2;
 }
 
-// A 2x image has exactly four corner windows when an axis is larger than the
-// viewport: offset 0 (top/left) and scaled - viewport (bottom/right). When the
-// scaled axis fits inside the viewport there is a single centered position.
+// Start at the top/left edge, or center an axis that fits in the viewport.
 inline int64_t minOffset(uint16_t imageDimension, uint16_t viewportDimension) {
   const int32_t scaled = scaledDimension(imageDimension);
   if (scaled <= static_cast<int32_t>(viewportDimension)) {
@@ -57,24 +55,41 @@ inline int64_t minOffset(uint16_t imageDimension, uint16_t viewportDimension) {
   return 0;
 }
 
-inline int64_t maxOffset(uint16_t imageDimension, uint16_t viewportDimension) {
-  const int32_t scaled = scaledDimension(imageDimension);
-  if (scaled <= static_cast<int32_t>(viewportDimension)) {
-    return centeredOffset(imageDimension, viewportDimension);
+inline int64_t scaledMinOffset(uint32_t scaled, uint16_t viewport) {
+  return scaled <= viewport ? (static_cast<int64_t>(scaled) - viewport) / 2 : 0;
+}
+
+inline int64_t scaledMaxOffset(uint32_t scaled, uint16_t viewport) {
+  return scaled <= viewport ? scaledMinOffset(scaled, viewport) : static_cast<int64_t>(scaled) - viewport;
+}
+
+inline uint16_t halfStep(uint16_t viewport) { return static_cast<uint16_t>((static_cast<uint32_t>(viewport) + 1) / 2); }
+
+inline bool advanceAxis(int64_t& position, int64_t min, int64_t max, uint16_t step, bool forward) {
+  if (forward) {
+    if (position >= max) {
+      position = min;
+      return true;
+    }
+    const int64_t next = position + step;
+    position = next >= max ? max : next;
+    return false;
   }
-  return scaled - static_cast<int32_t>(viewportDimension);
+  if (position <= min) {
+    position = max;
+    return true;
+  }
+  position = min + ((position - min - 1) / step) * step;
+  return false;
 }
 
 // Crossing a primary-axis edge wraps it and advances the other axis.
-inline void advanceCorner(int64_t& primary, int64_t primaryMin, int64_t primaryMax, int64_t& secondary,
-                          int64_t secondaryMin, int64_t secondaryMax, bool forward) {
-  const int64_t target = forward ? primaryMax : primaryMin;
-  if (primary != target) {
-    primary = target;
-    return;
+inline void advanceWindow(int64_t& primary, int64_t primaryMin, int64_t primaryMax, uint16_t primaryStep,
+                          int64_t& secondary, int64_t secondaryMin, int64_t secondaryMax, uint16_t secondaryStep,
+                          bool forward) {
+  if (advanceAxis(primary, primaryMin, primaryMax, primaryStep, forward)) {
+    advanceAxis(secondary, secondaryMin, secondaryMax, secondaryStep, forward);
   }
-  primary = forward ? primaryMin : primaryMax;
-  secondary = secondary == secondaryMin ? secondaryMax : secondaryMin;
 }
 
 }  // namespace detail
@@ -126,6 +141,35 @@ inline Viewport fitWidth(uint16_t imageWidth, uint16_t imageHeight, uint16_t vie
   return viewport;
 }
 
+inline Viewport fitNormalWidth(uint16_t imageWidth, uint16_t imageHeight, uint16_t viewportWidth,
+                               uint16_t viewportHeight) {
+  Viewport viewport = fitWidth(imageWidth, imageHeight, viewportWidth, viewportHeight);
+  constexpr uint32_t MAX_SMALL_OVERFLOW = 10;
+  if (viewportHeight == 0 || imageHeight == 0 || viewport.scaledHeight <= viewportHeight ||
+      viewport.scaledHeight - viewportHeight > MAX_SMALL_OVERFLOW) {
+    return viewport;
+  }
+  viewport.scaleNumerator = viewportHeight;
+  viewport.scaleDenominator = imageHeight;
+  detail::cacheScaledDimensions(viewport);
+  viewport.offsetX = (static_cast<int64_t>(viewport.scaledWidth) - viewportWidth) / 2;
+  viewport.offsetY = 0;
+  return viewport;
+}
+
+inline Viewport zoomFittedPage(uint16_t imageWidth, uint16_t imageHeight, uint16_t viewportWidth,
+                               uint16_t viewportHeight) {
+  if (imageWidth <= viewportWidth) {
+    return topLeft(imageWidth, imageHeight, viewportWidth, viewportHeight);
+  }
+  Viewport viewport = fitNormalWidth(imageWidth, imageHeight, viewportWidth, viewportHeight);
+  viewport.scaleNumerator *= 2;
+  detail::cacheScaledDimensions(viewport);
+  viewport.offsetX = detail::scaledMinOffset(viewport.scaledWidth, viewportWidth);
+  viewport.offsetY = detail::scaledMinOffset(viewport.scaledHeight, viewportHeight);
+  return viewport;
+}
+
 enum class PanDirection { Left, Right, Up, Down };
 
 inline bool pan(Viewport& viewport, PanDirection direction) {
@@ -133,24 +177,26 @@ inline bool pan(Viewport& viewport, PanDirection direction) {
       viewport.viewportHeight == 0) {
     return false;
   }
-  const int64_t minX = detail::minOffset(viewport.imageWidth, viewport.viewportWidth);
-  const int64_t maxX = detail::maxOffset(viewport.imageWidth, viewport.viewportWidth);
-  const int64_t minY = detail::minOffset(viewport.imageHeight, viewport.viewportHeight);
-  const int64_t maxY = detail::maxOffset(viewport.imageHeight, viewport.viewportHeight);
+  const int64_t minX = detail::scaledMinOffset(viewport.scaledWidth, viewport.viewportWidth);
+  const int64_t maxX = detail::scaledMaxOffset(viewport.scaledWidth, viewport.viewportWidth);
+  const int64_t minY = detail::scaledMinOffset(viewport.scaledHeight, viewport.viewportHeight);
+  const int64_t maxY = detail::scaledMaxOffset(viewport.scaledHeight, viewport.viewportHeight);
+  const uint16_t stepX = detail::halfStep(viewport.viewportWidth);
+  const uint16_t stepY = detail::halfStep(viewport.viewportHeight);
   const int64_t oldX = viewport.offsetX;
   const int64_t oldY = viewport.offsetY;
   switch (direction) {
     case PanDirection::Left:
-      detail::advanceCorner(viewport.offsetX, minX, maxX, viewport.offsetY, minY, maxY, false);
+      detail::advanceWindow(viewport.offsetX, minX, maxX, stepX, viewport.offsetY, minY, maxY, stepY, false);
       break;
     case PanDirection::Right:
-      detail::advanceCorner(viewport.offsetX, minX, maxX, viewport.offsetY, minY, maxY, true);
+      detail::advanceWindow(viewport.offsetX, minX, maxX, stepX, viewport.offsetY, minY, maxY, stepY, true);
       break;
     case PanDirection::Up:
-      detail::advanceCorner(viewport.offsetY, minY, maxY, viewport.offsetX, minX, maxX, false);
+      detail::advanceWindow(viewport.offsetY, minY, maxY, stepY, viewport.offsetX, minX, maxX, stepX, false);
       break;
     case PanDirection::Down:
-      detail::advanceCorner(viewport.offsetY, minY, maxY, viewport.offsetX, minX, maxX, true);
+      detail::advanceWindow(viewport.offsetY, minY, maxY, stepY, viewport.offsetX, minX, maxX, stepX, true);
       break;
   }
   return viewport.offsetX != oldX || viewport.offsetY != oldY;
@@ -174,15 +220,13 @@ inline PanResult panRotated(Viewport& viewport, bool forward) {
     if (viewport.offsetY >= maxOffset) {
       return PanResult::NextPage;
     }
-    const int64_t next = viewport.offsetY + static_cast<int64_t>(viewport.viewportHeight);
-    viewport.offsetY = next >= maxOffset ? maxOffset : next;
+    detail::advanceAxis(viewport.offsetY, minOffset, maxOffset, detail::halfStep(viewport.viewportHeight), true);
     return PanResult::Moved;
   }
   if (viewport.offsetY <= minOffset) {
     return PanResult::PreviousPage;
   }
-  const int64_t previous = viewport.offsetY - static_cast<int64_t>(viewport.viewportHeight);
-  viewport.offsetY = previous <= minOffset ? minOffset : previous;
+  detail::advanceAxis(viewport.offsetY, minOffset, maxOffset, detail::halfStep(viewport.viewportHeight), false);
   return PanResult::Moved;
 }
 

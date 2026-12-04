@@ -77,6 +77,15 @@ struct PageTurnResult {
   unsigned long heldMs;
 };
 
+inline bool endMenuNavigationTriggered(const MappedInputManager& input, const MappedInputManager::Button button,
+                                       const bool usePress) {
+  if (usePress) return input.wasPressed(button);
+#if defined(XTC_ZOOM_SUPPORTED) && XTC_ZOOM_SUPPORTED
+  if (input.hasZoomOwnedInput()) return input.wasReleasedForZoom(button);
+#endif
+  return input.wasReleased(button);
+}
+
 inline PageTurnResult detectPageTurn(const MappedInputManager& input, const bool includeFrontButtons = true,
                                      const bool zoomOwnedInput = false) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;

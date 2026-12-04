@@ -10,24 +10,26 @@
 #include <utility>
 
 #include "ReaderActivity.h"
-#include "XtcZoomBuild.h"
-#if XTC_ZOOM_SUPPORTED
 #include "XtcZoom.h"
-#endif
+#include "XtcZoomBuild.h"
 
 class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   std::atomic<uint32_t> currentPage{0};
-#if XTC_ZOOM_SUPPORTED
   enum class PageEntry { Top, Bottom };
-  // Page changes queue progress under the render lock; completed renders persist it.
-  std::atomic<uint32_t> pendingProgressPage{UINT32_MAX};
-  std::atomic<bool> closing{false};
-  bool chapterMenuTracking = false;
   xtczoom::ViewState zoom;
   PageEntry pageEntry = PageEntry::Top;
   uint32_t zoomPage = UINT32_MAX;
   std::atomic<bool> viewportDirty{true};
+#if !XTC_ZOOM_SUPPORTED
+  std::atomic<uint32_t> autoFitPage{UINT32_MAX};
+  std::atomic<uint32_t> autoBottomPage{UINT32_MAX};
+  uint32_t lastSavedPage = UINT32_MAX;
+#else
+  // Page changes queue progress under the render lock; completed renders persist it.
+  std::atomic<uint32_t> pendingProgressPage{UINT32_MAX};
+  std::atomic<bool> closing{false};
+  bool chapterMenuTracking = false;
   static constexpr uint8_t kFrontLeftOwned = 1u << 0;
   static constexpr uint8_t kFrontRightOwned = 1u << 1;
   uint8_t frontPressOwnedMask = 0;
@@ -77,14 +79,12 @@ class XtcReaderActivity final : public ReaderActivity {
     int clearHeight = 0;
     int paddingBottom = 0;
   };
-#if XTC_ZOOM_SUPPORTED
   struct ViewportBounds {
     int32_t originX = 0;
     int32_t originY = 0;
     uint16_t width = 0;
     uint16_t height = 0;
   };
-#endif
 
   void renderPage(uint32_t page);
   void openChapterSelection();
@@ -93,13 +93,12 @@ class XtcReaderActivity final : public ReaderActivity {
   void openReaderMenu();
 #endif
   StatusBarBand getStatusBarBand(StatusBarOverlayPosition position) const;
-#if XTC_ZOOM_SUPPORTED
   ViewportBounds pageViewportBounds(uint8_t bitDepth) const;
-#endif
   void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position, uint32_t page) const;
   StatusBarInfo getStatusBarInfo(uint32_t page) const;
   bool saveProgress(uint32_t page) const;
   void loadProgress();
+  void syncPageViewport(uint32_t page, uint16_t pageWidth, uint16_t pageHeight, uint8_t bitDepth);
 #if XTC_ZOOM_SUPPORTED
   void markPageChanged(uint32_t page);
   bool pageTurnLocked(bool isForward);
@@ -112,7 +111,6 @@ class XtcReaderActivity final : public ReaderActivity {
   bool applyZoomEventLocked(const xtczoom::ButtonEvent& event, bool& viewportChanged);
   void reconcileFrontOwnership();
   bool processFrontEdgesLocked(bool frontsOwned, bool& viewportChanged);
-  void syncPageViewport(uint32_t page, uint16_t pageWidth, uint16_t pageHeight, uint8_t bitDepth);
 #endif
 
   bool loadBook() override;
@@ -132,12 +130,16 @@ class XtcReaderActivity final : public ReaderActivity {
     return zoom.mode != xtczoom::Mode::Normal || frontPressOwnedMask != 0 || backHold.zoomOwned ||
            confirmHold.zoomOwned || mappedInput.hasZoomOwnedInput();
   }
+#endif
   // View-mode redraws preserve dwell on the actual page, not its rounded progress.
   bool getSessionPageIdentity(uint32_t& identity) const override {
     identity = currentPage.load();
+#if !XTC_ZOOM_SUPPORTED
+    return autoFitPage.load(std::memory_order_acquire) == identity;
+#else
     return true;
-  }
 #endif
+  }
   void renderBook() override;
   void applyInitialOrientation() override;
   void onExit() override;

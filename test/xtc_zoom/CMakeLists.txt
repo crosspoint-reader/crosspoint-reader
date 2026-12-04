@@ -1,5 +1,6 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
+FetchContent_GetProperties(arduinojson)
 add_test(NAME xtc_zoom_build_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_zoom_build_gate.py)
 add_test(NAME xtc_reader_menu_flow COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_reader_menu.py)
 add_test(NAME xtc_reader_menu_fresh_first_pass
@@ -7,7 +8,8 @@ add_test(NAME xtc_reader_menu_fresh_first_pass
 add_test(NAME xtc_reader_menu_toggle_render_lock
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_reader_menu.py toggle_render_lock)
 add_test(NAME xtc_long_confirm_persistence
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_long_confirm_persistence.py)
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_long_confirm_persistence.py
+          ${arduinojson_SOURCE_DIR}/src)
 
 add_executable(XtcZoomTest
   XtcZoomTest.cpp
@@ -98,6 +100,56 @@ add_test(NAME xtc_zoom_rotation_local_remote_lock_identity
   COMMAND XtcZoomRegressions rotation_local_remote_lock_identity)
 add_test(NAME xtc_zoom_rotation_render_viewport_origin
   COMMAND XtcZoomRegressions rotation_render_viewport_origin)
+add_test(NAME xtc_normal_oversized_fit_width
+  COMMAND XtcZoomRegressions normal_oversized_fit_width)
+add_test(NAME xtc_normal_oversized_navigation
+  COMMAND XtcZoomRegressions normal_oversized_navigation)
+add_test(NAME xtc_normal_fit_width_sampling
+  COMMAND XtcZoomRegressions normal_fit_width_sampling)
+add_test(NAME xtc_normal_small_overflow
+  COMMAND XtcZoomRegressions normal_small_overflow)
+add_test(NAME xtc_normal_half_paging
+  COMMAND XtcZoomRegressions normal_half_paging)
+add_test(NAME xtc_normal_half_status
+  COMMAND XtcZoomRegressions normal_half_status)
+add_test(NAME xtc_rotation_half_paging
+  COMMAND XtcZoomRegressions rotation_half_paging)
+add_test(NAME xtc_zoom_fitted_coverage
+  COMMAND XtcZoomRegressions zoom_fitted_coverage)
+add_test(NAME xtc_zoom_tall_coverage
+  COMMAND XtcZoomRegressions zoom_tall_coverage)
+add_test(NAME xtc_zoom_fit_thresholds
+  COMMAND XtcZoomRegressions zoom_fit_thresholds)
+add_test(NAME xtc_normal_fit_width_status_bar
+  COMMAND XtcZoomRegressions normal_fit_width_status_bar)
+add_test(NAME xtc_normal_return_end_bottom
+  COMMAND XtcZoomRegressions normal_return_end_bottom)
+add_test(NAME xtc_normal_mixed_backward
+  COMMAND XtcZoomRegressions normal_mixed_backward)
+add_test(NAME xtc_unsupported_oversized_navigation
+  COMMAND XtcZoomRegressionsUnsupported unsupported_oversized_navigation)
+add_test(NAME xtc_unsupported_oversized_remote
+  COMMAND XtcZoomRegressionsUnsupported unsupported_oversized_remote)
+add_test(NAME xtc_unsupported_fit_width_sampling
+  COMMAND XtcZoomRegressionsUnsupported unsupported_fit_width_sampling)
+add_test(NAME xtc_unsupported_small_overflow
+  COMMAND XtcZoomRegressionsUnsupported unsupported_small_overflow)
+add_test(NAME xtc_unsupported_half_paging
+  COMMAND XtcZoomRegressionsUnsupported unsupported_half_paging)
+add_test(NAME xtc_unsupported_half_status
+  COMMAND XtcZoomRegressionsUnsupported unsupported_half_status)
+add_test(NAME xtc_unsupported_fit_width_status_bar
+  COMMAND XtcZoomRegressionsUnsupported unsupported_fit_width_status_bar)
+add_test(NAME xtc_unsupported_pan_keeps_dwell
+  COMMAND XtcZoomRegressionsUnsupported unsupported_pan_keeps_dwell)
+add_test(NAME xtc_unsupported_pan_progress
+  COMMAND XtcZoomRegressionsUnsupported unsupported_pan_progress)
+add_test(NAME xtc_unsupported_outgoing_bottom_entry
+  COMMAND XtcZoomRegressionsUnsupported unsupported_outgoing_bottom_entry)
+add_test(NAME xtc_unsupported_return_end_bottom
+  COMMAND XtcZoomRegressionsUnsupported unsupported_return_end_bottom)
+add_test(NAME xtc_unsupported_mixed_backward
+  COMMAND XtcZoomRegressionsUnsupported unsupported_mixed_backward)
 add_test(NAME xtc_zoom_rotation_end_transition_release_ownership
   COMMAND XtcZoomRegressions rotation_end_transition_release_ownership)
 add_test(NAME xtc_zoom_reader_menu_entry_results

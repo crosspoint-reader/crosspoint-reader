@@ -213,25 +213,29 @@ TEST(XtcZoomInput, LongThresholdBoundarySeparatesShortAndLong) {
 
 TEST(XtcZoomInput, ShortBackAndConfirmWrapInRowOrder) {
   ViewState state;
-  enterZoom(state);
+  enterZoom(state, 40, 40, 40, 40);
   ASSERT_EQ(state.viewport.offsetX, 0);
 
   const Decision right = send(state, shortRelease(Button::Confirm));
   EXPECT_EQ(right.action, Action::PanRight);
   EXPECT_TRUE(right.consumed);
   EXPECT_TRUE(right.viewportChanged);
-  EXPECT_EQ(state.viewport.offsetX, 160);
+  EXPECT_EQ(state.viewport.offsetX, 20);
 
   const Decision rightAgain = send(state, shortRelease(Button::Confirm));
   EXPECT_EQ(rightAgain.action, Action::PanRight);
   EXPECT_TRUE(rightAgain.viewportChanged);
-  expectOffsets(state, 0, 160);
+  expectOffsets(state, 40, 0);
+
+  const Decision wrap = send(state, shortRelease(Button::Confirm));
+  EXPECT_EQ(wrap.action, Action::PanRight);
+  expectOffsets(state, 0, 20);
 
   const Decision left = send(state, shortRelease(Button::Back));
   EXPECT_EQ(left.action, Action::PanLeft);
   EXPECT_TRUE(left.consumed);
   EXPECT_TRUE(left.viewportChanged);
-  expectOffsets(state, 160, 0);
+  expectOffsets(state, 40, 0);
 }
 
 TEST(XtcZoomInput, FrontLeftAndRightPanVerticallyOnlyInZoom) {
@@ -244,14 +248,14 @@ TEST(XtcZoomInput, FrontLeftAndRightPanVerticallyOnlyInZoom) {
   }
 
   ViewState state;
-  enterZoom(state);
+  enterZoom(state, 40, 40, 40, 40);
   ASSERT_EQ(state.viewport.offsetY, 0);
 
   const Decision down = send(state, shortRelease(Button::FrontRight));
   EXPECT_EQ(down.action, Action::PanDown);
   EXPECT_TRUE(down.consumed);
   EXPECT_TRUE(down.viewportChanged);
-  EXPECT_EQ(state.viewport.offsetY, 160);
+  EXPECT_EQ(state.viewport.offsetY, 20);
 
   const Decision up = send(state, shortRelease(Button::FrontLeft));
   EXPECT_EQ(up.action, Action::PanUp);
@@ -320,19 +324,19 @@ TEST(XtcZoomInput, EveryNavigationButtonWrapsAndKeepsZoomActive) {
   struct ButtonCase {
     Button button;
     Action action;
-    int32_t xs[4];
-    int32_t ys[4];
+    int32_t xs[9];
+    int32_t ys[9];
   };
   const ButtonCase cases[] = {
-      {Button::Confirm, Action::PanRight, {160, 0, 160, 0}, {0, 160, 160, 0}},
-      {Button::Back, Action::PanLeft, {160, 0, 160, 0}, {160, 160, 0, 0}},
-      {Button::FrontRight, Action::PanDown, {0, 160, 160, 0}, {160, 0, 160, 0}},
-      {Button::FrontLeft, Action::PanUp, {160, 160, 0, 0}, {160, 0, 160, 0}},
+      {Button::Confirm, Action::PanRight, {20, 40, 0, 20, 40, 0, 20, 40, 0}, {0, 0, 20, 20, 20, 40, 40, 40, 0}},
+      {Button::Back, Action::PanLeft, {40, 20, 0, 40, 20, 0, 40, 20, 0}, {40, 40, 40, 20, 20, 20, 0, 0, 0}},
+      {Button::FrontRight, Action::PanDown, {0, 0, 20, 20, 20, 40, 40, 40, 0}, {20, 40, 0, 20, 40, 0, 20, 40, 0}},
+      {Button::FrontLeft, Action::PanUp, {40, 40, 40, 20, 20, 20, 0, 0, 0}, {40, 20, 0, 40, 20, 0, 40, 20, 0}},
   };
   for (const auto& test : cases) {
     ViewState state;
-    enterZoom(state);
-    for (int step = 0; step < 4; ++step) {
+    enterZoom(state, 40, 40, 40, 40);
+    for (int step = 0; step < 9; ++step) {
       const Decision decision = send(state, shortRelease(test.button));
       EXPECT_EQ(decision.action, test.action);
       EXPECT_TRUE(decision.consumed);
@@ -699,7 +703,12 @@ TEST(XtcZoomInput, RotationHandlerUsesFitWidthAndPreservesPanBoundaryResults) {
   EXPECT_EQ(firstDown.panResult, xtczoom::PanResult::Moved);
   EXPECT_TRUE(firstDown.consumed);
   EXPECT_TRUE(firstDown.viewportChanged);
+  expectOffsets(state, 0, 240);
+
+  EXPECT_EQ(send(state, shortRelease(Button::FrontRight)).panResult, xtczoom::PanResult::Moved);
   expectOffsets(state, 0, 480);
+  EXPECT_EQ(send(state, shortRelease(Button::FrontRight)).panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 720);
 
   const Decision lastDown = send(state, shortRelease(Button::FrontRight));
   EXPECT_EQ(lastDown.panResult, xtczoom::PanResult::Moved);
@@ -714,8 +723,12 @@ TEST(XtcZoomInput, RotationHandlerUsesFitWidthAndPreservesPanBoundaryResults) {
   const Decision firstUp = send(state, shortRelease(Button::FrontLeft));
   EXPECT_EQ(firstUp.action, Action::PanUp);
   EXPECT_EQ(firstUp.panResult, xtczoom::PanResult::Moved);
-  expectOffsets(state, 0, 374);
+  expectOffsets(state, 0, 720);
 
+  EXPECT_EQ(send(state, shortRelease(Button::FrontLeft)).panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 480);
+  EXPECT_EQ(send(state, shortRelease(Button::FrontLeft)).panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 240);
   const Decision top = send(state, shortRelease(Button::FrontLeft));
   EXPECT_EQ(top.panResult, xtczoom::PanResult::Moved);
   expectOffsets(state, 0, 0);

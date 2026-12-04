@@ -33,10 +33,19 @@ single tap to act without waiting for a possible second tap.
 
 ## XTC and XTCH reader modes
 
-This feature is available on the **Xteink X3 and original X4** e-readers,
-including X3 units that use the newer UC8279 display controller. It is not
+In Normal mode on all supported devices, a page wider than the screen is scaled
+down to fit the screen width. Pages that already fit are unchanged. If a scaled
+page is at most 10 pixels taller than the available screen area, it is scaled a
+little further to fit and centered. For taller pages, the page-turn buttons move
+through the page by about half the screen height. At the bottom, the next press
+opens the next page at its top. At the top, a backward press opens the previous
+page at its bottom. Bluetooth remote page turns still change pages without
+panning.
+
+The explicit Zoom and Rotation modes are available on the **Xteink X3 and original X4** e-readers,
+including X3 units that use the newer UC8279 display controller. They are not
 available on the **X4 Pro** or **X4 Classic**. In an XTC or XTCH book, **short
-press Confirm** opens the reader menu. **Chapters** appears when the book has
+press Confirm** opens the reader menu. **Select Chapter** appears when the book has
 selectable chapters. Choose **Zoom** or **Rotation**; these modes are mutually
 exclusive. The **Long-Confirm action** row chooses which mode a long Confirm
 enters from Normal mode. It defaults to Zoom. In either active mode, **long
@@ -44,22 +53,24 @@ press Back** or **long press Confirm** returns to portrait Normal mode.
 
 ### Zoom
 
-Zoom retains fixed 2× scaling. **Short press Back** pans left, **short press
-Confirm** pans right, **front Left** pans up, and **front Right** pans down.
-Navigation wraps among the four page corners. An image axis that fits inside
-the zoom viewport stays centered; navigation cycles through the remaining
-views. Side page buttons continue to turn pages, and each new page starts at
-the top-left corner.
+Zoom magnifies the Normal-mode page by 2×. **Short press Back** pans left,
+**short press Confirm** pans right, **front Left** pans up, and **front Right**
+pans down. Each press moves about half a screen. A page that fills the Normal
+viewport has a 3×3 grid of views. A taller page has additional vertical views
+so no section is skipped. At an edge, navigation wraps to the next column or
+row. An image axis that fits inside the
+zoom viewport stays centered. Side page buttons continue to turn pages, and
+each new page starts at the top-left corner.
 
 ### Rotation
 
 Rotation fits the original page width to the landscape screen width while
 preserving its aspect ratio. The visible screen is a vertical viewport over the
-scaled page. It starts counter-clockwise at the top of the page. **Short press Back** or
-**short press Confirm** switches between clockwise and counter-clockwise
+scaled page. It starts counter-clockwise at the top of the page. **Short press
+Back** or **short press Confirm** switches between clockwise and counter-clockwise
 landscape and returns to the top. Logical front **Left** and **Right** pan
-vertically; on the default button layout these are the physical navigation
-buttons on the right, but remapping can change their positions. At the bottom,
+vertically by about half the screen; on the default button layout these are the
+physical navigation buttons on the right, but remapping can change their positions. At the bottom,
 Down enters the next page at its top; at the top, Up enters the previous page at
 its bottom. There is no within-page wrap. The configured Long-Confirm action
 affects entry from Normal mode only; it does not change how an active mode exits.

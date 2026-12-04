@@ -180,6 +180,50 @@ TEST_F(MappedInputSeamsTest, genuine_long_side_hold_owns_its_release) {
   EXPECT_FALSE(zoomTurn().next) << "owned long-press release produced a second page turn";
 }
 
+TEST_F(MappedInputSeamsTest, end_menu_ignores_owned_side_release_but_accepts_fresh_click) {
+  for (const auto raw : {kUp, kDown}) {
+    gpio.resetForTest();
+    MappedInputManager manager{gpio, renderer};
+    const auto nav = raw == kUp ? MappedInputManager::Button::NavPrevious : MappedInputManager::Button::NavNext;
+    at(0);
+    gpio.press(raw);
+    manager.update();
+    at(ReaderUtils::SKIP_HOLD_MS);
+    manager.update();
+    const auto turn = ReaderUtils::detectPageTurn(manager, false, true);
+    ASSERT_TRUE(turn.prev || turn.next);
+    at(ReaderUtils::SKIP_HOLD_MS + 50);
+    gpio.release(raw);
+    manager.update();
+    EXPECT_FALSE(ReaderUtils::endMenuNavigationTriggered(manager, nav, false));
+
+    at(ReaderUtils::SKIP_HOLD_MS + 100);
+    gpio.press(raw);
+    manager.update();
+    at(ReaderUtils::SKIP_HOLD_MS + 150);
+    gpio.release(raw);
+    manager.update();
+    EXPECT_TRUE(ReaderUtils::endMenuNavigationTriggered(manager, nav, false));
+  }
+}
+
+TEST_F(MappedInputSeamsTest, end_menu_keeps_independent_release_in_owned_release_frame) {
+  gpio.press(kDown);
+  sample();
+  at(ReaderUtils::SKIP_HOLD_MS);
+  sample();
+  ASSERT_TRUE(zoomTurn().next);
+  gpio.press(kUp);
+  at(ReaderUtils::SKIP_HOLD_MS + 10);
+  sample();
+  gpio.release(kDown);
+  gpio.release(kUp);
+  at(ReaderUtils::SKIP_HOLD_MS + 20);
+  sample();
+  EXPECT_FALSE(ReaderUtils::endMenuNavigationTriggered(input, MappedInputManager::Button::NavNext, false));
+  EXPECT_TRUE(ReaderUtils::endMenuNavigationTriggered(input, MappedInputManager::Button::NavPrevious, false));
+}
+
 // A short side click is still a release-triggered page turn.
 TEST_F(MappedInputSeamsTest, short_side_press_turns_once_on_release) {
   gpio.press(kDown);

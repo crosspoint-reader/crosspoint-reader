@@ -7,12 +7,13 @@ reimplementing their JSON/defaulting policy in a test fixture.
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_H = (ROOT / "src/CrossPointSettings.h").read_text()
 SETTINGS_CPP = (ROOT / "src/CrossPointSettings.cpp").read_text()
-ARDUINOJSON = ROOT / ".pio/libdeps/default/ArduinoJson/src"
+ARDUINOJSON = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / ".pio/libdeps/default/ArduinoJson/src"
 
 
 def statement_with(text: str, needle: str) -> str:

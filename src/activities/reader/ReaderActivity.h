@@ -66,13 +66,11 @@ class ReaderActivity : public Activity {
   virtual bool suppressesBackNavigation() const { return false; }
   virtual bool usesZoomButtonInput() const { return false; }
 #endif
-#if XTC_ZOOM_SUPPORTED
   // A same-page redraw must not restart reading dwell. EPUB keeps per-render accounting.
   virtual bool getSessionPageIdentity(uint32_t& identity) const {
     (void)identity;
     return false;
   }
-#endif
   // A Bluetooth remote asks for the reader menu (true) or a new clipping (false).
   virtual bool remoteShortcut(bool /*readerMenu*/) { return false; }
   virtual bool isAtEndOfBook() const = 0;
@@ -95,8 +93,8 @@ class ReaderActivity : public Activity {
 #if XTC_ZOOM_SUPPORTED
   // Pair a page mutation and session note under one lock; the base loop then skips its note.
   void recordPageTurnLocked(bool forward, bool succeeded);
-  void completeSessionRender();
 #endif
+  void completeSessionRender();
   void flushReaderSession();
 
  public:

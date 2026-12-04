@@ -70,6 +70,7 @@ void ReaderActivity::recordPageTurnLocked(const bool forward, const bool succeed
   readerSession.noteTurn(forward, succeeded);
   sessionTurnRecorded = true;
 }
+#endif
 
 void ReaderActivity::completeSessionRender() {
   uint32_t pageIdentity = 0;
@@ -79,7 +80,6 @@ void ReaderActivity::completeSessionRender() {
   }
   readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
 }
-#endif
 
 void ReaderActivity::onEnter() {
   Activity::onEnter();
@@ -313,20 +313,12 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-#if XTC_ZOOM_SUPPORTED
     completeSessionRender();
-#else
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
-#endif
     return;
   }
 
   renderBook();
-#if XTC_ZOOM_SUPPORTED
   completeSessionRender();
-#else
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
-#endif
 }
 
 bool ReaderActivity::handleForcedRefresh() {

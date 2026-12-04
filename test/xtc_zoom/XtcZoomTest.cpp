@@ -266,40 +266,38 @@ struct CenterCase {
 }  // namespace
 
 TEST(XtcZoomGeometry, EveryCornerWrapsInAllFourDirections) {
-  // Corners are top-left, top-right, bottom-left, bottom-right.
-  const int32_t xs[] = {0, 656, 0, 656};
-  const int32_t ys[] = {0, 0, 1284, 1284};
+  const int32_t xs[] = {0, 264, 528};
+  const int32_t ys[] = {0, 396, 792};
   struct DirectionCase {
     xtczoom::PanDirection direction;
     xtczoom::PanDirection reverse;
-    unsigned next[4];
   };
   const DirectionCase cases[] = {
-      {xtczoom::PanDirection::Right, xtczoom::PanDirection::Left, {1, 2, 3, 0}},
-      {xtczoom::PanDirection::Left, xtczoom::PanDirection::Right, {3, 0, 1, 2}},
-      {xtczoom::PanDirection::Down, xtczoom::PanDirection::Up, {2, 3, 1, 0}},
-      {xtczoom::PanDirection::Up, xtczoom::PanDirection::Down, {3, 2, 0, 1}},
+      {xtczoom::PanDirection::Right, xtczoom::PanDirection::Left},
+      {xtczoom::PanDirection::Left, xtczoom::PanDirection::Right},
+      {xtczoom::PanDirection::Down, xtczoom::PanDirection::Up},
+      {xtczoom::PanDirection::Up, xtczoom::PanDirection::Down},
   };
   for (const auto& test : cases) {
-    for (unsigned corner = 0; corner < 4; ++corner) {
+    for (unsigned index = 0; index < 9; ++index) {
       SCOPED_TRACE(static_cast<int>(test.direction));
-      SCOPED_TRACE(corner);
-      auto viewport = xtczoom::topLeft(528, 792, 400, 300);
-      viewport.offsetX = xs[corner];
-      viewport.offsetY = ys[corner];
+      SCOPED_TRACE(index);
+      auto viewport = xtczoom::topLeft(528, 792, 528, 792);
+      viewport.offsetX = xs[index % 3];
+      viewport.offsetY = ys[index / 3];
       viewport.originX = 3;
       viewport.originY = 17;
       ASSERT_TRUE(xtczoom::pan(viewport, test.direction));
-      expectOffsets(viewport, xs[test.next[corner]], ys[test.next[corner]]);
       EXPECT_EQ(viewport.originX, 3);
       EXPECT_EQ(viewport.originY, 17);
+      expectBoundedMapping(viewport);
       ASSERT_TRUE(xtczoom::pan(viewport, test.reverse));
-      expectOffsets(viewport, xs[corner], ys[corner]);
-      for (int step = 0; step < 4; ++step) {
+      expectOffsets(viewport, xs[index % 3], ys[index / 3]);
+      for (int step = 0; step < 9; ++step) {
         ASSERT_TRUE(xtczoom::pan(viewport, test.direction));
         expectBoundedMapping(viewport);
       }
-      expectOffsets(viewport, xs[corner], ys[corner]);
+      expectOffsets(viewport, xs[index % 3], ys[index / 3]);
     }
   }
 }
@@ -332,8 +330,8 @@ TEST(XtcZoomGeometry, CenterTableMatchesScaleTwoAndSignedOffsets) {
 TEST(XtcZoomGeometry, RepeatedNavigationCyclesThroughCorners) {
   for (const xtczoom::PanDirection direction : {xtczoom::PanDirection::Left, xtczoom::PanDirection::Right,
                                                 xtczoom::PanDirection::Up, xtczoom::PanDirection::Down}) {
-    xtczoom::Viewport viewport = xtczoom::topLeft(528, 792, 400, 300);
-    for (int step = 0; step < 64; ++step) {
+    xtczoom::Viewport viewport = xtczoom::topLeft(528, 792, 528, 792);
+    for (int step = 0; step < 72; ++step) {
       ASSERT_TRUE(xtczoom::pan(viewport, direction));
       expectBoundedMapping(viewport);
     }
@@ -365,9 +363,10 @@ TEST(XtcZoomGeometry, SmallerScaledAxesCenterAndDoNotPan) {
                                xtczoom::PanDirection::Down}) {
     auto oneAxis = xtczoom::topLeft(100, 792, 528, 792);
     ASSERT_TRUE(xtczoom::pan(oneAxis, direction));
-    expectOffsets(oneAxis, -164, 792);
+    const bool forward = direction == xtczoom::PanDirection::Right || direction == xtczoom::PanDirection::Down;
+    expectOffsets(oneAxis, -164, forward ? 396 : 792);
     ASSERT_TRUE(xtczoom::pan(oneAxis, direction));
-    expectOffsets(oneAxis, -164, 0);
+    expectOffsets(oneAxis, -164, forward ? 792 : 396);
   }
 
   // A scaled axis exactly matching the viewport has no scroll range.
@@ -380,19 +379,19 @@ TEST(XtcZoomGeometry, SmallerScaledAxesCenterAndDoNotPan) {
   }
 }
 
-TEST(XtcZoomGeometry, OnePixelViewportSnapsToEachEdge) {
+TEST(XtcZoomGeometry, OnePixelViewportAdvancesWithoutSkippingPixels) {
   {
     xtczoom::Viewport viewport = xtczoom::topLeft(10, 10, 1, 1);
     expectOffsets(viewport, 0, 0);
 
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Right));
-    EXPECT_EQ(viewport.offsetX, 19);
+    EXPECT_EQ(viewport.offsetX, 1);
     EXPECT_EQ(viewport.offsetY, 0);
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Right));
-    expectOffsets(viewport, 0, 19);
+    expectOffsets(viewport, 2, 0);
 
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Left));
-    expectOffsets(viewport, 19, 0);
+    expectOffsets(viewport, 1, 0);
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Left));
     expectOffsets(viewport, 0, 0);
   }
@@ -400,13 +399,13 @@ TEST(XtcZoomGeometry, OnePixelViewportSnapsToEachEdge) {
   {
     xtczoom::Viewport viewport = xtczoom::topLeft(10, 10, 1, 1);
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
-    EXPECT_EQ(viewport.offsetY, 19);
+    EXPECT_EQ(viewport.offsetY, 1);
     EXPECT_EQ(viewport.offsetX, 0);
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
-    expectOffsets(viewport, 19, 0);
+    expectOffsets(viewport, 0, 2);
 
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Up));
-    expectOffsets(viewport, 0, 19);
+    expectOffsets(viewport, 0, 1);
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Up));
     expectOffsets(viewport, 0, 0);
   }
@@ -414,19 +413,105 @@ TEST(XtcZoomGeometry, OnePixelViewportSnapsToEachEdge) {
 
 TEST(XtcZoomGeometry, OddDimensionsWrapAtExactImageEdges) {
   auto viewport = xtczoom::topLeft(5, 3, 6, 4);
-  const int32_t xs[] = {4, 0, 4, 0};
-  const int32_t ys[] = {0, 2, 2, 0};
-  for (unsigned step = 0; step < 4; ++step) {
+  const int32_t xs[] = {3, 4, 0, 3, 4, 0};
+  const int32_t ys[] = {0, 0, 2, 2, 2, 0};
+  for (unsigned step = 0; step < 6; ++step) {
     ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Right));
     expectOffsets(viewport, xs[step], ys[step]);
     expectBoundedMapping(viewport);
   }
   auto oddViewport = xtczoom::topLeft(10, 10, 7, 7);
   ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Right));
+  expectOffsets(oddViewport, 4, 0);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Right));
+  expectOffsets(oddViewport, 8, 0);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Right));
+  expectOffsets(oddViewport, 12, 0);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Right));
   expectOffsets(oddViewport, 13, 0);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Down));
+  expectOffsets(oddViewport, 13, 4);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Down));
+  expectOffsets(oddViewport, 13, 8);
+  ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Down));
+  expectOffsets(oddViewport, 13, 12);
   ASSERT_TRUE(xtczoom::pan(oddViewport, xtczoom::PanDirection::Down));
   expectOffsets(oddViewport, 13, 13);
   expectBoundedMapping(oddViewport);
+}
+
+TEST(XtcZoomGeometry, HalfScreenZoomVisitsThreeByThreeGrid) {
+  auto viewport = xtczoom::topLeft(528, 792, 528, 792);
+  const int64_t xs[] = {0, 264, 528};
+  const int64_t ys[] = {0, 396, 792};
+  for (const int64_t y : ys) {
+    for (const int64_t x : xs) {
+      EXPECT_EQ(viewport.offsetX, x);
+      EXPECT_EQ(viewport.offsetY, y);
+      ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Right));
+    }
+  }
+  expectOffsets(viewport, 0, 0);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Left));
+  expectOffsets(viewport, 528, 792);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Left));
+  expectOffsets(viewport, 264, 792);
+}
+
+TEST(XtcZoomGeometry, HalfScreenOddViewportHasReversibleThreePositions) {
+  auto viewport = xtczoom::topLeft(400, 793, 400, 793);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
+  EXPECT_EQ(viewport.offsetY, 397);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
+  EXPECT_EQ(viewport.offsetY, 793);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Up));
+  EXPECT_EQ(viewport.offsetY, 397);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Up));
+  EXPECT_EQ(viewport.offsetY, 0);
+}
+
+TEST(XtcZoomGeometry, HalfScreenVerticalPagingReachesEdgeBeforePageTurn) {
+  auto viewport = xtczoom::fitWidth(528, 1584, 528, 792);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 396);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 792);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::NextPage);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 396);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 0);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::PreviousPage);
+}
+
+TEST(XtcZoomGeometry, FittedTallPageCoversEveryVerticalWindowInBothDirections) {
+  auto viewport = xtczoom::zoomFittedPage(101, 301, 53, 61);
+  ASSERT_EQ(viewport.scaledWidth, 106u);
+  ASSERT_EQ(viewport.scaledHeight, 316u);
+  const int64_t offsets[] = {31, 62, 93, 124, 155, 186, 217, 248, 255};
+  for (const int64_t expected : offsets) {
+    const int64_t previous = viewport.offsetY;
+    ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
+    EXPECT_EQ(viewport.offsetY, expected);
+    EXPECT_LE(viewport.offsetY - previous, viewport.viewportHeight);
+  }
+  for (const int64_t expected : {int64_t{248}, int64_t{217}, int64_t{186}, int64_t{155}, int64_t{124}, int64_t{93},
+                                 int64_t{62}, int64_t{31}, int64_t{0}}) {
+    const int64_t previous = viewport.offsetY;
+    ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Up));
+    EXPECT_EQ(viewport.offsetY, expected);
+    EXPECT_LE(previous - viewport.offsetY, viewport.viewportHeight);
+  }
+}
+
+TEST(XtcZoomGeometry, FittedZoomKeepsLargeDimensionsBounded) {
+  auto viewport = xtczoom::zoomFittedPage(1, 65535, 528, 792);
+  EXPECT_EQ(viewport.scaledWidth, 2u);
+  EXPECT_EQ(viewport.scaledHeight, 131070u);
+  EXPECT_EQ(viewport.offsetX, -263);
+  ASSERT_TRUE(xtczoom::pan(viewport, xtczoom::PanDirection::Down));
+  EXPECT_EQ(viewport.offsetY, 396);
+  expectBoundedMapping(viewport);
 }
 
 TEST(XtcZoomGeometry, OversizedAndTinySourcesKeepEveryCornerBounded) {
@@ -578,14 +663,22 @@ TEST(XtcZoomGeometry, FitWidthLandscapePansAcrossEveryPageStripWithoutWrapping) 
   EXPECT_EQ(viewport.offsetX, 0);
   EXPECT_EQ(viewport.offsetY, 0);
   EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 240);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
   EXPECT_EQ(viewport.offsetY, 480);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 720);
   EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
   EXPECT_EQ(viewport.offsetY, 854);
   EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::NextPage);
   EXPECT_EQ(viewport.offsetY, 854);
 
   EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
-  EXPECT_EQ(viewport.offsetY, 374);
+  EXPECT_EQ(viewport.offsetY, 720);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 480);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 240);
   EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
   EXPECT_EQ(viewport.offsetY, 0);
   EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::PreviousPage);
@@ -602,6 +695,8 @@ TEST(XtcZoomSampling, FitWidthUsesBoundedRationalSamplingAcrossTheOriginalImage)
   EXPECT_EQ(sourceY, 0);
 
   xtczoom::Viewport bottom = viewport;
+  ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
+  ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
   ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
   ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
   ASSERT_TRUE(xtczoom::mapPixel(bottom, 799, 479, sourceX, sourceY));
@@ -625,7 +720,7 @@ TEST(XtcZoomGeometry, FitWidthUsesWideIntermediateForLargeScaledExtents) {
   EXPECT_EQ(viewport.offsetY, 0);
 
   EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
-  EXPECT_EQ(viewport.offsetY, 65535);
+  EXPECT_EQ(viewport.offsetY, 32768);
 
   uint16_t sourceX = 0;
   uint16_t sourceY = 0;

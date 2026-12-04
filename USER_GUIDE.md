@@ -692,10 +692,12 @@ saved and chooses which mode a long Confirm enters from Normal mode. It defaults
 to Zoom. In either active mode, **long press Back** or **long press Confirm**
 returns to portrait Normal mode.
 
-**Zoom** uses fixed 2× scaling. **Short press Back** pans left, **short press
+**Zoom** magnifies the Normal-mode page by 2×. **Short press Back** pans left, **short press
 Confirm** pans right, **front Left** pans up, and **front Right** pans down.
-Navigation wraps among the four page corners. Side page buttons continue to
-turn pages, and each new page starts at the top-left corner.
+Each press moves about half a screen. A page that fills the Normal viewport has
+a 3×3 grid of views; taller pages have additional vertical views. Navigation wraps
+at the edges. Side page buttons continue to turn pages, and each new page starts
+at the top-left corner.
 
 **Rotation** fits the original page width to the landscape screen width while
 preserving its aspect ratio. The visible screen is a vertical viewport over the
@@ -732,8 +734,8 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### System Navigation
 
-These controls describe EPUB reading. XTC and XTCH use Confirm to open the
-reader menu. See [XTC and XTCH Reader Modes](#xtc-and-xtch-reader-modes).
+These controls describe EPUB reading. XTC and XTCH controls vary by device and
+reader mode. See [XTC and XTCH Reader Modes](#xtc-and-xtch-reader-modes).
 
 * **Return to Home:** Press the **Back** button to close the book and return to the **[Home](#31-home-screen)** screen.
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.
