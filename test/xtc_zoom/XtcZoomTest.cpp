@@ -164,7 +164,7 @@ ScaledImage scaleNearest(const SourceImage& source) {
   return scaled;
 }
 
-void expectOffsets(const xtczoom::Viewport& viewport, int32_t offsetX, int32_t offsetY) {
+void expectOffsets(const xtczoom::Viewport& viewport, int64_t offsetX, int64_t offsetY) {
   EXPECT_EQ(viewport.offsetX, offsetX);
   EXPECT_EQ(viewport.offsetY, offsetY);
 }
@@ -178,8 +178,8 @@ void expectViewportMatchesReference(const SourceImage& source, const ScaledImage
 
   for (int32_t destY = 0; destY < static_cast<int32_t>(viewport.viewportHeight); ++destY) {
     for (int32_t destX = 0; destX < static_cast<int32_t>(viewport.viewportWidth); ++destX) {
-      const int32_t scaledX = viewport.offsetX + destX;
-      const int32_t scaledY = viewport.offsetY + destY;
+      const int64_t scaledX = viewport.offsetX + destX;
+      const int64_t scaledY = viewport.offsetY + destY;
       const bool inImage = scaledX >= 0 && scaledY >= 0 && scaledX < scaled.width && scaledY < scaled.height;
 
       uint16_t sourceX = 0;
@@ -566,5 +566,79 @@ TEST(XtcZoomSampling, BackgroundOutsideScaledImageStaysUnmapped) {
       EXPECT_EQ(sourceY, 0);
       EXPECT_EQ(source.values[0], 0u);  // 2-bit XTCH: 0 is white.
     }
+  }
+}
+
+TEST(XtcZoomGeometry, FitWidthLandscapePansAcrossEveryPageStripWithoutWrapping) {
+  xtczoom::Viewport viewport = xtczoom::fitWidth(480, 800, 800, 480);
+  EXPECT_EQ(viewport.imageWidth, 480);
+  EXPECT_EQ(viewport.imageHeight, 800);
+  EXPECT_EQ(viewport.viewportWidth, 800);
+  EXPECT_EQ(viewport.viewportHeight, 480);
+  EXPECT_EQ(viewport.offsetX, 0);
+  EXPECT_EQ(viewport.offsetY, 0);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 480);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 854);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::NextPage);
+  EXPECT_EQ(viewport.offsetY, 854);
+
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 374);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 0);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::PreviousPage);
+  EXPECT_EQ(viewport.offsetY, 0);
+}
+
+TEST(XtcZoomSampling, FitWidthUsesBoundedRationalSamplingAcrossTheOriginalImage) {
+  const xtczoom::Viewport viewport = xtczoom::fitWidth(480, 800, 800, 480);
+
+  uint16_t sourceX = 0;
+  uint16_t sourceY = 0;
+  ASSERT_TRUE(xtczoom::mapPixel(viewport, 0, 0, sourceX, sourceY));
+  EXPECT_EQ(sourceX, 0);
+  EXPECT_EQ(sourceY, 0);
+
+  xtczoom::Viewport bottom = viewport;
+  ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
+  ASSERT_EQ(xtczoom::panRotated(bottom, true), xtczoom::PanResult::Moved);
+  ASSERT_TRUE(xtczoom::mapPixel(bottom, 799, 479, sourceX, sourceY));
+  EXPECT_LT(sourceX, 480);
+  EXPECT_LT(sourceY, 800);
+  EXPECT_EQ(sourceX, 479);
+  EXPECT_EQ(sourceY, 799);
+}
+
+TEST(XtcZoomGeometry, FitWidthCentersShortPagesAndReportsTheirEdges) {
+  xtczoom::Viewport viewport = xtczoom::fitWidth(480, 100, 800, 480);
+  EXPECT_EQ(viewport.offsetY, -156);
+  EXPECT_EQ(xtczoom::panRotated(viewport, false), xtczoom::PanResult::PreviousPage);
+  EXPECT_EQ(viewport.offsetY, -156);
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::NextPage);
+  EXPECT_EQ(viewport.offsetY, -156);
+}
+
+TEST(XtcZoomGeometry, FitWidthUsesWideIntermediateForLargeScaledExtents) {
+  xtczoom::Viewport viewport = xtczoom::fitWidth(1, 65535, 65535, 65535);
+  EXPECT_EQ(viewport.offsetY, 0);
+
+  EXPECT_EQ(xtczoom::panRotated(viewport, true), xtczoom::PanResult::Moved);
+  EXPECT_EQ(viewport.offsetY, 65535);
+
+  uint16_t sourceX = 0;
+  uint16_t sourceY = 0;
+  ASSERT_TRUE(xtczoom::mapPixel(viewport, 0, 0, sourceX, sourceY));
+  EXPECT_EQ(sourceX, 0);
+  EXPECT_LT(sourceY, 65535);
+}
+
+TEST(XtcZoomSampling, FitWidthZeroDimensionsMapNoSourcePixels) {
+  uint16_t sourceX = 0;
+  uint16_t sourceY = 0;
+  for (const xtczoom::Viewport viewport : {xtczoom::fitWidth(0, 800, 800, 480), xtczoom::fitWidth(480, 0, 800, 480),
+                                           xtczoom::fitWidth(480, 800, 0, 480), xtczoom::fitWidth(480, 800, 800, 0)}) {
+    EXPECT_FALSE(xtczoom::mapPixel(viewport, 0, 0, sourceX, sourceY));
   }
 }

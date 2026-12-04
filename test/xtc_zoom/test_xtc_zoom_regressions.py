@@ -102,7 +102,6 @@ BLACKLIST = {
     "renderPage",
     "getStatusBarInfo",
     "renderStatusBarOverlay",
-    "getScreenshotInfo",
     "applyInitialOrientation",
 }
 
@@ -163,6 +162,33 @@ def extract_methods(text: str, class_name: str) -> list[tuple[str, str]]:
     return methods
 
 
+def extract_render_current_pass(text: str) -> str:
+    """Capture renderPage's real pass-routing lambda as a narrow harness method."""
+    start = text.index("const auto renderCurrentPass = [&](const xtcpage::RenderPass pass) {")
+    brace = text.index("{", start)
+    depth = 0
+    end = brace
+    while end < len(text):
+        if text[end] == "{":
+            depth += 1
+        elif text[end] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        end += 1
+    assert end < len(text), "renderCurrentPass lambda has no closing brace"
+    body = text[brace + 1 : end].replace("pageBuffer.get()", "pageBuffer")
+    return (
+        "bool XtcReaderActivity::renderCurrentPassForTest(const uint8_t* pageBuffer, size_t pageBufferSize, "
+        "uint16_t pageWidth, uint16_t pageHeight, uint8_t bitDepth, xtcpage::RenderPass pass) {"
+        + body
+        + "}"
+    )
+
+
+RENDER_CURRENT_PASS = extract_render_current_pass(ACTIVITY_CPP)
+
+
 def declaration(definition: str, class_name: str) -> str:
     match = re.search(re.escape(class_name) + r"::(\w+)\s*\(", definition)
     assert match is not None
@@ -189,6 +215,8 @@ missing_ra_methods = REQUIRED_RA_METHODS - set(RA_METHODS)
 assert not missing_ra_methods, f"ReaderActivity methods not found: {sorted(missing_ra_methods)}"
 REQUIRED_METHODS = {
     "handleZoomInput",
+    "openReaderMenu",
+    "setViewModeLocked",
     "pageTurn",
     "skipPages",
     "remotePageTurn",
@@ -219,7 +247,9 @@ HARNESS = r"""
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -231,6 +261,7 @@ HARNESS = r"""
 
 #include "XtcZoom.h"
 #include "XtcZoomBuild.h"
+#include "XtcPageRender.h"
 #include "ReaderSession.h"
 
 #define LOG_ERR(tag, ...) do { (void)(tag); } while (0)
@@ -282,6 +313,7 @@ struct CrossPointSettings {
   };
 
   uint8_t longPressButtonBehavior = CHAPTER_SKIP;
+  uint8_t xtcLongConfirmAction = 0;
   uint8_t tiltPageTurn = 0;
   bool backShortToFileBrowser = false;
   SHORT_PWRBTN shortPwrBtn = SHORT_PWRBTN::IGNORE;
@@ -606,9 +638,14 @@ struct HeldLock {
 struct PageResult {
   uint32_t page = 0;
 };
+struct MenuResult {
+  int action = -1;
+  uint8_t orientation = 0;
+  uint8_t pageTurnOption = 0;
+};
 struct ActivityResult {
   bool isCancelled = false;
-  std::variant<PageResult> data;
+  std::variant<PageResult, MenuResult> data;
 };
 using ActivityResultHandler = std::function<void(const ActivityResult&)>;
 
@@ -620,6 +657,16 @@ struct PageInfo {
 };
 inline const char* errorToString(int) { return ""; }
 }  // namespace xtc
+
+struct ScreenshotInfo {
+  enum class ReaderType { Xtc };
+  ReaderType readerType = ReaderType::Xtc;
+  char title[64]{};
+  uint32_t totalPages = 0;
+  uint32_t progressPercent = 0;
+  uint32_t endProgressPercent = 0;
+  int currentPage = 0;
+};
 
 // The initial-progress checks load a book that has no progress.bin yet.
 class HalFile {
@@ -642,16 +689,21 @@ struct Xtc {
   uint16_t pageWidth = 528;
   uint16_t pageHeight = 792;
   uint8_t pageBitDepth = 1;
+  std::vector<xtc::PageInfo> pageGeometry;
   mutable int pageInfoCalls = 0;
   std::string cachePath = "/.crosspoint/cache";
 
   bool hasChapters() const { return !chapters.empty(); }
+  std::string getTitle() const { return "rotation test"; }
   const std::vector<int>& getChapters() const { return chapters; }
   uint32_t getPageCount() const { return pageCount; }
+  uint32_t calculateProgress(uint32_t page) const {
+    return pageCount == 0 ? 0 : (page + 1u) * 100u / pageCount;
+  }
   std::string getCachePath() const { return cachePath; }
-  bool getPageInfo(uint32_t, xtc::PageInfo& info) const {
+  bool getPageInfo(uint32_t page, xtc::PageInfo& info) const {
     ++pageInfoCalls;
-    info = xtc::PageInfo{pageWidth, pageHeight, pageBitDepth};
+    info = page < pageGeometry.size() ? pageGeometry[page] : xtc::PageInfo{pageWidth, pageHeight, pageBitDepth};
     return true;
   }
   int getLastError() const { return 0; }
@@ -662,9 +714,30 @@ struct XtcReaderChapterSelectionActivity {
   explicit XtcReaderChapterSelectionActivity(Args&&...) {}
 };
 
+struct XtcReaderMenuActivity {
+  enum class Action : int { Chapters, Zoom, Rotation };
+  static bool lastHasChapters;
+  XtcReaderMenuActivity(GfxRenderer&, MappedInputManager&, bool hasChapters) { lastHasChapters = hasChapters; }
+};
+bool XtcReaderMenuActivity::lastHasChapters = false;
+
+template <typename T, typename... Args>
+std::unique_ptr<T> makeUniqueNoThrow(Args&&... args) {
+  return std::make_unique<T>(std::forward<Args>(args)...);
+}
+
 struct GfxRenderer {
+  enum class Orientation { Portrait, LandscapeClockwise, LandscapeCounterClockwise };
+  struct Pixel {
+    uint16_t x;
+    uint16_t y;
+    bool black;
+  };
   int width = 528;
   int height = 792;
+  Orientation orientation = Orientation::Portrait;
+  int orientationChanges = 0;
+  std::vector<Pixel> drawnPixels;
   // X3/X4 portrait bezel insets from BoardConfig::ViewableInsets defaults.
   int insetTop = 0;
   int insetRight = 0;
@@ -672,6 +745,14 @@ struct GfxRenderer {
   int insetLeft = 0;
   int getScreenWidth() const { return width; }
   int getScreenHeight() const { return height; }
+  void setOrientation(Orientation next) {
+    orientation = next;
+    ++orientationChanges;
+    const bool landscape = next == Orientation::LandscapeClockwise || next == Orientation::LandscapeCounterClockwise;
+    width = landscape ? 792 : 528;
+    height = landscape ? 528 : 792;
+  }
+  void drawPixel(uint16_t x, uint16_t y, bool black) { drawnPixels.push_back(Pixel{x, y, black}); }
   void getOrientedViewableTRBL(int* top, int* right, int* bottom, int* left) const {
     *top = insetTop;
     *right = insetRight;
@@ -760,6 +841,9 @@ struct ReaderActivity {
   int updateCount = 0;
   int goHomeCount = 0;
   bool sessionTurnRecorded = false;
+  int chapterMenuLaunches = 0;
+  int readerMenuLaunches = 0;
+  int lastActivityKind = 0;
 
   void onGoHome() { ++goHomeCount; }
   virtual void onExit() {}
@@ -822,6 +906,7 @@ struct ReaderActivity {
 class XtcReaderActivity : public ReaderActivity {
  public:
   enum class StatusBarOverlayPosition { Bottom, Top };
+  enum class PageEntry { Top, Bottom };
 
   struct StatusBarBand {
     bool visible = false;
@@ -839,6 +924,7 @@ class XtcReaderActivity : public ReaderActivity {
   std::shared_ptr<Xtc> xtc = std::make_shared<Xtc>();
   TrackedPage currentPage;
   xtczoom::ViewState zoom;
+  PageEntry pageEntry = PageEntry::Top;
   uint32_t zoomPage = UINT32_MAX;
   std::atomic<uint32_t> pendingProgressPage{UINT32_MAX};
   std::atomic<bool> viewportDirty{true};
@@ -885,16 +971,20 @@ class XtcReaderActivity : public ReaderActivity {
     // Mirrors src/activities/reader/XtcReaderActivity.h: owned front gesture
     // stays suppressed at end-of-book; only zoom without an owned front is
     // released there.
-    return frontPressOwnedMask != 0 || (zoom.active && !isAtEndOfBook());
+    return frontPressOwnedMask != 0 || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook());
   }
   bool suppressesBackNavigation() const override {
     return backHold.zoomOwned ||
-           (zoom.active && !isAtEndOfBook() && mappedInput.isPressed(MappedInputManager::Button::Back));
+           (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
+            mappedInput.isPressed(MappedInputManager::Button::Back));
   }
   bool usesZoomButtonInput() const override {
-    return zoom.active || frontPressOwnedMask != 0 || backHold.zoomOwned || confirmHold.zoomOwned ||
+    return zoom.mode != xtczoom::Mode::Normal || frontPressOwnedMask != 0 || backHold.zoomOwned ||
+           confirmHold.zoomOwned ||
            mappedInput.hasZoomOwnedInput();
   }
+  bool renderCurrentPassForTest(const uint8_t* pageBuffer, size_t pageBufferSize, uint16_t pageWidth,
+                                uint16_t pageHeight, uint8_t bitDepth, xtcpage::RenderPass pass);
 @SESSION_IDENTITY_OVERRIDE@
 
   // renderPage is deliberately blacklisted (it pulls the display renderer);
@@ -908,6 +998,13 @@ class XtcReaderActivity : public ReaderActivity {
   }
   template <typename T>
   void startActivityForResult(std::unique_ptr<T>&&, ActivityResultHandler handler) {
+    if constexpr (std::is_same_v<T, XtcReaderMenuActivity>) {
+      ++readerMenuLaunches;
+      lastActivityKind = 2;
+    } else if constexpr (std::is_same_v<T, XtcReaderChapterSelectionActivity>) {
+      ++chapterMenuLaunches;
+      lastActivityKind = 1;
+    }
     resultHandler = std::move(handler);
   }
 
@@ -915,6 +1012,8 @@ class XtcReaderActivity : public ReaderActivity {
 };
 
 @METHODS@
+
+@RENDER_CURRENT_PASS@
 
 @RA_METHODS@
 
@@ -927,6 +1026,20 @@ class PlainReader : public ReaderActivity {
 int fail(const char* message) {
   std::cerr << "FAIL: " << message << "\n";
   return 1;
+}
+
+struct RotationPanEventResultForTest {
+  bool consumed;
+  bool viewportChanged;
+};
+
+RotationPanEventResultForTest rotationPanEventForTest(XtcReaderActivity& activity, bool forward) {
+  xtczoom::ButtonEvent event;
+  event.button = forward ? xtczoom::Button::FrontRight : xtczoom::Button::FrontLeft;
+  event.released = true;
+  bool viewportChanged = false;
+  const bool consumed = activity.applyZoomEventLocked(event, viewportChanged);
+  return {consumed, viewportChanged};
 }
 
 bool waitBriefly(const std::atomic<bool>& done) {
@@ -1135,7 +1248,7 @@ int checkFrontHeldThroughZoomExit() {
   XtcReaderActivity activity;
   activity.xtc->pageCount = 20;
   activity.currentPage = 5;
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   activity.zoomPage = 5;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
@@ -1151,7 +1264,7 @@ int checkFrontHeldThroughZoomExit() {
   input.heldMs = 0;
   activity.loop();
   input.pressEdge = false;
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("test setup: front press did not leave zoom active");
   }
 
@@ -1168,7 +1281,7 @@ int checkFrontHeldThroughZoomExit() {
   input.heldMsByButton[leftIndex] = ReaderUtils::SKIP_HOLD_MS;
   input.heldMs = ReaderUtils::SKIP_HOLD_MS;
   activity.loop();
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("test setup: long Back did not exit zoom");
   }
   input.heldByButton[backIndex] = false;
@@ -1195,10 +1308,224 @@ int checkFrontHeldThroughZoomExit() {
   return 0;
 }
 
+void primeLongZoomButton(XtcReaderActivity& activity, MappedInputManager::Button button,
+                         unsigned long holdMs);
+
+void releaseConfirm(XtcReaderActivity& activity) {
+  activity.mappedInput.pressButton = MappedInputManager::Button::Confirm;
+  activity.mappedInput.pressEdge = true;
+  activity.handleFormatInput();
+  activity.mappedInput.pressEdge = false;
+  activity.mappedInput.releaseButton = MappedInputManager::Button::Confirm;
+  activity.mappedInput.releaseEdge = true;
+  activity.handleFormatInput();
+  activity.mappedInput.releaseEdge = false;
+}
+
+#if XTC_ZOOM_SUPPORTED
+int checkReaderMenuEntryAndResults() {
+  XtcReaderActivity rotation;
+  rotation.xtc->chapters = {1, 5};
+  releaseConfirm(rotation);
+  if (rotation.readerMenuLaunches != 1 || rotation.chapterMenuLaunches != 0 ||
+      rotation.lastActivityKind != 2 || !XtcReaderMenuActivity::lastHasChapters) {
+    return fail("fresh Confirm release did not open the chapter-capable reader menu");
+  }
+
+  ActivityResult selectedRotation;
+  selectedRotation.data = MenuResult{static_cast<int>(XtcReaderMenuActivity::Action::Rotation), 0, 0};
+  rotation.resultHandler(selectedRotation);
+  if (rotation.zoom.mode != xtczoom::Mode::Rotation ||
+      rotation.renderer.orientation != GfxRenderer::Orientation::LandscapeCounterClockwise) {
+    return fail("reader-menu Rotation result did not enter Rotation");
+  }
+
+  XtcReaderActivity zoom;
+  releaseConfirm(zoom);
+  ActivityResult selectedZoom;
+  selectedZoom.data = MenuResult{static_cast<int>(XtcReaderMenuActivity::Action::Zoom), 0, 0};
+  zoom.resultHandler(selectedZoom);
+  if (zoom.zoom.mode != xtczoom::Mode::Zoom || zoom.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+    return fail("reader-menu Zoom result did not enter Zoom");
+  }
+
+  XtcReaderActivity cancelled;
+  releaseConfirm(cancelled);
+  ActivityResult cancel;
+  cancel.isCancelled = true;
+  cancel.data = MenuResult{};
+  cancelled.resultHandler(cancel);
+  if (cancelled.zoom.mode != xtczoom::Mode::Normal || cancelled.readerMenuLaunches != 1) {
+    return fail("cancelling the reader menu changed the reader mode");
+  }
+
+  XtcReaderActivity chapters;
+  chapters.xtc->chapters = {1, 5};
+  releaseConfirm(chapters);
+  ActivityResult selectChapters;
+  selectChapters.data = MenuResult{static_cast<int>(XtcReaderMenuActivity::Action::Chapters), 0, 0};
+  chapters.resultHandler(selectChapters);
+  if (chapters.chapterMenuLaunches != 1 || chapters.lastActivityKind != 1) {
+    return fail("Chapters reader-menu result did not open the existing chapter activity");
+  }
+  ActivityResult chapterSelected;
+  chapterSelected.data = PageResult{7};
+  chapters.resultHandler(chapterSelected);
+  if (chapters.currentPage.load() != 7) {
+    return fail("chapter selection result did not update the reader page");
+  }
+
+  XtcReaderActivity chapterBack;
+  chapterBack.xtc->chapters = {1, 5};
+  chapterBack.currentPage = 4;
+  releaseConfirm(chapterBack);
+  chapterBack.resultHandler(selectChapters);
+  ActivityResult chapterCancelled;
+  chapterCancelled.isCancelled = true;
+  auto chapterHandler = std::move(chapterBack.resultHandler);
+  chapterHandler(chapterCancelled);
+  if (chapterBack.readerMenuLaunches != 2 || chapterBack.lastActivityKind != 2 ||
+      chapterBack.currentPage.load() != 4 || !chapterBack.chapterMenuTracking) {
+    return fail("Back from chapters did not return to the reader menu without changing the page");
+  }
+  auto reopenedMenuHandler = std::move(chapterBack.resultHandler);
+  reopenedMenuHandler(cancel);
+  if (chapterBack.readerMenuLaunches != 2 || chapterBack.chapterMenuTracking) {
+    return fail("Back from the reopened reader menu did not return to the page");
+  }
+
+  XtcReaderActivity noChapters;
+  noChapters.xtc->chapters.clear();
+  releaseConfirm(noChapters);
+  if (noChapters.readerMenuLaunches != 1 || XtcReaderMenuActivity::lastHasChapters) {
+    return fail("reader menu did not receive the missing-chapters state");
+  }
+  return 0;
+}
+
+int checkReaderMenuChapterDwellExclusion() {
+  XtcReaderActivity activity;
+  activity.xtc->pageCount = 20;
+  activity.xtc->chapters = {1, 5};
+  activity.currentPage = 5;
+
+  gMillis = 0;
+  gEpoch = 100;
+  {
+    RenderLock lock;
+    activity.completeSessionRenderForTest();
+  }
+
+  gMillis = 10000;
+  gEpoch = 110;
+  activity.openReaderMenu();
+  ActivityResult selectChapters;
+  selectChapters.data = MenuResult{static_cast<int>(XtcReaderMenuActivity::Action::Chapters), 0, 0};
+  activity.resultHandler(selectChapters);
+  if (activity.chapterMenuLaunches != 1) {
+    return fail("reader-menu Chapters result did not open its child for dwell test");
+  }
+
+  gMillis = 30000;
+  gEpoch = 130;
+  ActivityResult chapterCancelled;
+  chapterCancelled.isCancelled = true;
+  auto chapterHandler = std::move(activity.resultHandler);
+  chapterHandler(chapterCancelled);
+  if (activity.readerMenuLaunches != 2 || !activity.chapterMenuTracking) {
+    return fail("chapter cancellation did not reopen the reader menu and retain dwell exclusion");
+  }
+
+  gMillis = 40000;
+  gEpoch = 140;
+  ActivityResult menuCancelled;
+  menuCancelled.isCancelled = true;
+  auto menuHandler = std::move(activity.resultHandler);
+  menuHandler(menuCancelled);
+
+  {
+    RenderLock lock;
+    activity.readerSession.noteTurn(true, true);
+  }
+  gMillis = 45000;
+  gEpoch = 145;
+  {
+    RenderLock lock;
+    activity.completeSessionRenderForTest();
+  }
+  if (activity.session().durationSeconds() != 5u) {
+    return fail("menu-to-chapter dwell was counted or counted more than once");
+  }
+  return 0;
+}
+#endif
+
+int checkLongConfirmPreferenceEntry() {
+  struct Case {
+    uint8_t preference;
+    xtczoom::Mode expected;
+  };
+  const Case cases[] = {
+      {0, xtczoom::Mode::Zoom},
+      {1, xtczoom::Mode::Rotation},
+  };
+
+  for (const Case& testCase : cases) {
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 20;
+    activity.currentPage = 5;
+    SETTINGS.xtcLongConfirmAction = testCase.preference;
+    primeLongZoomButton(activity, MappedInputManager::Button::Confirm, ReaderUtils::SKIP_HOLD_MS);
+
+    if (!activity.handleZoomInput()) {
+      return fail("long Confirm shortcut was not consumed");
+    }
+    if (activity.zoom.mode != testCase.expected) {
+      return fail("long Confirm did not enter the selected reader mode");
+    }
+    if (activity.renderer.orientation !=
+        (testCase.expected == xtczoom::Mode::Rotation ? GfxRenderer::Orientation::LandscapeCounterClockwise
+                                                       : GfxRenderer::Orientation::Portrait)) {
+      return fail("long Confirm did not set the selected mode's orientation");
+    }
+  }
+
+  // Invalid values must resolve to the default Zoom shortcut, not enter a
+  // third state or leave the reader in its previous mode.
+  XtcReaderActivity invalid;
+  invalid.xtc->pageCount = 20;
+  invalid.currentPage = 5;
+  SETTINGS.xtcLongConfirmAction = 255;
+  primeLongZoomButton(invalid, MappedInputManager::Button::Confirm, ReaderUtils::SKIP_HOLD_MS);
+  if (!invalid.handleZoomInput() || invalid.zoom.mode != xtczoom::Mode::Zoom) {
+    return fail("invalid long Confirm preference did not fall back to Zoom");
+  }
+
+  // The shortcut is an entry preference only: long Confirm in either active
+  // mode exits to portrait Normal regardless of its configured value.
+  for (const auto activeMode : {xtczoom::Mode::Zoom, xtczoom::Mode::Rotation}) {
+    XtcReaderActivity active;
+    active.xtc->pageCount = 20;
+    active.currentPage = 5;
+    active.zoom.mode = activeMode;
+    SETTINGS.xtcLongConfirmAction = 1;
+    if (activeMode == xtczoom::Mode::Rotation) {
+      active.zoom.rotation = xtczoom::Rotation::Clockwise;
+      active.renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+    }
+    primeLongZoomButton(active, MappedInputManager::Button::Confirm, ReaderUtils::SKIP_HOLD_MS);
+    if (!active.handleZoomInput() || active.zoom.mode != xtczoom::Mode::Normal ||
+        active.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+      return fail("long Confirm did not exit an active mode to portrait Normal");
+    }
+  }
+  return 0;
+}
+
 void prepareZoomActivity(XtcReaderActivity& activity) {
   activity.xtc->pageCount = 20;
   activity.currentPage = 5;
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   activity.zoomPage = 5;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
@@ -1365,7 +1692,7 @@ int checkFrontSameFrameExitRelease() {
     input.releaseEdge = false;
     input.heldByButton[exitIndex] = false;
 
-    if (activity.zoom.active) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       std::cerr << "FAIL: " << testCase.name << " exit did not leave zoom\n";
       return 1;
     }
@@ -1433,7 +1760,7 @@ int checkFrontMultiHoldOwnership() {
     activity.loop();
     input.heldByButton[exitIndex] = false;
 
-    if (activity.zoom.active) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       std::cerr << "FAIL: " << testCase.name << " exit did not leave zoom\n";
       return 1;
     }
@@ -1490,7 +1817,7 @@ int checkFrontReleaseOffscreen() {
       prepareZoomActivity(activity);
       ownFrontPress(activity, fronts[i]);
       longBackExit(activity);
-      if (activity.zoom.active) return fail("test setup: long Back did not exit zoom");
+      if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("test setup: long Back did not exit zoom");
 
       auto& input = activity.mappedInput;
       const auto frontIndex = static_cast<size_t>(fronts[i]);
@@ -1517,7 +1844,7 @@ int checkFrontReleaseOffscreen() {
       prepareZoomActivity(activity);
       ownFrontPress(activity, fronts[i]);
       longBackExit(activity);
-      if (activity.zoom.active) return fail("test setup: long Back did not exit zoom");
+      if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("test setup: long Back did not exit zoom");
 
       activity.openChapterSelection();
       if (!activity.resultHandler) return fail("test setup: child activity was not captured");
@@ -1564,7 +1891,7 @@ int checkFrontSimultaneousEdges() {
     input.pressEdgeByButton[rightIndex] = false;
 
     longBackExit(activity);
-    if (activity.zoom.active) return fail("test setup: long Back did not exit zoom");
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("test setup: long Back did not exit zoom");
 
     // Release Left; Right is still held and must remain owned.
     input.releaseEdgeByButton[leftIndex] = true;
@@ -1589,7 +1916,7 @@ int checkFrontSimultaneousEdges() {
     ownFrontPress(activity, MappedInputManager::Button::Left);
     ownFrontPress(activity, MappedInputManager::Button::Right);
     longBackExit(activity);
-    if (activity.zoom.active) return fail("test setup: long Back did not exit zoom");
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("test setup: long Back did not exit zoom");
 
     auto& input = activity.mappedInput;
     const auto leftIndex = static_cast<size_t>(MappedInputManager::Button::Left);
@@ -1669,7 +1996,7 @@ int checkFrontHeldAcrossEndOfBook() {
 int checkHeldFrontSkip() {
   XtcReaderActivity activity;
   activity.currentPage = 5;
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
 
   auto& input = activity.mappedInput;
@@ -1686,7 +2013,7 @@ int checkHeldFrontSkip() {
   input.heldMs = ReaderUtils::SKIP_HOLD_MS;
   const bool consumed = activity.handleZoomInput();
   if (!consumed) {
-    const auto turn = ReaderUtils::detectPageTurn(input, !activity.zoom.active);
+    const auto turn = ReaderUtils::detectPageTurn(input, activity.zoom.mode == xtczoom::Mode::Normal);
     if (turn.prev || turn.next) {
       return fail("held front pan frame leaked into detectPageTurn long-press skip");
     }
@@ -1749,7 +2076,7 @@ int checkSideReleaseAfterZoomExit() {
     input.heldMs = 1500;
     input.heldMsByButton[confirmIndex] = 700;
     activity.loop();
-    if (activity.zoom.active) return fail("Confirm did not exit zoom");
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("Confirm did not exit zoom");
     gMillis = 1550;
     input.heldByButton[confirmIndex] = false;
     input.releaseEdgeByButton[confirmIndex] = true;
@@ -1796,7 +2123,7 @@ int checkOverlappingExitGestures() {
     input.heldMsByButton[firstIndex] = 700;
     input.heldMsByButton[otherIndex] = 200;
     activity.loop();
-    if (activity.zoom.active) return fail("the first long gesture did not exit zoom");
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("the first long gesture did not exit zoom");
     gMillis = 740;
     input.heldMs = 740;
     activity.loop();
@@ -1805,7 +2132,7 @@ int checkOverlappingExitGestures() {
     input.releaseEdgeByButton[otherIndex] = true;
     input.heldMsByButton[otherIndex] = 250;
     activity.loop();
-    if (activity.zoom.active || activity.resultHandler || activity.goHomeCount != 0 ||
+    if (activity.zoom.mode == xtczoom::Mode::Zoom || activity.resultHandler || activity.goHomeCount != 0 ||
         activity.activityManager.fileBrowserCalls != 0) {
       return fail("an overlapping zoom-owned gesture escaped after the other key exited zoom");
     }
@@ -1816,7 +2143,7 @@ int checkOverlappingExitGestures() {
 int checkFrontLongOwnership() {
   XtcReaderActivity activity;
   activity.currentPage = 5;
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   activity.syncPageViewport(5, 528, 792, 1);
   // Pre-position at the bottom-left corner so the front-left pan has travel.
   xtczoom::pan(activity.zoom.viewport, xtczoom::PanDirection::Down);
@@ -1839,7 +2166,7 @@ int checkFrontLongOwnership() {
   input.releaseButton = MappedInputManager::Button::Left;
   input.releaseEdge = true;
   input.heldMs = 50;
-  const int32_t before = activity.zoom.viewport.offsetY;
+  const int64_t before = activity.zoom.viewport.offsetY;
   if (!activity.handleZoomInput()) {
     return fail("front pan release was not consumed while zoomed");
   }
@@ -1852,9 +2179,9 @@ int checkFrontLongOwnership() {
 int checkTouchBackGesture() {
   XtcReaderActivity activity;
   activity.currentPage = 5;
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
-  const int32_t offsetBefore = activity.zoom.viewport.offsetX;
+  const int64_t offsetBefore = activity.zoom.viewport.offsetX;
 
   activity.mappedInput.backGesture = true;
   bool ok = true;
@@ -1880,8 +2207,8 @@ int checkEndReturnRecentersSamePage() {
   XtcReaderActivity activity;
   activity.currentPage = 9;
   activity.syncPageViewport(9, 528, 792, 1);
-  activity.zoom.active = true;
-  const int32_t topLeftX = activity.zoom.viewport.offsetX;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
+  const int64_t topLeftX = activity.zoom.viewport.offsetX;
 
   if (!xtczoom::pan(activity.zoom.viewport, xtczoom::PanDirection::Right)) {
     return fail("test setup could not pan the viewport");
@@ -2052,11 +2379,11 @@ int checkLocalZoomWaits() {
 
   auto& input = activity.mappedInput;
   primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
-  if (!activity.handleZoomInput() || !activity.zoom.active) {
+  if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("could not enter zoom for the local zoom wait check");
   }
 
-  const int32_t centeredY = activity.zoom.viewport.offsetY;
+  const int64_t centeredY = activity.zoom.viewport.offsetY;
   {
     HeldLock held;
     held.waitReady();
@@ -2072,7 +2399,7 @@ int checkLocalZoomWaits() {
       done.store(true);
     });
     const bool returned = waitBriefly(done);
-    const int32_t offsetWhileHeld = activity.zoom.viewport.offsetY;
+    const int64_t offsetWhileHeld = activity.zoom.viewport.offsetY;
     held.finish();
     caller.join();
     input.releaseEdge = false;
@@ -2102,13 +2429,14 @@ int checkLocalZoomWaits() {
       done.store(true);
     });
     const bool returned = waitBriefly(done);
-    const bool activeWhileHeld = entering.zoom.active;
+    const xtczoom::Mode modeWhileHeld = entering.zoom.mode;
     held.finish();
     caller.join();
 
     if (returned) return fail("local zoom entry returned while the render lock was held");
-    if (activeWhileHeld) return fail("local zoom entry mutated zoom state while the render lock was held");
-    if (!consumed || !entering.zoom.active) {
+    if (modeWhileHeld != xtczoom::Mode::Normal)
+      return fail("local zoom entry mutated zoom state while the render lock was held");
+    if (!consumed || entering.zoom.mode != xtczoom::Mode::Zoom) {
       return fail("local zoom entry did not apply after waiting for the render lock");
     }
   }
@@ -2189,7 +2517,7 @@ int checkTurnThenPanBeforeRender() {
 
     auto& input = activity.mappedInput;
     primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
-    if (!activity.handleZoomInput() || !activity.zoom.active) {
+    if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Zoom) {
       std::cerr << "FAIL: " << testCase.name << " could not enter zoom\n";
       return 1;
     }
@@ -2246,11 +2574,11 @@ int checkTopBarPanPreserved() {
   activity.currentPage = 9;
   SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_TOP;
   activity.syncPageViewport(9, 528, 792, 1);
-  const int32_t centeredY = activity.zoom.viewport.offsetY;
+  const int64_t centeredY = activity.zoom.viewport.offsetY;
 
   auto& input = activity.mappedInput;
   primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
-  if (!activity.handleZoomInput() || !activity.zoom.active) {
+  if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Zoom) {
     SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_HIDE;
     return fail("long Confirm did not enter zoom");
   }
@@ -2264,7 +2592,7 @@ int checkTopBarPanPreserved() {
   }
   input.releaseEdge = false;
 
-  const int32_t pannedY = activity.zoom.viewport.offsetY;
+  const int64_t pannedY = activity.zoom.viewport.offsetY;
   if (pannedY == centeredY) {
     SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_HIDE;
     return fail("test setup did not pan the zoomed viewport");
@@ -2313,7 +2641,7 @@ int checkNoRecursiveLock() {
 
   auto& input = activity.mappedInput;
   primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
-  if (!activity.handleZoomInput() || !activity.zoom.active) {
+  if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("test setup: could not enter zoom");
   }
   input.releaseButton = MappedInputManager::Button::Right;
@@ -2484,7 +2812,7 @@ int checkProgressPersistence() {
 
     auto& input = activity.mappedInput;
     primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
-    if (!activity.handleZoomInput() || !activity.zoom.active) {
+    if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Zoom) {
       return fail("test setup: could not enter zoom for the progress check");
     }
 
@@ -2632,6 +2960,41 @@ int checkProgressWriteRetryOnExit() {
   return 0;
 }
 
+int checkRotationProgressRetriesOnSleepAndExit() {
+  for (const bool exit : {false, true}) {
+    ProgressFile::reset();
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 10;
+    activity.currentPage = 5;
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Rotation);
+    }
+    if (!activity.pageTurn(true) || activity.currentPage.load() != 6 ||
+        activity.pendingProgressPage.load() != 6) {
+      return fail("Rotation setup did not mark the page turn pending");
+    }
+
+    ProgressFile::results = {false};
+    activity.renderBook();
+    if (activity.pendingProgressPage.load() != 6 || ProgressFile::writeCount() != 1) {
+      return fail("failed Rotation render write did not retain pending progress");
+    }
+
+    ProgressFile::results = {true};
+    if (exit) {
+      activity.onExit();
+    } else {
+      activity.prepareForSleep();
+    }
+    if (activity.pendingProgressPage.load() != UINT32_MAX || ProgressFile::writeCount() != 2 ||
+        ProgressFile::lastWrittenPage() != 6) {
+      return fail("Rotation sleep/exit did not retry and clear the pending page");
+    }
+  }
+  return 0;
+}
+
 int checkEndOfBookMenuFrontOwnership() {
   const MappedInputManager::Button fronts[] = {MappedInputManager::Button::Left,
                                                MappedInputManager::Button::Right};
@@ -2696,7 +3059,7 @@ int checkFrontStaleOwnershipBlocksOtherFront() {
     prepareZoomActivity(activity);
     ownFrontPress(activity, fronts[i]);
     longBackExit(activity);
-    if (activity.zoom.active) return fail("test setup: long Back did not exit zoom");
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) return fail("test setup: long Back did not exit zoom");
 
     auto& input = activity.mappedInput;
     const auto frontIndex = static_cast<size_t>(fronts[i]);
@@ -2752,7 +3115,7 @@ int checkFrontPressDuringExitFrame() {
       input.pressEdgeByButton[frontIndex] = false;
       input.heldByButton[exitIndex] = false;
 
-      if (activity.zoom.active) {
+      if (activity.zoom.mode == xtczoom::Mode::Zoom) {
         std::cerr << "FAIL: exit=" << static_cast<int>(exit) << " front=" << static_cast<int>(front)
                   << " did not exit zoom\n";
         return 1;
@@ -2781,7 +3144,7 @@ int checkFrontPressDuringExitFrame() {
 //
 // The reviewer found that with zoom still active at the end screen,
 // processFrontEdgesLocked treats a *fresh* front release as a zoom pan: it
-// checks zoom.active, which stays true after the last page turn, and pans the
+// checks the Zoom mode, which stays set after the last page turn, and pans the
 // hidden page image. That consumes the release before the end-suggestion menu
 // or the plain end navigation can see it. The existing
 // checkEndOfBookMenuFrontOwnership only covers an already-owned release; these
@@ -2834,8 +3197,8 @@ int checkFreshFrontEndScreenMenu() {
       activity.endOfBookOptions = std::make_unique<EndOfBookOptions>();
       activity.endOfBookOptionsReady.store(true, std::memory_order_release);
 
-      const int32_t offsetX = activity.zoom.viewport.offsetX;
-      const int32_t offsetY = activity.zoom.viewport.offsetY;
+      const int64_t offsetX = activity.zoom.viewport.offsetX;
+      const int64_t offsetY = activity.zoom.viewport.offsetY;
       const int redrawBefore = activity.endOfBookOptions->redrawCount;
       const int goHomeBefore = activity.goHomeCount;
       const int goToReaderBefore = activity.activityManager.goToReaderCalls;
@@ -2881,8 +3244,8 @@ int checkFreshFrontEndScreenPlain() {
       prepareZoomEndOfBook(activity);  // no endOfBookOptions: plain end screen
       SETTINGS.longPressButtonBehavior = setting;
 
-      const int32_t offsetX = activity.zoom.viewport.offsetX;
-      const int32_t offsetY = activity.zoom.viewport.offsetY;
+      const int64_t offsetX = activity.zoom.viewport.offsetX;
+      const int64_t offsetY = activity.zoom.viewport.offsetY;
       const int goHomeBefore = activity.goHomeCount;
 
       freshClick(activity, front);
@@ -2947,6 +3310,57 @@ int checkSideButtonsAtEndScreen() {
   return 0;
 }
 
+int checkRotationFinalDownReleaseKeepsEndOwnership() {
+  SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
+  XtcReaderActivity activity;
+  activity.xtc->pageCount = 1;
+  activity.xtc->pageGeometry = {{528, 700, 1}};
+  activity.currentPage = 0;
+  {
+    RenderLock lock(activity);
+    activity.setViewModeLocked(xtczoom::Mode::Rotation);
+    activity.syncPageViewport(0, 528, 700, 1);
+    const int64_t bottom =
+        static_cast<int64_t>(activity.zoom.viewport.scaledHeight) - activity.zoom.viewport.viewportHeight;
+    while (activity.zoom.viewport.offsetY < bottom) {
+      if (!rotationPanEventForTest(activity, true).consumed) {
+        SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
+        return fail("test setup could not reach the final Rotation viewport");
+      }
+    }
+  }
+
+  auto& input = activity.mappedInput;
+  const auto downIndex = static_cast<size_t>(MappedInputManager::Button::Right);
+  input.pressEdgeByButton[downIndex] = true;
+  input.heldByButton[downIndex] = true;
+  activity.loop();
+  input.pressEdgeByButton[downIndex] = false;
+
+  input.releaseEdgeByButton[downIndex] = true;
+  input.heldByButton[downIndex] = false;
+  input.heldMsByButton[downIndex] = ReaderUtils::SKIP_HOLD_MS;
+  input.heldMs = ReaderUtils::SKIP_HOLD_MS;
+  activity.loop();
+  input.releaseEdgeByButton[downIndex] = false;
+
+  if (activity.currentPage.load() != activity.xtc->pageCount || activity.goHomeCount != 0) {
+    SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
+    return fail("the final Rotation Down release did not stop at the end screen without going home");
+  }
+
+  // A new end-screen previous gesture must remain available after the owned
+  // release which entered the end state has been consumed.
+  freshClick(activity, MappedInputManager::Button::Left);
+  const bool returnedToLastPage = activity.currentPage.load() == activity.xtc->pageCount - 1 &&
+                                  activity.goHomeCount == 0;
+  SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
+  if (!returnedToLastPage) {
+    return fail("fresh end-screen navigation was not available after Rotation reached the end");
+  }
+  return 0;
+}
+
 // Runs at the RenderLock acquisition point, after handleZoomInput has already
 // sampled end-screen eligibility. A remote forward turn wins the free lock in
 // that window and moves the last content page to the end screen, so the local
@@ -2965,7 +3379,7 @@ int checkEndEligibilityRevalidatedUnderLock() {
   XtcReaderActivity activity;
   activity.xtc->pageCount = 7;
   activity.currentPage = 6;  // last content page; not the end screen yet
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   activity.zoomPage = 6;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
@@ -2975,8 +3389,8 @@ int checkEndEligibilityRevalidatedUnderLock() {
 
   primeLongZoomButton(activity, MappedInputManager::Button::Back);
 
-  const int32_t offsetX = activity.zoom.viewport.offsetX;
-  const int32_t offsetY = activity.zoom.viewport.offsetY;
+  const int64_t offsetX = activity.zoom.viewport.offsetX;
+  const int64_t offsetY = activity.zoom.viewport.offsetY;
   const int updatesBefore = activity.updateCount;
 
   remoteTurnBeforeLocalLock = &activity;
@@ -2988,7 +3402,7 @@ int checkEndEligibilityRevalidatedUnderLock() {
   if (activity.currentPage.load() != 7) {
     return fail("test setup: remote turn did not reach the end screen at the lock boundary");
   }
-  if (consumed || !activity.zoom.active) {
+  if (consumed || activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("long Back whose end-screen eligibility changed before the lock was owned by zoom instead of the end screen");
   }
   if (activity.updateCount != updatesBefore) {
@@ -3052,7 +3466,7 @@ int checkUnsupportedLongConfirmNotZoomed() {
   input.heldMs = ReaderUtils::SKIP_HOLD_MS;
   activity.loop();
 
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     gpio.xteinkDevice = true;
     return fail("unsupported activity entered zoom from a long Confirm");
   }
@@ -3071,13 +3485,18 @@ int checkUnsupportedLongConfirmNotZoomed() {
   activity.loop();
   input.releaseEdgeByButton[confirmIndex] = false;
 
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     gpio.xteinkDevice = true;
     return fail("unsupported activity entered zoom on the Confirm release");
   }
   if (!activity.resultHandler) {
     gpio.xteinkDevice = true;
     return fail("unsupported long Confirm did not reach normal chapter selection");
+  }
+  if (activity.readerMenuLaunches != 0 ||
+      activity.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+    gpio.xteinkDevice = true;
+    return fail("unsupported Confirm opened the new menu or changed reader orientation");
   }
 
   gpio.xteinkDevice = true;
@@ -3170,7 +3589,7 @@ int checkSharedHoldDoesNotArmZoom() {
     activity.loop();
     input.pressEdgeByButton[confirmIndex] = false;
 
-    if (activity.zoom.active) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       return fail("a brief Confirm pressed while a side button was held for >700 ms entered zoom through the shared SDK hold timer");
     }
 
@@ -3184,7 +3603,7 @@ int checkSharedHoldDoesNotArmZoom() {
     }
     input.releaseEdgeByButton[confirmIndex] = false;
 
-    if (activity.zoom.active) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       return fail("a brief Confirm released while a side button was held for >700 ms entered zoom through the shared SDK hold timer");
     }
     if (!activity.resultHandler) {
@@ -3211,7 +3630,7 @@ int checkSharedHoldDoesNotArmZoom() {
     input.heldByButton[confirmIndex] = true;
     activity.loop();
 
-    if (activity.zoom.active) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       return fail("a missed initial Confirm press inherited the held side button's age and entered zoom");
     }
 
@@ -3222,7 +3641,7 @@ int checkSharedHoldDoesNotArmZoom() {
     }
     input.releaseEdgeByButton[confirmIndex] = false;
 
-    if (activity.zoom.active || !activity.resultHandler) {
+    if (activity.zoom.mode == xtczoom::Mode::Zoom || !activity.resultHandler) {
       return fail("the missed initial Confirm press did not resolve to normal chapter selection");
     }
   }
@@ -3236,7 +3655,7 @@ int checkSharedHoldDoesNotArmZoom() {
     auto& input = activity.mappedInput;
     const auto sideIndex = static_cast<size_t>(MappedInputManager::Button::PageForward);
     const auto backIndex = static_cast<size_t>(MappedInputManager::Button::Back);
-    const int32_t offsetX = activity.zoom.viewport.offsetX;
+    const int64_t offsetX = activity.zoom.viewport.offsetX;
 
     // Same shared timer in zoom: a brief Back must not become the long exit.
     input.heldByButton[sideIndex] = true;
@@ -3246,7 +3665,7 @@ int checkSharedHoldDoesNotArmZoom() {
     activity.loop();
     input.pressEdgeByButton[backIndex] = false;
 
-    if (!activity.zoom.active) {
+    if (activity.zoom.mode != xtczoom::Mode::Zoom) {
       return fail("a brief Back pressed while a side button was held for >700 ms exited zoom through the shared SDK hold timer");
     }
 
@@ -3257,7 +3676,7 @@ int checkSharedHoldDoesNotArmZoom() {
     }
     input.releaseEdgeByButton[backIndex] = false;
 
-    if (!activity.zoom.active) {
+    if (activity.zoom.mode != xtczoom::Mode::Zoom) {
       return fail("a brief Back released while a side button was held for >700 ms exited zoom through the shared SDK hold timer");
     }
     if (activity.zoom.viewport.offsetX == offsetX) {
@@ -3274,7 +3693,7 @@ int checkRemoteEndLongBackRelease() {
   XtcReaderActivity activity;
   activity.xtc->pageCount = 7;
   activity.currentPage = 6;  // last content page; not the end screen yet
-  activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
   activity.zoomPage = 6;
   xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
@@ -3298,7 +3717,7 @@ int checkRemoteEndLongBackRelease() {
   if (activity.currentPage.load() != 7) {
     return fail("test setup: remote turn did not reach the end screen while the local long press waited for the lock");
   }
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("test setup: long Back was applied despite the end-screen revalidation");
   }
 
@@ -3334,7 +3753,7 @@ int checkFrontAndSideSameFrame() {
   auto& input = activity.mappedInput;
   const auto frontIndex = static_cast<size_t>(MappedInputManager::Button::Right);
   const auto sideIndex = static_cast<size_t>(MappedInputManager::Button::PageForward);
-  const int32_t offsetY = activity.zoom.viewport.offsetY;
+  const int64_t offsetY = activity.zoom.viewport.offsetY;
 
   // Both releases arrive in one pass: zoom owns the front release (vertical
   // pan) while the side release is the shared reader's page turn.
@@ -3354,7 +3773,7 @@ int checkFrontAndSideSameFrame() {
   if (activity.currentPage.load() != 6) {
     return fail("the side page turn in the same frame as a zoom-owned front release was lost or the front leaked into page navigation");
   }
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("the side page turn in the same frame as a zoom front release ended zoom");
   }
   return 0;
@@ -3473,6 +3892,408 @@ int checkOrientedInsetViewport() {
   return 0;
 }
 
+int checkRotationModeOrientationAndViewport() {
+  ProgressFile::reset();
+  XtcReaderActivity activity;
+  activity.currentPage = 0;
+  activity.xtc->pageCount = 2;
+  activity.xtc->pageGeometry = {{100, 1210, 1}, {200, 50, 1}};
+  TrackedPage::unlockedWrites.store(0);
+
+  {
+    RenderLock lock(activity);
+    activity.setViewModeLocked(xtczoom::Mode::Rotation);
+    activity.syncPageViewport(0, 100, 1210, 1);
+  }
+  if (activity.zoom.mode != xtczoom::Mode::Rotation ||
+      activity.renderer.orientation != GfxRenderer::Orientation::LandscapeCounterClockwise ||
+      activity.zoom.viewport.viewportWidth != 792 || activity.zoom.viewport.viewportHeight != 528 ||
+      activity.zoom.viewport.scaleNumerator != 792 || activity.zoom.viewport.scaleDenominator != 100 ||
+      activity.zoom.viewport.offsetY != 0) {
+    return fail("Rotation entry did not set counter-clockwise landscape and fit the source width in logical coordinates");
+  }
+  if (activity.pendingProgressPage.load() != UINT32_MAX || ProgressFile::writeCount() != 0) {
+    return fail("entering Rotation changed persisted page progress");
+  }
+  SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_BOTTOM;
+  {
+    RenderLock lock(activity);
+    activity.viewportDirty.store(true, std::memory_order_release);
+    activity.syncPageViewport(0, 100, 1210, 1);
+  }
+  if (activity.zoom.viewport.viewportWidth != 792 || activity.zoom.viewport.viewportHeight != 492) {
+    SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_HIDE;
+    return fail("Rotation did not recompute landscape viewport bounds for the monochrome status bar");
+  }
+  SETTINGS.xtcStatusBarMode = CrossPointSettings::XTC_STATUS_BAR_HIDE;
+  {
+    RenderLock lock(activity);
+    activity.viewportDirty.store(true, std::memory_order_release);
+    activity.syncPageViewport(0, 100, 1210, 1);
+  }
+
+  // The tall first page ends with a partial viewport strip. Advance to its
+  // clamped bottom, then cross to a differently sized,
+  // short second page; that page must start at its own centered top position.
+  const int64_t firstPageBottom = static_cast<int64_t>(activity.zoom.viewport.scaledHeight) - 528;
+  while (activity.zoom.viewport.offsetY < firstPageBottom) {
+    RenderLock lock(activity);
+    if (!rotationPanEventForTest(activity, true).consumed || activity.currentPage.load() != 0) {
+      return fail("Rotation failed to pan within the current page before its bottom");
+    }
+  }
+  if (activity.pendingProgressPage.load() != UINT32_MAX || ProgressFile::writeCount() != 0) {
+    return fail("within-page Rotation panning recorded a page turn or progress write");
+  }
+  {
+    RenderLock lock(activity);
+    if (!rotationPanEventForTest(activity, true).consumed) return fail("Rotation bottom did not consume the next-page boundary");
+  }
+  if (activity.currentPage.load() != 1 || activity.pendingProgressPage.load() != 1 ||
+      activity.zoom.viewport.imageWidth != 200 ||
+      activity.zoom.viewport.imageHeight != 50 || activity.zoom.viewport.offsetY != -165 ||
+      activity.zoom.viewport.scaledWidth != 792 || activity.zoom.viewport.scaledHeight != 198) {
+    return fail("Rotation next-page entry reused old geometry or did not start at the short page's top");
+  }
+
+  // Up at the top of the short page returns to the prior page's own bottom,
+  // not a bottom computed from the short destination dimensions.
+  {
+    RenderLock lock(activity);
+    if (!rotationPanEventForTest(activity, false).consumed) return fail("Rotation top did not consume the previous-page boundary");
+  }
+  if (activity.currentPage.load() != 0 || activity.zoom.viewport.imageWidth != 100 ||
+      activity.zoom.viewport.imageHeight != 1210 || activity.zoom.viewport.offsetY != firstPageBottom) {
+    return fail("Rotation previous-page entry did not use the previous page's dimensions and bottom");
+  }
+
+  const int orientationChanges = activity.renderer.orientationChanges;
+  {
+    RenderLock lock(activity);
+    activity.setViewModeLocked(xtczoom::Mode::Normal);
+  }
+  if (activity.zoom.mode != xtczoom::Mode::Normal ||
+      activity.renderer.orientation != GfxRenderer::Orientation::Portrait ||
+      activity.renderer.orientationChanges != orientationChanges + 1) {
+    return fail("leaving Rotation did not restore portrait renderer orientation");
+  }
+  if (TrackedPage::unlockedWrites.load() != 0) {
+    return fail("Rotation page navigation mutated currentPage outside RenderLock");
+  }
+  return 0;
+}
+
+int checkRotationPageBoundariesAndEndReturn() {
+  XtcReaderActivity activity;
+  activity.xtc->pageCount = 1;
+  activity.xtc->pageGeometry = {{100, 1200, 1}};
+  activity.currentPage = 0;
+  TrackedPage::unlockedWrites.store(0);
+  {
+    RenderLock lock(activity);
+    activity.setViewModeLocked(xtczoom::Mode::Rotation);
+    activity.syncPageViewport(0, 100, 1200, 1);
+  }
+
+  const int64_t bottom = static_cast<int64_t>(activity.zoom.viewport.scaledHeight) - 528;
+  while (activity.zoom.viewport.offsetY < bottom) {
+    RenderLock lock(activity);
+    if (!rotationPanEventForTest(activity, true).consumed) return fail("one-page Rotation did not consume a within-page pan");
+  }
+  {
+    RenderLock lock(activity);
+    if (!rotationPanEventForTest(activity, true).consumed) return fail("final-page bottom did not advance to the end screen");
+  }
+  if (activity.currentPage.load() != 1 || !activity.isAtEndOfBook()) {
+    return fail("final-page bottom did not enter the existing end-of-book state");
+  }
+
+  activity.onReturnFromEndOfBook();
+  if (activity.currentPage.load() != 0) return fail("end-screen return did not restore the final page");
+  {
+    RenderLock lock(activity);
+    activity.ensurePageViewportLocked();
+  }
+  if (activity.zoom.viewport.offsetY != bottom) {
+    return fail("returning from the end screen in Rotation did not enter the last page at its bottom");
+  }
+
+  // At the first page's top, Up is consumed as a no-op boundary, never as a
+  // within-page wrap and never as a page decrement.
+  {
+    RenderLock lock(activity);
+    activity.zoom.viewport.offsetY = 0;
+    const RotationPanEventResultForTest result = rotationPanEventForTest(activity, false);
+    if (!result.consumed || result.viewportChanged) {
+      return fail("first-page Up boundary was not consumed as an unchanged edge");
+    }
+  }
+  if (activity.currentPage.load() != 0 || activity.zoom.viewport.offsetY != 0) {
+    return fail("first-page Up wrapped or changed page state");
+  }
+  if (TrackedPage::unlockedWrites.load() != 0) {
+    return fail("Rotation end and page-boundary navigation mutated currentPage outside RenderLock");
+  }
+  return 0;
+}
+
+int checkRotationLongExitRestoresPortrait() {
+  for (const MappedInputManager::Button button :
+       {MappedInputManager::Button::Back, MappedInputManager::Button::Confirm}) {
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 2;
+    activity.currentPage = 0;
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Rotation);
+      activity.syncPageViewport(0, 528, 792, 1);
+    }
+    const auto landscape = activity.renderer.orientation;
+    if (landscape == GfxRenderer::Orientation::Portrait) {
+      return fail("Rotation setup did not establish landscape before the long-exit gesture");
+    }
+
+    primeLongZoomButton(activity, button);
+    if (!activity.handleZoomInput()) {
+      return fail("long Back or Confirm was not consumed while Rotation was active");
+    }
+    if (activity.zoom.mode != xtczoom::Mode::Normal ||
+        activity.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+      return fail("long Back or Confirm did not exit Rotation to Normal portrait");
+    }
+    auto& input = activity.mappedInput;
+    const auto index = static_cast<size_t>(button);
+    input.heldByButton[index] = false;
+    input.releaseEdgeByButton[index] = true;
+    activity.loop();
+    input.releaseEdgeByButton[index] = false;
+    if (activity.goHomeCount != 0 || activity.resultHandler || activity.activityManager.fileBrowserCalls != 0) {
+      return fail("long-exit release escaped to Back navigation or the reader menu");
+    }
+  }
+  return 0;
+}
+
+int checkRotationShortButtonsToggleRendererDirection() {
+  for (const MappedInputManager::Button button :
+       {MappedInputManager::Button::Back, MappedInputManager::Button::Confirm}) {
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 2;
+    activity.currentPage = 0;
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Rotation);
+      activity.syncPageViewport(0, 528, 792, 1);
+    }
+    const int orientationChanges = activity.renderer.orientationChanges;
+    const int redraws = activity.updateCount;
+    const auto input = button;
+    activity.mappedInput.releaseButton = input;
+    activity.mappedInput.releaseEdge = true;
+    activity.mappedInput.heldMs = 50;
+    if (!activity.handleZoomInput()) {
+      return fail("short Back or Confirm was not consumed while Rotation was active");
+    }
+    if (activity.zoom.mode != xtczoom::Mode::Rotation || activity.zoom.rotation != xtczoom::Rotation::Clockwise ||
+        activity.renderer.orientation != GfxRenderer::Orientation::LandscapeClockwise ||
+        activity.renderer.orientationChanges != orientationChanges + 1 || activity.updateCount != redraws + 1 ||
+        activity.zoom.viewport.offsetY != 0) {
+      return fail("short Back or Confirm did not toggle renderer direction and restart at the top");
+    }
+  }
+  return 0;
+}
+
+int checkRotationRepeatedModeAndDirectionTransitions() {
+  XtcReaderActivity activity;
+  activity.xtc->pageCount = 2;
+  activity.currentPage = 0;
+  for (int cycle = 0; cycle < 3; ++cycle) {
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Rotation);
+      activity.syncPageViewport(0, 528, 792, 1);
+    }
+    if (activity.zoom.mode != xtczoom::Mode::Rotation ||
+        activity.renderer.orientation != GfxRenderer::Orientation::LandscapeCounterClockwise) {
+      return fail("repeated Rotation entry did not restore counter-clockwise orientation");
+    }
+    for (const auto button : {MappedInputManager::Button::Back, MappedInputManager::Button::Confirm}) {
+      activity.mappedInput.releaseButton = button;
+      activity.mappedInput.releaseEdge = true;
+      activity.mappedInput.heldMs = 50;
+      if (!activity.handleZoomInput() || activity.zoom.rotation != xtczoom::Rotation::Clockwise ||
+          activity.zoom.viewport.offsetY != 0) {
+        return fail("Rotation direction transition did not toggle and restart at top");
+      }
+      activity.mappedInput.releaseEdge = false;
+      activity.mappedInput.releaseButton = button;
+      activity.mappedInput.releaseEdge = true;
+      if (!activity.handleZoomInput() || activity.zoom.rotation != xtczoom::Rotation::CounterClockwise ||
+          activity.zoom.viewport.offsetY != 0) {
+        return fail("second Rotation direction transition did not restore counter-clockwise at top");
+      }
+      activity.mappedInput.releaseEdge = false;
+    }
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Zoom);
+    }
+    if (activity.zoom.mode != xtczoom::Mode::Zoom ||
+        activity.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+      return fail("Rotation-to-Zoom transition did not restore portrait orientation");
+    }
+    {
+      RenderLock lock(activity);
+      activity.setViewModeLocked(xtczoom::Mode::Normal);
+      activity.setViewModeLocked(xtczoom::Mode::Rotation);
+      activity.setViewModeLocked(xtczoom::Mode::Normal);
+    }
+    if (activity.zoom.mode != xtczoom::Mode::Normal ||
+        activity.renderer.orientation != GfxRenderer::Orientation::Portrait) {
+      return fail("repeated Rotation entry/exit did not end in portrait Normal");
+    }
+  }
+  return 0;
+}
+
+std::promise<void>* rotationLocalBlockingAttempt = nullptr;
+
+void signalRotationLocalBlockingAttempt() {
+  if (rotationLocalBlockingAttempt) rotationLocalBlockingAttempt->set_value();
+}
+
+int checkRotationLocalRemoteLockAndIdentityOrdering() {
+  XtcReaderActivity activity;
+  activity.xtc->pageCount = 20;
+  activity.xtc->pageGeometry = {{528, 1500, 1}, {264, 1100, 1}};
+  activity.currentPage = 5;
+  gMillis = 0;
+  gEpoch = 100;
+  {
+    RenderLock lock(activity);
+    activity.setViewModeLocked(xtczoom::Mode::Rotation);
+    activity.syncPageViewport(5, 528, 1500, 1);
+    const int64_t bottom =
+        static_cast<int64_t>(activity.zoom.viewport.scaledHeight) - activity.zoom.viewport.viewportHeight;
+    while (activity.zoom.viewport.offsetY < bottom) {
+      if (!rotationPanEventForTest(activity, true).consumed) return fail("test setup could not reach Rotation page bottom");
+    }
+    activity.completeSessionRenderForTest();
+  }
+  gMillis = 10000;
+  gEpoch = 110;
+
+  auto& input = activity.mappedInput;
+  const auto down = MappedInputManager::Button::Right;
+  const auto downIndex = static_cast<size_t>(down);
+  input.pressEdgeByButton[downIndex] = true;
+  input.heldByButton[downIndex] = true;
+  activity.loop();
+  input.pressEdgeByButton[downIndex] = false;
+  input.releaseEdgeByButton[downIndex] = true;
+  input.heldByButton[downIndex] = false;
+
+  HeldLock held;
+  held.waitReady();
+  std::promise<void> blockingAttemptPromise;
+  std::future<void> blockingAttempt = blockingAttemptPromise.get_future();
+  rotationLocalBlockingAttempt = &blockingAttemptPromise;
+  RenderLock::beforeBlocking = signalRotationLocalBlockingAttempt;
+  std::thread local([&] {
+    activity.loop();
+  });
+
+  const bool localAttemptObserved =
+      blockingAttempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+  std::promise<bool> remoteResultPromise;
+  std::future<bool> remoteResult = remoteResultPromise.get_future();
+  std::thread remote([&] { remoteResultPromise.set_value(activity.remotePageTurn(false, false)); });
+  const bool remoteReturnedWhileLocked =
+      remoteResult.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+  const uint32_t pageWhileLocked = activity.currentPage.load();
+
+  // Always unblock and join both callers before reporting any failure. In
+  // particular, a regressed blocking remote call must not strand this test.
+  held.finish();
+  local.join();
+  remote.join();
+  RenderLock::beforeBlocking = nullptr;
+  rotationLocalBlockingAttempt = nullptr;
+  const bool remoteAcceptedWhileLocked = remoteResult.get();
+  input.releaseEdgeByButton[downIndex] = false;
+  if (!localAttemptObserved) {
+    return fail("Rotation local worker did not signal its blocking RenderLock attempt before timeout");
+  }
+  if (!remoteReturnedWhileLocked) {
+    return fail("Rotation remote navigation did not return while RenderLock was held");
+  }
+  if (pageWhileLocked != 5 || remoteAcceptedWhileLocked) {
+    std::cerr << "FAIL: Rotation remote/local lock ordering changed page while held (page="
+              << pageWhileLocked << ", remoteAccepted=" << remoteAcceptedWhileLocked << ")\n";
+    return 1;
+  }
+  if (activity.currentPage.load() != 6 || activity.pendingProgressPage.load() != 6) {
+    return fail("Rotation local boundary navigation did not commit exactly one page identity");
+  }
+  const ScreenshotInfo screenshot = activity.getScreenshotInfo();
+  if (screenshot.readerType != ScreenshotInfo::ReaderType::Xtc || screenshot.currentPage != 7 ||
+      screenshot.totalPages != 20 || screenshot.progressPercent != 35 ||
+      screenshot.endProgressPercent != 35) {
+    std::cerr << "FAIL: Rotation screenshot metadata page=" << screenshot.currentPage
+              << "/" << screenshot.totalPages << " progress=" << screenshot.progressPercent
+              << " endProgress=" << screenshot.endProgressPercent << " (expected page 7/20, 35/35)\n";
+    return 1;
+  }
+
+  gMillis = 15000;
+  gEpoch = 115;
+  {
+    RenderLock lock(activity);
+    activity.completeSessionRenderForTest();
+  }
+  if (activity.session().durationSeconds() != 15u ||
+      activity.session().startProgressBp() != 0 || activity.session().endProgressBp() != 0) {
+    std::cerr << "FAIL: Rotation boundary render committed "
+              << activity.session().durationSeconds()
+              << "s (expected render-anchored 15s), progress="
+              << activity.session().startProgressBp() << "->"
+              << activity.session().endProgressBp() << "\n";
+    return 1;
+  }
+  return 0;
+}
+
+int checkRotationRenderUsesViewportAndScreenOrigin() {
+  XtcReaderActivity activity;
+  activity.zoom.mode = xtczoom::Mode::Rotation;
+  activity.zoom.viewport = xtczoom::fitWidth(3, 2, 6, 4);
+  activity.zoom.viewport.originX = 5;
+  activity.zoom.viewport.originY = 7;
+  const uint8_t packed[] = {0xA0, 0x40};
+  if (!activity.renderCurrentPassForTest(packed, sizeof(packed), 3, 2, 1, xtcpage::RenderPass::Mono)) {
+    return fail("Rotation viewport pass rejected a valid packed page");
+  }
+  if (activity.renderer.drawnPixels.size() != 12u) {
+    return fail("Rotation renderer bypassed fit-width viewport sampling");
+  }
+  for (const GfxRenderer::Pixel& pixel : activity.renderer.drawnPixels) {
+    if (pixel.x < 5 || pixel.x >= 11 || pixel.y < 7 || pixel.y >= 11) {
+      return fail("Rotation viewport pass did not route pixels through the renderer-space origin");
+    }
+    uint16_t sourceX = 0;
+    uint16_t sourceY = 0;
+    if (!xtczoom::mapPixel(activity.zoom.viewport, pixel.x - 5, pixel.y - 7, sourceX, sourceY) || !pixel.black) {
+      return fail("Rotation emitted a non-source pixel or changed monochrome polarity");
+    }
+    uint8_t value = 0xFF;
+    if (!xtcpage::packedPixelAt(packed, sizeof(packed), 3, 2, 1, sourceX, sourceY, value) || value != 0) {
+      return fail("Rotation renderer emitted a coordinate that does not map to a black source pixel");
+    }
+  }
+  return 0;
+}
+
 // A book with no progress.bin must persist its initial page once, even before a
 // page turn. A later zoom-only redraw must not write again, and a failed write
 // must stay pending so a later redraw retries it.
@@ -3492,7 +4313,7 @@ int checkInitialProgressPersisted() {
     }
 
     // A zoom redraw of the same page must not add a progress write.
-    activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
     xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
     activity.renderBook();
     if (ProgressFile::writeCount() != 1) {
@@ -3526,7 +4347,7 @@ int checkInitialProgressPersisted() {
       return 1;
     }
 
-    activity.zoom.active = true;
+  activity.zoom.mode = xtczoom::Mode::Zoom;
     xtczoom::setPage(activity.zoom, 528, 792, 528, 792);
     activity.renderBook();
     if (ProgressFile::writeCount() != 2) {
@@ -3641,7 +4462,7 @@ int checkSideHoldBriefBack() {
   activity.loop();
   input.pressEdge = false;
 
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("brief Back pressed while a side key was held exited zoom");
   }
   if (activity.goHomeCount != 0 || activity.activityManager.fileBrowserCalls != 0) {
@@ -3658,11 +4479,11 @@ int checkSideHoldBriefBack() {
   input.releaseEdge = true;
   input.heldByButton[backIndex] = false;
   input.heldMsByButton[backIndex] = 50;
-  const int32_t offsetX = activity.zoom.viewport.offsetX;
+  const int64_t offsetX = activity.zoom.viewport.offsetX;
   activity.loop();
   input.releaseEdge = false;
 
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("brief Back release while a side key was held exited zoom instead of panning");
   }
   if (activity.zoom.viewport.offsetX == offsetX) {
@@ -3709,7 +4530,7 @@ int checkSideHoldBriefBack() {
               << (activity.currentPage.load() - pageBefore) << " pages instead of one\n";
     return 1;
   }
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("independent side click ended zoom");
   }
   return 0;
@@ -3747,7 +4568,7 @@ int checkSideClickWhileBackHeld() {
   activity.loop();
   input.releaseEdge = false;
   if (activity.currentPage.load() != 6) return fail("side click was lost while Back was held");
-  if (!activity.zoom.active || activity.goHomeCount || activity.activityManager.fileBrowserCalls)
+  if (activity.zoom.mode != xtczoom::Mode::Zoom || activity.goHomeCount || activity.activityManager.fileBrowserCalls)
     return fail("held Back leaked into normal navigation");
   return 0;
 }
@@ -3765,7 +4586,7 @@ int checkBriefSidePressAfterHeldFront() {
   gMillis = 0;
   gEpoch = 100;
   ownFrontPress(activity, MappedInputManager::Button::Left);
-  if (!activity.zoom.active || (activity.frontPressOwnedMask & activity.kFrontLeftOwned) == 0) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom || (activity.frontPressOwnedMask & activity.kFrontLeftOwned) == 0) {
     return fail("test setup: front press did not leave zoom owning the front");
   }
 
@@ -3792,7 +4613,7 @@ int checkBriefSidePressAfterHeldFront() {
   activity.loop();
   input.releaseEdge = false;
 
-  if (!activity.zoom.active) {
+  if (activity.zoom.mode != xtczoom::Mode::Zoom) {
     return fail("brief side press while a front key was held ended zoom");
   }
   if (activity.currentPage.load() != 6) {
@@ -3851,7 +4672,7 @@ int checkMissedConfirmAfterSuppressedFrame() {
 
   // Zoom ownership hides the side release without arming the legacy frame drop.
   activityManagerFrame(activity);
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("Confirm press in the owned-release frame entered zoom");
   }
   input.releaseEdgeByButton[sideIndex] = false;
@@ -3860,7 +4681,7 @@ int checkMissedConfirmAfterSuppressedFrame() {
   input.heldMs = ReaderUtils::SKIP_HOLD_MS + 100;
 
   activity.loop();
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("missed Confirm press inherited the held side key's shared age and entered zoom");
   }
   if (input.consumeSuppressedRelease()) {
@@ -3877,7 +4698,7 @@ int checkMissedConfirmAfterSuppressedFrame() {
   }
   input.releaseEdgeByButton[confirmIndex] = false;
 
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("brief missed Confirm release entered zoom");
   }
   if (!activity.resultHandler) {
@@ -3896,7 +4717,7 @@ int checkSideEdgeWithCleanupSurvives() {
 
   ownFrontPress(activity, MappedInputManager::Button::Left);
   longBackExit(activity);
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("test setup: long Back did not exit zoom");
   }
 
@@ -3930,7 +4751,7 @@ int checkSideEdgeWithSuppressedRelease() {
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
 
   longBackExit(activity);
-  if (activity.zoom.active) {
+  if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("test setup: long Back did not exit zoom");
   }
 
@@ -4623,6 +5444,11 @@ int main(int argc, char** argv) {
   if (check == "remote_back_before_render") return checkRemoteBackBeforeRender();
   if (check == "epub_note_lock_ordering") return checkEpubNoteLockOrdering();
   if (check == "front_hold_after_zoom_exit") return checkFrontHeldThroughZoomExit();
+#if XTC_ZOOM_SUPPORTED
+  if (check == "reader_menu_entry_results") return checkReaderMenuEntryAndResults();
+  if (check == "reader_menu_chapter_dwell") return checkReaderMenuChapterDwellExclusion();
+#endif
+  if (check == "long_confirm_preference_entry") return checkLongConfirmPreferenceEntry();
   if (check == "front_same_frame_exit_release") return checkFrontSameFrameExitRelease();
   if (check == "front_multi_hold_ownership") return checkFrontMultiHoldOwnership();
   if (check == "front_release_offscreen") return checkFrontReleaseOffscreen();
@@ -4650,6 +5476,7 @@ int main(int argc, char** argv) {
   if (check == "progress_write_retry_sleep") return checkProgressWriteRetryOnSleep();
   if (check == "progress_write_page_change") return checkProgressWritePageChange();
   if (check == "progress_write_retry_exit") return checkProgressWriteRetryOnExit();
+  if (check == "rotation_progress_retries_sleep_exit") return checkRotationProgressRetriesOnSleepAndExit();
   if (check == "end_of_book_menu_front_ownership") return checkEndOfBookMenuFrontOwnership();
   if (check == "front_stale_ownership_other_front") return checkFrontStaleOwnershipBlocksOtherFront();
   if (check == "front_press_during_exit_frame") return checkFrontPressDuringExitFrame();
@@ -4664,6 +5491,14 @@ int main(int argc, char** argv) {
   if (check == "front_side_same_frame") return checkFrontAndSideSameFrame();
   if (check == "unowned_front_release_no_lock") return checkUnownedFrontReleaseNoLock();
   if (check == "oriented_inset_viewport") return checkOrientedInsetViewport();
+  if (check == "rotation_mode_orientation_viewport") return checkRotationModeOrientationAndViewport();
+  if (check == "rotation_page_boundaries_end_return") return checkRotationPageBoundariesAndEndReturn();
+  if (check == "rotation_long_exit_portrait") return checkRotationLongExitRestoresPortrait();
+  if (check == "rotation_short_direction_toggle") return checkRotationShortButtonsToggleRendererDirection();
+  if (check == "rotation_repeated_mode_direction_transitions") return checkRotationRepeatedModeAndDirectionTransitions();
+  if (check == "rotation_local_remote_lock_identity") return checkRotationLocalRemoteLockAndIdentityOrdering();
+  if (check == "rotation_render_viewport_origin") return checkRotationRenderUsesViewportAndScreenOrigin();
+  if (check == "rotation_end_transition_release_ownership") return checkRotationFinalDownReleaseKeepsEndOwnership();
   if (check == "initial_progress_persisted") return checkInitialProgressPersisted();
   if (check == "chapter_selection_same_page_dwell") return checkChapterSelectionSamePageDwell();
   if (check == "side_hold_brief_back") return checkSideHoldBriefBack();
@@ -4687,8 +5522,15 @@ int main(int argc, char** argv) {
 
 def build_source() -> str:
     selected = [(name, definition) for name, definition in METHODS if name not in BLACKLIST]
-    declarations = "\n".join(declaration(definition, "XtcReaderActivity") for _, definition in selected)
-    definitions = "\n\n".join(definition for _, definition in selected)
+    def supported_guard(name: str, source: str) -> str:
+        if name == "openReaderMenu":
+            return "#if XTC_ZOOM_SUPPORTED\n" + source + "\n#endif"
+        return source
+
+    declarations = "\n".join(
+        supported_guard(name, declaration(definition, "XtcReaderActivity")) for name, definition in selected
+    )
+    definitions = "\n\n".join(supported_guard(name, definition) for name, definition in selected)
     def accounting_guard(name: str, source: str) -> str:
         if name in {"recordPageTurnLocked", "completeSessionRender"}:
             return "#if XTC_ZOOM_SUPPORTED\n" + source + "\n#endif"
@@ -4708,6 +5550,7 @@ def build_source() -> str:
     source = source.replace("@RA_METHODS@", ra_definitions)
     source = source.replace("@DECLS@", declarations)
     source = source.replace("@METHODS@", definitions)
+    source = source.replace("@RENDER_CURRENT_PASS@", RENDER_CURRENT_PASS)
     return source
 
 
@@ -4719,6 +5562,9 @@ CHECKS = {
     "remote_back_before_render",
     "epub_note_lock_ordering",
     "front_hold_after_zoom_exit",
+    "reader_menu_entry_results",
+    "reader_menu_chapter_dwell",
+    "long_confirm_preference_entry",
     "front_same_frame_exit_release",
     "front_multi_hold_ownership",
     "front_release_offscreen",
@@ -4743,6 +5589,7 @@ CHECKS = {
     "progress_write_retry_sleep",
     "progress_write_page_change",
     "progress_write_retry_exit",
+    "rotation_progress_retries_sleep_exit",
     "end_of_book_menu_front_ownership",
     "front_stale_ownership_other_front",
     "front_press_during_exit_frame",
@@ -4757,6 +5604,14 @@ CHECKS = {
     "front_side_same_frame",
     "unowned_front_release_no_lock",
     "oriented_inset_viewport",
+    "rotation_mode_orientation_viewport",
+    "rotation_page_boundaries_end_return",
+    "rotation_long_exit_portrait",
+    "rotation_short_direction_toggle",
+    "rotation_repeated_mode_direction_transitions",
+    "rotation_local_remote_lock_identity",
+    "rotation_render_viewport_origin",
+    "rotation_end_transition_release_ownership",
     "initial_progress_persisted",
     "chapter_selection_same_page_dwell",
     "side_hold_brief_back",

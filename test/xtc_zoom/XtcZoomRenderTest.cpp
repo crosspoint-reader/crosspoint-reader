@@ -118,7 +118,8 @@ std::vector<Draw> expectedViewportDraws(const SourceImage& source, const xtczoom
       if (!xtcpage::passDrawsPixel(pass, value, black)) {
         continue;
       }
-      draws.push_back(Draw{static_cast<uint16_t>(x), static_cast<uint16_t>(y), black});
+      draws.push_back(
+          Draw{static_cast<uint16_t>(viewport.originX + x), static_cast<uint16_t>(viewport.originY + y), black});
     }
   }
   return draws;
@@ -306,6 +307,80 @@ TEST(XtcZoomRender, ViewportPassRejectsMismatchedGeometryAndBadBuffers) {
   const xtczoom::Viewport zeroImage = xtczoom::center(0, 0, 4, 4);
   EXPECT_FALSE(xtcpage::renderViewportPass(source.packed.data(), source.packed.size(), 0, 0, 1, zeroImage,
                                            xtcpage::RenderPass::Mono, collect));
+}
+
+TEST(XtcZoomRender, RotationFitWidthUsesRationalSourceMappingForPackedMonoAndGray) {
+  constexpr uint16_t width = 7;
+  constexpr uint16_t height = 12;
+  constexpr uint16_t viewportWidth = 10;
+  constexpr uint16_t viewportHeight = 8;
+  std::vector<uint8_t> monoValues(static_cast<size_t>(width) * height, 0);
+  std::vector<uint8_t> grayValues(static_cast<size_t>(width) * height, 0);
+
+  // Asymmetric markers distinguish all source edges and corners after
+  // non-integral 10/7 fit-width sampling.
+  monoValues[0] = 1;
+  monoValues[width - 1] = 1;
+  monoValues[static_cast<size_t>(height - 1) * width] = 1;
+  monoValues.back() = 1;
+  grayValues[0] = 1;
+  grayValues[width - 1] = 2;
+  grayValues[static_cast<size_t>(height - 1) * width] = 3;
+  grayValues.back() = 1;
+  for (size_t i = 0; i < grayValues.size(); ++i) {
+    if (grayValues[i] == 0 && (i % 5) == 0) grayValues[i] = static_cast<uint8_t>(1 + (i % 3));
+  }
+
+  const SourceImage mono = makeMono(width, height, std::move(monoValues));
+  const SourceImage gray = makeGray(width, height, std::move(grayValues));
+  for (const SourceImage* source : {&mono, &gray}) {
+    xtczoom::Viewport viewport = xtczoom::fitWidth(source->width, source->height, viewportWidth, viewportHeight);
+    viewport.originX = 4;
+    viewport.originY = 11;
+    ASSERT_EQ(viewport.scaleNumerator, 10u);
+    ASSERT_EQ(viewport.scaleDenominator, 7u);
+    ASSERT_EQ(viewport.scaledHeight, 18u);
+    ASSERT_EQ(viewport.offsetY, 0);
+
+    const std::vector<xtcpage::RenderPass> passes =
+        source->bitDepth == 1 ? std::vector<xtcpage::RenderPass>{xtcpage::RenderPass::Mono}
+                              : std::vector<xtcpage::RenderPass>{
+                                    xtcpage::RenderPass::GrayscaleBase, xtcpage::RenderPass::GrayscaleLsb,
+                                    xtcpage::RenderPass::GrayscaleMsb, xtcpage::RenderPass::GrayscaleCleanup};
+    for (const xtcpage::RenderPass pass : passes) {
+      const std::vector<Draw> actual = actualViewportDraws(*source, viewport, pass);
+      expectSameDraws(actual, expectedViewportDraws(*source, viewport, pass));
+      for (const Draw& draw : actual) {
+        uint16_t sourceX = 0;
+        uint16_t sourceY = 0;
+        ASSERT_TRUE(
+            xtczoom::mapPixel(viewport, draw.x - viewport.originX, draw.y - viewport.originY, sourceX, sourceY));
+        uint8_t packedValue = 0xFF;
+        ASSERT_TRUE(xtcpage::packedPixelAt(source->packed.data(), source->packed.size(), source->width, source->height,
+                                           source->bitDepth, sourceX, sourceY, packedValue));
+        EXPECT_EQ(packedValue, source->values[static_cast<size_t>(sourceY) * source->width + sourceX]);
+      }
+    }
+
+    // Changing the renderer-space origin moves destination pixels without
+    // changing their source samples.
+    const auto beforeOriginChange = actualViewportDraws(*source, viewport, passes.front());
+    viewport.originX = 19;
+    viewport.originY = 3;
+    const auto afterOriginChange = actualViewportDraws(*source, viewport, passes.front());
+    ASSERT_EQ(afterOriginChange.size(), beforeOriginChange.size());
+    for (size_t i = 0; i < afterOriginChange.size(); ++i) {
+      EXPECT_EQ(afterOriginChange[i].x, beforeOriginChange[i].x + 15);
+      EXPECT_EQ(afterOriginChange[i].y, beforeOriginChange[i].y - 8);
+      EXPECT_EQ(afterOriginChange[i].black, beforeOriginChange[i].black);
+    }
+
+    if (source->bitDepth == 1) {
+      viewport.offsetY = static_cast<int64_t>(viewport.scaledHeight) - viewport.viewportHeight;
+      const std::vector<Draw> bottom = actualViewportDraws(*source, viewport, xtcpage::RenderPass::Mono);
+      expectSameDraws(bottom, expectedViewportDraws(*source, viewport, xtcpage::RenderPass::Mono));
+    }
+  }
 }
 
 // The zoom path must not alter the ordinary renderPass behaviour.

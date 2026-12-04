@@ -31,25 +31,35 @@ Browse Files to Double Tap or Long Press. These assignments apply while reading;
 the default Tap action remains Home. Set Double Tap to Ignore if you want a
 single tap to act without waiting for a possible second tap.
 
-## XTC and XTCH page zoom
+## XTC and XTCH reader modes
 
 This feature is available on the **Xteink X3 and original X4** e-readers,
 including X3 units that use the newer UC8279 display controller. It is not
-available on the **X4 Pro** or **X4 Classic**. On supported devices, open an XTC
-or XTCH book and **long press Confirm** to enter or leave fixed 2× zoom. While
-zoomed, **short press Back** pans left, **short press Confirm** pans right,
-**front Left** pans up, and **front Right** pans down. Zoom starts at the
-top-left corner and moves between four corner views:
+available on the **X4 Pro** or **X4 Classic**. In an XTC or XTCH book, **short
+press Confirm** opens the reader menu. **Chapters** appears when the book has
+selectable chapters. Choose **Zoom** or **Rotation**; these modes are mutually
+exclusive. The **Long-Confirm action** row chooses which mode a long Confirm
+enters from Normal mode. It defaults to Zoom. In either active mode, **long
+press Back** or **long press Confirm** returns to portrait Normal mode.
 
-- **Right:** top-left → top-right → bottom-left → bottom-right → top-left.
-- **Down:** top-left → bottom-left → top-right → bottom-right → top-left.
-- **Left** reverses the Right sequence; **Up** reverses the Down sequence.
+### Zoom
 
-Navigation wraps in all four directions. An image axis that fits inside the
-zoom viewport stays centred; navigation cycles through the remaining views.
+Zoom retains fixed 2× scaling. **Short press Back** pans left, **short press
+Confirm** pans right, **front Left** pans up, and **front Right** pans down.
+Navigation wraps among the four page corners. An image axis that fits inside
+the zoom viewport stays centered; navigation cycles through the remaining
+views. Side page buttons continue to turn pages, and each new page starts at
+the top-left corner.
 
-The side page buttons keep turning book pages normally. Zoom stays enabled after
-a page turn, and the new page starts at the top-left corner. **Long press Back** or **long press
-Confirm** leaves zoom; the release after either long press is ignored.
+### Rotation
 
-See [XTC and XTCH Page Zoom](../USER_GUIDE.md#xtc-and-xtch-page-zoom) in the user guide.
+Rotation fits the original page width to the landscape screen width while
+preserving its aspect ratio. The visible screen is a vertical viewport over the
+scaled page. It starts counter-clockwise at the top of the page. **Short press Back** or
+**short press Confirm** switches between clockwise and counter-clockwise
+landscape and returns to the top. Logical front **Left** and **Right** pan
+vertically; on the default button layout these are the physical navigation
+buttons on the right, but remapping can change their positions. At the bottom,
+Down enters the next page at its top; at the top, Up enters the previous page at
+its bottom. There is no within-page wrap. The configured Long-Confirm action
+affects entry from Normal mode only; it does not change how an active mode exits.

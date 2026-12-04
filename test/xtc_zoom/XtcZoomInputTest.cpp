@@ -2,7 +2,7 @@
 //
 // Proposed production API in src/activities/reader/XtcZoom.h:
 //
-//   enum class Action { None, EnterZoom, ExitZoom, PanLeft, PanRight, PanUp, PanDown };
+//   enum class Action { None, EnterZoom, EnterRotation, ExitMode, ToggleRotation, PanLeft, PanRight, PanUp, PanDown };
 //   enum class Button { Back, Confirm, FrontLeft, FrontRight };
 //
 //   struct ButtonEvent {
@@ -17,12 +17,12 @@
 //     bool consumed;         // caller stops before base Back/Confirm/page-turn handling
 //     bool viewportChanged;  // caller requests a render; false at a pan boundary
 //   };
-//   struct ViewState { bool active; Viewport viewport; };
+//   struct ViewState { Mode mode; Rotation rotation; Viewport viewport; };
 //
 //   void reset(ViewState&);
 //   void setPage(ViewState&, uint16_t imageWidth, uint16_t imageHeight,
 //                uint16_t viewportWidth, uint16_t viewportHeight);
-//   Decision classifyButton(bool active, const ButtonEvent&, unsigned long longPressMs);
+//   Decision classifyButton(Mode, const ButtonEvent&, unsigned long longPressMs, Mode entryMode = Mode::Zoom);
 //   Decision handleButton(ViewState&, const ButtonEvent&, unsigned long longPressMs);
 //
 // classifyButton is the single pure source of Back/Confirm/front ownership: it
@@ -84,7 +84,7 @@ Decision send(ViewState& state, const ButtonEvent& event) { return xtczoom::hand
 
 // Queries the pure ownership/action classifier without exposing the viewport.
 Decision classify(const ViewState& state, const ButtonEvent& event) {
-  return xtczoom::classifyButton(state.active, event, kHoldMs);
+  return xtczoom::classifyButton(state.mode, event, kHoldMs);
 }
 
 void enterZoom(ViewState& state, uint16_t imageWidth = 100, uint16_t imageHeight = 100, uint16_t viewportWidth = 40,
@@ -94,16 +94,17 @@ void enterZoom(ViewState& state, uint16_t imageWidth = 100, uint16_t imageHeight
   ASSERT_EQ(entered.action, Action::EnterZoom);
   ASSERT_TRUE(entered.consumed);
   ASSERT_TRUE(entered.viewportChanged);
-  ASSERT_TRUE(state.active);
+  ASSERT_EQ(state.mode, xtczoom::Mode::Zoom);
 }
 
-void expectOffsets(const ViewState& state, int32_t offsetX, int32_t offsetY) {
+void expectOffsets(const ViewState& state, int64_t offsetX, int64_t offsetY) {
   EXPECT_EQ(state.viewport.offsetX, offsetX);
   EXPECT_EQ(state.viewport.offsetY, offsetY);
 }
 
 void expectViewUnchanged(const ViewState& state, const ViewState& before) {
-  EXPECT_EQ(state.active, before.active);
+  EXPECT_EQ(state.mode, before.mode);
+  EXPECT_EQ(state.rotation, before.rotation);
   EXPECT_EQ(state.viewport.imageWidth, before.viewport.imageWidth);
   EXPECT_EQ(state.viewport.imageHeight, before.viewport.imageHeight);
   EXPECT_EQ(state.viewport.viewportWidth, before.viewport.viewportWidth);
@@ -127,7 +128,7 @@ TEST(XtcZoomInput, NormalShortBackAndConfirmAreNotConsumed) {
     EXPECT_EQ(decision.action, Action::None) << static_cast<int>(button);
     EXPECT_FALSE(decision.consumed) << static_cast<int>(button);
     EXPECT_FALSE(decision.viewportChanged) << static_cast<int>(button);
-    EXPECT_FALSE(state.active);
+    EXPECT_EQ(state.mode, xtczoom::Mode::Normal);
   }
 }
 
@@ -139,7 +140,7 @@ TEST(XtcZoomInput, NormalLongConfirmEntersTopLeftZoom) {
   EXPECT_EQ(decision.action, Action::EnterZoom);
   EXPECT_TRUE(decision.consumed);
   EXPECT_TRUE(decision.viewportChanged);
-  ASSERT_TRUE(state.active);
+  ASSERT_EQ(state.mode, xtczoom::Mode::Zoom);
   expectOffsets(state, 0, 0);
 }
 
@@ -151,7 +152,7 @@ TEST(XtcZoomInput, NormalLongBackDoesNotEnterZoom) {
   EXPECT_EQ(decision.action, Action::None);
   EXPECT_FALSE(decision.consumed);
   EXPECT_FALSE(decision.viewportChanged);
-  EXPECT_FALSE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Normal);
 }
 
 // A long hold whose threshold frame was missed still arrives as a release with
@@ -164,7 +165,7 @@ TEST(XtcZoomInput, LongConfirmReleaseWithoutThresholdTogglesZoom) {
   EXPECT_EQ(decision.action, Action::EnterZoom);
   EXPECT_TRUE(decision.consumed);
   EXPECT_TRUE(decision.viewportChanged);
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
 }
 
 // Same priority rule in zoom mode: a long release exits zoom and never pans.
@@ -174,10 +175,10 @@ TEST(XtcZoomInput, LongBackReleaseExitsZoomInsteadOfPanning) {
 
   const Decision decision = send(state, longRelease(Button::Back));
 
-  EXPECT_EQ(decision.action, Action::ExitZoom);
+  EXPECT_EQ(decision.action, Action::ExitMode);
   EXPECT_TRUE(decision.consumed);
   EXPECT_TRUE(decision.viewportChanged);
-  EXPECT_FALSE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Normal);
 }
 
 // The long-press flag wins even when the release edge is visible in the same
@@ -192,22 +193,22 @@ TEST(XtcZoomInput, SimultaneousLongPressAndReleaseProducesOneLongAction) {
 
   EXPECT_EQ(decision.action, Action::EnterZoom);
   EXPECT_TRUE(decision.consumed);
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
 }
 
 TEST(XtcZoomInput, LongThresholdBoundarySeparatesShortAndLong) {
   ViewState normal = makePage(100, 100, 40, 40);
   EXPECT_EQ(send(normal, shortRelease(Button::Confirm, kHoldMs - 1)).action, Action::None);
-  EXPECT_FALSE(normal.active);
+  EXPECT_EQ(normal.mode, xtczoom::Mode::Normal);
   EXPECT_EQ(send(normal, shortRelease(Button::Confirm, kHoldMs)).action, Action::EnterZoom);
-  EXPECT_TRUE(normal.active);
+  EXPECT_EQ(normal.mode, xtczoom::Mode::Zoom);
 
   ViewState zoomed;
   enterZoom(zoomed);
   EXPECT_EQ(send(zoomed, shortRelease(Button::Back, kHoldMs - 1)).action, Action::PanLeft);
-  EXPECT_TRUE(zoomed.active);
-  EXPECT_EQ(send(zoomed, shortRelease(Button::Back, kHoldMs)).action, Action::ExitZoom);
-  EXPECT_FALSE(zoomed.active);
+  EXPECT_EQ(zoomed.mode, xtczoom::Mode::Zoom);
+  EXPECT_EQ(send(zoomed, shortRelease(Button::Back, kHoldMs)).action, Action::ExitMode);
+  EXPECT_EQ(zoomed.mode, xtczoom::Mode::Normal);
 }
 
 TEST(XtcZoomInput, ShortBackAndConfirmWrapInRowOrder) {
@@ -264,14 +265,14 @@ TEST(XtcZoomInput, FrontLeftAndRightPanVerticallyOnlyInZoom) {
 TEST(XtcZoomInput, FrontPressInZoomIsConsumedWithoutPagingOrPanning) {
   ViewState zoomed;
   enterZoom(zoomed);
-  const int32_t offsetY = zoomed.viewport.offsetY;
+  const int64_t offsetY = zoomed.viewport.offsetY;
 
   for (const Button button : {Button::FrontLeft, Button::FrontRight}) {
     const Decision decision = send(zoomed, pressEdge(button));
     EXPECT_EQ(decision.action, Action::None) << static_cast<int>(button);
     EXPECT_TRUE(decision.consumed) << static_cast<int>(button);
     EXPECT_FALSE(decision.viewportChanged) << static_cast<int>(button);
-    EXPECT_TRUE(zoomed.active);
+    EXPECT_EQ(zoomed.mode, xtczoom::Mode::Zoom);
     EXPECT_EQ(zoomed.viewport.offsetY, offsetY);
   }
 
@@ -284,17 +285,17 @@ TEST(XtcZoomInput, FrontPressInZoomIsConsumedWithoutPagingOrPanning) {
   }
 }
 
-TEST(XtcZoomInput, LongBackAndConfirmExitZoom) {
+TEST(XtcZoomInput, LongBackAndConfirmExitMode) {
   for (const Button button : {Button::Back, Button::Confirm}) {
     ViewState state;
     enterZoom(state);
 
     const Decision decision = send(state, longPress(button));
 
-    EXPECT_EQ(decision.action, Action::ExitZoom) << static_cast<int>(button);
+    EXPECT_EQ(decision.action, Action::ExitMode) << static_cast<int>(button);
     EXPECT_TRUE(decision.consumed) << static_cast<int>(button);
     EXPECT_TRUE(decision.viewportChanged) << static_cast<int>(button);
-    EXPECT_FALSE(state.active) << static_cast<int>(button);
+    EXPECT_EQ(state.mode, xtczoom::Mode::Normal) << static_cast<int>(button);
   }
 }
 
@@ -302,8 +303,8 @@ TEST(XtcZoomInput, ImageThatFitsDoesNotRequestPanRefresh) {
   // The scaled 10x10 image is smaller than this viewport on both axes.
   ViewState state;
   enterZoom(state, 10, 10, 100, 100);
-  const int32_t offsetX = state.viewport.offsetX;
-  const int32_t offsetY = state.viewport.offsetY;
+  const int64_t offsetX = state.viewport.offsetX;
+  const int64_t offsetY = state.viewport.offsetY;
 
   for (const Button button : {Button::Back, Button::Confirm, Button::FrontLeft, Button::FrontRight}) {
     const Decision decision = send(state, shortRelease(button));
@@ -337,7 +338,7 @@ TEST(XtcZoomInput, EveryNavigationButtonWrapsAndKeepsZoomActive) {
       EXPECT_TRUE(decision.consumed);
       EXPECT_TRUE(decision.viewportChanged);
       expectOffsets(state, test.xs[step], test.ys[step]);
-      EXPECT_TRUE(state.active);
+      EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
     }
   }
 }
@@ -351,11 +352,11 @@ TEST(XtcZoomInput, PageTurnsInBothDirectionsKeepZoomAtTopLeft) {
   expectOffsets(state, 0, 0);
 
   xtczoom::setPage(state, 20, 30, 40, 40);
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
   expectOffsets(state, 0, 0);
 
   xtczoom::setPage(state, 100, 100, 40, 40);
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
   expectOffsets(state, 0, 0);
 }
 
@@ -367,7 +368,7 @@ TEST(XtcZoomInput, EndOfBookReturnStartsAtTopLeft) {
 
   xtczoom::setPage(state, 50, 100, 40, 40);
 
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
   expectOffsets(state, 0, 0);
 }
 
@@ -380,7 +381,7 @@ TEST(XtcZoomInput, LayoutChangeRecomputesViewport) {
 
   xtczoom::setPage(state, 100, 100, 80, 80);
 
-  EXPECT_TRUE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Zoom);
   expectOffsets(state, 0, 0);
 }
 
@@ -390,7 +391,7 @@ TEST(XtcZoomInput, ResetClearsZoomForReaderOrDocumentExit) {
 
   xtczoom::reset(state);
 
-  EXPECT_FALSE(state.active);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Normal);
   const Decision decision = send(state, shortRelease(Button::Back));
   EXPECT_EQ(decision.action, Action::None);
   EXPECT_FALSE(decision.consumed);
@@ -488,7 +489,7 @@ TEST(XtcZoomInput, ClassifierZoomedLongBackAndConfirmExit) {
     SCOPED_TRACE(static_cast<int>(c.button));
     const Decision decision = classify(state, c.event);
 
-    EXPECT_EQ(decision.action, Action::ExitZoom);
+    EXPECT_EQ(decision.action, Action::ExitMode);
     EXPECT_TRUE(decision.consumed);
     EXPECT_FALSE(decision.viewportChanged);
     expectViewUnchanged(state, before);
@@ -613,4 +614,115 @@ TEST(XtcZoomInput, ClassifierNeverMutatesTheView) {
     EXPECT_FALSE(zoomedDecision.viewportChanged);
     expectViewUnchanged(zoomed, zoomedBefore);
   }
+}
+
+TEST(XtcZoomInput, ClassifierUsesExplicitEntryModeAndDefaultsToZoom) {
+  const ButtonEvent event = longPress(Button::Confirm);
+
+  const Decision defaultEntry = xtczoom::classifyButton(xtczoom::Mode::Normal, event, kHoldMs);
+  EXPECT_EQ(defaultEntry.action, Action::EnterZoom);
+  EXPECT_TRUE(defaultEntry.consumed);
+
+  const Decision rotationEntry =
+      xtczoom::classifyButton(xtczoom::Mode::Normal, event, kHoldMs, xtczoom::Mode::Rotation);
+  EXPECT_EQ(rotationEntry.action, Action::EnterRotation);
+  EXPECT_TRUE(rotationEntry.consumed);
+}
+
+TEST(XtcZoomInput, ClassifierAllowsOnlyOneActiveModeAndLongGestureExitsIt) {
+  const Decision exitZoom = xtczoom::classifyButton(
+      xtczoom::Mode::Zoom,
+      ButtonEvent{.button = Button::Confirm, .pressed = true, .released = true, .longPress = true, .heldMs = kHoldMs},
+      kHoldMs, xtczoom::Mode::Rotation);
+  EXPECT_EQ(exitZoom.action, Action::ExitMode);
+  EXPECT_TRUE(exitZoom.consumed);
+
+  const Decision exitRotation = xtczoom::classifyButton(xtczoom::Mode::Rotation, longRelease(Button::Back), kHoldMs);
+  EXPECT_EQ(exitRotation.action, Action::ExitMode);
+  EXPECT_TRUE(exitRotation.consumed);
+}
+
+TEST(XtcZoomInput, RotationShortBackAndConfirmToggleLandscapeDirection) {
+  for (const Button button : {Button::Back, Button::Confirm}) {
+    const Decision decision = xtczoom::classifyButton(xtczoom::Mode::Rotation, shortRelease(button), kHoldMs);
+    EXPECT_EQ(decision.action, Action::ToggleRotation) << static_cast<int>(button);
+    EXPECT_TRUE(decision.consumed) << static_cast<int>(button);
+    EXPECT_FALSE(decision.viewportChanged) << static_cast<int>(button);
+  }
+}
+
+TEST(XtcZoomInput, RotationEntryToggleAndExitUseOneModeState) {
+  ViewState state = makePage(480, 800, 800, 480);
+
+  const Decision entered = xtczoom::handleButton(state, longPress(Button::Confirm), kHoldMs, xtczoom::Mode::Rotation);
+  EXPECT_EQ(entered.action, Action::EnterRotation);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Rotation);
+  EXPECT_EQ(state.rotation, xtczoom::Rotation::CounterClockwise);
+
+  state.viewport.offsetY = 333;
+  const Decision inverted = send(state, shortRelease(Button::Confirm));
+  EXPECT_EQ(inverted.action, Action::ToggleRotation);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Rotation);
+  EXPECT_EQ(state.rotation, xtczoom::Rotation::Clockwise);
+  EXPECT_EQ(state.viewport.offsetY, 0);
+
+  const Decision restored = send(state, shortRelease(Button::Back));
+  EXPECT_EQ(restored.action, Action::ToggleRotation);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Rotation);
+  EXPECT_EQ(state.rotation, xtczoom::Rotation::CounterClockwise);
+
+  const Decision exited = send(state, longPress(Button::Back));
+  EXPECT_EQ(exited.action, Action::ExitMode);
+  EXPECT_EQ(state.mode, xtczoom::Mode::Normal);
+}
+
+TEST(XtcZoomInput, RotationFrontButtonsPanVerticallyAndNormalBackStaysUnowned) {
+  const Decision up = xtczoom::classifyButton(xtczoom::Mode::Rotation, shortRelease(Button::FrontLeft), kHoldMs);
+  EXPECT_EQ(up.action, Action::PanUp);
+  EXPECT_TRUE(up.consumed);
+  const Decision down = xtczoom::classifyButton(xtczoom::Mode::Rotation, shortRelease(Button::FrontRight), kHoldMs);
+  EXPECT_EQ(down.action, Action::PanDown);
+  EXPECT_TRUE(down.consumed);
+
+  const Decision normalBack = xtczoom::classifyButton(xtczoom::Mode::Normal, shortRelease(Button::Back), kHoldMs);
+  EXPECT_EQ(normalBack.action, Action::None);
+  EXPECT_FALSE(normalBack.consumed);
+}
+
+TEST(XtcZoomInput, RotationHandlerUsesFitWidthAndPreservesPanBoundaryResults) {
+  ViewState state;
+  state.mode = xtczoom::Mode::Rotation;
+  state.viewport = xtczoom::fitWidth(480, 800, 800, 480);
+
+  const Decision firstDown = send(state, shortRelease(Button::FrontRight));
+  EXPECT_EQ(firstDown.action, Action::PanDown);
+  EXPECT_EQ(firstDown.panResult, xtczoom::PanResult::Moved);
+  EXPECT_TRUE(firstDown.consumed);
+  EXPECT_TRUE(firstDown.viewportChanged);
+  expectOffsets(state, 0, 480);
+
+  const Decision lastDown = send(state, shortRelease(Button::FrontRight));
+  EXPECT_EQ(lastDown.panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 854);
+
+  const Decision nextPage = send(state, shortRelease(Button::FrontRight));
+  EXPECT_EQ(nextPage.panResult, xtczoom::PanResult::NextPage);
+  EXPECT_TRUE(nextPage.consumed);
+  EXPECT_FALSE(nextPage.viewportChanged);
+  expectOffsets(state, 0, 854);
+
+  const Decision firstUp = send(state, shortRelease(Button::FrontLeft));
+  EXPECT_EQ(firstUp.action, Action::PanUp);
+  EXPECT_EQ(firstUp.panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 374);
+
+  const Decision top = send(state, shortRelease(Button::FrontLeft));
+  EXPECT_EQ(top.panResult, xtczoom::PanResult::Moved);
+  expectOffsets(state, 0, 0);
+
+  const Decision previousPage = send(state, shortRelease(Button::FrontLeft));
+  EXPECT_EQ(previousPage.panResult, xtczoom::PanResult::PreviousPage);
+  EXPECT_TRUE(previousPage.consumed);
+  EXPECT_FALSE(previousPage.viewportChanged);
+  expectOffsets(state, 0, 0);
 }

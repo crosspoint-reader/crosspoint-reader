@@ -1,6 +1,13 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 add_test(NAME xtc_zoom_build_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_zoom_build_gate.py)
+add_test(NAME xtc_reader_menu_flow COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_reader_menu.py)
+add_test(NAME xtc_reader_menu_fresh_first_pass
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_reader_menu.py fresh_first_pass)
+add_test(NAME xtc_reader_menu_toggle_render_lock
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_reader_menu.py toggle_render_lock)
+add_test(NAME xtc_long_confirm_persistence
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_xtc_long_confirm_persistence.py)
 
 add_executable(XtcZoomTest
   XtcZoomTest.cpp
@@ -39,6 +46,7 @@ add_custom_command(
     ${XTC_ZOOM_REGRESSIONS_SCRIPT}
     ${REPO_ROOT}/src/activities/reader/XtcReaderActivity.cpp
     ${REPO_ROOT}/src/activities/reader/XtcReaderActivity.h
+    ${REPO_ROOT}/src/activities/reader/XtcPageRender.h
     ${REPO_ROOT}/src/activities/reader/ReaderActivity.cpp
     ${REPO_ROOT}/src/activities/reader/ReaderActivity.h
     ${REPO_ROOT}/src/activities/reader/ReaderUtils.h
@@ -75,3 +83,26 @@ target_include_directories(XtcZoomRegressionsUnsupported PRIVATE
   ${REPO_ROOT}/src/activities/reader
 )
 target_link_libraries(XtcZoomRegressionsUnsupported PRIVATE crosspoint_test_common Threads::Threads)
+
+add_test(NAME xtc_zoom_rotation_mode_orientation_viewport
+  COMMAND XtcZoomRegressions rotation_mode_orientation_viewport)
+add_test(NAME xtc_zoom_rotation_page_boundaries_end_return
+  COMMAND XtcZoomRegressions rotation_page_boundaries_end_return)
+add_test(NAME xtc_zoom_rotation_long_exit_portrait
+  COMMAND XtcZoomRegressions rotation_long_exit_portrait)
+add_test(NAME xtc_zoom_rotation_short_direction_toggle
+  COMMAND XtcZoomRegressions rotation_short_direction_toggle)
+add_test(NAME xtc_zoom_rotation_repeated_mode_direction_transitions
+  COMMAND XtcZoomRegressions rotation_repeated_mode_direction_transitions)
+add_test(NAME xtc_zoom_rotation_local_remote_lock_identity
+  COMMAND XtcZoomRegressions rotation_local_remote_lock_identity)
+add_test(NAME xtc_zoom_rotation_render_viewport_origin
+  COMMAND XtcZoomRegressions rotation_render_viewport_origin)
+add_test(NAME xtc_zoom_rotation_end_transition_release_ownership
+  COMMAND XtcZoomRegressions rotation_end_transition_release_ownership)
+add_test(NAME xtc_zoom_reader_menu_entry_results
+  COMMAND XtcZoomRegressions reader_menu_entry_results)
+add_test(NAME xtc_zoom_reader_menu_chapter_dwell
+  COMMAND XtcZoomRegressions reader_menu_chapter_dwell)
+add_test(NAME xtc_zoom_long_confirm_preference_entry
+  COMMAND XtcZoomRegressions long_confirm_preference_entry)

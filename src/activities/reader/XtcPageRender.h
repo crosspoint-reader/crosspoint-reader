@@ -107,8 +107,9 @@ inline bool packedPixelAt(const uint8_t* page, size_t pageSize, uint16_t width, 
   return false;
 }
 
-// Destination-driven 2x viewport pass. Unmapped destination pixels are left
-// untouched so the caller's clearScreen supplies the background.
+// Destination-driven viewport pass for zoom or rational fit-width scaling.
+// Unmapped destination pixels are left untouched so the caller's clearScreen
+// supplies the background; mapped coordinates include the renderer-space origin.
 template <typename DrawPixel>
 bool renderViewportPass(const uint8_t* page, size_t pageSize, uint16_t width, uint16_t height, uint8_t bitDepth,
                         const xtczoom::Viewport& viewport, RenderPass pass, DrawPixel&& drawPixel) {

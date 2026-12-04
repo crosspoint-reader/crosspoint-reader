@@ -9,10 +9,14 @@ struct Viewport {
   uint16_t imageHeight = 0;
   uint16_t viewportWidth = 0;
   uint16_t viewportHeight = 0;
+  uint32_t scaleNumerator = 2;
+  uint32_t scaleDenominator = 1;
+  uint32_t scaledWidth = 0;
+  uint32_t scaledHeight = 0;
   // Scaled-image coordinate shown at destination (0, 0). Negative when the
   // scaled image is smaller than the viewport on that axis.
-  int32_t offsetX = 0;
-  int32_t offsetY = 0;
+  int64_t offsetX = 0;
+  int64_t offsetY = 0;
   // Screen coordinate of destination (0, 0). Non-zero when a status bar inset
   // moves the visible viewport.
   int32_t originX = 0;
@@ -23,6 +27,19 @@ namespace detail {
 
 inline int32_t scaledDimension(uint16_t dimension) { return 2 * static_cast<int32_t>(dimension); }
 
+inline uint32_t scaledDimension(const Viewport& viewport, uint16_t dimension) {
+  if (viewport.scaleNumerator == 0 || viewport.scaleDenominator == 0) {
+    return 0;
+  }
+  const uint64_t scaled = static_cast<uint64_t>(dimension) * viewport.scaleNumerator;
+  return static_cast<uint32_t>((scaled + viewport.scaleDenominator - 1) / viewport.scaleDenominator);
+}
+
+inline void cacheScaledDimensions(Viewport& viewport) {
+  viewport.scaledWidth = scaledDimension(viewport, viewport.imageWidth);
+  viewport.scaledHeight = scaledDimension(viewport, viewport.imageHeight);
+}
+
 // Integer division truncates toward zero, so a negative odd difference leaves
 // the extra background pixel on the right or bottom.
 inline int32_t centeredOffset(uint16_t imageDimension, uint16_t viewportDimension) {
@@ -32,7 +49,7 @@ inline int32_t centeredOffset(uint16_t imageDimension, uint16_t viewportDimensio
 // A 2x image has exactly four corner windows when an axis is larger than the
 // viewport: offset 0 (top/left) and scaled - viewport (bottom/right). When the
 // scaled axis fits inside the viewport there is a single centered position.
-inline int32_t minOffset(uint16_t imageDimension, uint16_t viewportDimension) {
+inline int64_t minOffset(uint16_t imageDimension, uint16_t viewportDimension) {
   const int32_t scaled = scaledDimension(imageDimension);
   if (scaled <= static_cast<int32_t>(viewportDimension)) {
     return centeredOffset(imageDimension, viewportDimension);
@@ -40,7 +57,7 @@ inline int32_t minOffset(uint16_t imageDimension, uint16_t viewportDimension) {
   return 0;
 }
 
-inline int32_t maxOffset(uint16_t imageDimension, uint16_t viewportDimension) {
+inline int64_t maxOffset(uint16_t imageDimension, uint16_t viewportDimension) {
   const int32_t scaled = scaledDimension(imageDimension);
   if (scaled <= static_cast<int32_t>(viewportDimension)) {
     return centeredOffset(imageDimension, viewportDimension);
@@ -49,9 +66,9 @@ inline int32_t maxOffset(uint16_t imageDimension, uint16_t viewportDimension) {
 }
 
 // Crossing a primary-axis edge wraps it and advances the other axis.
-inline void advanceCorner(int32_t& primary, int32_t primaryMin, int32_t primaryMax, int32_t& secondary,
-                          int32_t secondaryMin, int32_t secondaryMax, bool forward) {
-  const int32_t target = forward ? primaryMax : primaryMin;
+inline void advanceCorner(int64_t& primary, int64_t primaryMin, int64_t primaryMax, int64_t& secondary,
+                          int64_t secondaryMin, int64_t secondaryMax, bool forward) {
+  const int64_t target = forward ? primaryMax : primaryMin;
   if (primary != target) {
     primary = target;
     return;
@@ -68,6 +85,7 @@ inline Viewport center(uint16_t imageWidth, uint16_t imageHeight, uint16_t viewp
   viewport.imageHeight = imageHeight;
   viewport.viewportWidth = viewportWidth;
   viewport.viewportHeight = viewportHeight;
+  detail::cacheScaledDimensions(viewport);
   viewport.offsetX = detail::centeredOffset(imageWidth, viewportWidth);
   viewport.offsetY = detail::centeredOffset(imageHeight, viewportHeight);
   return viewport;
@@ -81,8 +99,30 @@ inline Viewport topLeft(uint16_t imageWidth, uint16_t imageHeight, uint16_t view
   viewport.imageHeight = imageHeight;
   viewport.viewportWidth = viewportWidth;
   viewport.viewportHeight = viewportHeight;
+  detail::cacheScaledDimensions(viewport);
   viewport.offsetX = detail::minOffset(imageWidth, viewportWidth);
   viewport.offsetY = detail::minOffset(imageHeight, viewportHeight);
+  return viewport;
+}
+
+inline Viewport fitWidth(uint16_t imageWidth, uint16_t imageHeight, uint16_t viewportWidth, uint16_t viewportHeight) {
+  Viewport viewport;
+  viewport.imageWidth = imageWidth;
+  viewport.imageHeight = imageHeight;
+  viewport.viewportWidth = viewportWidth;
+  viewport.viewportHeight = viewportHeight;
+  viewport.scaleNumerator = viewportWidth;
+  viewport.scaleDenominator = imageWidth;
+  if (imageWidth == 0 || imageHeight == 0 || viewportWidth == 0 || viewportHeight == 0) {
+    viewport.scaleNumerator = 0;
+    viewport.scaleDenominator = 0;
+    return viewport;
+  }
+  detail::cacheScaledDimensions(viewport);
+  const int64_t scaledWidth = viewport.scaledWidth;
+  const int64_t scaledHeight = viewport.scaledHeight;
+  viewport.offsetX = (scaledWidth - static_cast<int32_t>(viewportWidth)) / 2;
+  viewport.offsetY = scaledHeight <= viewportHeight ? (scaledHeight - viewportHeight) / 2 : 0;
   return viewport;
 }
 
@@ -93,12 +133,12 @@ inline bool pan(Viewport& viewport, PanDirection direction) {
       viewport.viewportHeight == 0) {
     return false;
   }
-  const int32_t minX = detail::minOffset(viewport.imageWidth, viewport.viewportWidth);
-  const int32_t maxX = detail::maxOffset(viewport.imageWidth, viewport.viewportWidth);
-  const int32_t minY = detail::minOffset(viewport.imageHeight, viewport.viewportHeight);
-  const int32_t maxY = detail::maxOffset(viewport.imageHeight, viewport.viewportHeight);
-  const int32_t oldX = viewport.offsetX;
-  const int32_t oldY = viewport.offsetY;
+  const int64_t minX = detail::minOffset(viewport.imageWidth, viewport.viewportWidth);
+  const int64_t maxX = detail::maxOffset(viewport.imageWidth, viewport.viewportWidth);
+  const int64_t minY = detail::minOffset(viewport.imageHeight, viewport.viewportHeight);
+  const int64_t maxY = detail::maxOffset(viewport.imageHeight, viewport.viewportHeight);
+  const int64_t oldX = viewport.offsetX;
+  const int64_t oldY = viewport.offsetY;
   switch (direction) {
     case PanDirection::Left:
       detail::advanceCorner(viewport.offsetX, minX, maxX, viewport.offsetY, minY, maxY, false);
@@ -116,6 +156,36 @@ inline bool pan(Viewport& viewport, PanDirection direction) {
   return viewport.offsetX != oldX || viewport.offsetY != oldY;
 }
 
+enum class PanResult { Unchanged, Moved, PreviousPage, NextPage };
+
+inline PanResult panRotated(Viewport& viewport, bool forward) {
+  if (viewport.imageWidth == 0 || viewport.imageHeight == 0 || viewport.viewportWidth == 0 ||
+      viewport.viewportHeight == 0 || viewport.scaleNumerator == 0 || viewport.scaleDenominator == 0) {
+    return PanResult::Unchanged;
+  }
+  const int64_t scaledHeight = viewport.scaledHeight;
+  const int64_t minOffset = scaledHeight <= static_cast<int64_t>(viewport.viewportHeight)
+                                ? (scaledHeight - static_cast<int64_t>(viewport.viewportHeight)) / 2
+                                : 0;
+  const int64_t maxOffset = scaledHeight <= static_cast<int64_t>(viewport.viewportHeight)
+                                ? minOffset
+                                : scaledHeight - static_cast<int64_t>(viewport.viewportHeight);
+  if (forward) {
+    if (viewport.offsetY >= maxOffset) {
+      return PanResult::NextPage;
+    }
+    const int64_t next = viewport.offsetY + static_cast<int64_t>(viewport.viewportHeight);
+    viewport.offsetY = next >= maxOffset ? maxOffset : next;
+    return PanResult::Moved;
+  }
+  if (viewport.offsetY <= minOffset) {
+    return PanResult::PreviousPage;
+  }
+  const int64_t previous = viewport.offsetY - static_cast<int64_t>(viewport.viewportHeight);
+  viewport.offsetY = previous <= minOffset ? minOffset : previous;
+  return PanResult::Moved;
+}
+
 // Returns the packed source pixel for a destination pixel, or false for the
 // background outside the scaled image or outside the viewport.
 inline bool mapPixel(const Viewport& viewport, int32_t destX, int32_t destY, uint16_t& sourceX, uint16_t& sourceY) {
@@ -123,24 +193,43 @@ inline bool mapPixel(const Viewport& viewport, int32_t destX, int32_t destY, uin
       destY >= static_cast<int32_t>(viewport.viewportHeight)) {
     return false;
   }
-  if (viewport.imageWidth == 0 || viewport.imageHeight == 0) {
+  if (viewport.imageWidth == 0 || viewport.imageHeight == 0 || viewport.scaleNumerator == 0 ||
+      viewport.scaleDenominator == 0) {
     return false;
   }
 
-  const int32_t scaledWidth = detail::scaledDimension(viewport.imageWidth);
-  const int32_t scaledHeight = detail::scaledDimension(viewport.imageHeight);
-  const int32_t scaledX = viewport.offsetX + destX;
-  const int32_t scaledY = viewport.offsetY + destY;
+  if (viewport.scaledWidth == 0 || viewport.scaledHeight == 0) {
+    return false;
+  }
+
+  if (viewport.scaleNumerator == 2 && viewport.scaleDenominator == 1) {
+    const int32_t scaledX = static_cast<int32_t>(viewport.offsetX) + destX;
+    const int32_t scaledY = static_cast<int32_t>(viewport.offsetY) + destY;
+    if (scaledX < 0 || scaledY < 0 || scaledX >= static_cast<int32_t>(viewport.scaledWidth) ||
+        scaledY >= static_cast<int32_t>(viewport.scaledHeight)) {
+      return false;
+    }
+    sourceX = static_cast<uint16_t>(scaledX / 2);
+    sourceY = static_cast<uint16_t>(scaledY / 2);
+    return true;
+  }
+
+  const int64_t scaledWidth = viewport.scaledWidth;
+  const int64_t scaledHeight = viewport.scaledHeight;
+  const int64_t scaledX = viewport.offsetX + destX;
+  const int64_t scaledY = viewport.offsetY + destY;
   if (scaledX < 0 || scaledY < 0 || scaledX >= scaledWidth || scaledY >= scaledHeight) {
     return false;
   }
 
-  sourceX = static_cast<uint16_t>(scaledX / 2);
-  sourceY = static_cast<uint16_t>(scaledY / 2);
+  sourceX = static_cast<uint16_t>(static_cast<uint64_t>(scaledX) * viewport.scaleDenominator / viewport.scaleNumerator);
+  sourceY = static_cast<uint16_t>(static_cast<uint64_t>(scaledY) * viewport.scaleDenominator / viewport.scaleNumerator);
   return true;
 }
 
-enum class Action { None, EnterZoom, ExitZoom, PanLeft, PanRight, PanUp, PanDown };
+enum class Mode { Normal, Zoom, Rotation };
+enum class Rotation { Clockwise, CounterClockwise };
+enum class Action { None, EnterZoom, EnterRotation, ExitMode, ToggleRotation, PanLeft, PanRight, PanUp, PanDown };
 
 // Maps a pan action to its direction; returns false for non-pan actions.
 inline bool panDirectionFor(Action action, PanDirection& direction) {
@@ -157,9 +246,14 @@ inline bool panDirectionFor(Action action, PanDirection& direction) {
     case Action::PanDown:
       direction = PanDirection::Down;
       return true;
-    default:
+    case Action::None:
+    case Action::EnterZoom:
+    case Action::EnterRotation:
+    case Action::ExitMode:
+    case Action::ToggleRotation:
       return false;
   }
+  return false;
 }
 
 enum class Button { Back, Confirm, FrontLeft, FrontRight };
@@ -176,19 +270,22 @@ struct Decision {
   Action action = Action::None;
   bool consumed = false;
   bool viewportChanged = false;
+  PanResult panResult = PanResult::Unchanged;
 };
 
 struct ViewState {
-  bool active = false;
+  Mode mode = Mode::Normal;
+  Rotation rotation = Rotation::CounterClockwise;
   Viewport viewport;
 };
 
 inline void reset(ViewState& state) {
-  state.active = false;
+  state.mode = Mode::Normal;
+  state.rotation = Rotation::CounterClockwise;
   state.viewport = Viewport{};
 }
 
-// Updates the current page geometry. An active zoom restarts at the top-left
+// Updates the current page geometry. Zoom restarts at the top-left
 // corner; otherwise the dimensions are retained for the next entry.
 inline void setPage(ViewState& state, uint16_t imageWidth, uint16_t imageHeight, uint16_t viewportWidth,
                     uint16_t viewportHeight) {
@@ -203,49 +300,80 @@ inline bool longGesture(const ButtonEvent& event, unsigned long longPressMs) {
 
 }  // namespace detail
 
-// Classifies only ownership and the intended action. It receives whether zoom
-// is active rather than the viewport, so it cannot read or mutate page state.
+// Classifies ownership and intended action without reading or mutating viewport state.
 // viewportChanged always stays false here; handleButton sets it from the actual
 // mutation.
-inline Decision classifyButton(bool active, const ButtonEvent& event, unsigned long longPressMs) {
+inline Decision classifyButton(Mode mode, const ButtonEvent& event, unsigned long longPressMs,
+                               Mode entryMode = Mode::Zoom) {
   Decision decision;
   const bool isLong = detail::longGesture(event, longPressMs);
 
   switch (event.button) {
     case Button::Back:
-      if (!active) {
-        return decision;  // Shared Back navigation owns normal-mode Back.
+      switch (mode) {
+        case Mode::Normal:
+          return decision;
+        case Mode::Zoom:
+          if (isLong) {
+            decision.action = Action::ExitMode;
+          } else if (event.released) {
+            decision.action = Action::PanLeft;
+          }
+          break;
+        case Mode::Rotation:
+          if (isLong) {
+            decision.action = Action::ExitMode;
+          } else if (event.released) {
+            decision.action = Action::ToggleRotation;
+          }
+          break;
       }
-      if (isLong) {
-        decision.action = Action::ExitZoom;
-        decision.consumed = true;
-        return decision;
-      }
-      if (event.released) {
-        decision.action = Action::PanLeft;
+      if (decision.action != Action::None) {
         decision.consumed = true;
       }
       return decision;
 
     case Button::Confirm:
       if (isLong) {
-        decision.action = active ? Action::ExitZoom : Action::EnterZoom;
+        switch (mode) {
+          case Mode::Normal:
+            decision.action = entryMode == Mode::Rotation ? Action::EnterRotation : Action::EnterZoom;
+            break;
+          case Mode::Zoom:
+          case Mode::Rotation:
+            decision.action = Action::ExitMode;
+            break;
+        }
         decision.consumed = true;
         return decision;
       }
-      if (!active) {
-        return decision;  // Shared chapter selection owns normal-mode Confirm.
+      switch (mode) {
+        case Mode::Normal:
+          return decision;
+        case Mode::Zoom:
+          if (event.released) {
+            decision.action = Action::PanRight;
+          }
+          break;
+        case Mode::Rotation:
+          if (event.released) {
+            decision.action = Action::ToggleRotation;
+          }
+          break;
       }
-      if (event.released) {
-        decision.action = Action::PanRight;
+      if (decision.action != Action::None) {
         decision.consumed = true;
       }
       return decision;
 
     case Button::FrontLeft:
     case Button::FrontRight:
-      if (!active) {
-        return decision;  // Shared page turn owns normal-mode front buttons.
+      switch (mode) {
+        case Mode::Normal:
+          return decision;
+        case Mode::Zoom:
+        case Mode::Rotation:
+          break;
       }
       // Consume the press as well as the release: default front page turns fire
       // on press and must not leak into page navigation while zoomed.
@@ -261,27 +389,55 @@ inline Decision classifyButton(bool active, const ButtonEvent& event, unsigned l
 
 // Applies a classified decision exactly once. This is the only path that
 // mutates the view state for a button event.
-inline Decision handleButton(ViewState& state, const ButtonEvent& event, unsigned long longPressMs) {
-  Decision decision = classifyButton(state.active, event, longPressMs);
+inline Decision handleButton(ViewState& state, const ButtonEvent& event, unsigned long longPressMs,
+                             Mode entryMode = Mode::Zoom) {
+  Decision decision = classifyButton(state.mode, event, longPressMs, entryMode);
   if (!decision.consumed) {
     return decision;
   }
 
+  const auto enterMode = [&](Mode mode) {
+    state.mode = mode;
+    state.rotation = Rotation::CounterClockwise;
+    switch (mode) {
+      case Mode::Normal:
+      case Mode::Rotation:
+        break;
+      case Mode::Zoom: {
+        const int32_t originX = state.viewport.originX;
+        const int32_t originY = state.viewport.originY;
+        state.viewport = topLeft(state.viewport.imageWidth, state.viewport.imageHeight, state.viewport.viewportWidth,
+                                 state.viewport.viewportHeight);
+        state.viewport.originX = originX;
+        state.viewport.originY = originY;
+        break;
+      }
+    }
+    decision.viewportChanged = true;
+  };
+
   switch (decision.action) {
-    case Action::EnterZoom: {
-      state.active = true;
-      const int32_t originX = state.viewport.originX;
-      const int32_t originY = state.viewport.originY;
-      state.viewport = topLeft(state.viewport.imageWidth, state.viewport.imageHeight, state.viewport.viewportWidth,
-                               state.viewport.viewportHeight);
-      state.viewport.originX = originX;
-      state.viewport.originY = originY;
+    case Action::EnterZoom:
+      enterMode(Mode::Zoom);
+      break;
+
+    case Action::EnterRotation:
+      enterMode(Mode::Rotation);
+      break;
+
+    case Action::ExitMode:
+      state.mode = Mode::Normal;
       decision.viewportChanged = true;
       break;
-    }
 
-    case Action::ExitZoom:
-      state.active = false;
+    case Action::ToggleRotation:
+      state.rotation = state.rotation == Rotation::Clockwise ? Rotation::CounterClockwise : Rotation::Clockwise;
+      {
+        const int64_t scaledHeight = detail::scaledDimension(state.viewport, state.viewport.imageHeight);
+        state.viewport.offsetY = scaledHeight <= state.viewport.viewportHeight
+                                     ? (scaledHeight - static_cast<int64_t>(state.viewport.viewportHeight)) / 2
+                                     : 0;
+      }
       decision.viewportChanged = true;
       break;
 
@@ -289,9 +445,36 @@ inline Decision handleButton(ViewState& state, const ButtonEvent& event, unsigne
     case Action::PanRight:
     case Action::PanUp:
     case Action::PanDown: {
-      PanDirection direction = PanDirection::Left;
-      if (panDirectionFor(decision.action, direction)) {
-        decision.viewportChanged = pan(state.viewport, direction);
+      switch (state.mode) {
+        case Mode::Normal:
+          break;
+        case Mode::Zoom: {
+          PanDirection direction = PanDirection::Left;
+          if (panDirectionFor(decision.action, direction)) {
+            decision.viewportChanged = pan(state.viewport, direction);
+            decision.panResult = decision.viewportChanged ? PanResult::Moved : PanResult::Unchanged;
+          }
+          break;
+        }
+        case Mode::Rotation:
+          switch (decision.action) {
+            case Action::PanUp:
+              decision.panResult = panRotated(state.viewport, false);
+              break;
+            case Action::PanDown:
+              decision.panResult = panRotated(state.viewport, true);
+              break;
+            case Action::PanLeft:
+            case Action::PanRight:
+            case Action::None:
+            case Action::EnterZoom:
+            case Action::EnterRotation:
+            case Action::ExitMode:
+            case Action::ToggleRotation:
+              break;
+          }
+          decision.viewportChanged = decision.panResult == PanResult::Moved;
+          break;
       }
       break;
     }

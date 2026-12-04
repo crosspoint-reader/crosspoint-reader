@@ -40,7 +40,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
-    - [XTC and XTCH Page Zoom](#xtc-and-xtch-page-zoom)
+    - [XTC and XTCH Reader Modes](#xtc-and-xtch-reader-modes)
     - [Auto Page Turn](#auto-page-turn)
     - [Tilt Page Turn (X3 only)](#tilt-page-turn-x3-only)
     - [Links and footnotes](#links-and-footnotes)
@@ -681,22 +681,33 @@ If the **Short click** setting is set to "Page Turn", you can also turn to the n
 
 This feature can be disabled in the **[Controls Settings](#363-controls)** to help avoid changing chapters by mistake.
 
-### XTC and XTCH Page Zoom
+### XTC and XTCH Reader Modes
 
 This feature is available on the **Xteink X3 and original X4** e-readers,
 including X3 units that use the newer UC8279 display controller. It is not
-available on the **X4 Pro** or **X4 Classic**. On supported devices, **long
-press Confirm** in an XTC or XTCH book to enter or leave fixed 2× zoom. While
-zoomed, **short press Back** pans left, **short press Confirm** pans right,
-**front Left** pans up, and **front Right** pans down. Zoom shows one of four
-corner views. Left/Right cycle through the corners in row order; Up/Down cycle
-in column order. Navigation wraps past the page edges in every direction.
+available on the **X4 Pro** or **X4 Classic**. In an XTC or XTCH book, **short
+press Confirm** opens the reader menu. Choose **Zoom** or **Rotation**; the
+modes are mutually exclusive. The menu's **Long-Confirm action** setting is
+saved and chooses which mode a long Confirm enters from Normal mode. It defaults
+to Zoom. In either active mode, **long press Back** or **long press Confirm**
+returns to portrait Normal mode.
 
-The side page buttons keep turning pages normally. Zoom stays enabled after a
-page turn, and the new page starts at the top-left corner. **Long press Back** or **long press
-Confirm** leaves zoom; the release after either long press is ignored.
+**Zoom** uses fixed 2× scaling. **Short press Back** pans left, **short press
+Confirm** pans right, **front Left** pans up, and **front Right** pans down.
+Navigation wraps among the four page corners. Side page buttons continue to
+turn pages, and each new page starts at the top-left corner.
 
-See [docs/controls.md](docs/controls.md#xtc-and-xtch-page-zoom) for the full
+**Rotation** fits the original page width to the landscape screen width while
+preserving its aspect ratio. The visible screen is a vertical viewport over the
+scaled page. It starts counter-clockwise at the top of the page. **Short press Back** or
+**short press Confirm** switches between clockwise and counter-clockwise
+landscape and returns to the top. Logical front **Left** and **Right** pan
+vertically; on the default button layout these are the physical navigation
+buttons on the right, but remapping can change their positions. At the bottom,
+Down enters the next page at its top; at the top, Up enters the previous page at
+its bottom. There is no within-page wrap.
+
+See [docs/controls.md](docs/controls.md#xtc-and-xtch-reader-modes) for the full
 control reference.
 
 ### Auto Page Turn
@@ -721,9 +732,8 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### System Navigation
 
-These controls describe EPUB reading. XTC and XTCH use Confirm for chapter
-selection; while zoomed, Back and Confirm pan instead. See
-[XTC and XTCH Page Zoom](#xtc-and-xtch-page-zoom).
+These controls describe EPUB reading. XTC and XTCH use Confirm to open the
+reader menu. See [XTC and XTCH Reader Modes](#xtc-and-xtch-reader-modes).
 
 * **Return to Home:** Press the **Back** button to close the book and return to the **[Home](#31-home-screen)** screen.
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.
@@ -773,7 +783,9 @@ Accessible by selecting **Chapters** from the Reader Menu.
 
 1. Use **Left** (or **Side Up**), or **Right** (or **Side Down**) to highlight the desired chapter.
 2. Press **Confirm** to jump to that chapter.
-3. *Alternatively, press **Back** to cancel and return to your current page.*
+3. *Alternatively, press **Back** to cancel.* For XTC/XTCH on X3 and original X4,
+   this returns to the reader menu; press **Back** again to return to the page.
+   In other readers, it returns directly to the page.
 
 ---
 

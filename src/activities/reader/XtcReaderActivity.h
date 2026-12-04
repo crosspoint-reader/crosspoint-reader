@@ -19,11 +19,13 @@ class XtcReaderActivity final : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   std::atomic<uint32_t> currentPage{0};
 #if XTC_ZOOM_SUPPORTED
+  enum class PageEntry { Top, Bottom };
   // Page changes queue progress under the render lock; completed renders persist it.
   std::atomic<uint32_t> pendingProgressPage{UINT32_MAX};
   std::atomic<bool> closing{false};
   bool chapterMenuTracking = false;
   xtczoom::ViewState zoom;
+  PageEntry pageEntry = PageEntry::Top;
   uint32_t zoomPage = UINT32_MAX;
   std::atomic<bool> viewportDirty{true};
   static constexpr uint8_t kFrontLeftOwned = 1u << 0;
@@ -86,6 +88,10 @@ class XtcReaderActivity final : public ReaderActivity {
 
   void renderPage(uint32_t page);
   void openChapterSelection();
+  void openChapterSelection(bool returnToMenu);
+#if XTC_ZOOM_SUPPORTED
+  void openReaderMenu();
+#endif
   StatusBarBand getStatusBarBand(StatusBarOverlayPosition position) const;
 #if XTC_ZOOM_SUPPORTED
   ViewportBounds pageViewportBounds(uint8_t bitDepth) const;
@@ -97,6 +103,9 @@ class XtcReaderActivity final : public ReaderActivity {
 #if XTC_ZOOM_SUPPORTED
   void markPageChanged(uint32_t page);
   bool pageTurnLocked(bool isForward);
+  bool advanceRotationPageLocked(bool forward);
+  bool handleRotationPanResultLocked(bool forward, xtczoom::PanResult result, bool& viewportChanged);
+  void setViewModeLocked(xtczoom::Mode mode);
   bool skipPagesLocked(int amount);
   bool handleZoomInput();
   bool ensurePageViewportLocked();
@@ -113,17 +122,17 @@ class XtcReaderActivity final : public ReaderActivity {
   bool handleFormatInput() override;
 #if XTC_ZOOM_SUPPORTED
   bool suppressesFrontPageTurn() const override {
-    return frontPressOwnedMask != 0 || (zoom.active && !isAtEndOfBook());
+    return frontPressOwnedMask != 0 || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook());
   }
   bool suppressesBackNavigation() const override {
-    return backHold.zoomOwned ||
-           (zoom.active && !isAtEndOfBook() && mappedInput.isPressed(MappedInputManager::Button::Back));
+    return backHold.zoomOwned || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
+                                  mappedInput.isPressed(MappedInputManager::Button::Back));
   }
   bool usesZoomButtonInput() const override {
-    return zoom.active || frontPressOwnedMask != 0 || backHold.zoomOwned || confirmHold.zoomOwned ||
-           mappedInput.hasZoomOwnedInput();
+    return zoom.mode != xtczoom::Mode::Normal || frontPressOwnedMask != 0 || backHold.zoomOwned ||
+           confirmHold.zoomOwned || mappedInput.hasZoomOwnedInput();
   }
-  // Zoom redraws preserve dwell on the actual page, not its rounded progress.
+  // View-mode redraws preserve dwell on the actual page, not its rounded progress.
   bool getSessionPageIdentity(uint32_t& identity) const override {
     identity = currentPage.load();
     return true;
