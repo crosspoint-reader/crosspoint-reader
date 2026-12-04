@@ -61,6 +61,7 @@
 #include "html/js/epub_optimizerJs.generated.h"
 #include "html/js/jszip_minJs.generated.h"
 #include "html/js/plugin_hostJs.generated.h"
+#include "network/EnterpriseWifiConfig.h"
 #include "util/BookCacheUtils.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FirmwareIdentity.h"
@@ -2007,6 +2008,12 @@ void CrossPointWebServer::handlePostWifiNetwork() {
   bool hasPasswordField = doc["password"].is<const char*>() || doc["password"].is<std::string>();
   std::string password = doc["password"] | std::string("");
 
+  const auto targetCred = WIFI_STORE.findCredential(ssid);
+  if (targetCred && enterprise::isMarkerPassword(targetCred->password)) {
+    server->send(400, "text/plain", "Manage enterprise networks on the device");
+    return;
+  }
+
   if (doc["index"].is<int>()) {
     int idx = doc["index"].as<int>();
     if (idx < 0) {
@@ -2016,6 +2023,11 @@ void CrossPointWebServer::handlePostWifiNetwork() {
     const auto credential = WIFI_STORE.getCredentialAt(static_cast<size_t>(idx));
     if (!credential) {
       server->send(400, "text/plain", "Invalid network index");
+      return;
+    }
+
+    if (enterprise::isMarkerPassword(credential->password)) {
+      server->send(400, "text/plain", "Manage enterprise networks on the device");
       return;
     }
 

@@ -6,6 +6,8 @@
 
 #include <algorithm>
 
+#include "network/EnterpriseWifi.h"
+
 void WifiCredentialStore::toJson(JsonDocument& doc) const {
   std::lock_guard<std::mutex> lock(credentialMutex);
   doc["lastConnectedSsid"] = lastConnectedSsid;
@@ -135,6 +137,7 @@ bool WifiCredentialStore::addCredential(const std::string& ssid, const std::stri
 }
 
 bool WifiCredentialStore::removeCredential(const std::string& ssid) {
+  enterprise::forget(ssid);
   {
     std::lock_guard<std::mutex> lock(credentialMutex);
     const auto cred = find_if(credentials.begin(), credentials.end(),
