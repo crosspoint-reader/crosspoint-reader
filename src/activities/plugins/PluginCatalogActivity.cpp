@@ -285,8 +285,7 @@ bool catalogItemHasUpdate(const std::string& id, const std::string& version) {
 }
 }  // namespace
 
-std::vector<PluginRef> discoverPlugins() {
-  const auto entries = PluginLocations::scanPlugins();
+std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>& entries) {
   std::vector<PluginRef> plugins;
   plugins.reserve(entries.size());
   for (const auto& e : entries) {
@@ -586,13 +585,15 @@ void PluginCatalogActivity::onEnter() {
 
 void PluginCatalogActivity::enterPluginPicker() {
   Storage.remove(BROWSE_TMP_PATH);
-  installedPlugins = discoverPlugins();
+  // One scan feeds both the picker list and the event-subscription refresh.
+  const std::vector<PluginLocations::Entry> entries = PluginLocations::scanPlugins();
+  installedPlugins = discoverPlugins(entries);
   pluginHubAvailable = PluginHubInstallActivity::isAvailable();
   showPluginHubInstallRow = !pluginHubAvailable && !SETTINGS.pluginHubPromptHidden;
   // Discovery just re-read the plugin folders; keep the event subscription
   // table in step so a plugin installed since boot starts receiving events
   // (and a removed one stops) without a restart.
-  pluginevents::refreshSubscriptions();
+  pluginevents::refreshSubscriptions(entries);
   // Disclose which device events each plugin receives (and so what reading
   // activity it can send off the device). Events precede the optional summary.
   static constexpr StrId EVENT_LABELS[] = {StrId::STR_EVENT_BOOK_OPEN, StrId::STR_EVENT_BOOK_CLOSE,

@@ -29,8 +29,10 @@ struct PluginRef {
   PluginLocations::DeviceKind deviceKind = PluginLocations::DeviceKind::None;
 };
 
-// Rescan plugin roots on demand; metadata is owned by the picker.
-std::vector<PluginRef> discoverPlugins();
+// Build the picker list from an existing plugin scan; metadata is owned by the
+// picker. Taking the scan lets the caller share it with the event-subscription
+// refresh, so the SD plugin roots are walked once per screen entry.
+std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>& discovered);
 
 // Manifest-driven picker, catalog, download, and sign-in screens.
 // See docs/sd-plugins.md for the device.json schema.
