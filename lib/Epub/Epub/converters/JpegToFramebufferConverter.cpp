@@ -7,6 +7,7 @@
 #include <JPEGDEC.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <OrderedDither.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -19,7 +20,6 @@
 #endif
 
 #include "DirectPixelWriter.h"
-#include "DitherUtils.h"
 #include "PixelCache.h"
 
 namespace {
@@ -295,7 +295,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
+          dithered = imageops::applyOrderedDither4Level(gray, outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -366,7 +366,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
+          dithered = imageops::applyOrderedDither4Level(gray, outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -395,7 +395,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
+          dithered = imageops::applyOrderedDither4Level(gray, outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -427,7 +427,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
         uint8_t dithered;
         if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
+          dithered = imageops::applyOrderedDither4Level(gray, outX, outY);
         } else {
           dithered = gray / 85;
           if (dithered > 3) dithered = 3;
@@ -472,7 +472,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
       uint8_t dithered;
       if (useDithering) {
-        dithered = applyBayerDither4Level(gray, outX, outY);
+        dithered = imageops::applyOrderedDither4Level(gray, outX, outY);
       } else {
         dithered = gray / 85;
         if (dithered > 3) dithered = 3;

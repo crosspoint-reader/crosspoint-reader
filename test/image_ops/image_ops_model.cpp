@@ -3,8 +3,8 @@
 #include <cstdint>
 
 // Model the signed saturation and word shift; this does not execute S3 instructions.
-extern "C" void imageOpsBayerSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
-                                          const uint8_t* constants) {
+extern "C" void imageOpsOrderedSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
+                                            const uint8_t* constants) {
   assert(blocks != 0);
   assert(((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) |
            reinterpret_cast<uintptr_t>(offsets) | reinterpret_cast<uintptr_t>(constants)) &

@@ -28,7 +28,7 @@ void LevelRows::allocate(int width, [[maybe_unused]] const char* logTag) {
 }
 
 void finishDitheredRow(uint8_t* row, int width, int x, int y, DirectCacheWriter* cache) {
-  imageops::ditherBayer4LevelSpan(row, row, width, x, y);
+  imageops::ditherOrdered4LevelSpan(row, row, width, x, y);
   if (cache) {
     for (int column = 0; column < width; ++column) cache->writePixel(x + column, row[column]);
   }
