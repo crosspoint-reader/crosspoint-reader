@@ -54,10 +54,13 @@ void BleSettingsActivity::loop() {
   // A remote being paired that links becomes the chosen one: save it.
   if (SETTINGS.ble.enabled && bleturner::service()) SETTINGS.saveToFile();
   if (learnAction != bleturner::Action::None) stepLearning();
-  if (signature() == shownSignature) return;  // an e-ink repaint only when something changed
+  const uint32_t passkey = bleturner::pairingPasskey();
+  const bool passkeyChanged = passkey != shownPasskey;
+  if (signature() == shownSignature && !passkeyChanged) return;  // an e-ink repaint only when something changed
   // A scan finds devices one at a time, and each fast repaint drives the
-  // screen's black pixels again; status repaints come at most every 5 s.
-  if (millis() - lastStatusRepaintMs < 5000) return;
+  // screen's black pixels again; status repaints come at most every 5 s, except
+  // when a live pairing PIN appears so the user can enter it before timeout.
+  if (!passkeyChanged && millis() - lastStatusRepaintMs < 5000) return;
   lastStatusRepaintMs = millis();
   refresh();
   requestUpdate();
@@ -115,10 +118,15 @@ uint32_t BleSettingsActivity::signature() const {
 void BleSettingsActivity::refresh() {
   RenderLock lock(*this);
   shownSignature = signature();
+  shownPasskey = bleturner::pairingPasskey();
   const auto st = bleturner::status();
   char failure[48];
   if (!SETTINGS.ble.enabled || st.stopping) {
     status = tr(STR_STATE_OFF);
+  } else if (st.connecting && shownPasskey != 0) {
+    char pinBuf[32];
+    snprintf(pinBuf, sizeof(pinBuf), "PIN: %06lu + Enter", static_cast<unsigned long>(shownPasskey));
+    status = pinBuf;
   } else if (bleturner::takeConnectFailure(failure, sizeof(failure))) {
     status = failure;
   } else if (!st.running) {

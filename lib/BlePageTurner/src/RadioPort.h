@@ -59,6 +59,7 @@ bool connect(const char* addr);
 void disconnect();
 void forget(const char* addr);
 bool takeConnectFailure(char* out, size_t outLen);
+uint32_t pairingPasskey();
 uint8_t bondCount();
 Peer bond(uint8_t index);
 uint8_t foundCount();

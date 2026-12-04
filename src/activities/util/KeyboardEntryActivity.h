@@ -72,6 +72,12 @@ class KeyboardEntryActivity : public Activity {
   bool confirmLongHandled = false;
 
   bool cursorMode = false;
+  bool keyboardStarted = false;
+  bool keyboardTried = false;
+  bool keyboardLinked = false;
+  bool restoreStation = false;
+  bool hardwareCaps = false;
+  bool readHardwareKeyboard();
   bool togglePos = false;
   size_t cursorPos = 0;  // byte offset into text (always on a code point boundary)
   bool upHeld = false;

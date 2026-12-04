@@ -1,13 +1,16 @@
 #include "KeyboardEntryActivity.h"
 
 #include <BidiUtils.h>
+#include <BlePageTurner.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <WiFi.h>
 
 #include <algorithm>
 #include <cstring>
 
 #include "HapticFeedback.h"
+#include "HidText.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -162,7 +165,83 @@ void KeyboardEntryActivity::onEnter() {
   requestUpdate();
 }
 
-void KeyboardEntryActivity::onExit() { Activity::onExit(); }
+void KeyboardEntryActivity::onExit() {
+  const bool bleStopped = (!keyboardStarted && !restoreStation) || bleturner::stopNow(2000);
+  if (restoreStation && bleStopped) {
+    WiFi.mode(WIFI_STA);
+  }
+  Activity::onExit();
+}
+
+bool KeyboardEntryActivity::readHardwareKeyboard() {
+  if (!keyboardTried) {
+    keyboardTried = true;
+    if (!bleturner::textPeerSelected()) return false;
+    // After a Wi-Fi scan the station is idle. Give its memory to BLE while typing.
+    // An active network session (for example an online catalog) keeps its radio.
+    const auto mode = WiFi.getMode();
+    if (mode == WIFI_STA && WiFi.status() != WL_CONNECTED) {
+      restoreStation = WiFi.mode(WIFI_OFF);
+      if (!restoreStation) return false;
+    } else if (mode != WIFI_OFF) {
+      return false;
+    }
+    keyboardStarted = bleturner::beginTextInput();
+  }
+  if (!keyboardStarted) return false;
+  uint8_t key = 0;
+  uint8_t mods = 0;
+  bool changed = false;
+  const bool turkish = I18N.getLanguage() == Language::TR;
+  for (int n = 0; n < 16 && bleturner::readTextPress(key, mods); ++n) {
+    if ((mods & 0x9d) != 0) continue;
+    togglePos = false;
+    if (cursorPos > text.size()) cursorPos = text.size();
+    switch (key) {
+      case 0x28:
+      case 0x58:
+        onComplete(text);
+        return true;
+      case 0x29:
+        onCancel();
+        return true;
+      case 0x2a:
+        backspaceUtf8();
+        break;
+      case 0x4c:
+        if (cursorPos < text.size()) {
+          text.erase(cursorPos, utf8Next(text, cursorPos) - cursorPos);
+        }
+        break;
+      case 0x50:
+        cursorPos = utf8Prev(text, cursorPos);
+        break;
+      case 0x4f:
+        cursorPos = utf8Next(text, cursorPos);
+        break;
+      case 0x4a:
+        cursorPos = 0;
+        break;
+      case 0x4d:
+        cursorPos = text.size();
+        break;
+      case 0x39:
+        hardwareCaps = !hardwareCaps;
+        break;
+      default:
+        insertUtf8(hidtext::printable(key, mods, hardwareCaps, turkish).c_str());
+        break;
+    }
+    if (savedCursorPos > text.size()) savedCursorPos = text.size();
+    changed = true;
+  }
+  const bool linked = bleturner::textPeerLinked();
+  if (changed || linked != keyboardLinked) {
+    keyboardLinked = linked;
+    requestUpdate();
+  }
+  return changed;
+}
 
 const fui::KeyboardLayout& KeyboardEntryActivity::currentLayout() const {
   if (symbols) return fui::builtinKeyboardLayout(layoutId, shifted, true);
@@ -528,6 +607,7 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
 }
 
 void KeyboardEntryActivity::loop() {
+  if (readHardwareKeyboard()) return;
   int tx = 0;
   int ty = 0;
 
@@ -732,7 +812,8 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const Rect content = UITheme::getContentArea(renderer);  // bezel-safe content bounds
   const auto& metrics = UITheme::getInstance().getMetrics();
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, title.c_str());
+  const std::string heading = keyboardLinked ? title + " · BT" : title;
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, heading.c_str());
 
   const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
   const int inputStartY = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing +
