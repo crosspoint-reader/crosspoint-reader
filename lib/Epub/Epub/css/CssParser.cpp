@@ -1687,11 +1687,13 @@ bool CssParser::restoreCacheBackupIfNeeded() const {
   return true;
 }
 
-void CssParser::deleteCache() const {
-  if (hasCache()) Storage.remove((cachePath + rulesCache).c_str());
-  Storage.remove((cachePath + fontFacesCache).c_str());
-  Storage.remove((cachePath + rulesCacheTmp).c_str());
-  Storage.remove((cachePath + rulesCacheBackup).c_str());
+bool CssParser::deleteCache() const {
+  bool ok = true;
+  for (const char* name : {rulesCache, fontFacesCache, rulesCacheTmp, rulesCacheBackup}) {
+    const std::string path = cachePath + name;
+    if (Storage.exists(path.c_str()) && !Storage.remove(path.c_str())) ok = false;
+  }
+  return ok;
 }
 
 CssParser::CacheStatus CssParser::inspectCache() const {
