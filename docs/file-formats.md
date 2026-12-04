@@ -24,8 +24,8 @@ kept. A saved chapter past the rebuilt book's last chapter starts the book over.
 Whenever `book.bin` is rebuilt, `sections/` and the CSS rule cache are removed
 with it: section files are keyed by spine index only and the CSS rules carry no
 stamp, so ones left from an older index (for example a book replaced before the
-update to version 12) would show the old text or style. If `sections/` cannot be
-removed, the index is not rebuilt.
+update to version 12) would show the old text or style. If `sections/` or a CSS
+cache file cannot be removed, the index is not rebuilt.
 
 ImHex pattern:
 

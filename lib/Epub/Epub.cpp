@@ -609,7 +609,10 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
     return false;
   }
   // The CSS rules come from the same file and carry no stamp of their own.
-  cssParser->deleteCache();
+  if (!cssParser->deleteCache()) {
+    LOG_ERR("EBP", "Could not remove old CSS cache");
+    return false;
+  }
 
   // Begin building cache - stream entries to disk immediately
   if (!bookMetadataCache->beginWrite()) {

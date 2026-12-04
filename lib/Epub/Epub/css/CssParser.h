@@ -162,9 +162,10 @@ class CssParser {
   CacheStatus inspectCache() const;
 
   /**
-   * Delete CSS rules cache file exists
+   * Delete the CSS cache files that exist.
+   * @return false if one of them exists and could not be removed
    */
-  void deleteCache() const;
+  bool deleteCache() const;
 
   /**
    * Save parsed CSS rules to a cache file.

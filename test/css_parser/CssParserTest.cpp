@@ -722,3 +722,30 @@ TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
     }
   }
 }
+
+TEST_F(CssParserTest, DeleteCacheRemovesEveryCacheFile) {
+  CssParser parser(cachePath());
+  EXPECT_TRUE(parser.deleteCache());  // nothing there yet
+  ASSERT_EQ(loadCss(parser, "p { text-align: center; }"), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(parser.saveToCache(true));
+  std::ofstream(cacheTempFile()) << "x";
+  std::ofstream(cacheBackupFile()) << "x";
+
+  EXPECT_TRUE(parser.deleteCache());
+  EXPECT_FALSE(fs::exists(cacheFile()));
+  EXPECT_FALSE(fs::exists(cacheTempFile()));
+  EXPECT_FALSE(fs::exists(cacheBackupFile()));
+  EXPECT_FALSE(fs::exists(directory_.path() / "css_fonts.cache"));
+}
+
+TEST_F(CssParserTest, DeleteCacheReportsAFileThatStays) {
+  // A non-empty directory in place of the rules cache cannot be removed.
+  fs::create_directories(cacheFile());
+  std::ofstream(cacheFile() / "keep") << "x";
+  std::ofstream(cacheTempFile()) << "x";
+
+  CssParser parser(cachePath());
+  EXPECT_FALSE(parser.deleteCache());
+  EXPECT_TRUE(fs::exists(cacheFile()));
+  EXPECT_FALSE(fs::exists(cacheTempFile()));  // the others are still removed
+}
