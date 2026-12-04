@@ -292,6 +292,7 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
   epub = std::move(loadedEpub);
+  chapterTicksReady = false;
   vocabularyMetadata.reset();
 #if CROSSPOINT_VECTOR_FONTS
   bookFontSystem.open(epub, renderer);
@@ -2657,8 +2658,57 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub ? epub->getTitle() : "";
   }
 
+  if (!chapterTicksReady && sb.showChapterMarks &&
+      sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS) {
+    computeChapterTicks();
+  }
+
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    section ? section->isBuilding() : false);
+                    section ? section->isBuilding() : false, chapterTicks.get(), chapterTickCount);
+}
+
+void EpubReaderActivity::computeChapterTicks() const {
+  chapterTickCount = 0;
+  const size_t bookSize = epub ? epub->getBookSize() : 0;
+  // Metadata not loaded yet: try again on the next draw.
+  if (bookSize == 0) return;
+  // Once per book: the bar is drawn several times per page.
+  chapterTicksReady = true;
+  if (!chapterTicks) {
+    chapterTicks = makeUniqueNoThrow<uint16_t[]>(MAX_CHAPTER_TICKS);
+    if (!chapterTicks) {
+      LOG_ERR("ERS", "No memory for chapter marks");
+      return;
+    }
+  }
+
+  struct Walk {
+    uint16_t* ticks;
+    int count;
+    uint64_t bookSize;
+    int16_t prevToc;
+    uint32_t prevCumulative;
+    int last;
+  } walk{chapterTicks.get(), 0, bookSize, -1, 0, 0};
+  const unsigned long started = millis();
+  const bool ok = epub->forEachSpineEntry(
+      [](void* context, const int spineIndex, const int16_t tocIndex, const uint32_t cumulativeSize) {
+        auto& w = *static_cast<Walk*>(context);
+        // book.bin gives a file without its own TOC entry the previous file's index, so
+        // only a change of index starts a chapter; split chapter files repeat it.
+        const bool opensChapter = spineIndex > 0 && tocIndex != -1 && tocIndex != w.prevToc;
+        // Same measure as Epub::calculateProgress(spineIndex, 0).
+        const int pos = static_cast<int>(static_cast<uint64_t>(w.prevCumulative) * 10000 / w.bookSize);
+        w.prevToc = tocIndex;
+        w.prevCumulative = cumulativeSize;
+        if (!opensChapter || pos - w.last < 10000 / MAX_CHAPTER_TICKS || pos >= 10000) return true;
+        w.ticks[w.count++] = static_cast<uint16_t>(pos);
+        w.last = pos;
+        return w.count < MAX_CHAPTER_TICKS;
+      },
+      &walk);
+  chapterTickCount = ok ? walk.count : 0;
+  LOG_DBG("ERS", "Chapter marks: %d in %lu ms%s", chapterTickCount, millis() - started, ok ? "" : " (read failed)");
 }
 
 // ---------------------------------------------------------------------------
