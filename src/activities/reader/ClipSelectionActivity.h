@@ -43,6 +43,8 @@ class ClipSelectionActivity final : public Activity {
   static uint8_t availableActions(bool lookupAvailable, bool fromLongPress, std::array<ClippingResult::Action, 3>& out);
   // True when a long-press runs its only action at once instead of showing the buttons.
   static bool longPressRunsAtOnce(bool lookupAvailable);
+  // True when Look Up is the only action the Long-Press settings turn on.
+  static bool longPressOnlyLooksUp();
 
   void onEnter() override;
   void loop() override;

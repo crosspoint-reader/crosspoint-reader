@@ -356,6 +356,10 @@ template <typename Wants, typename Visit>
 void forEachSetting(const SdCardFontRegistry* registry, const std::vector<DictionaryEntry>* dictionaries, Wants wants,
                     Visit visit) {
   const bool hasDictionaries = dictionaries && !dictionaries->empty();
+  // Long-Press: Look Up needs the selected dictionary installed.
+  const bool selectedDictionaryInstalled =
+      hasDictionaries && std::any_of(dictionaries->begin(), dictionaries->end(),
+                                     [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
   bool dictionaryPending = hasDictionaries;
   const auto visitDictionary = [&] {
     dictionaryPending = false;
@@ -369,7 +373,7 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
       if (!dictionaryPending) return;
       visitDictionary();
     }
-    if (s.valuePtr == &CrossPointSettings::longPressLookupAction && !hasDictionaries) return;
+    if (s.valuePtr == &CrossPointSettings::longPressLookupAction && !selectedDictionaryInstalled) return;
     if (dictionaryPending && s.category == StrId::STR_CAT_CONTROLS) visitDictionary();
     if (!wants(s.key)) return;
     buildFontOptions(s, registry);

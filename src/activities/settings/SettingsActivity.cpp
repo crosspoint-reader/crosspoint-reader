@@ -120,7 +120,7 @@ void SettingsActivity::rebuildSettings() {
 
   // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
   // SD card since the last visit. Reader shows the Dictionary row; Taps and
-  // gestures shows Long-Press: Look Up only when a dictionary is installed.
+  // gestures shows Long-Press: Look Up only when the selected one is installed.
   std::vector<DictionaryEntry> dictionaries;
   if (section == SettingsSection::Reader ||
       (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Touch)) {

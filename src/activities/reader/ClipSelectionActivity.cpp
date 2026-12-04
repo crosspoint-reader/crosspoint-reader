@@ -498,6 +498,11 @@ bool ClipSelectionActivity::longPressRunsAtOnce(const bool lookupAvailable) {
   return availableActions(lookupAvailable, true, actions) == 1 && runsAlone(actions[0]);
 }
 
+bool ClipSelectionActivity::longPressOnlyLooksUp() {
+  std::array<ClippingResult::Action, 3> actions{};
+  return availableActions(true, true, actions) == 1 && actions[0] == ClippingResult::Action::Lookup;
+}
+
 void ClipSelectionActivity::buildActions(const bool fromLongPress) {
   if (mode == Mode::DefinitionLookup) {
     actions[0] = ClippingResult::Action::Lookup;

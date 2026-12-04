@@ -372,6 +372,8 @@
       for (const key in changes) {
         originalValues[key] = changes[key];
       }
+      // The dictionary decides whether Long-Press: Look Up is listed.
+      if ('dictionaryName' in changes) await loadSettings();
 
       showWebToast('Settings saved successfully!', false);
     } catch (e) {

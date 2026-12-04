@@ -47,6 +47,7 @@ CrossPointSettings SETTINGS;
 struct ClipSelectionActivity {
   static uint8_t availableActions(bool lookupAvailable, bool fromLongPress, std::array<ClippingResult::Action, 3>& out);
   static bool longPressRunsAtOnce(bool lookupAvailable);
+  static bool longPressOnlyLooksUp();
 };
 
 namespace {
@@ -97,16 +98,22 @@ int main() {
   assert(offered(true, true, out) == 2 && out[0] == A::Lookup && out[1] == A::Bookmark);
   assert(labelsAre(true, true, "Look Up|Bookmark"));
 
-  // Only Look Up: runs at once, unless the dictionary is missing; then every usable action is offered.
+  // Only Look Up: runs at once. Without a dictionary the reader shows No Dictionary Set before the selection opens.
   set(1, 0, 0);
   assert(offered(true, true, out) == 1 && out[0] == A::Lookup);
   assert(ClipSelectionActivity::longPressRunsAtOnce(true));
+  assert(ClipSelectionActivity::longPressOnlyLooksUp());
   assert(offered(false, true, out) == 2 && out[0] == A::Clip && out[1] == A::Bookmark);
   assert(!ClipSelectionActivity::longPressRunsAtOnce(false));
   assert(labelsAre(false, true, "Clip|Bookmark"));
 
+  // Look Up with another action is not look-up-only.
+  set(1, 1, 0);
+  assert(!ClipSelectionActivity::longPressOnlyLooksUp());
+
   // Only Bookmark: runs at once.
   set(0, 0, 1);
+  assert(!ClipSelectionActivity::longPressOnlyLooksUp());
   assert(offered(true, true, out) == 1 && out[0] == A::Bookmark);
   assert(ClipSelectionActivity::longPressRunsAtOnce(true));
   assert(ClipSelectionActivity::longPressRunsAtOnce(false));
@@ -121,6 +128,7 @@ int main() {
   // Everything off: fall back to every usable action.
   set(0, 0, 0);
   assert(offered(true, true, out) == 3);
+  assert(!ClipSelectionActivity::longPressOnlyLooksUp());
   assert(labelsAre(true, true, "Look Up|Clip|Bookmark"));
   assert(!ClipSelectionActivity::longPressRunsAtOnce(true));
 

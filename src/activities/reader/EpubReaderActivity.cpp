@@ -580,6 +580,18 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   // A long-press that runs its only action at once does that on a highlighted word instead of removing the clipping.
   const bool longPressRemovesClipping =
       initialX >= 0 && CLIPPINGS.hasClippings() && !ClipSelectionActivity::longPressRunsAtOnce(lookupAvailable);
+  // Only Look Up is on but it cannot run: say so rather than offer the actions the user turned off.
+  // A long-press on a highlighted clipping still removes it first.
+  const bool lookupOnlyUnavailable = initialX >= 0 && !lookupAvailable && ClipSelectionActivity::longPressOnlyLooksUp();
+  const auto showNoDictionary = [this] {
+    showDictionaryMessage = true;
+    dictionaryMessageTime = millis();
+    requestUpdate();
+  };
+  if (lookupOnlyUnavailable && !longPressRemovesClipping) {
+    showNoDictionary();
+    return;
+  }
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
@@ -598,6 +610,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         requestUpdate();
         return;
       }
+    }
+    if (lookupOnlyUnavailable) {
+      showNoDictionary();
+      return;
     }
     pages.push_back(std::move(page));
   }
