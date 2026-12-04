@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "XtcZoomBuild.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -354,6 +355,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t hideBatteryPercentage = HIDE_NEVER;
   // Long-press page turn button behavior
   uint8_t longPressButtonBehavior = OFF;
+#if XTC_ZOOM_SUPPORTED
+  // Long Confirm in an XTC reader selects the view mode to enter from Normal.
+  // Persisted values: 0 = Zoom, 1 = Rotation.
+  uint8_t xtcLongConfirmAction = 0;
+#endif
   // Long-press Confirm function in EPUB reader (cycles through LONG_PRESS_MENU_FUNCTION values).
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;

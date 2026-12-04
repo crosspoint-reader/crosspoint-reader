@@ -11,11 +11,33 @@ uint16_t ReaderSession::clampProgress(const int progressBp) {
   return static_cast<uint16_t>(std::clamp(progressBp, 0, 10000));
 }
 
-void ReaderSession::noteTurn(const bool forward, const bool succeeded) { pendingForward = forward && succeeded; }
+void ReaderSession::noteTurn(const bool forward, const bool succeeded) {
+#if XTC_ZOOM_SUPPORTED
+  pendingForward.store(forward && succeeded, std::memory_order_release);
+#else
+  pendingForward = forward && succeeded;
+#endif
+}
 
 void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp) {
+  completeRender(monotonicMs, trustedEpoch, progressBp, false, 0);
+}
+
+void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp,
+                                     const uint32_t pageIdentity) {
+  completeRender(monotonicMs, trustedEpoch, progressBp, true, pageIdentity);
+}
+
+void ReaderSession::completeRender(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp,
+                                   const bool usePageIdentity, const uint32_t pageIdentity) {
   const uint16_t progress = clampProgress(progressBp);
-  if (pendingForward && hasAnchor && anchorEpoch > 0) {
+#if XTC_ZOOM_SUPPORTED
+  const bool completedForward = pendingForward.exchange(false, std::memory_order_acq_rel);
+#else
+  const bool completedForward = pendingForward;
+  pendingForward = false;
+#endif
+  if (completedForward && hasAnchor && anchorEpoch > 0) {
     const uint32_t elapsedSeconds = (monotonicMs - anchorMs) / 1000;
     if (elapsedSeconds >= MIN_DWELL_SECONDS) {
       const uint32_t contribution = std::min(elapsedSeconds, MAX_DWELL_SECONDS);
@@ -29,12 +51,34 @@ void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t t
     }
   }
 
+  // Same-page redraws retain dwell; navigation must not commit the same interval twice.
+  const bool samePage = !completedForward && usePageIdentity && hasIdentity && hasAnchor && anchorEpoch > 0 &&
+                        anchorIdentity == pageIdentity;
+  if (!samePage) {
+    anchorMs = monotonicMs;
+    anchorEpoch = trustedEpoch;
+    anchorProgress = progress;
+    hasAnchor = true;
+  }
+
+  if (usePageIdentity) {
+    anchorIdentity = pageIdentity;
+    hasIdentity = true;
+  } else {
+    hasIdentity = false;
+  }
+}
+
+#if XTC_ZOOM_SUPPORTED
+void ReaderSession::restartDwell(const uint32_t monotonicMs, const int64_t trustedEpoch) {
+  if (!hasAnchor || trustedEpoch <= 0) return;
+
   anchorMs = monotonicMs;
   anchorEpoch = trustedEpoch;
-  anchorProgress = progress;
-  hasAnchor = true;
-  pendingForward = false;
 }
+
+void ReaderSession::cancelPendingTurn() { pendingForward.store(false, std::memory_order_release); }
+#endif
 
 void ReaderSession::reset() {
   anchorMs = 0;
@@ -45,5 +89,11 @@ void ReaderSession::reset() {
   startProgress = 0;
   endProgress = 0;
   hasAnchor = false;
+  anchorIdentity = 0;
+  hasIdentity = false;
+#if XTC_ZOOM_SUPPORTED
+  pendingForward.store(false, std::memory_order_release);
+#else
   pendingForward = false;
+#endif
 }

@@ -15,7 +15,10 @@ methods = []
 for signature, following in (
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
     ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::wasLightPanelGesture("),
-    ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
+    # Keep this slice whole through the wasLongPressed conditional block so its
+    # #if/#else/#endif boundaries stay matched in the generated translation unit.
+    ("bool MappedInputManager::injectRemoteClick(", "void MappedInputManager::suppressNextRelease("),
+    ("void MappedInputManager::suppressNextRelease(", "bool MappedInputManager::isPressed("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
     methods.append(signature + source.split(signature, 1)[1].split(following, 1)[0])
@@ -43,6 +46,7 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
+  bool isCapacitivePagePressed(uint8_t) const { return false; }
   bool hasHomeKey() const { return false; }
   bool wasHomeKeyTapped() const { return false; }
   bool wasHomeKeyLongPressed() const { return false; }
@@ -81,6 +85,9 @@ struct HalHaptics {
   static void feedback(bool, bool, int) {}
   static void longPress(bool, int) {}
 };
+uint8_t MappedInputManager::mapButtonMask(Button b) const {
+  return static_cast<uint8_t>(1u << static_cast<uint8_t>(b));
+}
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
@@ -247,6 +254,9 @@ struct ReaderActivity {
   bool inputOverPage() const { return menu; }
   bool pageTurn(bool forward) { pages += forward ? 1 : -1; return true; }
   bool skipPages(int step) { chapters += step; return true; }
+  bool remotePageTurn(bool forward, bool chapter) {
+    return chapter ? skipPages(forward ? 1 : -1) : pageTurn(forward);
+  }
 };
 struct ActivityManager {
   MappedInputManager& mappedInput;

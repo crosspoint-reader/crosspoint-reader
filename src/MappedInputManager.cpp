@@ -17,6 +17,34 @@ namespace fui = freeink::ui;
 void MappedInputManager::update(const bool deferHomeButtonAction) const {
   remoteInput.reset();
   gpio.update();
+#if XTC_ZOOM_SUPPORTED
+  // The SDK shares one hold timer; a second key must not inherit the first key's age.
+  {
+    const uint32_t now = static_cast<uint32_t>(millis());
+    for (uint8_t raw = 0; raw < 8; ++raw) {
+      const uint8_t bit = static_cast<uint8_t>(1u << raw);
+      const bool down = gpio.isPressed(raw);
+      const bool wasDown = (rawPressed & bit) != 0;
+      if (down && !wasDown) {
+        rawPressStartMs[raw] = now;
+        hiddenRawRelease &= static_cast<uint8_t>(~bit);  // a new gesture supersedes an old hidden release
+      } else if (!down && wasDown) {
+        rawPressDurationMs[raw] = now - rawPressStartMs[raw];
+        if ((suppressedRawRelease & bit) != 0) {
+          hiddenRawRelease |= bit;
+          suppressedRawRelease &= static_cast<uint8_t>(~bit);
+        } else {
+          hiddenRawRelease &= static_cast<uint8_t>(~bit);
+        }
+      }
+      if (down) {
+        rawPressed |= bit;
+      } else {
+        rawPressed &= static_cast<uint8_t>(~bit);
+      }
+    }
+  }
+#endif
   const bool powerHeld = gpio.isPressed(HalGPIO::BTN_POWER);
   const bool powerReleased = gpio.wasReleased(HalGPIO::BTN_POWER);
   const bool sharedConfirmRelease =
@@ -180,6 +208,81 @@ MappedInputManager::Button MappedInputManager::mapScreenDirection(const Button b
   return directions[orientation][direction];
 }
 
+#if XTC_ZOOM_SUPPORTED
+uint8_t MappedInputManager::mapButtonMask(const Button button) const {
+  const auto rawBit = [](const uint8_t raw) {
+    return raw < 8 ? static_cast<uint8_t>(1u << raw) : static_cast<uint8_t>(0);
+  };
+  const auto sideLayout = SETTINGS.sideButtonLayout;
+
+  switch (button) {
+    case Button::Back:
+      // Logical Back maps to user-configured front button.
+      return rawBit(SETTINGS.frontButtonBack);
+    case Button::Confirm:
+      // Logical Confirm maps to user-configured front button.
+      return rawBit(SETTINGS.frontButtonConfirm);
+    case Button::Left:
+      // Logical Left maps to user-configured front button.
+      return rawBit(SETTINGS.frontButtonLeft);
+    case Button::Right:
+      // Logical Right maps to user-configured front button.
+      return rawBit(SETTINGS.frontButtonRight);
+    case Button::Up:
+      // Side buttons remain fixed for Up/Down.
+      return rawBit(HalGPIO::BTN_UP);
+    case Button::Down:
+      // Side buttons remain fixed for Up/Down.
+      return rawBit(HalGPIO::BTN_DOWN);
+    case Button::Power:
+      // Power button bypasses remapping.
+      return rawBit(HalGPIO::BTN_POWER);
+    case Button::PageBack:
+      // Reader page navigation uses side buttons and can be swapped via settings.
+      switch (sideLayout) {
+        case CrossPointSettings::PREV_NEXT:
+          return rawBit(areSidePageButtonsSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
+        case CrossPointSettings::NEXT_PREV:
+          return rawBit(areSidePageButtonsSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
+        case CrossPointSettings::PREV_PREV:
+          return static_cast<uint8_t>(rawBit(HalGPIO::BTN_UP) | rawBit(HalGPIO::BTN_DOWN));
+        case CrossPointSettings::NEXT_NEXT:
+        case CrossPointSettings::SIDE_BUTTONS_DISABLED:
+        default:
+          return 0;
+      }
+    case Button::PageForward:
+      // Reader page navigation uses side buttons and can be swapped via settings.
+      switch (sideLayout) {
+        case CrossPointSettings::PREV_NEXT:
+          return rawBit(areSidePageButtonsSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
+        case CrossPointSettings::NEXT_PREV:
+          return rawBit(areSidePageButtonsSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
+        case CrossPointSettings::NEXT_NEXT:
+          return static_cast<uint8_t>(rawBit(HalGPIO::BTN_UP) | rawBit(HalGPIO::BTN_DOWN));
+        case CrossPointSettings::PREV_PREV:
+        case CrossPointSettings::SIDE_BUTTONS_DISABLED:
+        default:
+          return 0;
+      }
+    case Button::NavNext:
+      return static_cast<uint8_t>(isNavDirectionSwapped()
+                                      ? (mapButtonMask(Button::Up) | mapButtonMask(Button::Left))
+                                      : (mapButtonMask(Button::Down) | mapButtonMask(Button::Right)));
+    case Button::NavPrevious:
+      return static_cast<uint8_t>(isNavDirectionSwapped() ? (mapButtonMask(Button::Down) | mapButtonMask(Button::Right))
+                                                          : (mapButtonMask(Button::Up) | mapButtonMask(Button::Left)));
+    case Button::ScreenLeft:
+    case Button::ScreenRight:
+    case Button::ScreenUp:
+    case Button::ScreenDown:
+      return mapButtonMask(mapScreenDirection(button));
+  }
+
+  return 0;
+}
+
+#endif
 bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint8_t) const) const {
   const auto sideLayout = SETTINGS.sideButtonLayout;
 
@@ -248,7 +351,6 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
 
   return false;
 }
-
 namespace {
 constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = 90;
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
@@ -488,6 +590,58 @@ bool MappedInputManager::wasReleased(const Button button) const {
   return mapButton(button, &HalGPIO::wasReleased);
 }
 
+#if XTC_ZOOM_SUPPORTED
+bool MappedInputManager::hasZoomOwnedInput() const {
+  if (suppressedRawRelease != 0) return true;
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    if ((hiddenRawRelease & (1u << raw)) != 0 && gpio.wasReleased(raw)) return true;
+  }
+  return false;
+}
+
+bool MappedInputManager::wasReleasedForZoom(const Button button) const {
+  if (!wasReleased(button)) return false;
+  if (hasRemoteClick() || (button == Button::Confirm && homeAction == HomeButtonAction::Confirm) ||
+      (button == Button::Back && wasBackGesture()))
+    return true;
+#if FREEINK_CAP_TOUCH
+  if (button == Button::Confirm && wasPowerConfirmClick()) return true;
+#endif
+  // Hide owned physical releases across aliases without hiding independent releases.
+  const uint8_t mask = mapButtonMask(button);
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    const uint8_t bit = static_cast<uint8_t>(1u << raw);
+    if ((mask & bit) != 0 && gpio.wasReleased(raw) && (hiddenRawRelease & bit) == 0) return true;
+  }
+  return false;
+}
+
+bool MappedInputManager::wasLongPressedFromAge(const Button button, const unsigned long thresholdMs,
+                                               const bool useButtonAge) const {
+  if (!isPressed(button)) return false;
+  const uint16_t bit = 1u << static_cast<uint8_t>(button);
+  const unsigned long heldMs = useButtonAge ? getButtonHeldTime(button) : getHeldTime();
+  if ((longPressFiredButtons & bit) != 0 || heldMs < thresholdMs) return false;
+  longPressFiredButtons |= bit;
+  if (useButtonAge) {
+    suppressNextZoomRelease(button);
+  } else {
+    suppressNextRelease(button);
+  }
+  if (mapButton(button, &HalGPIO::isCapacitivePagePressed)) {
+    HalHaptics::longPress(SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE, SETTINGS.hapticIntensity);
+  }
+  return true;
+}
+
+bool MappedInputManager::wasLongPressed(const Button button, const unsigned long thresholdMs) const {
+  return wasLongPressedFromAge(button, thresholdMs, /*useButtonAge=*/false);
+}
+
+bool MappedInputManager::wasLongPressedByButtonAge(const Button button, const unsigned long thresholdMs) const {
+  return wasLongPressedFromAge(button, thresholdMs, /*useButtonAge=*/true);
+}
+#else
 bool MappedInputManager::wasLongPressed(const Button button, const unsigned long thresholdMs) const {
   if (!isPressed(button)) return false;
   const uint16_t bit = 1u << static_cast<uint8_t>(button);
@@ -499,10 +653,26 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
   }
   return true;
 }
+#endif
+
+#if XTC_ZOOM_SUPPORTED
+void MappedInputManager::suppressNextZoomRelease(const Button button) const {
+  // Own only inputs down now; a later alias press is a separate gesture.
+  const uint8_t mask = mapButtonMask(button);
+  uint8_t down = 0;
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    const uint8_t bit = static_cast<uint8_t>(1u << raw);
+    if ((mask & bit) != 0 && gpio.isPressed(raw)) down |= bit;
+  }
+  suppressedRawRelease |= down;
+}
+#endif
 
 void MappedInputManager::suppressNextRelease(const Button button) const {
   suppressedReleaseButtons |= 1u << static_cast<uint8_t>(button);
 }
+
+bool MappedInputManager::isPressed(const Button button) const { return mapButton(button, &HalGPIO::isPressed); }
 
 bool MappedInputManager::consumeSuppressedRelease() const {
   uint16_t released = 0;
@@ -516,8 +686,6 @@ bool MappedInputManager::consumeSuppressedRelease() const {
   return released != 0;
 }
 
-bool MappedInputManager::isPressed(const Button button) const { return mapButton(button, &HalGPIO::isPressed); }
-
 unsigned long MappedInputManager::getHeldTime() const {
   // A mapped action has its own meaning, independent of the contact duration.
   if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore) return 0;
@@ -528,6 +696,53 @@ unsigned long MappedInputManager::getHeldTime() const {
   touchHeldOverrideValid = false;
   return gpio.getHeldTime();
 }
+
+#if XTC_ZOOM_SUPPORTED
+unsigned long MappedInputManager::getButtonHeldTime(const Button button) const {
+  // Same mapped-action rule as getHeldTime(): a synthesized action has no
+  // physical contact duration to measure.
+  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore) return 0;
+  const uint8_t mask = mapButtonMask(button);
+  if (mask == 0) return 0;
+  const uint32_t now = static_cast<uint32_t>(millis());
+  uint32_t held = 0;
+  bool down = false;
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    const uint8_t bit = static_cast<uint8_t>(1u << raw);
+    if ((mask & bit) == 0) continue;
+    if (gpio.isPressed(raw)) {
+      down = true;
+      const uint32_t age = now - rawPressStartMs[raw];
+      if (age > held) held = age;
+    }
+  }
+  if (down) return held;
+  // Released this frame: the role's page-turn decision needs the age of the
+  // physical input that just came up.
+  bool released = false;
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    const uint8_t bit = static_cast<uint8_t>(1u << raw);
+    if ((mask & bit) != 0 && gpio.wasReleased(raw)) {
+      released = true;
+      if (rawPressDurationMs[raw] > held) held = rawPressDurationMs[raw];
+    }
+  }
+  return released ? held : 0;
+}
+
+unsigned long MappedInputManager::getButtonReleasedTime(const Button button) const {
+  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore) return 0;
+  const uint8_t mask = mapButtonMask(button);
+  uint32_t held = 0;
+  for (uint8_t raw = 0; raw < 8; ++raw) {
+    const uint8_t bit = static_cast<uint8_t>(1u << raw);
+    if ((mask & bit) != 0 && (hiddenRawRelease & bit) == 0 && gpio.wasReleased(raw)) {
+      if (rawPressDurationMs[raw] > held) held = rawPressDurationMs[raw];
+    }
+  }
+  return held;
+}
+#endif
 
 MappedInputManager::Labels MappedInputManager::mapLabels(const char* back, const char* confirm, const char* previous,
                                                          const char* next) const {
