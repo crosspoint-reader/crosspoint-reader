@@ -230,13 +230,6 @@
     return changed;
   }
 
-  function updateSettingsVisibility() {
-    // Footnotes is display index 4 in both SettingsList.h Power option lists.
-    const footnotesSelected = getControlValue('shortPwrBtn') === 4 || getControlValue('doublePwrBtn') === 4;
-    const row = document.getElementById('row-setting-pwrBtnFootnoteBack');
-    if (row) row.style.display = footnotesSelected ? '' : 'none';
-  }
-
   function handleSettingChanged(key, source) {
     if (key === 'longPressButtonBehavior' && source) {
       getControl(key).value = source.value;
@@ -244,9 +237,6 @@
       if (duplicate) duplicate.value = source.value;
     }
     syncQuickResumeTimeoutForSleepScreen(key === 'sleepScreen', key === 'quickResumeSleepScreen');
-    if (key === 'shortPwrBtn' || key === 'doublePwrBtn') {
-      updateSettingsVisibility();
-    }
     markChanged();
   }
 
@@ -260,7 +250,7 @@
   function renderCategory(settings) {
     const definitions = [
       ['Home button gestures', ['homeButtonTapAction', 'homeButtonDoubleTapAction', 'homeButtonLongPressAction']],
-      ['Power button', ['shortPwrBtn', 'doublePwrBtn', 'pwrBtnFootnoteBack']],
+      ['Power button', ['shortPwrBtn', 'doublePwrBtn']],
       ['Front buttons', ['frontButtonFollowOrientation', 'backShortToFileBrowser']],
       ['Side buttons', ['sideButtonLayout', 'sideButtonFollowOrientation']],
       ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu']]
@@ -321,7 +311,6 @@
       }
 
       container.innerHTML = html;
-      updateSettingsVisibility();
       document.getElementById('save-container').style.display = '';
       document.getElementById('saveBtn').disabled = true;
       preserveQuickResumeTimeoutOn = getControlValue('quickResumeSleepScreen') === 1;
