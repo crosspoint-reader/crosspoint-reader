@@ -336,6 +336,32 @@
     }
   }
 
+  // The selected dictionary decides whether Long-Press: Look Up is listed.
+  // Only that row is refreshed, so edits made while saving are kept.
+  async function refreshLookUpRow() {
+    const key = 'longPressLookupAction';
+    try {
+      const response = await fetch('/api/settings?keys=' + key);
+      if (!response.ok) throw new Error('Failed to load ' + key + ': ' + response.status);
+      const setting = (await response.json())[0];
+      const row = document.getElementById('row-setting-' + key);
+      if (!setting) {
+        if (row) row.remove();
+        allSettings = allSettings.filter(function(s) { return s.key !== key; });
+        delete originalValues[key];
+        return;
+      }
+      if (row) return;
+      const clipRow = document.getElementById('row-setting-longPressClipAction');
+      if (!clipRow) return;
+      clipRow.insertAdjacentHTML('beforebegin', renderSettingRow(setting));
+      allSettings.push(setting);
+      originalValues[key] = setting.value;
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
   async function saveSettings() {
     const btn = document.getElementById('saveBtn');
     btn.disabled = true;
@@ -372,8 +398,7 @@
       for (const key in changes) {
         originalValues[key] = changes[key];
       }
-      // The dictionary decides whether Long-Press: Look Up is listed.
-      if ('dictionaryName' in changes) await loadSettings();
+      if ('dictionaryName' in changes) await refreshLookUpRow();
 
       showWebToast('Settings saved successfully!', false);
     } catch (e) {
