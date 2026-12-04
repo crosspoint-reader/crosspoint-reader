@@ -40,6 +40,16 @@ class Fb2 {
   static bool streamHtml(const std::string& filepath, const std::string& cachePath, const char* versionTag, int chunk,
                          Print& out);
 
+  // Pictures stay inside the .fb2 as base64 and are decoded when the reader asks for one. scan() leaves an
+  // index of them in cachePath; the chunk HTML refers to a picture as imagePrefix + id + extension.
+  static constexpr const char* imagePrefix = "fb2img/";
+  static bool isImageHref(const std::string& href) { return href.rfind(imagePrefix, 0) == 0; }
+  static bool hasImageIndex(const std::string& cachePath);
+  // Writes the decoded picture named by href. With allowEarlyStop a sink that stops accepting bytes (the image
+  // size probe) is a normal end, as it is for pictures read out of an EPUB.
+  static bool streamImage(const std::string& filepath, const std::string& cachePath, const std::string& href,
+                          Print& out, bool allowEarlyStop);
+
   // Spine item name of a chunk ("c0.html") and the reverse; parseChunkHref returns 0 for unknown names.
   static std::string chunkHref(int chunk);
   static int parseChunkHref(const std::string& href);

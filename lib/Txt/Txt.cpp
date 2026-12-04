@@ -106,7 +106,10 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
 }
 
 bool Txt::streamTxtToHtml(const std::string& filepath, Print& out, const std::string& cachePath,
-                          const std::string& itemHref) {
+                          const std::string& itemHref, const bool allowEarlyStop) {
+  if (isFb2(filepath) && Fb2::isImageHref(itemHref)) {
+    return Fb2::streamImage(filepath, cachePath, itemHref, out, allowEarlyStop);
+  }
   if (isFb2(filepath)) {
     return Fb2::streamHtml(filepath, cachePath, TxtToHtml::cacheVersionTag(filepath), Fb2::parseChunkHref(itemHref),
                            out);
@@ -136,6 +139,13 @@ void Txt::invalidateCache(const std::string& cachePath) {
 
 bool Txt::validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize) {
   bool valid = true;
+
+  // 0. An FB2 cache from before picture support has no picture index: rebuild it so the scan writes one.
+  if (isFb2(filepath) && !Fb2::hasImageIndex(cachePath)) {
+    LOG_DBG("TXT", "FB2 cache has no picture index, rebuilding: %s", filepath.c_str());
+    invalidateCache(cachePath);
+    return false;
+  }
 
   // 1. If html/0.html exists, check its embedded version comment
   const std::string htmlPath = cachePath + "/html/0.html";

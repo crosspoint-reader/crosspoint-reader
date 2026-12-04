@@ -51,6 +51,8 @@ constexpr size_t kFlushSize = 4096;
 constexpr uint32_t kChunkBytes = 24 * 1024;  // source bytes per chunk, rounded up to the next section start
 constexpr size_t kMaxLinkIds = 8000;
 constexpr const char* kIdFile = "/fb2ids.txt";
+constexpr const char* kImageFile = "/fb2img.txt";  // "id<TAB>ext<TAB>offset<TAB>length" per picture
+constexpr size_t kMaxImages = 4000;
 
 // FB2 headings are centred.
 constexpr const char* kHeadOpen[6] = {"<h1 style=\"text-align:center\">", "<h2 style=\"text-align:center\">",
@@ -198,6 +200,13 @@ class Fb2Parser {
   int targetChunk = -1;  // Emit: the one chunk to write; -1 writes everything
   bool framing = false;  // writing the HTML head/foot, which every chunk carries
   HalFile idFile;
+  HalFile imageFile;
+  bool imageFileOpen = false;
+  std::string imageBuf;
+  std::string binaryId;
+  const char* binaryExt = nullptr;                        // set while inside a picture <binary> during a scan
+  uint32_t binaryContent = 0;                             // byte offset where its base64 text starts
+  std::unordered_map<std::string, std::string> imageExt;  // Emit: extension of each picture
   bool idFileOpen = false;
   std::string idBuf;
   std::unordered_map<std::string, uint16_t> idChunk;  // Emit: chunk holding each linkable id
@@ -260,6 +269,7 @@ class Fb2Parser {
   void openIdFile();
   void recordId(const char* id);
   void closeIdFile();
+  void recordImage(uint32_t contentEnd);
   void loadIdMap();
   void writeLink(const char* href);
   void startDescription(const char* name, const char** atts);
@@ -300,6 +310,25 @@ void Fb2Parser::startChunkIfDue() {
 void Fb2Parser::openIdFile() {
   if (mode != Mode::Scan || !cachePath) return;
   idFileOpen = Storage.openFileForWrite("FB2", *cachePath + kIdFile, idFile);
+  // Always created, even for a book without pictures: its presence marks a cache built with picture support.
+  imageFileOpen = Storage.openFileForWrite("FB2", *cachePath + kImageFile, imageFile);
+}
+
+// Called as the </binary> tag starts: the base64 text runs from binaryContent up to there.
+void Fb2Parser::recordImage(const uint32_t contentEnd) {
+  if (!imageFileOpen || !binaryExt || binaryId.empty() || contentEnd <= binaryContent) return;
+  imageBuf += binaryId;
+  imageBuf.push_back('\t');
+  imageBuf += binaryExt;
+  imageBuf.push_back('\t');
+  imageBuf += std::to_string(binaryContent);
+  imageBuf.push_back('\t');
+  imageBuf += std::to_string(contentEnd - binaryContent);
+  imageBuf.push_back('\n');
+  if (imageBuf.size() >= 2048) {
+    imageFile.write(reinterpret_cast<const uint8_t*>(imageBuf.data()), imageBuf.size());
+    imageBuf.clear();
+  }
 }
 
 // One "chunk<TAB>id" line per linkable id, so later chunks can point links at the right file.
@@ -316,6 +345,11 @@ void Fb2Parser::recordId(const char* id) {
 }
 
 void Fb2Parser::closeIdFile() {
+  if (imageFileOpen) {
+    if (!imageBuf.empty()) imageFile.write(reinterpret_cast<const uint8_t*>(imageBuf.data()), imageBuf.size());
+    imageFile.close();
+    imageFileOpen = false;
+  }
   if (!idFileOpen) return;
   if (!idBuf.empty()) idFile.write(reinterpret_cast<const uint8_t*>(idBuf.data()), idBuf.size());
   idFile.close();
@@ -323,7 +357,28 @@ void Fb2Parser::closeIdFile() {
 }
 
 void Fb2Parser::loadIdMap() {
-  if (mode != Mode::Emit || !cachePath || targetChunk < 0) return;
+  if (mode != Mode::Emit || !cachePath) return;
+  HalFile images;
+  if (Storage.openFileForRead("FB2", *cachePath + kImageFile, images)) {
+    char buf[512];
+    std::string line;
+    int n;
+    while ((n = images.read(buf, sizeof(buf))) > 0) {
+      for (int i = 0; i < n; ++i) {
+        if (buf[i] != '\n') {
+          line.push_back(buf[i]);
+          continue;
+        }
+        const size_t firstTab = line.find('\t');
+        const size_t secondTab = firstTab == std::string::npos ? firstTab : line.find('\t', firstTab + 1);
+        if (secondTab != std::string::npos && imageExt.size() < kMaxImages) {
+          imageExt.emplace(line.substr(0, firstTab), line.substr(firstTab + 1, secondTab - firstTab - 1));
+        }
+        line.clear();
+      }
+    }
+    images.close();
+  }
   HalFile f;
   if (!Storage.openFileForRead("FB2", *cachePath + kIdFile, f)) return;
   char buf[512];
@@ -450,8 +505,14 @@ const char* Fb2Parser::coverExtension(const char* type, const char* id) {
 void Fb2Parser::startBinary(const char** atts) {
   push(K_BINARY, nullptr);
   inBinary = true;
-  if (mode != Mode::Scan || !cachePath || coverId.empty() || !info->coverPath.empty()) return;
+  if (mode != Mode::Scan || !cachePath) return;
   const char* id = attrValue(atts, "id");
+  binaryExt = id ? coverExtension(attrValue(atts, "content-type"), id) : nullptr;
+  if (binaryExt) {
+    binaryId = id;
+    binaryContent = static_cast<uint32_t>(XML_GetCurrentByteIndex(xmlParser) + XML_GetCurrentByteCount(xmlParser));
+  }
+  if (coverId.empty() || !info->coverPath.empty()) return;
   if (!id || coverId != id) return;
   const char* ext = coverExtension(attrValue(atts, "content-type"), id);
   if (!ext) return;
@@ -615,8 +676,23 @@ void Fb2Parser::startBody(const char* name, const char** atts) {
   } else if (strcmp(name, "td") == 0 || strcmp(name, "th") == 0) {
     ++textDepth;
     push(K_TEXT, " ");
+  } else if (strcmp(name, "image") == 0) {
+    // A picture in the text: the reader fetches it through Fb2::streamImage when the page needs it.
+    const char* href = hrefValue(atts);
+    if (href && bodyDepth > 0 && !inTitle) {
+      const std::string id = href[0] == '#' ? href + 1 : href;
+      const auto it = imageExt.find(id);
+      if (it != imageExt.end()) {
+        put("<img src=\"");
+        put(Fb2::imagePrefix);
+        putEscaped(id.data(), id.size());
+        putEscaped(it->second.data(), it->second.size());
+        put("\" alt=\"\" />");
+      }
+    }
+    push(K_OTHER, nullptr);
   } else {
-    push(K_OTHER, nullptr);  // image, nested body markup we do not render
+    push(K_OTHER, nullptr);  // nested body markup we do not render
   }
 }
 
@@ -688,6 +764,8 @@ void Fb2Parser::endFrame(const Frame& f) {
       break;
     case K_BINARY:
       inBinary = false;
+      if (mode == Mode::Scan && xmlParser) recordImage(static_cast<uint32_t>(XML_GetCurrentByteIndex(xmlParser)));
+      binaryExt = nullptr;
       finishCover();
       break;
     case K_BODY:
@@ -849,6 +927,93 @@ bool Fb2::streamHtml(const std::string& filepath, const std::string& cachePath, 
   parser->writeFooter();
   src.close();
   return ok && parser->outputOk;
+}
+
+bool Fb2::hasImageIndex(const std::string& cachePath) { return Storage.exists((cachePath + kImageFile).c_str()); }
+
+bool Fb2::streamImage(const std::string& filepath, const std::string& cachePath, const std::string& href, Print& out,
+                      const bool allowEarlyStop) {
+  const std::string name = href.substr(strlen(imagePrefix));
+
+  // Find the picture's byte range in the index.
+  uint32_t offset = 0;
+  uint32_t length = 0;
+  bool found = false;
+  {
+    HalFile index;
+    if (!Storage.openFileForRead("FB2", cachePath + kImageFile, index)) return false;
+    char buf[512];
+    std::string line;
+    int n;
+    while (!found && (n = index.read(buf, sizeof(buf))) > 0) {
+      for (int i = 0; i < n && !found; ++i) {
+        if (buf[i] != '\n') {
+          line.push_back(buf[i]);
+          continue;
+        }
+        const size_t t1 = line.find('\t');
+        const size_t t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
+        const size_t t3 = t2 == std::string::npos ? t2 : line.find('\t', t2 + 1);
+        if (t3 != std::string::npos && name == line.substr(0, t1) + line.substr(t1 + 1, t2 - t1 - 1)) {
+          offset = static_cast<uint32_t>(strtoul(line.c_str() + t2 + 1, nullptr, 10));
+          length = static_cast<uint32_t>(strtoul(line.c_str() + t3 + 1, nullptr, 10));
+          found = true;
+        }
+        line.clear();
+      }
+    }
+    index.close();
+  }
+  if (!found || length == 0) return false;
+
+  HalFile src;
+  if (!Storage.openFileForRead("FB2", filepath, src)) return false;
+  if (!src.seek(offset)) {
+    src.close();
+    return false;
+  }
+
+  // Decode the base64 text in blocks and hand the bytes to the sink.
+  std::string in(1024, '\0');
+  std::string decoded;
+  decoded.reserve(800);
+  uint32_t acc = 0;
+  int bits = 0;
+  uint32_t remaining = length;
+  bool ok = true;
+  const auto flush = [&]() {
+    if (decoded.empty()) return true;
+    const size_t written = out.write(reinterpret_cast<const uint8_t*>(decoded.data()), decoded.size());
+    const bool all = written == decoded.size();
+    decoded.clear();
+    return all;
+  };
+  while (remaining > 0 && ok) {
+    const int n = src.read(in.data(), remaining < in.size() ? remaining : in.size());
+    if (n <= 0) {
+      ok = false;
+      break;
+    }
+    remaining -= static_cast<uint32_t>(n);
+    for (int i = 0; i < n; ++i) {
+      const int v = base64Value(in[i]);
+      if (v < 0) continue;  // whitespace and '=' padding
+      acc = (acc << 6) | static_cast<uint32_t>(v);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        decoded.push_back(static_cast<char>((acc >> bits) & 0xFF));
+        acc &= (1u << bits) - 1;
+      }
+    }
+    if (decoded.size() >= 768 && !flush()) {
+      src.close();
+      return allowEarlyStop;  // the sink stopped taking bytes
+    }
+  }
+  if (ok && !flush()) ok = allowEarlyStop;
+  src.close();
+  return ok;
 }
 
 std::string Fb2::chunkHref(const int chunk) { return "c" + std::to_string(chunk) + ".html"; }

@@ -1178,7 +1178,7 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::streamTxtToHtml(filepath, out, cachePath, itemHref);
+    return Txt::streamTxtToHtml(filepath, out, cachePath, itemHref, allowEarlyStop);
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);

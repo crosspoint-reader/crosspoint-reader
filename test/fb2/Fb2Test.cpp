@@ -202,6 +202,61 @@ TEST_F(Fb2Test, TruncatedFileStillProducesWellFormedHtml) {
   EXPECT_NE(out.rfind("</html>"), std::string::npos);
 }
 
+namespace {
+// Stops taking bytes after a few, like the image size probe.
+class ShortSink : public Print {
+ public:
+  std::string text;
+  size_t write(uint8_t c) override {
+    if (text.size() >= 8) return 0;
+    text.push_back(static_cast<char>(c));
+    return 1;
+  }
+  size_t write(const uint8_t* data, size_t length) override {
+    size_t taken = 0;
+    while (taken < length && write(data[taken]) == 1) ++taken;
+    return taken;
+  }
+};
+}  // namespace
+
+TEST_F(Fb2Test, PicturesAreIndexedLinkedAndDecodedOnDemand) {
+  const std::string section =
+      "<section><title><p>Pics</p></title><p>Before</p><image l:href=\"#pic.png\"/>"
+      "<p>After</p><image l:href=\"#missing\"/></section>";
+  std::string doc = fb2Document(kUtf8Decl, "Hello", section);
+  // A second picture, with its own id, so the lookup has to choose.
+  doc.insert(doc.find("</FictionBook>"),
+             std::string("<binary id=\"pic.png\" content-type=\"image/png\">") + kPngBase64 + "</binary>");
+  const auto path = write("pics.fb2", doc);
+  Fb2::Info info;
+  ASSERT_TRUE(Fb2::scan(path, cache(), info));
+  EXPECT_TRUE(Fb2::hasImageIndex(cache()));
+
+  const std::string out = html(path);
+  EXPECT_NE(out.find("<img src=\"fb2img/pic.png.png\" alt=\"\" />"), std::string::npos);
+  EXPECT_EQ(out.find("missing"), std::string::npos);  // a link to a picture that does not exist draws nothing
+
+  StringPrint picture;
+  ASSERT_TRUE(Fb2::streamImage(path, cache(), "fb2img/pic.png.png", picture, false));
+  ASSERT_GT(picture.text.size(), 8u);
+  EXPECT_EQ(picture.text.substr(1, 3), "PNG");
+  EXPECT_EQ(picture.text.substr(picture.text.size() - 8, 4), "IEND");
+
+  EXPECT_FALSE(Fb2::streamImage(path, cache(), "fb2img/nope.png", picture, false));
+}
+
+TEST_F(Fb2Test, ASinkThatStopsEarlyIsOnlyAnErrorWithoutAllowEarlyStop) {
+  const auto path = write("book.fb2", fb2Document(kUtf8Decl, "Hello"));
+  Fb2::Info info;
+  ASSERT_TRUE(Fb2::scan(path, cache(), info));
+  ShortSink probe;
+  EXPECT_TRUE(Fb2::streamImage(path, cache(), "fb2img/cover.png.png", probe, true));
+  EXPECT_EQ(probe.text.substr(1, 3), "PNG");
+  ShortSink strict;
+  EXPECT_FALSE(Fb2::streamImage(path, cache(), "fb2img/cover.png.png", strict, false));
+}
+
 TEST_F(Fb2Test, ChunkHrefRoundTrip) {
   EXPECT_EQ(Fb2::chunkHref(7), "c7.html");
   EXPECT_EQ(Fb2::parseChunkHref("c12.html"), 12);
