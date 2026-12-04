@@ -40,6 +40,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "network/HotspotPassword.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -195,6 +196,7 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
+  addAction(SettingsSection::Network, StrId::STR_NEW_HOTSPOT_PASSWORD, SettingAction::NewHotspotPassword);
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
   // asset isn't published yet just report no update available. The Picco's
@@ -455,6 +457,14 @@ void SettingsActivity::toggleSelectedSetting() {
         const bool ok = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0);
         if (!ok) LOG_ERR("SET", "library index build failed");
         GUI.drawPopup(renderer, ok ? tr(STR_LIBRARY_REBUILD_DONE) : tr(STR_LIBRARY_REBUILD_FAILED));
+        delay(1000);
+        requestUpdate();
+        break;
+      }
+      case SettingAction::NewHotspotPassword: {
+        RenderLock lock;
+        const bool ok = hotspotpassword::renew();
+        GUI.drawPopup(renderer, ok ? tr(STR_HOTSPOT_PASSWORD_CHANGED) : tr(STR_HOTSPOT_PASSWORD_FAILED));
         delay(1000);
         requestUpdate();
         break;
