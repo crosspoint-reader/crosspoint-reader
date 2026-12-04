@@ -243,6 +243,20 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
+  // not once per word.
+  const int rubyShift = getRubyShift(ascender);
+
+  // Grayscale strip passes render the whole page once per strip band, and each
+  // out-of-band word would still run shaping and measurement before the
+  // per-glyph cull drops it. Skip the entire line when its ink cannot reach the
+  // active band; the query is always true outside strip mode, so full-page
+  // passes are unaffected. Ruby hangs above the line top by its shift, and the
+  // band below covers a full descent margin, so it over-approximates the ink.
+  if (!renderer.glyphIntersectsStrip(x, y - rubyShift, x + renderer.getScreenWidth(),
+                                     y + rubyShift + 2 * ascender)) {
+    return;
+  }
 
   // Resolve ruby positions. Layout (extractLine) has already reserved extraStartOffset on the
   // left and extraEndOffset on the right, so the centered rubyX is always within the page margins.
@@ -357,10 +371,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       flushDecoration(line);
     }
   };
-
-  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
 
   for (uint16_t i = 0; i < numWords; i++) {
     const char* word = wordText(i);
