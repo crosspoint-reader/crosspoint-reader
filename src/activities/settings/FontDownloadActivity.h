@@ -137,11 +137,14 @@ class FontDownloadActivity final : public UiListActivity {
 
   void onWifiSelectionComplete(bool success);
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
   // cppcheck-suppress arithOperationsOnVoidPointer // unique_ptr<char[]>::get() is char*, not void*
   const char* str(StrRef ref) const { return stringArena_ ? stringArena_.get() + ref : ""; }
   // Returns false if the string does not fit the arena reserved for the manifest.
   bool internString(const char* text, StrRef& outRef);
   void clearManifest();
+  bool fontsSuspended_ = false;
+  void suspendFontsForMutation(const char* familyName);
   void downloadFamily(ManifestFamily& family);
   void downloadAll();
   void updateAll();
