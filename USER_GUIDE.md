@@ -238,14 +238,17 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Quick Resume on Timeout**: Whether to enable the "Quick Resume" sleep screen when the device goes to sleep due to inactivity (Display > Time to Sleep). This is useful for quickly resuming reading without waiting for the device to fully wake up and load the book. This overwrites the Sleep Screen Cover Mode when enabled.
 
-- **Status Bar**: Configure the status bar displayed while reading:
+- **Customise Status Bar**: Choose what the status bar shows while reading. A preview at the bottom of the screen
+  shows the result:
   
-  - "None" - No status bar
-  - "No Progress" - Show status bar without reading progress
-  - "Full w/ Percentage" - Show status bar with book progress (as percentage)
-  - "Full w/ Book Bar" - Show status bar with book progress (as bar)
-  - "Book Bar Only" - Show book progress (as bar)
-  - "Full w/ Chapter Bar" - Show status bar with chapter progress (as bar)
+  - "Chapter Page Count" and "Book Progress Percentage" - Show the page in the chapter and the book percentage
+  - "Progress Bar" - Show book or chapter progress as a bar, or hide it; "Progress Bar Thickness" sets its height
+  - "Chapter Marks" - Mark where each chapter starts on the progress bar (off by default). Only shown when
+    "Progress Bar" is set to "Book". Marks follow the size of the book's files, so a book stored as one file shows none
+  - "Title" - Show the book or chapter title, or hide it
+  - "Battery" - Show the battery icon
+  - "XTC Status Bar" - Where the status bar appears in XTC books
+  - "Clock" - Clock position, on devices with a clock
 
 - **Hide Battery %**: Configure where to suppress the battery percentage display in the status bar; the battery icon will still be shown:
   
