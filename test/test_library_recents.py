@@ -14,9 +14,9 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
     root = artifacts / name
     cache = root / ".crosspoint"
     cache.mkdir(parents=True, exist_ok=True)
-    paths = ["Alpha.txt", "crash_report.txt", "Beta.txt", "My Clippings.txt", "Gamma.txt"]
+    paths = ["Alpha.txt", "crash_report.txt", "Beta.txt", "Vocabulary.txt", "My Clippings.txt", "Gamma.txt"]
     if current_crash:
-        paths = ["crash_report.txt", "Alpha.txt", "My Clippings.txt", "Beta.txt", "Gamma.txt"]
+        paths = ["crash_report.txt", "Alpha.txt", "Vocabulary.txt", "My Clippings.txt", "Beta.txt", "Gamma.txt"]
     for path in paths:
         (root / path).write_text(path + "\n\nSimulator regression fixture.\n")
     if recent_paths is None:
@@ -35,7 +35,8 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
     library_screens = [line for line in screens if "| Library | Recent | Title | Author |" in line]
     if theme == 1:
         assert library_screens, f"{name}: no Library screen; see {log}"
-        assert all("crash_report" not in line and "My Clippings" not in line for line in library_screens), log
+        assert all("crash_report" not in line and "My Clippings" not in line and "Vocabulary" not in line
+                   for line in library_screens), log
         if name == "library-no-pins":
             assert sorted(library_screens[0].split(" | ")[5:-1]) == ["Alpha.txt", "Beta.txt", "Gamma.txt"], library_screens[0]
             assert library_screens[0].endswith("1/3 books"), library_screens[0]
@@ -45,7 +46,7 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
         assert any("SCREEN: 100% | crash_report" in line for line in screens), log
     saved_paths = [book["path"] for book in json.loads((cache / "recent.json").read_text())["books"]]
     assert saved_paths[0] == expected_first, saved_paths
-    assert "/crash_report.txt" in saved_paths and "/My Clippings.txt" in saved_paths, saved_paths
+    assert all(path in saved_paths for path in ("/crash_report.txt", "/My Clippings.txt", "/Vocabulary.txt")), saved_paths
     if name in ("library-remove", "library-delete"):
         assert saved_paths == ["/" + path for path in recent_paths if path != "Beta.txt"], saved_paths
         if name == "library-remove":
@@ -89,7 +90,7 @@ def main():
     run_case(args.simulator.resolve(), artifacts, "library-remove", 1, False, library + removed, "/Alpha.txt")
     run_case(args.simulator.resolve(), artifacts, "library-delete", 1, False, library + deleted, "/Alpha.txt")
     run_case(args.simulator.resolve(), artifacts, "library-no-pins", 1, True, no_pins, "/crash_report.txt",
-             recent_paths=["crash_report.txt", "My Clippings.txt"])
+             recent_paths=["crash_report.txt", "Vocabulary.txt", "My Clippings.txt"])
     run_case(args.simulator.resolve(), artifacts, "grid-recents", 4, False, grid, "/Beta.txt")
     run_case(args.simulator.resolve(), artifacts, "grid-current-crash", 4, True, current, "/Beta.txt")
 

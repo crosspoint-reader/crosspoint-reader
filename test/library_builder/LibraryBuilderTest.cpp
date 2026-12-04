@@ -71,7 +71,8 @@ TEST(LibraryBookFileTest, RejectsOtherFilesAndHiddenNames) {
 }
 
 TEST(LibraryBookFileTest, RejectsGeneratedTextFilesOnlyAtRoot) {
-  for (const auto* name : {"My Clippings.txt", "crash_report.txt", "MY CLIPPINGS.TXT", "CRASH_REPORT.TXT"}) {
+  for (const auto* name : {"My Clippings.txt", "crash_report.txt", "Vocabulary.txt", "MY CLIPPINGS.TXT",
+                           "CRASH_REPORT.TXT", "VOCABULARY.TXT"}) {
     for (const auto* root : {"", "/", "//", "./", "/./", "/.//./"}) {
       EXPECT_FALSE(isLibraryBookFile(std::string(root) + name));
     }
@@ -83,14 +84,42 @@ TEST(LibraryBookFileTest, RejectsGeneratedTextFilesOnlyAtRoot) {
   EXPECT_TRUE(isLibraryBookFile("/notes.txt"));
   EXPECT_TRUE(isLibraryBookFile("/My Clippings.txt/book.epub"));
   EXPECT_TRUE(isLibraryBookFile("/Not My Clippings.txt"));
+  EXPECT_TRUE(isLibraryBookFile("/Vocabulary.txt.epub"));
+  EXPECT_TRUE(isLibraryBookFile("/My Vocabulary.txt"));
 }
 
 TEST_F(LibraryBuilderTest, SkipsGeneratedTextFilesOnlyAtRoot) {
   fake::add("/My Clippings.txt");
   fake::add("/crash_report.txt");
+  fake::add("/Vocabulary.txt");
   fake::add("/Books/My Clippings.txt");
   fake::add("/Books/crash_report.txt");
+  fake::add("/Books/Vocabulary.txt");
   fake::add("/notes.txt");
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 6u);
+  std::vector<std::string> actual;
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  const std::vector<std::string> expected = {"/Books/My Clippings.txt",
+                                             "/Books/Vocabulary.txt",
+                                             "/Books/crash_report.txt",
+                                             "/a.epub",
+                                             "/b.epub",
+                                             "/notes.txt"};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST_F(LibraryBuilderTest, ScansDirectoriesNamedLikeGeneratedTextFiles) {
+  fake::add("/My Clippings.txt/book.epub");
+  fake::add("/crash_report.txt/book.epub");
+  fake::add("/Vocabulary.txt/book.epub");
 
   initial();
 
@@ -102,27 +131,8 @@ TEST_F(LibraryBuilderTest, SkipsGeneratedTextFilesOnlyAtRoot) {
     actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
   }
   std::sort(actual.begin(), actual.end());
-  const std::vector<std::string> expected = {"/Books/My Clippings.txt", "/Books/crash_report.txt", "/a.epub", "/b.epub",
-                                             "/notes.txt"};
-  EXPECT_EQ(actual, expected);
-}
-
-TEST_F(LibraryBuilderTest, ScansDirectoriesNamedLikeGeneratedTextFiles) {
-  fake::add("/My Clippings.txt/book.epub");
-  fake::add("/crash_report.txt/book.epub");
-
-  initial();
-
-  LibraryIndexFile index;
-  ASSERT_TRUE(index.open(INDEX));
-  ASSERT_EQ(index.bookCount(), 4u);
-  std::vector<std::string> actual;
-  for (uint16_t row = 0; row < index.bookCount(); row++) {
-    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
-  }
-  std::sort(actual.begin(), actual.end());
-  const std::vector<std::string> expected = {"/My Clippings.txt/book.epub", "/a.epub", "/b.epub",
-                                             "/crash_report.txt/book.epub"};
+  const std::vector<std::string> expected = {"/My Clippings.txt/book.epub", "/Vocabulary.txt/book.epub", "/a.epub",
+                                             "/b.epub", "/crash_report.txt/book.epub"};
   EXPECT_EQ(actual, expected);
 }
 

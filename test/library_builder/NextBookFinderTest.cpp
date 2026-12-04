@@ -11,7 +11,8 @@ class NextBookFinderTest : public ::testing::Test {
 }  // namespace
 
 TEST_F(NextBookFinderTest, SkipsGeneratedFilesAtRootBeforeLimitingSuggestions) {
-  for (const auto* path : {"/A.txt", "/My Clippings.txt", "/CRASH_REPORT.TXT", "/Z.txt", "/zz.epub"}) {
+  for (const auto* path :
+       {"/A.txt", "/My Clippings.txt", "/CRASH_REPORT.TXT", "/VOCABULARY.TXT", "/Z.txt", "/zz.epub"}) {
     fake::add(path);
   }
   const std::vector<std::string> expected = {"Z.txt", "zz.epub"};
@@ -19,15 +20,16 @@ TEST_F(NextBookFinderTest, SkipsGeneratedFilesAtRootBeforeLimitingSuggestions) {
 }
 
 TEST_F(NextBookFinderTest, KeepsSameNamedFilesInSubfolders) {
-  for (const auto* path : {"/Books/A.txt", "/Books/My Clippings.txt", "/Books/crash_report.txt"}) {
+  for (const auto* path :
+       {"/Books/A.txt", "/Books/My Clippings.txt", "/Books/crash_report.txt", "/Books/Vocabulary.txt"}) {
     fake::add(path);
   }
-  const std::vector<std::string> expected = {"crash_report.txt", "My Clippings.txt"};
+  const std::vector<std::string> expected = {"crash_report.txt", "My Clippings.txt", "Vocabulary.txt"};
   EXPECT_EQ(NextBookFinder::findNextBooks("/Books/A.txt", 5), expected);
 }
 
 TEST_F(NextBookFinderTest, KeepsDirectoriesNamedLikeGeneratedFiles) {
-  for (const auto* directory : {"/My Clippings.txt", "/crash_report.txt"}) {
+  for (const auto* directory : {"/My Clippings.txt", "/crash_report.txt", "/Vocabulary.txt"}) {
     const std::string folder(directory);
     fake::add(folder + "/A.txt");
     fake::add(folder + "/B.txt");
