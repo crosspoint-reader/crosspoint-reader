@@ -28,7 +28,7 @@
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "images/Logo120.h"
+#include "images/BootLogo.h"
 #include "images/MoonIcon.h"
 
 namespace {
@@ -824,9 +824,15 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
-  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
-  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
+  // CatPose sleep art, with the name and status centered underneath.
+  const int logoX = (pageWidth - BOOT_LOGO_WIDTH) / 2;
+  const int logoY = (pageHeight - BOOT_LOGO_HEIGHT) / 2;
+  constexpr int kLogoToTitleGap = 20;
+  constexpr int kTitleToSubtitleGap = 25;
+  const int titleY = logoY + BOOT_LOGO_HEIGHT + kLogoToTitleGap;
+  renderer.drawImage(BootLogo, logoX, logoY, BOOT_LOGO_WIDTH, BOOT_LOGO_HEIGHT);
+  renderer.drawCenteredText(UI_10_FONT_ID, titleY, tr(STR_FIRMWARE_NAME), true, EpdFontFamily::BOLD);
+  renderer.drawCenteredText(SMALL_FONT_ID, titleY + kTitleToSubtitleGap, tr(STR_SLEEPING));
 
   // Make sleep screen dark unless light is selected in settings
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {

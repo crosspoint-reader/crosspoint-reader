@@ -5,7 +5,9 @@
 #include <Epub/blocks/TextBlock.h>
 #include <Epub/converters/ImageDecoderFactory.h>
 #include <Epub/converters/ImageToFramebufferDecoder.h>
+#include <Epub/hyphenation/HyphenationCommon.h>
 #include <Epub/hyphenation/Hyphenator.h>
+#include <Epub/hyphenation/ThaiWordBreaker.h>
 #include <GfxRenderer.h>
 
 const char* lookupHtmlEntity(const char*, size_t) { return nullptr; }
@@ -14,6 +16,10 @@ const char* lookupHtmlEntity(const char*, size_t) { return nullptr; }
 
 bool isExplicitHyphen(uint32_t) { return false; }
 bool isSoftHyphen(uint32_t) { return false; }
+// Thai segmentation is exercised by ThaiLineBreakingTest; this parser test never sees a Thai word.
+bool isThaiCharacter(uint32_t) { return false; }
+std::vector<CodepointInfo> collectCodepoints(const std::string&) { return {}; }
+std::vector<size_t> ThaiWordBreaker::breakIndexes(const std::vector<CodepointInfo>&, bool) { return {}; }
 
 std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, bool) { return {}; }
 

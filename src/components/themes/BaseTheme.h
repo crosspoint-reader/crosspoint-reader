@@ -280,6 +280,10 @@ class BaseTheme {
   static int headerStatusInset();
   virtual void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                              const char* rightLabel = nullptr) const;
+  // Home screen's top band (stack root, no back button). Themes may draw their own welcome here.
+  virtual void drawHomeHeader(const GfxRenderer& renderer, Rect rect, const char* title) const {
+    drawHeader(renderer, rect, title, nullptr, false);
+  }
   virtual void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                                    const int selectorIndex, bool& coverRendered, bool& coverBufferStored,
                                    bool& bufferRestored, std::function<bool()> storeCoverBuffer) const;

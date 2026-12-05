@@ -200,6 +200,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `arabic` | Arabic + Supplement + Extended-A + Presentation Forms A/B (RTL, contextual shaping) |
 | `georgian` | Georgian + Georgian Supplement |
 | `armenian` | Armenian |
+| `thai` | Thai (U+0E01–U+0E5B) |
 | `ethiopic` | Ethiopic + Extended |
 | `vietnamese` | Vietnamese subset (ơ/ư and combining marks) |
 | `ipa-chars` | IPA Extensions + Spacing Modifier Letters (phonetic transcription) |

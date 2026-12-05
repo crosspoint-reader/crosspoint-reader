@@ -2,6 +2,7 @@
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
+#include <Epub/hyphenation/ThaiWordBreaker.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -42,6 +43,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/LockScreenActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -464,10 +466,18 @@ static bool holdSleepWhileUsbPowered() {
 }
 #endif
 
+// Set by activities (the lock screen's Back) that want to sleep; handled from loop() once the activity's own
+// loop() has returned, since sleeping tears the activity down.
+static bool deepSleepRequestedByActivity = false;
+void requestDeepSleepFromActivity() { deepSleepRequestedByActivity = true; }
+
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
-  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  // Sleeping from the lock screen keeps the pre-lock resume target, so unlocking later still reopens the book.
+  if (!LockScreenActivity::isShowing()) {
+    APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  }
 
   // Sleep may end in a power-off (battery death, latch); persist the clock
   // floor now so a later cold boot resumes from it.
@@ -520,6 +530,54 @@ void enterDeepSleep(bool fromTimeout = false) {
   LOG_DBG("MAIN", "Entering deep sleep");
 
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
+}
+
+// Optional user Thai words from SD: /crosspoint/thai_dict.txt (one word per line, # comments).
+static void loadThaiUserDictionary() {
+  static constexpr char DICT_PATH[] = "/crosspoint/thai_dict.txt";
+  static constexpr size_t MAX_BUF = 8192;
+
+  if (!Storage.exists(DICT_PATH)) {
+    return;
+  }
+
+  auto* buf = static_cast<char*>(malloc(MAX_BUF));
+  if (!buf) {
+    LOG_ERR("MAIN", "Failed to allocate buffer for Thai user dictionary");
+    return;
+  }
+
+  const size_t bytesRead = Storage.readFileToBuffer(DICT_PATH, buf, MAX_BUF);
+  if (bytesRead == 0) {
+    free(buf);
+    return;
+  }
+
+  std::vector<std::string> words;
+  words.reserve(64);
+
+  size_t lineStart = 0;
+  for (size_t i = 0; i <= bytesRead; ++i) {
+    if (i == bytesRead || buf[i] == '\n' || buf[i] == '\r') {
+      if (i > lineStart) {
+        size_t lineEnd = i;
+        while (lineEnd > lineStart && (buf[lineEnd - 1] == ' ' || buf[lineEnd - 1] == '\t')) {
+          --lineEnd;
+        }
+        if (lineEnd > lineStart && buf[lineStart] != '#') {
+          words.emplace_back(buf + lineStart, lineEnd - lineStart);
+        }
+      }
+      lineStart = i + 1;
+    }
+  }
+
+  free(buf);
+
+  if (!words.empty()) {
+    ThaiWordBreaker::setUserDictionary(words);
+    LOG_DBG("MAIN", "Thai user dictionary: %d words from %s", static_cast<int>(words.size()), DICT_PATH);
+  }
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
@@ -670,6 +728,7 @@ void setup() {
   OPDS_STORE.loadFromFile();
   OPDS_TOKENS.loadFromFile();
   LCP_PASSPHRASES.loadFromFile();
+  loadThaiUserDictionary();
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
   pluginevents::refreshSubscriptions();
@@ -706,8 +765,9 @@ void setup() {
       // With Short Power Button Press = Sleep, a single click wakes on any
       // device; otherwise the button must still be held (ghost-wake debounce).
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
+      // A short press may also wake straight to the lock screen's PIN pad.
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
-          !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
+          !SETTINGS.isLockScreenActive() && !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
         LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
         Storage.prepareForDeepSleep();
         powerManager.startDeepSleep(gpio);
@@ -812,18 +872,30 @@ void setup() {
     // through to the sleep-wake "resume reader" logic, which fires on stale
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
-  } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
-    // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
-    // crashed (indicated by readerActivityLoadCount > 0)
-    activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
   } else {
-    // Clear app state to avoid getting into a boot loop if the epub doesn't load
-    const auto path = APP_STATE.openEpubPath;
-    APP_STATE.openEpubPath = "";
-    APP_STATE.readerActivityLoadCount++;
-    APP_STATE.saveToFile();
-    activityManager.goToReader(path, allowFastInitialReaderRefresh);
+    // Back held at boot skips resuming the book; sampled now, before the lock screen consumes input.
+    const bool backHeldAtBoot = mappedInputManager.isPressed(MappedInputManager::Button::Back);
+    const auto routeAfterBoot = [backHeldAtBoot, needsWakeRefresh, allowFastInitialReaderRefresh]() {
+      if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader || backHeldAtBoot ||
+          APP_STATE.readerActivityLoadCount > 0) {
+        // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader
+        // activity crashed (indicated by readerActivityLoadCount > 0)
+        activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
+      } else {
+        // Clear app state to avoid getting into a boot loop if the epub doesn't load
+        const auto path = APP_STATE.openEpubPath;
+        APP_STATE.openEpubPath = "";
+        APP_STATE.readerActivityLoadCount++;
+        APP_STATE.saveToFile();
+        activityManager.goToReader(path, allowFastInitialReaderRefresh);
+      }
+    };
+    if (SETTINGS.isLockScreenActive()) {
+      activityManager.replaceActivity(
+          std::make_unique<LockScreenActivity>(renderer, mappedInputManager, routeAfterBoot));
+    } else {
+      routeAfterBoot();
+    }
   }
 
   if (resume == BootResume::Silent) {
@@ -1002,6 +1074,13 @@ void loop() {
   if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP && x4ProDoubleClickPwrLight &&
       lastX4ProPowerClickAt != 0 && millis() - lastX4ProPowerClickAt > X4PRO_POWER_DOUBLE_CLICK_MS) {
     lastX4ProPowerClickAt = 0;
+    enterDeepSleep();
+    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+    return;
+  }
+
+  if (deepSleepRequestedByActivity) {
+    deepSleepRequestedByActivity = false;
     enterDeepSleep();
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;

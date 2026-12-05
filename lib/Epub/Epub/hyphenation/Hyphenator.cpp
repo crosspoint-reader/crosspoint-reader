@@ -9,6 +9,7 @@
 #include "HyphenationCommon.h"
 #include "LanguageHyphenator.h"
 #include "LanguageRegistry.h"
+#include "ThaiWordBreaker.h"
 
 const LanguageHyphenator* Hyphenator::cachedHyphenator_ = nullptr;
 
@@ -233,6 +234,19 @@ std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string& w
     appendApostropheContractionBreaks(cps, segmentedBreaks);
     sortAndDedupeBreakInfos(segmentedBreaks);
     return segmentedBreaks;
+  }
+
+  // Thai is written without spaces between words: break at dictionary word boundaries and never draw a hyphen.
+  // includeFallback additionally exposes safe Thai cluster boundaries inside words the dictionary does not know.
+  for (const auto& cp : cps) {
+    if (!isThaiCharacter(cp.value)) continue;
+    std::vector<BreakInfo> thaiBreaks;
+    for (const size_t idx : ThaiWordBreaker::breakIndexes(cps, includeFallback)) {
+      if (idx > 0 && idx < cps.size()) {
+        thaiBreaks.push_back({cps[idx].byteOffset, false});
+      }
+    }
+    return thaiBreaks;
   }
 
   // Ask language hyphenator for legal break points.

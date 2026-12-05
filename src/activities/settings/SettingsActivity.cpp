@@ -24,6 +24,7 @@
 #include "KOReaderSettingsActivity.h"
 #include "KeyboardLayoutsActivity.h"
 #include "LanguageSelectActivity.h"
+#include "LockScreenSettingsActivity.h"
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
@@ -35,6 +36,7 @@
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
+#include "activities/util/PinEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
@@ -109,6 +111,7 @@ void SettingsActivity::rebuildSettings() {
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+  addAction(SettingsSection::General, StrId::STR_LOCK_SCREEN, SettingAction::LockScreen);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (BoardConfig::hasHomeKey()) {
@@ -308,6 +311,23 @@ void SettingsActivity::toggleSelectedSetting() {
         break;
       case SettingAction::KOReaderSync:
         startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::LockScreen:
+        if (SETTINGS.isLockScreenActive()) {
+          // Changing the lock needs the current PIN, so a borrowed unlocked device can't be re-keyed.
+          startActivityForResult(
+              std::make_unique<PinEntryActivity>(renderer, mappedInput, tr(STR_ENTER_CURRENT_PIN)),
+              [this, resultHandler](const ActivityResult& result) {
+                if (result.isCancelled || !SETTINGS.verifyLockPin(std::get<KeyboardResult>(result.data).text.c_str())) {
+                  resultHandler(result);
+                  return;
+                }
+                startActivityForResult(std::make_unique<LockScreenSettingsActivity>(renderer, mappedInput),
+                                       resultHandler);
+              });
+        } else {
+          startActivityForResult(std::make_unique<LockScreenSettingsActivity>(renderer, mappedInput), resultHandler);
+        }
         break;
       case SettingAction::OPDSBrowser:
         startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);

@@ -51,9 +51,13 @@ enum class Anchor : uint8_t {
   CenterNative,  ///< centered over the base at font-native height
   RightNative,   ///< right edges aligned, font-native height
   LeftNative,    ///< left edges aligned, font-native height
+  PenNative,     ///< font-native offsets from the pen after the base (Thai: marks carry their own negative bearing)
 };
 
 constexpr Anchor anchorFor(const uint32_t cp) {
+  // Thai vowel signs and tone marks are zero-advance glyphs drawn to the left of the origin, positioned by the
+  // font designer relative to the pen position after the consonant.
+  if (cp >= 0x0E31 && cp <= 0x0E4E) return Anchor::PenNative;
   switch (cp) {
     case 0x05BC:  // dagesh / mapiq / shuruk dot: inside the letter body
     case 0x05BA:  // holam haser for vav: straight above the vav stem
@@ -94,6 +98,47 @@ constexpr int anchorOver(const Anchor anchor, const int baseCursorPos, const int
 constexpr int anchorOverRotated90CW(const Anchor anchor, const int baseCursorPos, const int baseLeft,
                                     const int baseWidth, const int markLeft, const int markWidth) {
   return baseCursorPos - baseLeft - anchorShift(anchor, baseWidth, markWidth) + markLeft;
+}
+
+/// Cursor position for a mark with Anchor::PenNative: the pen after the base glyph's advance.
+constexpr int penNativeX(const int baseCursorPos, const int baseAdvancePx) { return baseCursorPos + baseAdvancePx; }
+
+/// Thai upper-mark stacking without GPOS mark-to-mark tables: a tone mark (level three) on a consonant that
+/// already carries an upper vowel / Mai Han Akat / Nikhahit (level two), or that is followed by Sara Am, is
+/// raised clear of it. Reset hasUpper at every base glyph.
+struct ThaiUpperStack {
+  bool hasUpper = false;
+  int upperTop = 0;  ///< highest top (baseline-up) of the stacked upper marks so far
+};
+
+constexpr bool isThaiLevelTwoUpper(const uint32_t cp) {
+  return cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E37) || cp == 0x0E47 || cp == 0x0E4D;
+}
+constexpr bool isThaiLevelThreeUpper(const uint32_t cp) { return (cp >= 0x0E48 && cp <= 0x0E4C) || cp == 0x0E4E; }
+
+/// Returns how many pixels to raise a Thai mark, updating the stack. nextIsSaraAm / saraAmTop describe the
+/// codepoint after the mark (Sara Am carries its own Nikhahit that a preceding tone mark must clear).
+inline int thaiStackRaise(ThaiUpperStack& stack, const uint32_t cp, const int markTop, const int markHeight,
+                          const bool nextIsSaraAm, const int saraAmTop) {
+  const bool levelTwo = isThaiLevelTwoUpper(cp);
+  const bool levelThree = isThaiLevelThreeUpper(cp);
+  if (levelThree && !stack.hasUpper && nextIsSaraAm) {
+    stack.hasUpper = true;
+    stack.upperTop = saraAmTop;
+  }
+  int raise = 0;
+  if (levelThree && stack.hasUpper) {
+    const int gap = markHeight / 4 > 1 ? markHeight / 4 : 1;
+    const int bottom = markTop - markHeight;
+    const int desiredBottom = stack.upperTop + gap;
+    if (bottom < desiredBottom) raise = desiredBottom - bottom;
+  }
+  if (levelTwo || levelThree) {
+    const int top = markTop + raise;
+    stack.upperTop = (stack.hasUpper && stack.upperTop > top) ? stack.upperTop : top;
+    stack.hasUpper = true;
+  }
+  return raise;
 }
 
 /// For combining marks that sit entirely above the baseline, compute how many

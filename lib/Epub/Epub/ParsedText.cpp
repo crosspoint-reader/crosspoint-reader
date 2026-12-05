@@ -18,6 +18,7 @@
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
+#include "hyphenation/ThaiWordBreaker.h"
 
 constexpr int MAX_COST = std::numeric_limits<int>::max();
 
@@ -87,6 +88,31 @@ uint32_t countCodepoints(const std::string_view text) {
     count++;
   }
   return count;
+}
+
+constexpr char ZERO_WIDTH_SPACE_UTF8[] = "\xE2\x80\x8B";  // U+200B: break allowed, nothing drawn
+constexpr char WORD_JOINER_UTF8[] = "\xE2\x81\xA0";       // U+2060: invisible, never a break
+
+// Thai is written without spaces between words. Returns the byte offsets of dictionary word boundaries inside a
+// Thai run so the word can be pushed as gap-less tokens that the line breaker may split between (the same model
+// CJK uses). Empty when the word has fewer than two Thai codepoints or no dictionary boundary.
+std::vector<size_t> thaiWordBreakByteOffsets(const std::string& word) {
+  std::vector<size_t> offsets;
+  int thaiCount = 0;
+  const auto* ptr = reinterpret_cast<const unsigned char*>(word.c_str());
+  while (*ptr) {
+    const uint32_t cp = utf8NextCodepoint(&ptr);
+    if (isThaiCharacter(cp) && ++thaiCount >= 2) break;
+  }
+  if (thaiCount < 2) return offsets;
+
+  const auto cps = collectCodepoints(word);
+  for (const size_t idx : ThaiWordBreaker::breakIndexes(cps, /*includeFallback=*/false)) {
+    if (idx > 0 && idx < cps.size()) {
+      offsets.push_back(cps[idx].byteOffset);
+    }
+  }
+  return offsets;
 }
 
 // Line-end split points inside a Hangul word, using the CJK boundary rules (no hyphen is drawn).
@@ -443,6 +469,32 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
                          const uint8_t sizeSlot, const bool noSpaceBefore) {
   if (word.empty()) return;
 
+  // Word joiners are invisible glue; drop them so they never reach the font.
+  for (size_t pos = word.find(WORD_JOINER_UTF8); pos != std::string::npos; pos = word.find(WORD_JOINER_UTF8, pos)) {
+    word.erase(pos, sizeof(WORD_JOINER_UTF8) - 1);
+  }
+  // Zero-width spaces mark break opportunities without a visible gap (common in Thai EPUBs). Split there and
+  // push each part as a gap-less, breakable token; the U+200B itself is never drawn.
+  if (word.find(ZERO_WIDTH_SPACE_UTF8) != std::string::npos) {
+    constexpr size_t zwspBytes = sizeof(ZERO_WIDTH_SPACE_UTF8) - 1;
+    bool seenBreak = false;
+    uint32_t partOffset = visibleTextOffset;
+    size_t start = 0;
+    while (true) {
+      const size_t pos = word.find(ZERO_WIDTH_SPACE_UTF8, start);
+      const std::string part = word.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
+      if (!part.empty()) {
+        addWord(part, fontStyle, underline, seenBreak ? false : attachToPrevious, partOffset, linkId, sizeSlot,
+                seenBreak ? true : noSpaceBefore);
+      }
+      if (pos == std::string::npos) break;
+      partOffset += countCodepoints(part) + 1;  // the part plus the dropped U+200B
+      seenBreak = true;
+      start = pos + zwspBytes;
+    }
+    return;
+  }
+
   // The device fonts carry no combining-mark positioning, so EPUB text stored in NFD
   // (a base letter followed by separate combining accents -- common for Vietnamese,
   // and used for many EPUB <h1> chapter headings) renders with the marks detached or
@@ -537,14 +589,18 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
     wordVisibleOffsetDeltas.reserve(newCapacity);
   };
 
-  if (auto breakOffsets = CjkBreaks::characterBreakByteOffsets(word); !breakOffsets.empty()) {
+  auto tokenBreakOffsets = CjkBreaks::characterBreakByteOffsets(word);
+  if (tokenBreakOffsets.empty()) {
+    tokenBreakOffsets = thaiWordBreakByteOffsets(word);
+  }
+  if (!tokenBreakOffsets.empty()) {
     // CJK-heavy paragraphs can push hundreds of tiny tokens quickly when CSS toggles
     // inline styles. Reserve once up front to avoid repeated vector growth reallocations.
-    ensureTokenCapacity(breakOffsets.size() + 1);
+    ensureTokenCapacity(tokenBreakOffsets.size() + 1);
     bool firstToken = true;
     size_t tokenStart = 0;
     uint32_t tokenVisibleOffset = visibleTextOffset;
-    for (const size_t breakOffset : breakOffsets) {
+    for (const size_t breakOffset : tokenBreakOffsets) {
       if (breakOffset <= tokenStart || breakOffset > word.size()) continue;
       const std::string_view token(word.data() + tokenStart, breakOffset - tokenStart);
       const bool attach = firstToken ? effectiveAttachToPrevious

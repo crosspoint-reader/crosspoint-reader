@@ -412,3 +412,17 @@ int CrossPointSettings::getReaderFontId() const {
       return NOTOSANS_14_FONT_ID;
   }
 }
+
+bool CrossPointSettings::isValidLockPin(const char* pin) const {
+  if (pin == nullptr) return false;
+  for (int i = 0; i < 4; i++) {
+    if (pin[i] < '0' || pin[i] > '9') return false;
+  }
+  return pin[4] == '\0';
+}
+
+bool CrossPointSettings::isLockScreenActive() const { return lockEnabled != 0 && lockPin[0] != '\0'; }
+
+bool CrossPointSettings::verifyLockPin(const char* pin) const {
+  return isValidLockPin(pin) && strncmp(lockPin, pin, 4) == 0;
+}

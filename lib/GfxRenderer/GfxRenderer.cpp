@@ -742,6 +742,7 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
   const auto& font = fontIt->second;
 
   const char* textCursor = renderedText;
+  combiningMark::ThaiUpperStack thaiStack;
   uint32_t cp;
   uint32_t prevCp = 0;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&textCursor)))) {
@@ -756,13 +757,22 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
       const EpdGlyph* combiningGlyph = font.getGlyph(cp, style);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
-                                                       combiningGlyph->left, combiningGlyph->width);
+      int raiseBy = combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
+      int combiningX;
+      if (anchor == combiningMark::Anchor::PenNative) {
+        const auto* peek = reinterpret_cast<const unsigned char*>(textCursor);
+        const EpdGlyph* saraAm = utf8NextCodepoint(&peek) == 0x0E33 ? font.getGlyph(0x0E33, style) : nullptr;
+        raiseBy += combiningMark::thaiStackRaise(thaiStack, cp, combiningGlyph->top, combiningGlyph->height,
+                                                 saraAm != nullptr, saraAm ? saraAm->top : 0);
+        combiningX = combiningMark::penNativeX(lastBaseX, fp4::toPixel(prevAdvanceFP));
+      } else {
+        combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth, combiningGlyph->left,
+                                               combiningGlyph->width);
+      }
       renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, combiningX, yPos - raiseBy, black, style);
       continue;
     }
+    thaiStack.hasUpper = false;
 
     const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
     const bool isSmallCap = smallCapCp != cp;
@@ -2351,6 +2361,7 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
   int lastBaseWidth = 0;
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
+  combiningMark::ThaiUpperStack thaiStack;
 
   uint32_t cp;
   uint32_t prevCp = 0;
@@ -2366,14 +2377,23 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
       const EpdGlyph* combiningGlyph = font.getGlyph(cp, style);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
+      int raiseBy = combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
+      int combiningY;
+      if (anchor == combiningMark::Anchor::PenNative) {
+        const auto* peek = reinterpret_cast<const unsigned char*>(text);
+        const EpdGlyph* saraAm = utf8NextCodepoint(&peek) == 0x0E33 ? font.getGlyph(0x0E33, style) : nullptr;
+        raiseBy += combiningMark::thaiStackRaise(thaiStack, cp, combiningGlyph->top, combiningGlyph->height,
+                                                 saraAm != nullptr, saraAm ? saraAm->top : 0);
+        combiningY = lastBaseY - fp4::toPixel(prevAdvanceFP);
+      } else {
+        combiningY = combiningMark::anchorOverRotated90CW(anchor, lastBaseY, lastBaseLeft, lastBaseWidth,
+                                                          combiningGlyph->left, combiningGlyph->width);
+      }
       const int combiningX = x - raiseBy;
-      const int combiningY = combiningMark::anchorOverRotated90CW(anchor, lastBaseY, lastBaseLeft, lastBaseWidth,
-                                                                  combiningGlyph->left, combiningGlyph->width);
       renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, combiningX, combiningY, black, style);
       continue;
     }
+    thaiStack.hasUpper = false;
 
     cp = font.applyLigatures(cp, text, style);
 

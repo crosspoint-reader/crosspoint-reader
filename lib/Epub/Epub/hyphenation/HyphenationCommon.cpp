@@ -84,6 +84,24 @@ bool isCyrillicLetter(const uint32_t cp) { return (cp >= 0x0400 && cp <= 0x052F)
 
 bool isAlphabetic(const uint32_t cp) { return isLatinLetter(cp) || isCyrillicLetter(cp); }
 
+bool isThaiCharacter(const uint32_t cp) { return cp >= 0x0E00 && cp <= 0x0E7F; }
+
+bool isThaiConsonant(const uint32_t cp) { return cp >= 0x0E01 && cp <= 0x0E2E; }
+
+// Thai combining marks (above/below vowels, tone marks, other diacritics) that must stay attached to their
+// preceding base consonant.
+bool isThaiCombining(const uint32_t cp) {
+  return cp == 0x0E31 ||                    // Mai Han Akat
+         (cp >= 0x0E34 && cp <= 0x0E3A) ||  // above/below vowels + Phinthu
+         (cp >= 0x0E47 && cp <= 0x0E4E);    // Mai Taikhu, tone marks, Thanthakhat, Nikhahit, Yamakkan
+}
+
+// Thai following vowels that visually attach to the right of a consonant (Sara A, Sara AA, Sara AM).
+bool isThaiFollowingVowel(const uint32_t cp) { return cp == 0x0E30 || cp == 0x0E32 || cp == 0x0E33; }
+
+// Thai leading vowels written before the consonant they modify; must stay with the following consonant.
+bool isThaiLeadingVowel(const uint32_t cp) { return cp >= 0x0E40 && cp <= 0x0E44; }
+
 bool isPunctuation(const uint32_t cp) {
   switch (cp) {
     case '-':
@@ -462,6 +480,13 @@ std::vector<CodepointInfo> collectCodepoints(const std::string& word) {
         cps.back().value = composed;
         continue;  // skip pushing the combining mark itself
       }
+    }
+
+    // Thai Sara Am composition: U+0E4D (Nikhahit) + U+0E32 (Sara AA) -> U+0E33 (Sara Am), so dictionary
+    // matching sees the precomposed form some EPUBs decompose.
+    if (!cps.empty() && cps.back().value == 0x0E4D && cp == 0x0E32) {
+      cps.back().value = 0x0E33;
+      continue;
     }
 
     cps.push_back({cp, static_cast<size_t>(current - base)});

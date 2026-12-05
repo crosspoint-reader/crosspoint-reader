@@ -116,9 +116,28 @@ inline uint32_t utf8SmallCapsUpper(const uint32_t cp) {
 }
 
 // Returns true for Unicode combining diacritical marks that should not advance the cursor.
+// Thai below vowels + Phinthu: sit under the consonant at their font-native position.
+inline bool utf8IsThaiLowerCombiningMark(const uint32_t cp) { return cp >= 0x0E38 && cp <= 0x0E3A; }
+
+// Thai upper marks that sit directly on the consonant (first stacking level): Mai Han Akat, upper vowels,
+// Mai Taikhu and Nikhahit.
+inline bool utf8IsThaiUpperLevelTwoMark(const uint32_t cp) {
+  return cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E37) || cp == 0x0E47 || cp == 0x0E4D;
+}
+
+// Thai tone marks, Thanthakhat and Yamakkan: stack above any level-two mark on the same consonant.
+inline bool utf8IsThaiUpperLevelThreeMark(const uint32_t cp) { return (cp >= 0x0E48 && cp <= 0x0E4C) || cp == 0x0E4E; }
+
+inline bool utf8IsThaiCombiningMark(const uint32_t cp) {
+  return utf8IsThaiLowerCombiningMark(cp) || utf8IsThaiUpperLevelTwoMark(cp) || utf8IsThaiUpperLevelThreeMark(cp);
+}
+
+inline bool utf8IsThaiCodepoint(const uint32_t cp) { return cp >= 0x0E00 && cp <= 0x0E7F; }
+
 inline bool utf8IsCombiningMark(const uint32_t cp) {
-  return (cp >= 0x0300 && cp <= 0x036F)      // Combining Diacritical Marks
-         || (cp >= 0x1DC0 && cp <= 0x1DFF)   // Combining Diacritical Marks Supplement
-         || (cp >= 0x20D0 && cp <= 0x20FF)   // Combining Diacritical Marks for Symbols
-         || (cp >= 0xFE20 && cp <= 0xFE2F);  // Combining Half Marks
+  return (cp >= 0x0300 && cp <= 0x036F)     // Combining Diacritical Marks
+         || (cp >= 0x1DC0 && cp <= 0x1DFF)  // Combining Diacritical Marks Supplement
+         || (cp >= 0x20D0 && cp <= 0x20FF)  // Combining Diacritical Marks for Symbols
+         || (cp >= 0xFE20 && cp <= 0xFE2F)  // Combining Half Marks
+         || utf8IsThaiCombiningMark(cp);    // Thai vowel signs and tone marks
 }
