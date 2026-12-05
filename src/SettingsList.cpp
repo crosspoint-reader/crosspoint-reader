@@ -181,11 +181,11 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
                            StrId::STR_CAT_CONTROLS));
   if (BoardConfig::hasTouch()) {
-    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_LOOKUP, &CrossPointSettings::longPressLookupAction,
-                             "longPressLookupAction", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_CLIP, &CrossPointSettings::longPressClipAction,
-                             "longPressClipAction", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Toggle(StrId::STR_LONG_PRESS_BOOKMARK, &CrossPointSettings::longPressBookmarkAction,
+    emit(SettingInfo::Toggle(StrId::STR_LOOKUP, &CrossPointSettings::longPressLookupAction, "longPressLookupAction",
+                             StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_CLIP, &CrossPointSettings::longPressClipAction, "longPressClipAction",
+                             StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_BOOKMARK_OPTION, &CrossPointSettings::longPressBookmarkAction,
                              "longPressBookmarkAction", StrId::STR_CAT_CONTROLS));
   } else {
     emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,

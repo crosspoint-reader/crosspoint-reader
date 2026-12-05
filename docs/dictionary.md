@@ -32,7 +32,7 @@ Ways to start a lookup while reading:
 
 - Open the reader menu (**Confirm**) and choose **Look Up**.
 - Or set **Settings → Controls → Front buttons → Menu long press** to "Dictionary", then hold **Confirm** (~0.4s) on the reading page.
-- On touchscreen devices, press and hold a word on the reading page and tap **Look Up**. To skip that tap, turn off **Settings → Controls → Taps and gestures → Long-Press: Clip** and **Long-Press: Bookmark**.
+- On touchscreen devices, press and hold a word on the reading page and tap **Look Up**. To skip that tap, turn off **Settings → Controls → Hold on text → Clip** and **Bookmark**.
 
 ### Selecting Text
 
@@ -47,7 +47,7 @@ Ways to start a lookup while reading:
 **On touchscreen devices:**
 
 - Tap or drag the selection handles across words to highlight a word or phrase, then tap **Look Up**.
-- **Settings → Controls → Taps and gestures → Long-Press: Look Up / Clip / Bookmark** choose which buttons appear after pressing and holding a word. All are on by default. With only **Look Up** on, pressing and holding a word looks it up right away (if no dictionary is selected or its folder is missing, it shows **No Dictionary Set** instead). **Long-Press: Look Up** is shown only when the selected dictionary is installed. Long-press selection needs **Settings → Controls → Taps and gestures → Touch controls while reading** to be on. While the selected dictionary is on the SD card, a look-up-only long-press also applies to words in a highlighted clipping (if no dictionary is selected or its folder is missing, holding a highlight removes the clipping instead); a bookmark-only long-press does the same with Bookmark. To remove such a clipping, open **View Clippings** from the reader menu and press and hold it. **Create Clipping** in the reader menu ignores these settings and offers every available button.
+- **Settings → Controls → Hold on text → Look Up / Clip / Bookmark** choose which buttons appear after pressing and holding a word. All are on by default. With only **Look Up** on, pressing and holding a word looks it up right away (if no dictionary is selected or its folder is missing, it shows **No Dictionary Set** instead). **Look Up** is shown only when the selected dictionary is installed. Long-press selection needs **Settings → Controls → Taps and gestures → Touch controls while reading** to be on. While the selected dictionary is on the SD card, a look-up-only long-press also applies to words in a highlighted clipping (if no dictionary is selected or its folder is missing, holding a highlight removes the clipping instead); a bookmark-only long-press does the same with Bookmark. To remove such a clipping, open **View Clippings** from the reader menu and press and hold it. **Create Clipping** in the reader menu ignores these settings and offers every available button.
 
 On the very first lookup with a dictionary (and again whenever the `.idx` or `.syn` source file changes), the reader shows *"Indexing dictionary…"* while it builds small sidecar files next to them — a `.qidx` for the word index, and a `.sidx` when a `.syn` synonym file is present. Each sidecar is rebuilt independently, only when its own source changes. This takes a few seconds for large dictionaries and makes all subsequent lookups fast. The sidecars can be deleted safely at any time — they will simply be rebuilt.
 

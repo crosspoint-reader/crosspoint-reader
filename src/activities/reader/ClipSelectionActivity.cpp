@@ -30,7 +30,7 @@ namespace {
 constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
-// Touch selection buttons in display order, with their label and Long-Press setting. A long-press runs an action
+// Touch selection buttons in display order, with their label and Hold on text setting. A long-press runs an action
 // at once when it is the only one offered, except Clip, which keeps the handles so the range can be adjusted.
 struct SelectionAction {
   ClippingResult::Action action;

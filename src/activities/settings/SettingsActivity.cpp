@@ -97,14 +97,16 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
-             field == &CrossPointSettings::longPressLookupAction || field == &CrossPointSettings::longPressClipAction ||
+             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
+    case ControlsGroup::HoldOnText:
+      return field == &CrossPointSettings::longPressLookupAction || field == &CrossPointSettings::longPressClipAction ||
              field == &CrossPointSettings::longPressBookmarkAction;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
              !belongsToControlsGroup(setting, ControlsGroup::Side) &&
-             !belongsToControlsGroup(setting, ControlsGroup::Touch);
+             !belongsToControlsGroup(setting, ControlsGroup::Touch) &&
+             !belongsToControlsGroup(setting, ControlsGroup::HoldOnText);
   }
   return false;
 }
@@ -119,11 +121,11 @@ void SettingsActivity::rebuildSettings() {
   sdFontSystem.refreshIfDirty();
 
   // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
-  // SD card since the last visit. Reader shows the Dictionary row; Taps and
-  // gestures shows Long-Press: Look Up only when the selected one is installed.
+  // SD card since the last visit. Reader shows the Dictionary row; Hold on text
+  // shows Look Up only when the selected one is installed.
   std::vector<DictionaryEntry> dictionaries;
   if (section == SettingsSection::Reader ||
-      (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Touch)) {
+      (section == SettingsSection::Controls && controlsGroup == ControlsGroup::HoldOnText)) {
     DictionaryRegistry::discover(dictionaries);
   }
 
@@ -167,6 +169,7 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
+      addGroup(ControlsGroup::HoldOnText, StrId::STR_HOLD_ON_TEXT, SettingAction::ControlsHoldOnText);
     } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
@@ -261,6 +264,8 @@ const char* SettingsActivity::headerTitle() const {
       return tr(STR_SIDE_BUTTONS);
     case ControlsGroup::Touch:
       return tr(STR_TAPS_AND_GESTURES);
+    case ControlsGroup::HoldOnText:
+      return tr(STR_HOLD_ON_TEXT);
     case ControlsGroup::Root:
       break;
   }
@@ -368,7 +373,8 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::ControlsPower:
       case SettingAction::ControlsFront:
       case SettingAction::ControlsSide:
-      case SettingAction::ControlsTouch: {
+      case SettingAction::ControlsTouch:
+      case SettingAction::ControlsHoldOnText: {
         ControlsGroup group = ControlsGroup::Root;
         switch (setting.action) {
           case SettingAction::ControlsPower:
@@ -383,8 +389,11 @@ void SettingsActivity::toggleSelectedSetting() {
           case SettingAction::ControlsTouch:
             group = ControlsGroup::Touch;
             break;
+          case SettingAction::ControlsHoldOnText:
+            group = ControlsGroup::HoldOnText;
+            break;
           default:
-            break;  // Only the four group actions reach this branch.
+            break;  // Only the group actions reach this branch.
         }
         // The activity stack owns the child until Back returns to this menu.
         auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, SettingsSection::Controls, group);

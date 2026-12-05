@@ -13,7 +13,7 @@ def between(start, end):
     return source[first:source.index(end, first)]
 
 
-# The action table with its lookup and label helpers, and the two functions that apply the Long-Press settings.
+# The action table with its lookup and label helpers, and the two functions that apply the Hold on text settings.
 table = between("struct SelectionAction {", "const char* cleanWordStart")
 available = between("uint8_t ClipSelectionActivity::availableActions", "void ClipSelectionActivity::buildActions")
 

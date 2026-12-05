@@ -263,8 +263,8 @@
       ['Power button', ['shortPwrBtn', 'doublePwrBtn', 'pwrBtnFootnoteBack']],
       ['Front buttons', ['frontButtonFollowOrientation', 'backShortToFileBrowser']],
       ['Side buttons', ['sideButtonLayout', 'sideButtonFollowOrientation']],
-      ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu',
-        'longPressLookupAction', 'longPressClipAction', 'longPressBookmarkAction']]
+      ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu']],
+      ['Hold on text', ['longPressLookupAction', 'longPressClipAction', 'longPressBookmarkAction']]
     ];
     const assigned = new Set();
     let grouped = '';
@@ -336,7 +336,7 @@
     }
   }
 
-  // The selected dictionary decides whether Long-Press: Look Up is listed.
+  // The selected dictionary decides whether Hold on text > Look Up is listed.
   // Only that row is refreshed, so edits made while saving are kept.
   async function refreshLookUpRow() {
     const key = 'longPressLookupAction';

@@ -356,7 +356,7 @@ template <typename Wants, typename Visit>
 void forEachSetting(const SdCardFontRegistry* registry, const std::vector<DictionaryEntry>* dictionaries, Wants wants,
                     Visit visit) {
   const bool hasDictionaries = dictionaries && !dictionaries->empty();
-  // Long-Press: Look Up needs the selected dictionary installed.
+  // Hold on text > Look Up needs the selected dictionary installed.
   const bool selectedDictionaryInstalled =
       hasDictionaries && std::any_of(dictionaries->begin(), dictionaries->end(),
                                      [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
