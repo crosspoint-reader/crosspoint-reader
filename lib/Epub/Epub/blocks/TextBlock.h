@@ -71,6 +71,7 @@ class TextBlock final : public Block {
   // Serialized flags byte.
   static constexpr uint8_t FLAG_FOCUS = 1;
   static constexpr uint8_t FLAG_DISPLAY = 2;
+  static constexpr uint8_t FLAG_HEADING = 4;
 
   uint16_t numWords = 0;
   uint16_t paragraphStartWord = UINT16_MAX;  // Visual index of the paragraph's first logical word.
@@ -148,6 +149,9 @@ class TextBlock final : public Block {
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }
+  bool isHeading() const { return blockStyle.keepWithNext; }
+  bool hasVisibleText() const;
+  void inkBounds(const GfxRenderer& renderer, int sectionFontId, int y, int& top, int& bottom) const;
   uint16_t wordCount() const { return numWords; }
   // NUL-terminated by construction; safe to pass to C APIs directly.
   const char* wordText(const uint16_t i) const { return textArr + textOffArr[i]; }

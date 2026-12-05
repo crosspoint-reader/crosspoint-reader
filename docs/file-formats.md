@@ -90,6 +90,18 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 78
+
+The Section header and serialized record sizes are unchanged. TextBlock's flags byte
+uses bit `0x04` to preserve whether a line belongs to an HTML `h1`–`h6` heading;
+`0x01` remains Focus Reading and `0x02` remains the shaped-display-text flag. This
+lets the optional reading guideline skip actual headings after page-cache reload
+without guessing from font size or position. `book.bin`, TXT/MD conversion data,
+cache paths, and `progress.bin` are unchanged. Version 77 completed Sections and
+their partial-build marker (`0xCD`) are rejected and rebuilt; version 78 partials
+use marker `0xCC`. Rebuilding Sections does not discard book metadata or saved
+reading progress.
+
 ### Version 77
 
 The header gains a `publisherFonts` byte after `wordSpacingPercent` (0 off, 1 ignore
@@ -440,7 +452,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 74
+#define EXPECTED_VERSION 78
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

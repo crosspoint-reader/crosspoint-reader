@@ -29,6 +29,69 @@ void renderBoxBackgrounds(const std::vector<std::unique_ptr<PageElement>>& eleme
   }
 }
 
+constexpr int GUIDELINE_MAX_GAP = 8;
+
+void constrainGuidelineGap(const int obstacleTop, const int obstacleBottom, int& gapStart, int& safeBottom) {
+  if (obstacleBottom <= gapStart) return;
+  if (obstacleTop < gapStart) {
+    gapStart = obstacleBottom;
+  } else {
+    safeBottom = std::min(safeBottom, obstacleTop);
+  }
+}
+
+void drawGuidelineSkippingImagesAndDropCaps(const std::vector<std::unique_ptr<PageElement>>& elements,
+                                            const GfxRenderer& renderer, const int fontId, const int xOffset,
+                                            const int yOffset, const int left, const int right, const int y) {
+  int cursor = left;
+  while (cursor < right) {
+    int coveringObstacleEnd = cursor;
+    int nearestObstacle = right;
+    for (const auto& element : elements) {
+      int obstacleLeft = 0;
+      int obstacleRight = 0;
+      if (element->getTag() == TAG_PageImage) {
+        const auto& image = static_cast<const PageImage&>(*element);
+        const int top = element->yPos + yOffset;
+        const int bottom = top + image.getImageBlock().getHeight();
+        if (y < top || y >= bottom) continue;
+        obstacleLeft = element->xPos + xOffset;
+        obstacleRight = obstacleLeft + image.getImageBlock().getWidth();
+      } else if (element->getTag() == TAG_PageDropCap) {
+        const auto& dropCap = static_cast<const PageDropCap&>(*element);
+        int top = 0;
+        int bottom = 0;
+        dropCap.inkBounds(renderer, fontId, yOffset, top, bottom);
+        if (y < top || y >= bottom) continue;
+        if (!dropCap.horizontalInkBounds(renderer, fontId, xOffset, obstacleLeft, obstacleRight)) {
+          coveringObstacleEnd = right;
+          continue;
+        }
+      } else {
+        continue;
+      }
+
+      obstacleLeft = std::max(left, obstacleLeft - 1);
+      obstacleRight = std::min(right, obstacleRight + 1);
+      if (obstacleRight <= cursor || obstacleLeft >= right) continue;
+      if (obstacleLeft <= cursor) {
+        coveringObstacleEnd = std::max(coveringObstacleEnd, obstacleRight);
+      } else {
+        nearestObstacle = std::min(nearestObstacle, obstacleLeft);
+      }
+    }
+
+    if (coveringObstacleEnd > cursor) {
+      cursor = std::min(right, coveringObstacleEnd);
+      continue;
+    }
+
+    const int segmentEnd = std::min(right, nearestObstacle);
+    if (segmentEnd > cursor) renderer.fillRect(cursor, y, segmentEnd - cursor, 1, true);
+    cursor = segmentEnd;
+  }
+}
+
 // Draws one border edge as a strip along a box side.
 void drawBorderEdge(const GfxRenderer& renderer, const int x, const int y, const int length, const CssBorderSide& side,
                     const bool horizontal) {
@@ -180,6 +243,73 @@ PageDropCap::PageDropCap(const int32_t fontId, const uint16_t scale256, const Ep
   strncpy(text, utf8, MAX_TEXT_BYTES);
 }
 
+void PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int yOffset, int& top,
+                            int& bottom) const {
+  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
+  const int baseline = yPos + yOffset;
+  top = baseline;
+  bottom = baseline;
+  bool hasUnmeasuredGlyph = false;
+  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+    int32_t advanceFP = 0;
+    int glyphTop = 0;
+    int glyphHeight = 0;
+    int glyphLeft = 0;
+    int glyphWidth = 0;
+    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
+      hasUnmeasuredGlyph = true;
+      continue;
+    }
+    const int scaledTop = glyphTop * scale256 / 256;
+    const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
+    top = std::min(top, baseline - scaledTop - 1);
+    bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
+  }
+
+  if (hasUnmeasuredGlyph || top == baseline) {
+    const int ascent = renderer.getFontAscenderSize(drawFontId);
+    const int scaledAscent = (ascent * scale256 + 255) / 256;
+    top = std::min(top, baseline - scaledAscent - 1);
+    bottom = std::max(bottom, baseline + 1);
+  }
+}
+
+bool PageDropCap::horizontalInkBounds(const GfxRenderer& renderer, const int sectionFontId, const int xOffset,
+                                      int& left, int& right) const {
+  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
+  int penX = xPos + xOffset;
+  left = penX;
+  right = penX;
+  bool hasGlyph = false;
+  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+    int32_t advanceFP = 0;
+    int glyphTop = 0;
+    int glyphHeight = 0;
+    int glyphLeft = 0;
+    int glyphWidth = 0;
+    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
+      return false;
+    }
+
+    if (glyphWidth > 0 && glyphHeight > 0) {
+      const int scaledLeft = penX + glyphLeft * scale256 / 256;
+      const int scaledRight = scaledLeft + (glyphWidth * scale256 + 255) / 256;
+      if (!hasGlyph) {
+        left = scaledLeft;
+        right = scaledRight;
+        hasGlyph = true;
+      } else {
+        left = std::min(left, scaledLeft);
+        right = std::max(right, scaledRight);
+      }
+    }
+    penX += fp4::toPixel(advanceFP * scale256 / 256);
+  }
+  return hasGlyph;
+}
+
 void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset) {
   // A sized variant that can no longer be loaded draws from the section font instead.
   const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
@@ -295,6 +425,94 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset, isBorderBox);
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset,
                              [](const PageElement& element) { return !isBorderBox(element); });
+}
+
+size_t Page::lineCount() const {
+  return static_cast<size_t>(std::count_if(elements.begin(), elements.end(),
+                                           [](const auto& element) { return element->getTag() == TAG_PageLine; }));
+}
+
+void Page::fillLineInkBounds(const GfxRenderer& renderer, const int fontId, const int yOffset,
+                             PageLineInkBounds* bounds, const size_t capacity) const {
+  if (!bounds) return;
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    if (lineIndex >= capacity) return;
+    const auto& line = static_cast<const PageLine&>(*element);
+    const TextBlock& block = *line.getBlock();
+    if (!block.valid() || !block.hasVisibleText()) {
+      bounds[lineIndex++] = {line.yPos + yOffset, line.yPos + yOffset};
+      continue;
+    }
+    int top = 0;
+    int bottom = 0;
+    block.inkBounds(renderer, fontId, line.yPos + yOffset, top, bottom);
+    bounds[lineIndex++] = {top, bottom};
+  }
+}
+
+void Page::renderWithGuidelines(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                                const PageLineInkBounds* lineInkBounds, const size_t lineInkBoundsCount,
+                                const int bodyX, const int bodyY, const int bodyWidth, const int bodyHeight) const {
+  render(renderer, fontId, xOffset, yOffset);
+  if (!lineInkBounds || lineInkBoundsCount < lineCount() || bodyWidth <= 0 || bodyHeight <= 0) return;
+
+  const int screenWidth = renderer.getScreenWidth();
+  const int screenHeight = renderer.getScreenHeight();
+  const int bodyLeft = std::clamp(bodyX, 0, screenWidth);
+  const int bodyRight = std::clamp(bodyX + bodyWidth, bodyLeft, screenWidth);
+  const int bodyTop = std::clamp(bodyY, 0, screenHeight);
+  const int bodyBottom = std::clamp(bodyY + bodyHeight, bodyTop, screenHeight);
+  if (bodyRight <= bodyLeft || bodyBottom <= bodyTop) return;
+
+  const int guidelineLeft = std::clamp(bodyX - 1, 0, screenWidth);
+  const int guidelineRight = std::clamp(bodyX + bodyWidth + 1, guidelineLeft, screenWidth);
+  size_t lineIndex = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const size_t currentLineIndex = lineIndex++;
+    const auto& line = static_cast<const PageLine&>(*element);
+    const TextBlock& block = *line.getBlock();
+    if (!block.valid() || block.isHeading() || !block.hasVisibleText()) continue;
+
+    const int inkTop = lineInkBounds[currentLineIndex].top;
+    const int inkBottom = lineInkBounds[currentLineIndex].bottom;
+    if (inkBottom <= inkTop || std::min(inkBottom, bodyBottom) <= std::max(inkTop, bodyTop)) continue;
+
+    int gapStart = inkBottom + 1;
+    int safeBottom = std::min(bodyBottom, inkBottom + GUIDELINE_MAX_GAP);
+    size_t obstacleLineIndex = 0;
+    for (const auto& obstacle : elements) {
+      if (obstacle->getTag() == TAG_PageLine) {
+        const size_t index = obstacleLineIndex++;
+        if (obstacle.get() == &line) continue;
+        constrainGuidelineGap(lineInkBounds[index].top, lineInkBounds[index].bottom, gapStart, safeBottom);
+      } else if (obstacle->getTag() == TAG_PageImage) {
+        const auto& image = static_cast<const PageImage&>(*obstacle);
+        const int left = obstacle->xPos + xOffset;
+        const int right = left + image.getImageBlock().getWidth();
+        if (left < guidelineRight && right > guidelineLeft) {
+          const int top = obstacle->yPos + yOffset;
+          constrainGuidelineGap(top, top + image.getImageBlock().getHeight(), gapStart, safeBottom);
+        }
+      } else if (obstacle->getTag() == TAG_PageHorizontalRule) {
+        const auto& rule = static_cast<const PageHorizontalRule&>(*obstacle);
+        const int left = obstacle->xPos + xOffset;
+        const int right = left + rule.getWidth();
+        if (left < guidelineRight && right > guidelineLeft) {
+          const int top = obstacle->yPos + yOffset;
+          constrainGuidelineGap(top, top + rule.getThickness(), gapStart, safeBottom);
+        }
+      }
+    }
+
+    if (safeBottom <= gapStart) continue;
+    const int guidelineY = gapStart + (safeBottom - gapStart - 1) / 2;
+    if (guidelineY < bodyTop || guidelineY >= bodyBottom || guidelineY < 0 || guidelineY >= screenHeight) continue;
+    drawGuidelineSkippingImagesAndDropCaps(elements, renderer, fontId, xOffset, yOffset, guidelineLeft, guidelineRight,
+                                           guidelineY);
+  }
 }
 
 void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) const {

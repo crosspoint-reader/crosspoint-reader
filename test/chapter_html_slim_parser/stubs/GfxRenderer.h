@@ -21,6 +21,9 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   int boldGlyphAdvance = 8;
+  int boldGlyphTop = 10;
+  int boldGlyphHeight = 10;
+  int uppercaseGlyphTop = 10;
   mutable size_t fontPreparations = 0;
   std::function<void()> onFontPrepare;
   enum class TextMeasureMode { Layout, Rendered };
@@ -42,12 +45,22 @@ class GfxRenderer {
   bool isFontCacheScanning() const { return false; }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
+  struct RectDraw {
+    int x;
+    int y;
+    int width;
+    int height;
+  };
+  mutable std::vector<RectDraw> rectFills;
   void drawLine(int, int y, int, int, int, bool) const {
     lastLineY = y;
     ++drawnLineCount;
   }
   mutable std::string boxPaints;
-  void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
+  void fillRect(int x, int y, int width, int height, bool = true) const {
+    boxPaints += 'b';
+    rectFills.push_back({x, y, width, height});
+  }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
@@ -56,6 +69,15 @@ class GfxRenderer {
   bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top) const {
     advanceFP = 8 << 4;
     top = 10;
+    return true;
+  }
+  bool getCodepointMetrics(int, uint32_t cp, EpdFontFamily::Style style, int32_t& advanceFP, int& top, int& height,
+                           int& left, int& width) const {
+    advanceFP = 8 << 4;
+    top = (style & EpdFontFamily::BOLD) != 0 ? boldGlyphTop : cp == 'A' ? uppercaseGlyphTop : 10;
+    height = (style & EpdFontFamily::BOLD) != 0 ? boldGlyphHeight : 10;
+    left = 0;
+    width = 8;
     return true;
   }
   struct LaidOutText {

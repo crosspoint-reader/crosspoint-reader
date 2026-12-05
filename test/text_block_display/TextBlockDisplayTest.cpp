@@ -15,13 +15,14 @@ namespace {
 std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
   const ScopedTempDir tempDir;
   const auto path = tempDir.path() / name;
+  const std::string nativePath = path.string();
   {
     HalFile out;
-    EXPECT_TRUE(out.open(path.c_str(), "wb"));
+    EXPECT_TRUE(out.open(nativePath.c_str(), "wb"));
     EXPECT_TRUE(block.serialize(out));
   }
   HalFile in;
-  EXPECT_TRUE(in.open(path.c_str(), "rb"));
+  EXPECT_TRUE(in.open(nativePath.c_str(), "rb"));
   return TextBlock::deserialize(in);
 }
 
@@ -62,20 +63,69 @@ TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   EXPECT_EQ(restored->displayForm(1), nullptr);
 }
 
+TEST(TextBlockDisplay, RoundTripsHeadingFlagWithoutChangingRecordSize) {
+  const std::vector<std::string> words = {"Chapter"};
+  const std::vector<int16_t> positions = {0};
+  const std::vector<EpdFontFamily::Style> styles = {EpdFontFamily::REGULAR};
+  BlockStyle bodyStyle;
+  BlockStyle headingStyle;
+  headingStyle.keepWithNext = true;
+  TextBlock body(words, positions, styles, {}, {}, bodyStyle);
+  TextBlock heading(words, positions, styles, {}, {}, headingStyle);
+  ASSERT_TRUE(body.valid());
+  ASSERT_TRUE(heading.valid());
+
+  constexpr const char* bodyPath = "reading-guideline-body.bin";
+  constexpr const char* headingPath = "reading-guideline-heading.bin";
+  std::remove(bodyPath);
+  std::remove(headingPath);
+  size_t bodySize = 0;
+  size_t headingSize = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(bodyPath, "wb"));
+    ASSERT_TRUE(body.serialize(file));
+    bodySize = file.size();
+  }
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(headingPath, "wb"));
+    ASSERT_TRUE(heading.serialize(file));
+    headingSize = file.size();
+  }
+  EXPECT_EQ(headingSize, bodySize);
+
+  HalFile headingFile;
+  ASSERT_TRUE(headingFile.open(headingPath, "rb"));
+  uint8_t serializedPrefix[3] = {};
+  ASSERT_EQ(headingFile.read(serializedPrefix, sizeof(serializedPrefix)), sizeof(serializedPrefix));
+  EXPECT_EQ(serializedPrefix[2], 0x04);
+
+  headingFile.close();
+  ASSERT_TRUE(headingFile.open(headingPath, "rb"));
+  const auto restored = TextBlock::deserialize(headingFile);
+  ASSERT_NE(restored, nullptr);
+  EXPECT_TRUE(restored->isHeading());
+  headingFile.close();
+  std::remove(bodyPath);
+  std::remove(headingPath);
+}
+
 TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   const std::vector<std::string> words = {"\xE0\xA6\x95", "\xE0\xA6\x96"};
   TextBlock block(words, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {}, {}, {},
                   UINT16_MAX, {kShaped, kShaped});
   const ScopedTempDir tempDir;
   const auto path = tempDir.path() / "corrupt.bin";
+  const std::string nativePath = path.string();
   {
     HalFile out;
-    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    ASSERT_TRUE(out.open(nativePath.c_str(), "wb"));
     ASSERT_TRUE(block.serialize(out));
   }
   // Header: wordCount(2) flags(1) textBytes(2) paragraphStartWord(2) displayBytes(2); then
   // sourceRanges[2], textOff[2], xpos[2], displayOff[2].
-  std::FILE* f = std::fopen(path.c_str(), "r+b");
+  std::FILE* f = std::fopen(nativePath.c_str(), "r+b");
   ASSERT_NE(f, nullptr);
   const long displayOff1 = 9 + 2 * 8 + 2 * 2 + 2 * 2 + 2;
   std::fseek(f, displayOff1, SEEK_SET);
@@ -84,7 +134,7 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   std::fclose(f);
 
   HalFile in;
-  ASSERT_TRUE(in.open(path.c_str(), "rb"));
+  ASSERT_TRUE(in.open(nativePath.c_str(), "rb"));
   EXPECT_EQ(TextBlock::deserialize(in), nullptr);
 }
 

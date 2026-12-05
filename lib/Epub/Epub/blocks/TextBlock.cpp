@@ -6,6 +6,7 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -229,6 +230,115 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
   if (!wordFontData) return 0;
   return lineAscent(renderer, sectionFontId) -
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
+}
+
+bool TextBlock::hasVisibleText() const {
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+      const bool whitespace = cp == 0x20 || (cp >= 0x09 && cp <= 0x0D) || cp == 0xA0 ||
+                              (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+                              cp == 0x205F || cp == 0x3000;
+      if (!whitespace) return true;
+    }
+  }
+  return false;
+}
+
+void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
+                          int& bottom) const {
+  if (!isValid || numWords == 0) {
+    top = bottom = y;
+    return;
+  }
+
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  const int ascender = lineAscent(renderer, sectionFontId);
+  const int blockAscender = renderer.getFontAscenderSize(fontId);
+  const int rubyShift = getRubyShift(ascender);
+  top = y;
+  bottom = y;
+  bool hasUnmeasuredGlyph = false;
+
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const int wordFont = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
+    const int wordAscender = renderer.getFontAscenderSize(wordFont);
+    const EpdFontFamily::Style style = wordStyle(i);
+    int wordY = y + rubyShift + (ascender - wordAscender);
+    if ((style & EpdFontFamily::SUP) != 0) {
+      wordY -= ascender * 2 / 5;
+    } else if ((style & EpdFontFamily::SUB) != 0) {
+      wordY += ascender / 4;
+    }
+
+    const uint8_t focusBytes = focusBoundary(i);
+    const bool hasFocusSplit = focusBytes > 0;
+    const char* renderedWord = hasFocusSplit ? wordText(i) : displayForm(i);
+    if (!renderedWord) renderedWord = wordText(i);
+    const auto* wordStart = reinterpret_cast<const unsigned char*>(renderedWord);
+    const auto* cursor = wordStart;
+    bool wordMeasured = false;
+    while (const uint32_t sourceCp = utf8NextCodepoint(&cursor)) {
+      const bool boldFocusPrefix = hasFocusSplit && cursor - wordStart <= focusBytes;
+      const uint32_t cp = (style & EpdFontFamily::SMALL_CAPS) != 0 ? utf8SmallCapsUpper(sourceCp) : sourceCp;
+      const int scale256 = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0
+                               ? 128
+                               : ((style & EpdFontFamily::SMALL_CAPS) != 0 && cp != sourceCp ? 192 : 256);
+      const auto glyphStyle = boldFocusPrefix ? static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD) : style;
+      int32_t advanceFP = 0;
+      int glyphTop = 0;
+      int glyphHeight = 0;
+      int glyphLeft = 0;
+      int glyphWidth = 0;
+      if (!renderer.getCodepointMetrics(wordFont, cp, glyphStyle, advanceFP, glyphTop, glyphHeight, glyphLeft,
+                                        glyphWidth)) {
+        hasUnmeasuredGlyph = true;
+        continue;
+      }
+
+      const int baseline = wordY + renderer.getFontAscenderSize(wordFont);
+      const int scaledTop = glyphTop * scale256 / 256;
+      const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
+      top = std::min(top, baseline - scaledTop - 1);
+      bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
+      wordMeasured = true;
+    }
+    if (!wordMeasured) hasUnmeasuredGlyph = true;
+
+    if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
+
+    if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
+        (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
+      const int rubyY = wordY - ascender;
+      const int rubyBaseline = rubyY + renderer.getFontAscenderSize(fontId);
+      const auto* rubyCursor = reinterpret_cast<const unsigned char*>(rubyTexts[i].c_str());
+      bool rubyMeasured = false;
+      while (const uint32_t cp = utf8NextCodepoint(&rubyCursor)) {
+        int32_t advanceFP = 0;
+        int glyphTop = 0;
+        int glyphHeight = 0;
+        int glyphLeft = 0;
+        int glyphWidth = 0;
+        if (!renderer.getCodepointMetrics(fontId, cp, EpdFontFamily::SUP, advanceFP, glyphTop, glyphHeight, glyphLeft,
+                                          glyphWidth)) {
+          hasUnmeasuredGlyph = true;
+          continue;
+        }
+        const int scaledTop = glyphTop / 2;
+        const int scaledHeight = (glyphHeight + 1) / 2;
+        top = std::min(top, rubyBaseline - scaledTop - 1);
+        bottom = std::max(bottom, rubyBaseline - scaledTop + scaledHeight + 1);
+        rubyMeasured = true;
+      }
+      if (!rubyMeasured) hasUnmeasuredGlyph = true;
+    }
+  }
+
+  if (hasUnmeasuredGlyph) {
+    top = std::min(top, y - blockAscender);
+    bottom =
+        std::max(bottom, y + renderer.getLineHeight(fontId) + extraAscent(renderer, sectionFontId) + rubyShift + 3);
+  }
 }
 
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
@@ -514,7 +624,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (isHeading() ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -579,7 +690,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -693,6 +804,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   serialization::readPod(file, blockStyle.directionDefined);
   serialization::readPod(file, blockStyle.characterSpacing);
   serialization::readPod(file, blockStyle.fontId);
+  blockStyle.keepWithNext = (flags & FLAG_HEADING) != 0;
 
   uint8_t hasWordFonts = 0;
   serialization::readPod(file, hasWordFonts);

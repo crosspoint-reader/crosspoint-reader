@@ -21,6 +21,8 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 
+struct PageLineInkBounds;
+
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
   // Reused for this reader's lifetime; never consumes internal RAM.
@@ -69,6 +71,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool recentsEntryRemoved = false;
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
+  std::unique_ptr<PageLineInkBounds[]> guidelineInkBoundsScratch;
+  size_t guidelineInkBoundsCapacity = 0;
 
   // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
   // over the page instead of pushing the full-screen list menu. Select opens the

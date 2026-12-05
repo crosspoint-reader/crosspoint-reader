@@ -2442,12 +2442,23 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
 
 bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
                                       int32_t& advanceFP, int& top) const {
+  int height = 0;
+  int left = 0;
+  int width = 0;
+  return getCodepointMetrics(fontId, cp, style, advanceFP, top, height, left, width);
+}
+
+bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
+                                      int32_t& advanceFP, int& top, int& height, int& left, int& width) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return false;
   const auto glyph = fontIt->second.getGlyph(cp, style);
   if (!glyph) return false;
   advanceFP = glyph->advanceX;
   top = glyph->top;
+  height = glyph->height;
+  left = glyph->left;
+  width = glyph->width;
   return true;
 }
 
