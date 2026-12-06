@@ -6,6 +6,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalClock.h>
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
@@ -62,6 +63,15 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
+
+namespace {
+// Top clock: one small-font line above the text, reserved even when the RTC is unavailable
+// so the layout (and the page cache) doesn't change with clock state.
+constexpr int kTopClockGap = 4;
+int topClockLane(const GfxRenderer& renderer) {
+  return SETTINGS.statusBarSpec().clockAtTop() ? renderer.getLineHeight(SMALL_FONT_ID) + kTopClockGap : 0;
+}
+}  // namespace
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/ScreenshotUtil.h"
@@ -612,7 +622,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
 
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
+  marginTop += SETTINGS.screenMargin + topClockLane(renderer);
   marginLeft += SETTINGS.screenMargin;
 
   std::string chapterTitle;
@@ -684,8 +694,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
       auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
-          clipping.text, std::move(vocabulary));
+          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin,
+          top + SETTINGS.screenMargin + topClockLane(renderer), clipping.text, std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -732,7 +742,7 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginTop += SETTINGS.screenMargin + topClockLane(renderer);
   orientedMarginLeft += SETTINGS.screenMargin;
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
@@ -1790,7 +1800,7 @@ void EpubReaderActivity::renderBook() {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginTop += SETTINGS.screenMargin + topClockLane(renderer);
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
@@ -2543,7 +2553,8 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
       const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
+          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin + topClockLane(renderer),
+                           left + SETTINGS.screenMargin, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
@@ -2655,6 +2666,17 @@ void EpubReaderActivity::renderStatusBar() const {
   std::string title;
   int textYOffset = 0;
   const auto sb = SETTINGS.statusBarSpec();
+
+  if (sb.clockAtTop() && halClock.isAvailable()) {
+    char timeBuf[9];
+    if (halClock.formatTime(timeBuf, sizeof(timeBuf), sb.clock12h)) {
+      int top, right, bottom, left;
+      renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+      const int x =
+          left + (renderer.getScreenWidth() - left - right - renderer.getTextWidth(SMALL_FONT_ID, timeBuf)) / 2;
+      renderer.drawText(SMALL_FONT_ID, x, top + SETTINGS.screenMargin / 2, timeBuf);
+    }
+  }
 
   const auto note = linkNoteTitle.draw(sb.showsTitle(), bleturner::linkNote());
   if (note == bleturner::LinkNote::Connected) {
