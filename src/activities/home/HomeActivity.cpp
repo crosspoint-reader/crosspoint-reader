@@ -99,8 +99,20 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
 }
 
+// Books whose cover could not be made this boot; not tried again on every
+// return to Home.
+static std::vector<std::string> gridCoverFailures;
+
+static bool gridCoverFailed(const std::string& path) {
+  return std::find(gridCoverFailures.begin(), gridCoverFailures.end(), path) != gridCoverFailures.end();
+}
+
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
+    if (gridCoverFailed(book.path)) {
+      book.coverBmpPath.clear();
+      continue;
+    }
     if (!book.coverBmpPath.empty()) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
@@ -134,6 +146,10 @@ static bool thumbWantsGrayCopy(const RecentBook&, const std::string&) { return f
 #endif
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
+  if (gridCoverFailed(book.path)) {
+    book.coverBmpPath.clear();
+    return;
+  }
   const bool hadThumb =
       !book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str());
   // cppcheck-suppress knownConditionTrueFalse // constant only in builds without gray copies
@@ -162,6 +178,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     if (isTextBook && hadThumb) return;
     const auto companionCover = isTextBook ? Txt::findCompanionCoverImage(book.path) : std::string();
     if (isTextBook && companionCover.empty()) {
+      gridCoverFailures.push_back(book.path);
       book.coverBmpPath.clear();
       return;
     }
@@ -187,11 +204,13 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     if (hadThumb) return;
   }
+  gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
 }
 
-void HomeActivity::loadRecentCovers(int coverHeight) {
+bool HomeActivity::loadRecentCovers(int coverHeight) {
   recentsLoading = true;
+  bool gridChanged = false;
   bool showingLoading = false;
   Rect popupRect;
 
@@ -201,7 +220,9 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
     if (coverGridUi) {
+      const bool hadPath = !book.coverBmpPath.empty();
       loadGridCover(book, thumbHeight, showingLoading, popupRect);
+      gridChanged = gridChanged || showingLoading || hadPath != !book.coverBmpPath.empty();
       ++progress;
       if (showingLoading) GUI.fillPopupProgress(renderer, popupRect, progress * 100 / recentBooks.size());
       continue;
@@ -258,6 +279,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
 
   recentsLoaded = true;
   recentsLoading = false;
+  return gridChanged;
 }
 
 void HomeActivity::onEnter() {
@@ -535,12 +557,13 @@ void HomeActivity::render(RenderLock&&) {
     // any missing thumbs must be generated. Resolve the covers before the
     // panel is touched and redraw into the framebuffer, so Home paints once
     // instead of three e-ink refreshes (placeholder, placeholder, covers).
-    if (coverGridUi->takeThumbHeightChanged()) {
+    const bool heightChanged = coverGridUi->takeThumbHeightChanged();
+    if (heightChanged) {
       coverGridUi->refreshCoverPaths();
       recentsLoaded = false;
     }
-    if (!recentsLoaded && !recentsLoading) {
-      loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT);
+    // Redraw only when the covers changed: the draw above already used them.
+    if (!recentsLoaded && !recentsLoading && (loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT) || heightChanged)) {
       coverGridUi->refreshCoverPaths();
       drawGrid();
       if (coverGridUi->takeThumbHeightChanged()) {
