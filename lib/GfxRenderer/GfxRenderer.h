@@ -152,7 +152,8 @@ class GfxRenderer {
   // Setup
   void begin();  // must be called right after display.begin()
   void insertFont(int fontId, EpdFontFamily font);
-  // Clears both the flash-font map and any SD-font registration for fontId.
+  // Clears the flash-font map, any SD-font registration and the glyph fallback
+  // registered for fontId.
   // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
@@ -164,6 +165,7 @@ class GfxRenderer {
   // fontId draws the glyphs it lacks from fallbackFontId, one glyph at a time.
   // Held by id: the link is remade whenever either font is inserted or removed,
   // so an SD font that is unloaded and reloaded never leaves a dangling pointer.
+  // Removing fontId itself drops its registration; register again after reinserting it.
   void setGlyphFallbackFont(int fontId, int fallbackFontId);
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }

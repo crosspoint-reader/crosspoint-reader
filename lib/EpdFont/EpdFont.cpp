@@ -226,7 +226,9 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
 
 const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallback) const {
   if (!fallback || hasCodepoint(cp)) return this;
-  return fallback != this && fallback->hasCodepoint(cp) ? fallback : nullptr;
+  if (fallback != this && fallback->hasCodepoint(cp)) return fallback;
+  // Neither has it: a solid block is still synthesized from this font's metrics.
+  return syntheticGlyph::isSolid(cp) ? this : nullptr;
 }
 
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {

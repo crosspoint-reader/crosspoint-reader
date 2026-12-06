@@ -455,7 +455,8 @@ TEST_F(CssParserTest, ParsesTextTransformThroughCache) {
                     ".up { text-transform: uppercase; }\n"
                     ".low { text-transform: LOWERCASE; }\n"
                     ".cap { text-transform: capitalize; }\n"
-                    ".none { text-transform: none; }\n"),
+                    ".none { text-transform: none; }\n"
+                    ".bogus { text-transform: uppercase; text-transform: full-width; }\n"),
             CssParser::ParseResult::Complete);
   ASSERT_TRUE(writer.saveToCache(true));
 
@@ -468,6 +469,8 @@ TEST_F(CssParserTest, ParsesTextTransformThroughCache) {
   EXPECT_TRUE(none.hasTextTransform());
   EXPECT_EQ(none.textTransform, CssTextTransform::None);
   EXPECT_FALSE(reader.resolveStyle("span", "other").hasTextTransform());
+  // An unsupported value leaves the earlier declaration in place.
+  EXPECT_EQ(reader.resolveStyle("span", "bogus").textTransform, CssTextTransform::Uppercase);
 }
 
 TEST_F(CssParserTest, ParsesSmallCapsAndForcedPageBreaks) {

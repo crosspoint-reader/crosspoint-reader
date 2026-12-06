@@ -1094,11 +1094,17 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     style.smallCaps = smallCaps;
     style.defined.smallCaps = 1;
   } else if (iequalsAscii(name, "text-transform")) {
+    // An unsupported value is ignored, so an earlier valid declaration stands.
     const std::string_view v = trimAsciiWhitespace(value);
-    style.textTransform = iequalsAscii(v, "uppercase")    ? CssTextTransform::Uppercase
-                          : iequalsAscii(v, "lowercase")  ? CssTextTransform::Lowercase
-                          : iequalsAscii(v, "capitalize") ? CssTextTransform::Capitalize
-                                                          : CssTextTransform::None;
+    if (iequalsAscii(v, "uppercase")) {
+      style.textTransform = CssTextTransform::Uppercase;
+    } else if (iequalsAscii(v, "lowercase")) {
+      style.textTransform = CssTextTransform::Lowercase;
+    } else if (iequalsAscii(v, "capitalize")) {
+      style.textTransform = CssTextTransform::Capitalize;
+    } else if (iequalsAscii(v, "none")) {
+      style.textTransform = CssTextTransform::None;
+    }
   } else if (iequalsAscii(name, "page-break-before") || iequalsAscii(name, "break-before")) {
     style.pageBreakBefore = interpretForcedBreak(value);
     style.defined.pageBreakBefore = 1;

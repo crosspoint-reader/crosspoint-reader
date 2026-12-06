@@ -576,6 +576,40 @@ TEST_F(ChapterHtmlSlimParserTest, TextTransformChangesStoredText) {
   EXPECT_STREQ(block.wordText(5), "LY");
 }
 
+TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesGreekCapitals) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  ChapterHtmlSlimParser::characterData(&parser, "\xce\x91\xce\xb2\xce\xb3 ", 7);  // Αβγ stays as it is
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  ChapterHtmlSlimParser::characterData(&parser, "\xce\x91\xce\x92\xce\x93", 6);  // ΑΒΓ -> αβγ
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  EXPECT_STREQ(block.wordText(0), "\xce\x91\xce\xb2\xce\xb3");
+  EXPECT_STREQ(block.wordText(1), "\xce\xb1\xce\xb2\xce\xb3");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
+  const XML_Char* pre[] = {"style", "white-space: pre; text-transform: capitalize", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", pre);
+  ChapterHtmlSlimParser::characterData(&parser, "one two", 7);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  std::string text;
+  for (int i = 0; i < block.wordCount(); ++i) text += block.wordText(i);
+  EXPECT_EQ(text, "One Two");
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) {
   renderer.sdFont = true;
   ParsedText text;

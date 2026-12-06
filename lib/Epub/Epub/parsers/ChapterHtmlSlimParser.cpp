@@ -828,18 +828,24 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
 // never grows. capitalizePending is set at whitespace and block starts and
 // carries across the pieces of one word: the first cased letter or digit ends
 // it, so leading punctuation is skipped.
-// Lowercase covers Latin and Cyrillic, uppercase also Greek.
+// Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
+// single-codepoint uppercase form (such as ß) unchanged.
+static uint32_t toLowerGreek(const uint32_t cp) {
+  return cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2 ? cp + 0x20 : cp;
+}
+
 static int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
   const auto* in = reinterpret_cast<const unsigned char*>(word);
   char* out = word;
   uint32_t cp;
   while ((cp = utf8NextCodepoint(&in))) {
-    const bool cased = utf8SmallCapsUpper(cp) != cp || toLowerLatin(cp) != cp || toLowerCyrillic(cp) != cp;
+    const uint32_t lower = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
+    const bool cased = lower != cp || utf8SmallCapsUpper(cp) != cp;
     uint32_t mapped = cp;
     if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
       mapped = utf8SmallCapsUpper(cp);
     } else if (transform == CssTextTransform::Lowercase) {
-      mapped = toLowerCyrillic(toLowerLatin(cp));
+      mapped = lower;
     }
     if (cased || (cp >= '0' && cp <= '9')) capitalizePending = false;
     // Writing never overtakes reading: mapped is no longer than cp.
@@ -1801,6 +1807,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->pushBlockStyle(tableCellBlockStyle);
     self->insideTableCell = true;
+    self->capitalizePending = true;
     self->wordsExtractedInBlock = 0;
     self->flushPendingAnchor();
     self->pushBlockTextStyleEntry(cssStyle);
@@ -2626,6 +2633,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
           self->partWordVisibleOffset = codepointOffset;
           self->flushPartWordBuffer();
         }
+        self->capitalizePending = true;
       }
       continue;
     }
