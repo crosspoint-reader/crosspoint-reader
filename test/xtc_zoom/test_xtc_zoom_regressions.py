@@ -23,11 +23,10 @@ checks below compile ReaderActivity::loop(), notePageTurn() and
 completeSessionRender() directly so the page-turn/note/render ordering and
 EPUB lock contract are exercised, not copied into the harness.
 
-The ``unsupported_*`` checks pin the develop baseline in the unsupported X4 Pro
-preprocessor configuration: local navigation does not wait for the render lock,
-remote navigation uses the shared-reader fallback, XTC reports no session page
-identity, progress is written per completed render, and chapter selection only
-changes the page.
+The ``unsupported_*`` checks cover the X4 Pro configuration: local navigation
+serializes with rendering, remote navigation uses a nonblocking lock, XTC reports
+no session page identity, progress is written per completed render, and chapter
+selection only changes the page.
 """
 
 from pathlib import Path
@@ -492,6 +491,7 @@ struct RenderLock {
   static thread_local bool holdsLock;
   static void (*afterRelease)();
   static void (*beforeBlocking)();
+  static void (*beforeTry)();
 
   bool owns = false;
   explicit RenderLock(Mode mode = Mode::Blocking) {
@@ -503,6 +503,7 @@ struct RenderLock {
     }
     if (mode == Mode::Try) {
       ++tryAttempts;
+      if (beforeTry) beforeTry();
       std::unique_lock<std::mutex> guard(mutex, std::try_to_lock);
       if (guard.owns_lock() && !locked) {
         locked = true;
@@ -560,6 +561,7 @@ std::atomic<int> RenderLock::recursiveAttempts{0};
 thread_local bool RenderLock::holdsLock = false;
 void (*RenderLock::afterRelease)() = nullptr;
 void (*RenderLock::beforeBlocking)() = nullptr;
+void (*RenderLock::beforeTry)() = nullptr;
 
 struct TrackedPage {
   static std::atomic<int> unlockedWrites;
@@ -573,7 +575,7 @@ struct TrackedPage {
   uint32_t load() const { return value; }
   uint32_t load(std::memory_order) const { return value; }
   void store(uint32_t next) {
-    if (!RenderLock::held.load()) ++unlockedWrites;
+    if (!RenderLock::holdsLock) ++unlockedWrites;
     value = next;
   }
   void store(uint32_t next, std::memory_order) { store(next); }
@@ -584,7 +586,7 @@ struct TrackedPage {
   }
   uint32_t exchange(uint32_t next, std::memory_order) { return exchange(next); }
   TrackedPage& operator++() {
-    if (!RenderLock::held.load()) ++unlockedWrites;
+    if (!RenderLock::holdsLock) ++unlockedWrites;
     ++value;
     return *this;
   }
@@ -594,7 +596,7 @@ struct TrackedPage {
     return previous;
   }
   TrackedPage& operator--() {
-    if (!RenderLock::held.load()) ++unlockedWrites;
+    if (!RenderLock::holdsLock) ++unlockedWrites;
     --value;
     return *this;
   }
@@ -691,6 +693,7 @@ struct Xtc {
   uint8_t pageBitDepth = 1;
   std::vector<xtc::PageInfo> pageGeometry;
   mutable int pageInfoCalls = 0;
+  bool pageInfoFails = false;
   std::string cachePath = "/.crosspoint/cache";
 
   bool hasChapters() const { return !chapters.empty(); }
@@ -703,6 +706,7 @@ struct Xtc {
   std::string getCachePath() const { return cachePath; }
   bool getPageInfo(uint32_t page, xtc::PageInfo& info) const {
     ++pageInfoCalls;
+    if (pageInfoFails) return false;
     info = page < pageGeometry.size() ? pageGeometry[page] : xtc::PageInfo{pageWidth, pageHeight, pageBitDepth};
     return true;
   }
@@ -917,6 +921,10 @@ class XtcReaderActivity : public ReaderActivity {
 
   std::shared_ptr<Xtc> xtc = std::make_shared<Xtc>();
   TrackedPage currentPage;
+  bool useLivePageProgress = false;
+  int getProgressBasisPoints() const override {
+    return useLivePageProgress ? static_cast<int>(xtc->calculateProgress(currentPage.load())) * 100 : gProgressBp;
+  }
   xtczoom::ViewState zoom;
   PageEntry pageEntry = PageEntry::Top;
   uint32_t zoomPage = UINT32_MAX;
@@ -935,6 +943,7 @@ class XtcReaderActivity : public ReaderActivity {
     bool tracked = false;
     bool longHandled = false;
     bool zoomOwned = false;
+    bool startedAtEnd = false;
     unsigned long startedAt = 0;
   };
   struct ButtonSample {
@@ -943,6 +952,7 @@ class XtcReaderActivity : public ReaderActivity {
     bool releaseEdge = false;
     bool longHandled = false;
     bool zoomOwned = false;
+    bool startedAtEnd = false;
     unsigned long heldMs = 0;
   };
   ButtonHold backHold;
@@ -972,6 +982,7 @@ class XtcReaderActivity : public ReaderActivity {
   }
   bool suppressesBackNavigation() const override {
     return backHold.zoomOwned ||
+           (zoomFrontOnlyConsumed && mappedInput.wasReleasedForZoom(MappedInputManager::Button::Back)) ||
            (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
             mappedInput.isPressed(MappedInputManager::Button::Back));
   }
@@ -1049,6 +1060,7 @@ struct ForcedRender {
   std::condition_variable condition;
   bool requested = false;
   bool done = false;
+  bool handoffCompleted = false;
   ReaderActivity* activity = nullptr;
 };
 
@@ -1064,7 +1076,8 @@ void renderAfterReleaseHook() {
   forced->condition.notify_all();
 
   std::unique_lock<std::mutex> lock(forced->mutex);
-  forced->condition.wait_for(lock, std::chrono::seconds(2), [forced] { return forced->done; });
+  forced->handoffCompleted =
+      forced->condition.wait_for(lock, std::chrono::seconds(2), [forced] { return forced->done; });
 }
 
 int checkCombinedDwellRace() {
@@ -1118,6 +1131,9 @@ int checkCombinedDwellRace() {
   RenderLock::afterRelease = nullptr;
   forcedRender = nullptr;
   renderThread.join();
+  if (!forced.handoffCompleted) {
+    return fail("forced render did not complete during the turn handoff");
+  }
 
   // A zoom-only redraw on page 5 must not consume a late note for page 5.
   gMillis = 5000;
@@ -1692,6 +1708,9 @@ int checkFrontSameFrameExitRelease() {
     if (activity.zoom.mode == xtczoom::Mode::Zoom) {
       std::cerr << "FAIL: " << testCase.name << " exit did not leave zoom\n";
       return 1;
+    }
+    if (activity.currentPage.load() != 5) {
+      return fail("owned front release changed the page on the zoom-exit frame");
     }
 
     normalFrontClick(activity, testCase.front);
@@ -2277,6 +2296,18 @@ int checkPageChangeLocks() {
   XtcReaderActivity activity;
   bool ok = true;
 
+  {
+    HeldLock held;
+    held.waitReady();
+    TrackedPage::unlockedWrites = 0;
+    activity.currentPage.store(5);
+    const bool detected = TrackedPage::unlockedWrites.load() == 1;
+    held.finish();
+    if (!detected) {
+      return fail("page ownership check accepted a write by a non-owner thread");
+    }
+  }
+
   activity.currentPage = 5;
   TrackedPage::unlockedWrites = 0;
   activity.pageTurn(true);
@@ -2447,6 +2478,11 @@ int checkLocalZoomWaits() {
   return 0;
 }
 
+std::promise<void>* remoteTryAttempt = nullptr;
+void signalRemoteTryAttempt() {
+  if (remoteTryAttempt) remoteTryAttempt->set_value();
+}
+
 int checkRemoteRefuses() {
   XtcReaderActivity remote;
   remote.xtc->pageCount = 20;
@@ -2454,19 +2490,26 @@ int checkRemoteRefuses() {
   {
     HeldLock held;
     held.waitReady();
-    std::atomic<bool> done{false};
-    bool result = true;
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    std::promise<bool> resultPromise;
+    auto result = resultPromise.get_future();
+    remoteTryAttempt = &attemptPromise;
+    RenderLock::beforeTry = signalRemoteTryAttempt;
     std::thread caller([&] {
-      result = remote.remotePageTurn(true, false);
-      done.store(true);
+      resultPromise.set_value(remote.remotePageTurn(true, false));
     });
-    const bool returned = waitBriefly(done);
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const bool returned = result.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
     const uint32_t pageWhileHeld = remote.currentPage.load();
     held.finish();
     caller.join();
+    RenderLock::beforeTry = nullptr;
+    remoteTryAttempt = nullptr;
 
+    if (!observed) return fail("remotePageTurn did not attempt the render lock");
     if (!returned) return fail("remotePageTurn blocked on the render lock");
-    if (result || pageWhileHeld != 5) {
+    if (result.get() || pageWhileHeld != 5) {
       return fail("remotePageTurn mutated currentPage while the render lock was held");
     }
   }
@@ -2477,19 +2520,26 @@ int checkRemoteRefuses() {
   {
     HeldLock held;
     held.waitReady();
-    std::atomic<bool> done{false};
-    bool result = true;
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    std::promise<bool> resultPromise;
+    auto result = resultPromise.get_future();
+    remoteTryAttempt = &attemptPromise;
+    RenderLock::beforeTry = signalRemoteTryAttempt;
     std::thread caller([&] {
-      result = remote.remotePageTurn(true, true);
-      done.store(true);
+      resultPromise.set_value(remote.remotePageTurn(true, true));
     });
-    const bool returned = waitBriefly(done);
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const bool returned = result.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
     const uint32_t pageWhileHeld = remote.currentPage.load();
     held.finish();
     caller.join();
+    RenderLock::beforeTry = nullptr;
+    remoteTryAttempt = nullptr;
 
+    if (!observed) return fail("remote chapter skip did not attempt the render lock");
     if (!returned) return fail("remote chapter skip blocked on the render lock");
-    if (result || pageWhileHeld != 6) {
+    if (result.get() || pageWhileHeld != 6) {
       return fail("remote chapter skip mutated currentPage while the render lock was held");
     }
   }
@@ -2739,6 +2789,38 @@ int checkSleepExitNoLockRecursion() {
 }
 
 int checkProgressPersistence() {
+  // A skip to the end must not replace a queued readable page.
+  {
+    ProgressFile::reset();
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 50;
+    activity.currentPage = 39;
+    if (!activity.pageTurn(true) || !activity.skipPages(10) || activity.currentPage.load() != 50) {
+      return fail("test setup: skip did not reach the end screen");
+    }
+    activity.prepareForSleep();
+    if (ProgressFile::writeCount() != 1 || ProgressFile::lastWrittenPage() != 40) {
+      return fail("sleep after end-screen skip did not save the last queued readable page");
+    }
+  }
+  {
+    ProgressFile::reset();
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 50;
+    activity.currentPage = 39;
+    if (!activity.pageTurn(true)) {
+      return fail("test setup: saved page turn did not reach page 40");
+    }
+    activity.renderBook();
+    if (!activity.skipPages(10) || activity.currentPage.load() != 50) {
+      return fail("test setup: saved page skip did not reach the end screen");
+    }
+    activity.onExit();
+    if (ProgressFile::writeCount() != 1 || ProgressFile::lastWrittenPage() != 40) {
+      return fail("exit after end-screen skip changed the saved readable page");
+    }
+  }
+
   // A real page turn is persisted when leaving before the next render.
   {
     ProgressFile::reset();
@@ -2777,7 +2859,10 @@ int checkProgressPersistence() {
     ProgressFile::reset();
     XtcReaderActivity activity;
     activity.xtc->pageCount = 10;
-    activity.currentPage = 9;
+    activity.currentPage = 8;
+    if (!activity.pageTurn(true)) {
+      return fail("test setup: could not queue the last readable page");
+    }
     if (!activity.pageTurn(true) || activity.currentPage.load() != 10) {
       return fail("test setup: forward turn did not reach the end screen");
     }
@@ -2785,7 +2870,7 @@ int checkProgressPersistence() {
     if (ProgressFile::writeCount() == 0) {
       return fail("leaving from the end screen lost the last page");
     }
-    if (ProgressFile::lastWrittenPage() != 9 && ProgressFile::lastWrittenPage() != 10) {
+    if (ProgressFile::lastWrittenPage() != 9) {
       return fail("end-screen exit persisted a page outside the book");
     }
   }
@@ -3315,6 +3400,47 @@ int checkSideButtonsAtEndScreen() {
 }
 
 int checkRotationFinalDownReleaseKeepsEndOwnership() {
+  {
+    XtcReaderActivity held;
+    held.xtc->pageCount = 1;
+    held.currentPage = 0;
+    held.setViewModeLocked(xtczoom::Mode::Rotation);
+    held.currentPage = 1;
+    auto& input = held.mappedInput;
+    const auto confirm = static_cast<size_t>(MappedInputManager::Button::Confirm);
+    gMillis = 0;
+    input.heldByButton[confirm] = true;
+    input.pressEdgeByButton[confirm] = true;
+    held.loop();
+    input.pressEdgeByButton[confirm] = false;
+    held.onReturnFromEndOfBook();
+    gMillis = ReaderUtils::SKIP_HOLD_MS + 1;
+    input.heldMs = ReaderUtils::SKIP_HOLD_MS + 1;
+    held.loop();
+    if (held.zoom.mode != xtczoom::Mode::Rotation) {
+      return fail("Confirm held from the end screen exited Rotation after returning");
+    }
+    input.heldByButton[confirm] = false;
+    input.releaseEdgeByButton[confirm] = true;
+    held.loop();
+    if (held.zoom.mode != xtczoom::Mode::Rotation ||
+        held.zoom.rotation != xtczoom::Rotation::CounterClockwise) {
+      return fail("Confirm release from the end screen changed Rotation after returning");
+    }
+    input.releaseEdgeByButton[confirm] = false;
+    input.heldByButton[confirm] = true;
+    input.pressEdgeByButton[confirm] = true;
+    held.loop();
+    input.pressEdgeByButton[confirm] = false;
+    gMillis += ReaderUtils::SKIP_HOLD_MS + 1;
+    input.heldMsByButton[confirm] = ReaderUtils::SKIP_HOLD_MS + 1;
+    input.heldMs = ReaderUtils::SKIP_HOLD_MS + 1;
+    held.loop();
+    if (held.zoom.mode != xtczoom::Mode::Normal) {
+      return fail("fresh Confirm hold on the page did not exit Rotation");
+    }
+    gMillis = 0;
+  }
   SETTINGS.longPressButtonBehavior = CrossPointSettings::CHAPTER_SKIP;
   XtcReaderActivity activity;
   activity.xtc->pageCount = 1;
@@ -3486,7 +3612,10 @@ int checkUnsupportedLongConfirmNotZoomed() {
   input.heldByButton[confirmIndex] = false;
   input.releaseEdgeByButton[confirmIndex] = true;
   gMillis += 50;
-  activity.loop();
+  if (activityManagerFrame(activity)) {
+    gpio.xteinkDevice = true;
+    return fail("manager dropped the unsupported Confirm release");
+  }
   input.releaseEdgeByButton[confirmIndex] = false;
 
   if (activity.zoom.mode == xtczoom::Mode::Zoom) {
@@ -3752,6 +3881,57 @@ int checkRemoteEndLongBackRelease() {
 }
 
 int checkFrontAndSideSameFrame() {
+  {
+    XtcReaderActivity confirmOnly;
+    prepareZoomActivity(confirmOnly);
+    auto& buttons = confirmOnly.mappedInput;
+    const auto confirm = static_cast<size_t>(MappedInputManager::Button::Confirm);
+    const int64_t offsetX = confirmOnly.zoom.viewport.offsetX;
+    buttons.releaseEdgeByButton[confirm] = true;
+    buttons.heldMsByButton[confirm] = 50;
+    if (activityManagerFrame(confirmOnly) || confirmOnly.currentPage.load() != 5 ||
+        confirmOnly.zoom.viewport.offsetX == offsetX) {
+      return fail("Confirm-only release did not pan without turning a page");
+    }
+  }
+  {
+    XtcReaderActivity simultaneous;
+    prepareZoomActivity(simultaneous);
+    auto& buttons = simultaneous.mappedInput;
+    const auto confirm = static_cast<size_t>(MappedInputManager::Button::Confirm);
+    const auto side = static_cast<size_t>(MappedInputManager::Button::PageForward);
+    const int64_t offsetX = simultaneous.zoom.viewport.offsetX;
+    buttons.releaseEdgeByButton[confirm] = true;
+    buttons.releaseEdgeByButton[side] = true;
+    buttons.heldMsByButton[confirm] = 50;
+    buttons.heldMsByButton[side] = 50;
+    if (activityManagerFrame(simultaneous)) {
+      return fail("manager dropped the simultaneous Confirm and side frame");
+    }
+    if (simultaneous.zoom.viewport.offsetX == offsetX || simultaneous.currentPage.load() != 6) {
+      return fail("simultaneous Confirm pan and side page turn were not both delivered");
+    }
+  }
+  {
+    XtcReaderActivity simultaneous;
+    prepareZoomActivity(simultaneous);
+    xtczoom::pan(simultaneous.zoom.viewport, xtczoom::PanDirection::Right);
+    auto& buttons = simultaneous.mappedInput;
+    const auto back = static_cast<size_t>(MappedInputManager::Button::Back);
+    const auto side = static_cast<size_t>(MappedInputManager::Button::PageForward);
+    const int64_t offsetX = simultaneous.zoom.viewport.offsetX;
+    buttons.releaseEdgeByButton[back] = true;
+    buttons.releaseEdgeByButton[side] = true;
+    buttons.heldMsByButton[back] = 50;
+    buttons.heldMsByButton[side] = 50;
+    if (activityManagerFrame(simultaneous)) {
+      return fail("manager dropped the simultaneous Back and side frame");
+    }
+    if (simultaneous.zoom.viewport.offsetX == offsetX || simultaneous.currentPage.load() != 6 ||
+        simultaneous.goHomeCount != 0 || simultaneous.activityManager.fileBrowserCalls != 0) {
+      return fail("simultaneous Back pan and side page turn leaked or were not both delivered");
+    }
+  }
   XtcReaderActivity activity;
   prepareZoomActivity(activity);  // zoom active at page 5, release-triggered turns
   auto& input = activity.mappedInput;
@@ -4096,6 +4276,10 @@ int checkRotationShortButtonsToggleRendererDirection() {
       RenderLock lock(activity);
       activity.setViewModeLocked(xtczoom::Mode::Rotation);
       activity.syncPageViewport(0, 528, 792, 1);
+      if (xtczoom::panRotated(activity.zoom.viewport, true) != xtczoom::PanResult::Moved ||
+          activity.zoom.viewport.offsetY == 0) {
+        return fail("test setup did not pan Rotation away from the top");
+      }
     }
     const int orientationChanges = activity.renderer.orientationChanges;
     const int redraws = activity.updateCount;
@@ -4660,6 +4844,33 @@ int checkZoomFitThresholds() {
 }
 
 int checkNormalOversizedPageNavigation() {
+  {
+    XtcReaderActivity rapid;
+    rapid.xtc->pageGeometry = {{528, 792, 1}, {1056, 2400, 1}, {528, 792, 1}};
+    rapid.syncPageViewport(0, 528, 792, 1);
+    if (!rapid.pageTurn(true) || rapid.currentPage.load() != 1) {
+      return fail("test setup: rapid forward turn did not reach oversized page");
+    }
+    if (rapid.pageTurn(true) || rapid.currentPage.load() != 1) {
+      return fail("second forward press skipped an unsynchronized oversized page");
+    }
+    rapid.syncPageViewport(1, 1056, 2400, 1);
+    if (rapid.pageTurn(true) || rapid.currentPage.load() != 1 || rapid.zoom.viewport.offsetY == 0) {
+      return fail("rendered oversized page did not pan on the next forward press");
+    }
+  }
+  for (const bool forward : {false, true}) {
+    XtcReaderActivity damaged;
+    damaged.xtc->pageCount = 3;
+    damaged.syncPageViewport(0, 528, 792, 1);
+    if (!damaged.pageTurn(true)) return fail("test setup could not reach damaged page");
+    damaged.xtc->pageInfoFails = true;
+    damaged.renderBook();
+    if (!damaged.pageTurn(forward) || damaged.currentPage.load() != (forward ? 2u : 0u)) {
+      return fail("metadata failure prevented navigation away from a damaged page");
+    }
+  }
+
   XtcReaderActivity activity;
   activity.xtc->pageGeometry = {{1056, 2400, 1}, {1056, 2400, 1}};
   activity.syncPageViewport(0, 1056, 2400, 1);
@@ -5110,7 +5321,12 @@ int checkMissedConfirmAfterSuppressedFrame() {
   input.heldMs = ReaderUtils::SKIP_HOLD_MS + 50;
 
   // Zoom ownership hides the side release without arming the legacy frame drop.
-  activityManagerFrame(activity);
+  if (activityManagerFrame(activity)) {
+    return fail("manager dropped the owned-release frame");
+  }
+  if (activity.currentPage.load() != 5) {
+    return fail("owned side release changed the page");
+  }
   if (activity.zoom.mode == xtczoom::Mode::Zoom) {
     return fail("Confirm press in the owned-release frame entered zoom");
   }
@@ -5498,9 +5714,7 @@ int checkUnownedFrontReleaseNoLock() {
   return 0;
 }
 
-// Unsupported-build baseline: local navigation is the develop path. It mutates
-// the page immediately instead of waiting for an e-ink refresh, and it does not
-// record session turns itself; the shared reader loop notes the turn once.
+// Unsupported local turns serialize with rendering; the shared loop notes the turn.
 int checkUnsupportedLocalNavBaseline() {
   if (XTC_ZOOM_SUPPORTED) {
     return fail("unsupported local-nav check ran against a zoom build");
@@ -5509,26 +5723,78 @@ int checkUnsupportedLocalNavBaseline() {
   {
     XtcReaderActivity activity;
     activity.xtc->pageCount = 20;
+    activity.currentPage = 4;
+    activity.useLivePageProgress = true;
+    gMillis = 0;
+    gEpoch = 100;
+    activity.completeSessionRenderForTest();
+    if (!activity.pageTurn(true)) return fail("test setup: could not turn to page 5");
+    activity.notePageTurn(true, true);
+    gMillis = 10000;
+    gEpoch = 110;
+
+    std::promise<void> renderReadyPromise;
+    auto renderReady = renderReadyPromise.get_future();
+    std::promise<void> renderReleasePromise;
+    auto renderRelease = renderReleasePromise.get_future();
+    std::thread render([&] {
+      RenderLock lock(activity);
+      renderReadyPromise.set_value();
+      renderRelease.wait();
+      activity.completeSessionRenderForTest();
+    });
+    if (renderReady.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+      renderReleasePromise.set_value();
+      render.join();
+      return fail("render worker did not start");
+    }
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    rotationLocalBlockingAttempt = &attemptPromise;
+    RenderLock::beforeBlocking = signalRotationLocalBlockingAttempt;
+    std::thread next([&] { activity.pageTurn(true); });
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const uint32_t pageDuringRender = activity.currentPage.load();
+    renderReleasePromise.set_value();
+    render.join();
+    next.join();
+    RenderLock::beforeBlocking = nullptr;
+    rotationLocalBlockingAttempt = nullptr;
+    if (!observed || pageDuringRender != 5 || activity.session().endProgressBp() != 3000) {
+      return fail("non-zoom render credited progress for a page that was not rendered");
+    }
+  }
+
+  for (const bool forward : {false, true}) {
+    XtcReaderActivity activity;
+    activity.xtc->pageCount = 20;
     activity.currentPage = 5;
 
     HeldLock held;
     held.waitReady();
     std::atomic<bool> done{false};
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    rotationLocalBlockingAttempt = &attemptPromise;
+    RenderLock::beforeBlocking = signalRotationLocalBlockingAttempt;
     bool result = false;
     std::thread caller([&] {
-      result = activity.pageTurn(true);
+      result = activity.pageTurn(forward);
       done.store(true);
     });
-    const bool returned = waitBriefly(done);
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const bool returned = done.load();
     const uint32_t pageWhileHeld = activity.currentPage.load();
     held.finish();
     caller.join();
+    RenderLock::beforeBlocking = nullptr;
+    rotationLocalBlockingAttempt = nullptr;
 
-    if (!returned) {
-      return fail("baseline local pageTurn waited for the render lock");
+    if (!observed || returned) {
+      return fail("non-zoom pageTurn did not wait for the render lock");
     }
-    if (!result || pageWhileHeld != 6 || activity.currentPage.load() != 6) {
-      return fail("baseline local pageTurn did not navigate while the render lock was held");
+    if (!result || pageWhileHeld != 5 || activity.currentPage.load() != (forward ? 6u : 4u)) {
+      return fail("non-zoom pageTurn changed page before the render lock was released");
     }
   }
 
@@ -5540,21 +5806,28 @@ int checkUnsupportedLocalNavBaseline() {
     HeldLock held;
     held.waitReady();
     std::atomic<bool> done{false};
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    rotationLocalBlockingAttempt = &attemptPromise;
+    RenderLock::beforeBlocking = signalRotationLocalBlockingAttempt;
     bool result = false;
     std::thread caller([&] {
       result = activity.skipPages(1);
       done.store(true);
     });
-    const bool returned = waitBriefly(done);
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const bool returned = done.load();
     const uint32_t pageWhileHeld = activity.currentPage.load();
     held.finish();
     caller.join();
+    RenderLock::beforeBlocking = nullptr;
+    rotationLocalBlockingAttempt = nullptr;
 
-    if (!returned) {
-      return fail("baseline local skipPages waited for the render lock");
+    if (!observed || returned) {
+      return fail("non-zoom skipPages did not wait for the render lock");
     }
-    if (!result || pageWhileHeld != 6 || activity.currentPage.load() != 6) {
-      return fail("baseline local skipPages did not navigate while the render lock was held");
+    if (!result || pageWhileHeld != 5 || activity.currentPage.load() != 6) {
+      return fail("non-zoom skipPages changed page before the render lock was released");
     }
   }
 
@@ -5610,8 +5883,7 @@ int checkUnsupportedLocalNavBaseline() {
   return 0;
 }
 
-// Unsupported-build baseline: remote navigation uses the base develop fallback
-// (pageTurn/skipPages), not the XTC zoom build's non-blocking try-lock path.
+// Unsupported remote navigation must not block or change pages during a render.
 int checkUnsupportedRemoteDevelopFallback() {
   if (XTC_ZOOM_SUPPORTED) {
     return fail("unsupported remote check ran against a zoom build");
@@ -5627,8 +5899,8 @@ int checkUnsupportedRemoteDevelopFallback() {
   if (!activity.remotePageTurn(true, false) || activity.currentPage.load() != 6) {
     return fail("baseline remote page turn did not use the develop fallback");
   }
-  if (RenderLock::tryAttempts.load() != 0) {
-    return fail("baseline remote page turn used the zoom build's try-lock path");
+  if (RenderLock::tryAttempts.load() != 1) {
+    return fail("remote page turn did not attempt the render lock");
   }
   if (RenderLock::blockingAttempts.load() != 0) {
     return fail("baseline remote page turn waited for the render lock");
@@ -5637,11 +5909,23 @@ int checkUnsupportedRemoteDevelopFallback() {
   if (!activity.remotePageTurn(true, true) || activity.currentPage.load() != 7) {
     return fail("baseline remote chapter skip did not use the develop fallback");
   }
-  if (RenderLock::tryAttempts.load() != 0) {
-    return fail("baseline remote chapter skip used the zoom build's try-lock path");
+  if (RenderLock::tryAttempts.load() != 2) {
+    return fail("remote chapter skip did not attempt the render lock");
   }
   if (RenderLock::blockingAttempts.load() != 0) {
     return fail("baseline remote chapter skip waited for the render lock");
+  }
+
+  {
+    HeldLock held;
+    held.waitReady();
+    const bool pageAccepted = activity.remotePageTurn(true, false);
+    const bool chapterAccepted = activity.remotePageTurn(true, true);
+    const uint32_t pageWhileHeld = activity.currentPage.load();
+    held.finish();
+    if (pageAccepted || chapterAccepted || pageWhileHeld != 7) {
+      return fail("remote turn changed page while another thread held the render lock");
+    }
   }
 
   return 0;

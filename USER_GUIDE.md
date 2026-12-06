@@ -785,7 +785,9 @@ Press **Back** at any time to close the menu and return to your current page.
 
 ### 5.1 Chapter Selection
 
-Accessible by selecting **Chapters** from the Reader Menu.
+Accessible by selecting **Chapters** from the Reader Menu. For XTC/XTCH books
+with chapters on X4 Pro, press **Confirm** on the reading page to open chapter
+selection directly.
 
 1. Use **Left** (or **Side Up**), or **Right** (or **Side Down**) to highlight the desired chapter.
 2. Press **Confirm** to jump to that chapter.

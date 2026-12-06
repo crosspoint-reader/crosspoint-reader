@@ -23,6 +23,7 @@ class XtcReaderMenuActivity final : public UiListActivity {
   std::array<Row, MAX_ROWS> rows{};
   std::array<freeink::ui::ListItem, MAX_ROWS> rowItems{};
   size_t rowCount = 0;
+  bool showSaveError = false;
 
   void buildRows(bool hasChapters);
   int listCount() const override { return static_cast<int>(rowCount); }
@@ -31,5 +32,6 @@ class XtcReaderMenuActivity final : public UiListActivity {
   bool handleButtons() override;
   void closeCancelled();
   void drawChrome() override;
+  void drawFooter() override;
 };
 #endif

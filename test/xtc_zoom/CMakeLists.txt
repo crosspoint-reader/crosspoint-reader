@@ -56,10 +56,13 @@ add_custom_command(
   VERBATIM
 )
 
+add_custom_target(XtcZoomRegressionsSource DEPENDS ${XTC_ZOOM_REGRESSIONS_GENERATED})
+
 add_executable(XtcZoomRegressions
   ${XTC_ZOOM_REGRESSIONS_GENERATED}
   ${REPO_ROOT}/src/activities/reader/ReaderSession.cpp
 )
+add_dependencies(XtcZoomRegressions XtcZoomRegressionsSource)
 target_compile_definitions(XtcZoomRegressions PRIVATE
   FREEINK_DEVICE_X3=1
   FREEINK_DEVICE_X4=1
@@ -77,6 +80,7 @@ add_executable(XtcZoomRegressionsUnsupported
   ${XTC_ZOOM_REGRESSIONS_GENERATED}
   ${REPO_ROOT}/src/activities/reader/ReaderSession.cpp
 )
+add_dependencies(XtcZoomRegressionsUnsupported XtcZoomRegressionsSource)
 target_compile_definitions(XtcZoomRegressionsUnsupported PRIVATE
   FREEINK_DEVICE_X4PRO=1
 )

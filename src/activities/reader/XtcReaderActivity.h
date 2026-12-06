@@ -34,6 +34,7 @@ class XtcReaderActivity final : public ReaderActivity {
     bool tracked = false;
     bool longHandled = false;
     bool zoomOwned = false;
+    bool startedAtEnd = false;
     unsigned long startedAt = 0;
   };
   struct ButtonSample {
@@ -42,6 +43,7 @@ class XtcReaderActivity final : public ReaderActivity {
     bool releaseEdge = false;
     bool longHandled = false;
     bool zoomOwned = false;
+    bool startedAtEnd = false;
     unsigned long heldMs = 0;
   };
   ButtonHold backHold;
@@ -123,8 +125,10 @@ class XtcReaderActivity final : public ReaderActivity {
     return frontPressOwnedMask != 0 || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook());
   }
   bool suppressesBackNavigation() const override {
-    return backHold.zoomOwned || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
-                                  mappedInput.isPressed(MappedInputManager::Button::Back));
+    return backHold.zoomOwned ||
+           (zoomFrontOnlyConsumed && mappedInput.wasReleasedForZoom(MappedInputManager::Button::Back)) ||
+           (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
+            mappedInput.isPressed(MappedInputManager::Button::Back));
   }
   bool usesZoomButtonInput() const override {
     return zoom.mode != xtczoom::Mode::Normal || frontPressOwnedMask != 0 || backHold.zoomOwned ||

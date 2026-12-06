@@ -40,13 +40,16 @@ def build_source() -> str:
             "activateIndex",
             "handleButtons",
             "buildScreen",
+            "drawFooter",
         )
     )
     return r"""
 #include <atomic>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdint>
 #include <initializer_list>
 #include <mutex>
@@ -62,6 +65,8 @@ struct MenuResult {
   uint8_t pageTurnOption = 0;
 };
 enum class StrId { STR_SELECT_CHAPTER, STR_XTC_ZOOM, STR_XTC_ROTATION, STR_XTC_LONG_CONFIRM_ACTION };
+constexpr int STR_XTC_SETTING_SAVE_FAILED = 1;
+const char* tr(int) { return "Could not save setting"; }
 struct I18n {
   const char* get(StrId id) const {
     if (id == StrId::STR_XTC_ROTATION) return "Rotation";
@@ -171,7 +176,7 @@ struct Settings {
   std::atomic<bool> saveUnderRenderLock{false};
   bool saveToFile() {
     ++saveCalls;
-    saveUnderRenderLock = RenderLock::heldByCurrentThread();
+    if (RenderLock::heldByCurrentThread()) saveUnderRenderLock = true;
     RenderLock::signalEvent();
     return saveResult;
   }
@@ -186,6 +191,10 @@ struct GfxRenderer {
   int getScreenWidth() const { return 800; }
   int getScreenHeight() const { return 480; }
 };
+struct GuiStub {
+  int popups = 0;
+  void drawPopup(GfxRenderer&, const char*) { ++popups; }
+} GUI;
 struct Rect { int x = 0, y = 0, width = 800, height = 480; };
 struct Metrics { int topPadding = 0, headerHeight = 32, verticalSpacing = 0; };
 struct UITheme {
@@ -231,6 +240,7 @@ class UiListActivity {
   void finish() { active = false; ++finishCalls; }
   void requestUpdate() { ++requestUpdateCalls; }
   void syncListViewport(UiScreen&, freeink::ui::ListProps&) {}
+  void drawFooter() {}
   ActivityResult result;
 };
 RenderLock::RenderLock(UiListActivity&) {
@@ -252,6 +262,7 @@ class XtcReaderMenuActivity : public UiListActivity {
   std::array<Row, 4> rows{};
   std::array<RowItem, 4> rowItems{};
   int rowCount = 0;
+  bool showSaveError = false;
 
   int listCount() const { return rowCount; }
 
@@ -261,6 +272,7 @@ class XtcReaderMenuActivity : public UiListActivity {
   void activateIndex(int index);
   bool handleButtons();
   void buildScreen(UiScreen&);
+  void drawFooter();
 };
 
 @METHODS@
@@ -344,6 +356,9 @@ int main(int argc, char** argv) {
     assert(menu.active && menu.finishCalls == 0);
     assert(SETTINGS.xtcLongConfirmAction == 1 && SETTINGS.saveCalls == 1);
     assert(menu.requestUpdateCalls == 1);
+    GUI.popups = 0;
+    menu.drawFooter();
+    assert(GUI.popups == 1);
     assert(std::get<MenuResult>(menu.result.data).action == XtcReaderMenuActivity::kNoAction);
 
     SETTINGS.saveResult = true;
@@ -352,7 +367,23 @@ int main(int argc, char** argv) {
     assert(menu.handleButtons());
     assert(menu.active && menu.finishCalls == 0);
     assert(SETTINGS.xtcLongConfirmAction == 0 && SETTINGS.saveCalls == 2);
+    GUI.popups = 0;
+    menu.drawFooter();
+    assert(GUI.popups == 0);
     assert(std::get<MenuResult>(menu.result.data).action == XtcReaderMenuActivity::kNoAction);
+  }
+
+  {
+    GfxRenderer renderer;
+    MappedInputManager input;
+    XtcReaderMenuActivity menu(renderer, input, true);
+    SETTINGS.saveUnderRenderLock = false;
+    {
+      RenderLock lock(menu);
+      SETTINGS.saveToFile();
+    }
+    SETTINGS.saveToFile();
+    assert(SETTINGS.saveUnderRenderLock);
   }
 
   for (const uint8_t expectedPreference : {1, 0}) {
@@ -371,9 +402,17 @@ int main(int argc, char** argv) {
       UiScreen screen(&gate);
       menu.buildScreen(screen);
     });
+    bool paintReady;
     {
       std::unique_lock<std::mutex> lock(gate.mutex);
-      gate.changed.wait(lock, [&] { return gate.pending; });
+      paintReady = gate.changed.wait_for(lock, std::chrono::seconds(2), [&] { return gate.pending; });
+      if (!paintReady) gate.release = true;
+    }
+    if (!paintReady) {
+      gate.changed.notify_all();
+      paint.join();
+      std::fprintf(stderr, "FAIL: paint gate was not reached\n");
+      return 1;
     }
     menu.rowItems[3].value.resetCounts();
 
@@ -387,9 +426,11 @@ int main(int argc, char** argv) {
       menu.activateIndex(3);
       activationDone.store(true);
     });
+    bool activationObserved;
     {
       std::unique_lock<std::mutex> lock(RenderLock::eventMutex);
-      RenderLock::eventChanged.wait(lock, [startEvent] { return RenderLock::events > startEvent; });
+      activationObserved = RenderLock::eventChanged.wait_for(
+          lock, std::chrono::seconds(2), [startEvent] { return RenderLock::events > startEvent; });
     }
 
     const bool mutatedDuringPaint =
@@ -403,6 +444,10 @@ int main(int argc, char** argv) {
     paint.join();
     activation.join();
 
+    if (!activationObserved) {
+      std::fprintf(stderr, "FAIL: activation signal was not observed\n");
+      return 1;
+    }
     assert(!mutatedDuringPaint);
     assert(activationDone.load());
     assert(SETTINGS.xtcLongConfirmAction == 1 - expectedPreference);
@@ -452,4 +497,4 @@ with tempfile.TemporaryDirectory(prefix="xtc-reader-menu-") as directory:
         [os.environ.get("CXX", "c++"), "-std=c++20", "-Wall", "-Wextra", str(source), "-o", str(executable)],
         check=True,
     )
-    subprocess.run([str(executable), *(sys.argv[1:])], check=True)
+    subprocess.run([str(executable), *(sys.argv[1:])], check=True, timeout=15)

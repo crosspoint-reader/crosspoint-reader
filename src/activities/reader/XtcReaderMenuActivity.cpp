@@ -73,7 +73,11 @@ void XtcReaderMenuActivity::activateIndex(const int index) {
       RenderLock lock(*this);
       SETTINGS.xtcLongConfirmAction = SETTINGS.xtcLongConfirmAction == 0 ? 1 : 0;
     }
-    SETTINGS.saveToFile();
+    const bool saved = SETTINGS.saveToFile();
+    {
+      RenderLock lock(*this);
+      showSaveError = !saved;
+    }
     requestUpdate();
     return;
   }
@@ -141,5 +145,12 @@ void XtcReaderMenuActivity::buildScreen(UiScreen& screen) {
 void XtcReaderMenuActivity::drawChrome() {
   GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false),
                  I18N.get(StrId::STR_XTC_READER_MENU));
+}
+
+void XtcReaderMenuActivity::drawFooter() {
+  UiListActivity::drawFooter();
+  if (showSaveError) {
+    GUI.drawPopup(renderer, tr(STR_XTC_SETTING_SAVE_FAILED));
+  }
 }
 #endif

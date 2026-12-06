@@ -210,6 +210,7 @@ XtcReaderActivity::ButtonSample XtcReaderActivity::sampleZoomButton(const Mapped
   sample.releaseEdge = mappedInput.wasReleasedForZoom(button) || (hold.longHandled && mappedInput.wasReleased(button));
   sample.longHandled = hold.longHandled;
   sample.zoomOwned = hold.zoomOwned;
+  sample.startedAtEnd = hold.startedAtEnd;
 
   if (sample.pressed) {
     if (sample.pressEdge || !hold.tracked) {
@@ -218,8 +219,10 @@ XtcReaderActivity::ButtonSample XtcReaderActivity::sampleZoomButton(const Mapped
       hold.tracked = true;
       hold.longHandled = false;
       hold.zoomOwned = zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook();
+      hold.startedAtEnd = isAtEndOfBook();
     }
     sample.zoomOwned = hold.zoomOwned;
+    sample.startedAtEnd = hold.startedAtEnd;
     sample.heldMs = now - hold.startedAt;
   } else {
     if (hold.tracked) {
@@ -346,8 +349,9 @@ bool XtcReaderActivity::handleZoomInput() {
   const bool atEnd = isAtEndOfBook();
   const bool frontsOwned = mode != xtczoom::Mode::Normal && !atEnd;
   const bool inactiveOwnedGesture =
-      mode == xtczoom::Mode::Normal && ((confirm.zoomOwned && (confirm.pressed || confirm.releaseEdge)) ||
-                                        (back.zoomOwned && (back.pressed || back.releaseEdge)));
+      (mode == xtczoom::Mode::Normal && ((confirm.zoomOwned && (confirm.pressed || confirm.releaseEdge)) ||
+                                         (back.zoomOwned && (back.pressed || back.releaseEdge)))) ||
+      (!atEnd && confirm.startedAtEnd && (confirm.pressed || confirm.releaseEdge));
 
   reconcileFrontOwnership();
 
@@ -473,8 +477,11 @@ bool XtcReaderActivity::handleZoomInput() {
   }
 
   // An independent side edge may still turn a page after consuming a front gesture.
-  zoomFrontOnlyConsumed = !lockedAtEnd && !hasBackConfirmEvent &&
-                          (frontConsumed || consumeBackPress || inactiveOwnedGesture || consumeAppliedLongRelease);
+  const bool zoomPanRelease =
+      mode == xtczoom::Mode::Zoom && hasBackConfirmEvent && event.released && backConfirmConsumed;
+  zoomFrontOnlyConsumed =
+      !lockedAtEnd && (zoomPanRelease || (!hasBackConfirmEvent && (frontConsumed || consumeBackPress ||
+                                                                   inactiveOwnedGesture || consumeAppliedLongRelease)));
 
   if (viewportChanged) {
     requestUpdate();
@@ -525,7 +532,9 @@ void XtcReaderActivity::syncPageViewport(const uint32_t page, const uint16_t pag
 void XtcReaderActivity::markPageChanged(const uint32_t page) {
   pageEntry = PageEntry::Top;
   viewportDirty.store(true, std::memory_order_release);
-  pendingProgressPage.store(page, std::memory_order_release);
+  if (xtc && page < xtc->getPageCount()) {
+    pendingProgressPage.store(page, std::memory_order_release);
+  }
 }
 #endif
 
@@ -569,7 +578,7 @@ void XtcReaderActivity::onExit() {
 #if XTC_ZOOM_SUPPORTED
   closing.store(true, std::memory_order_release);
   const uint32_t pending = pendingProgressPage.exchange(UINT32_MAX, std::memory_order_acq_rel);
-  if (pending != UINT32_MAX && !saveProgress(currentPage.load())) {
+  if (pending != UINT32_MAX && !saveProgress(pending)) {
     pendingProgressPage.store(pending, std::memory_order_release);
   }
   xtczoom::reset(zoom);
@@ -587,7 +596,7 @@ void XtcReaderActivity::onExit() {
 void XtcReaderActivity::prepareForSleep() {
 #if XTC_ZOOM_SUPPORTED
   const uint32_t pending = pendingProgressPage.exchange(UINT32_MAX, std::memory_order_acq_rel);
-  if (pending != UINT32_MAX && !saveProgress(currentPage.load())) {
+  if (pending != UINT32_MAX && !saveProgress(pending)) {
     pendingProgressPage.store(pending, std::memory_order_release);
   }
 #endif
@@ -849,6 +858,15 @@ bool XtcReaderActivity::pageTurn(bool isForward) {
     RenderLock lock(*this);
     if (closing.load(std::memory_order_acquire)) return false;
     if (zoom.mode == xtczoom::Mode::Normal && !isAtEndOfBook()) {
+      if (zoomPage != UINT32_MAX && (zoomPage != currentPage.load() || viewportDirty.load(std::memory_order_acquire))) {
+        xtc::PageInfo pageInfo;
+        if (!xtc->getPageInfo(currentPage.load(), pageInfo)) {
+          LOG_ERR("XTR", "Failed to get page %lu info: %s", currentPage.load(),
+                  xtc::errorToString(xtc->getLastError()));
+        } else if (pageInfo.width > pageViewportBounds(pageInfo.bitDepth).width) {
+          return false;
+        }
+      }
       if (zoomPage == currentPage.load() && !viewportDirty.load(std::memory_order_acquire) &&
           zoom.viewport.imageWidth > zoom.viewport.viewportWidth &&
           xtczoom::panRotated(zoom.viewport, isForward) == xtczoom::PanResult::Moved) {
@@ -864,6 +882,7 @@ bool XtcReaderActivity::pageTurn(bool isForward) {
   }
   return changed;
 #else
+  RenderLock lock(*this);
   uint32_t page = currentPage.load();
   if (isForward) {
     if (page < xtc->getPageCount()) {
@@ -958,6 +977,7 @@ bool XtcReaderActivity::skipPages(int amount) {
   }
   return changed;
 #else
+  RenderLock lock(*this);
   const int newPage =
       std::clamp(static_cast<int>(currentPage.load()) + amount, 0, static_cast<int>(xtc->getPageCount()));
   if (newPage != static_cast<int>(currentPage.load())) {
@@ -998,9 +1018,11 @@ bool XtcReaderActivity::remotePageTurn(bool forward, bool chapter) {
   return changed;
 #else
   if (!xtc) return false;
-  if (chapter) return skipPages(forward ? 1 : -1);
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return false;
   const uint32_t page = currentPage.load();
   if ((forward && page >= xtc->getPageCount()) || (!forward && page == 0)) return false;
+  (void)chapter;
   currentPage.store(forward ? page + 1 : page - 1);
   return true;
 #endif
