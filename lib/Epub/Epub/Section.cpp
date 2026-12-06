@@ -464,6 +464,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     for (int i = startTocIndex; i < epub->getTocItemsCount(); i++) {
       auto entry = epub->getTocItem(i);
       if (entry.spineIndex != spineIndex) break;
+      // A nested entry is still a link target, it just does not force a page break.
+      if (entry.level > 0 && epub->tocBreaksOnlyTopLevel()) continue;
       if (!entry.anchor.empty()) {
         tocAnchors.push_back(std::move(entry.anchor));
       }

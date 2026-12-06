@@ -92,6 +92,9 @@ class Epub {
   int getSpineItemsCount() const;
   int getTocItemsCount() const;
   int getTocIndexForSpineIndex(int spineIndex) const;
+  // Every TOC entry with an anchor starts a new page, except in books whose chapters nest deeply and carry many
+  // small titled sections (FB2): there only top-level entries do.
+  bool tocBreaksOnlyTopLevel() const;
   size_t getCumulativeSpineItemSize(int spineIndex) const;
   // First spine index whose cumulative size reaches `bytes`, or -1 past the end.
   int getSpineIndexForSize(size_t bytes) const;
