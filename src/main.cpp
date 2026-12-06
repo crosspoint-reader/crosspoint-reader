@@ -20,6 +20,9 @@
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
 #include <WiFi.h>
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include <PiccoTailnet.h>
+#endif
 #include <XteinkDetect.h>
 #ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
 #include <BuiltinFontsShared.generated.h>
@@ -509,31 +512,67 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
 // screen is up, so the reader's memory is free and nothing is drawn afterwards.
-static void syncBookOnSleep(const bool allowNetwork) {
-  if (!syncEngine::sleepSyncPending()) return;
+static bool syncBookOnSleep(const bool allowNetwork) {
+  if (!syncEngine::sleepSyncPending()) return true;
   if (!allowNetwork) {
     LOG_INF("SLP", "Sync on sleep skipped: network not allowed");
-    return;
+    return true;
   }
 #if FREEINK_DEVICE_PICCO
   // The USB charge strip redraws from the framebuffer, which the sync borrows.
   if (gpio.isUsbConnected()) {
     LOG_INF("SLP", "Sync on sleep skipped on USB power");
-    return;
+    return true;
   }
 #endif
-  if (!joinWifiForSleep(false)) return;
+  const uint32_t sleepSyncStartedAt = millis();
+  if (!joinWifiForSleep(false)) {
+    LOG_INF("SLP", "Sleep sync WiFi failed after %lu ms", static_cast<unsigned long>(millis() - sleepSyncStartedAt));
+    return true;
+  }
+  LOG_INF("SLP", "Sleep sync WiFi ready after %lu ms", static_cast<unsigned long>(millis() - sleepSyncStartedAt));
   {
     RenderLock lock;
     GfxRenderer::FrameBufferLoan loan(renderer);
-    if (!syncEngine::prepareSleepSync()) return;
+    if (!syncEngine::prepareSleepSync()) return true;
   }
-  // Other boards run the network without the render lock, as the manual sync does.
-#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
-  RenderLock lock;
-  GfxRenderer::FrameBufferLoan loan(renderer);
+#ifdef CROSSPOINT_PICCO_TAILNET
+  const bool privateSync = KOREADER_STORE.getUseTailscale();
+  bool connected = true;
+  if (privateSync) {
+    piccoTailnet::beginSleepBudget();
+    const uint32_t startedAt = millis();
+    auto status = piccoTailnet::StartStatus::Failed;
+    if (piccoTailnet::beginStart(KOREADER_STORE.getBaseUrl())) {
+      while ((status = piccoTailnet::pollStart()) == piccoTailnet::StartStatus::Waiting) delay(50);
+    }
+    connected = status == piccoTailnet::StartStatus::Connected;
+    LOG_INF("SLP", "Sleep tailnet connect=%d in %lu ms", connected, static_cast<unsigned long>(millis() - startedAt));
+  }
+  if (connected)
 #endif
-  syncEngine::syncOnSleep();
+  {
+    // Other boards run the network without the render lock, as the manual sync does.
+#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+    RenderLock lock;
+    GfxRenderer::FrameBufferLoan loan(renderer);
+#endif
+    const uint32_t syncStartedAt = millis();
+    syncEngine::syncOnSleep();
+    LOG_INF("SLP", "Sleep sync exchange took %lu ms", static_cast<unsigned long>(millis() - syncStartedAt));
+  }
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (privateSync) {
+    const uint32_t stopStartedAt = millis();
+    const bool stopped = piccoTailnet::stop();
+    if (!stopped) LOG_ERR("SLP", "Sleep tailnet stop failed; entering deep sleep");
+    LOG_INF("SLP", "Sleep tailnet stop took %lu ms", static_cast<unsigned long>(millis() - stopStartedAt));
+    piccoTailnet::endSleepBudget();
+    if (!stopped) return false;
+  }
+#endif
+  LOG_INF("SLP", "Sleep sync total took %lu ms", static_cast<unsigned long>(millis() - sleepSyncStartedAt));
+  return true;
 }
 
 #if FREEINK_DEVICE_PICCO
@@ -615,17 +654,17 @@ void enterDeepSleep(bool fromTimeout = false) {
     Storage.remove(SLEEP_FRAME_FILE);
   }
 
-  syncBookOnSleep(bluetoothStopped);
+  const bool tunnelStopped = syncBookOnSleep(bluetoothStopped);
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
-  if (WiFi.getMode() != WIFI_MODE_NULL) {
+  if (tunnelStopped && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
   }
 
 #if FREEINK_DEVICE_PICCO
-  const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+  const bool wakeOnHeldButton = tunnelStopped && holdSleepWhileUsbPowered();
 #else
   const bool wakeOnHeldButton = false;
 #endif

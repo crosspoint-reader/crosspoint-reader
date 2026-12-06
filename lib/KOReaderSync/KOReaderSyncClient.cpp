@@ -177,7 +177,19 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   }
   applyCustomHeaders(http);
   applyAuthHeaders(http);
+#if defined(CROSSPOINT_PICCO_TAILNET)
+  std::string response;
+  const int httpCode = http.GET(
+      [&](const uint8_t* data, size_t length) {
+        response.append(reinterpret_cast<const char*>(data), length);
+        return true;
+      },
+      piccoTailnet::sleepBudgetExpired);
+  if (http.aborted()) return NETWORK_ERROR;
+#else
   const int httpCode = http.GET();
+  const auto& response = http.getString();
+#endif
   lastHttpCode = httpCode;
 
   LOG_DBG("KOSync", "Get progress response: %d", httpCode);
@@ -198,7 +210,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 
   if (httpCode >= 200 && httpCode < 300) {
     JsonDocument doc;
-    const DeserializationError error = deserializeJson(doc, http.getString().c_str());
+    const DeserializationError error = deserializeJson(doc, response.c_str());
     http.end();
 
     if (error) {
@@ -320,7 +332,14 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   applyCustomHeaders(http);
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
+#if defined(CROSSPOINT_PICCO_TAILNET)
+  const int httpCode = http.sendRequest(
+      "PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(), [](const uint8_t*, size_t) { return true; },
+      piccoTailnet::sleepBudgetExpired);
+  if (http.aborted()) return NETWORK_ERROR;
+#else
   const int httpCode = http.sendRequest("PUT", body);
+#endif
   http.end();
   lastHttpCode = httpCode;
 

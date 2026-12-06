@@ -11,8 +11,9 @@ std::string failClear;
 
 bool tailtiny_has_saved_identity() {
   const auto& identity = storage["microlink"];
-  return identity.count("machine_pri") && identity.at("machine_pri") == 32 && identity.count("wg_private") &&
-         identity.at("wg_private") == 32 && identity.count("disco_pri") && identity.at("disco_pri") == 32;
+  return identity.count("machine_pri") && identity.at("machine_pri") == 32 &&
+         identity.count("wg_private") && identity.at("wg_private") == 32 &&
+         identity.count("disco_pri") && identity.at("disco_pri") == 32;
 }
 
 esp_err_t tailtiny_forget_identity() {

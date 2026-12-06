@@ -179,9 +179,6 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     KOREADER_STORE.saveToFile();
     requestUpdate();
   } else if (index == IDX_SYNC_ON_SLEEP) {
-#ifdef CROSSPOINT_PICCO_TAILNET
-    if (KOREADER_STORE.getUseTailscale()) return;
-#endif
     KOREADER_STORE.setSyncOnSleep(!KOREADER_STORE.getSyncOnSleep());
     KOREADER_STORE.saveToFile();
     requestUpdate();
@@ -247,9 +244,6 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
   }
 #endif
   else if (index == IDX_SIGN_UP) {
-#ifdef CROSSPOINT_PICCO_TAILNET
-    if (KOREADER_STORE.getUseTailscale()) return;
-#endif
     if (!KOREADER_STORE.hasCredentials()) return;
     startActivityForResult(
         std::make_unique<KOReaderAuthActivity>(renderer, mappedInput, KOReaderAuthActivity::Mode::SIGN_UP),
@@ -298,8 +292,6 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
       rowValues_[i] =
           KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);
 #ifdef CROSSPOINT_PICCO_TAILNET
-    } else if (i == IDX_SYNC_ON_SLEEP && KOREADER_STORE.getUseTailscale()) {
-      rowValues_[i] = tr(STR_TAILNET_SLEEP_UNAVAILABLE);
     } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY ||
                i == IDX_FORGET_TAILNET) {
       rowValues_[i].clear();
@@ -316,11 +308,7 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
   }
   GUI.setCheckboxRow(rowItems_[IDX_SEND_METADATA], KOREADER_STORE.getSendMetadata());
   GUI.setCheckboxRow(rowItems_[IDX_SYNC_CLIPPINGS], KOREADER_STORE.getSyncClippings());
-#ifdef CROSSPOINT_PICCO_TAILNET
-  rowItems_[IDX_SYNC_ON_SLEEP].toggle = false;
-  if (!KOREADER_STORE.getUseTailscale())
-#endif
-    GUI.setCheckboxRow(rowItems_[IDX_SYNC_ON_SLEEP], KOREADER_STORE.getSyncOnSleep());
+  GUI.setCheckboxRow(rowItems_[IDX_SYNC_ON_SLEEP], KOREADER_STORE.getSyncOnSleep());
 #ifdef CROSSPOINT_PICCO_TAILNET
   GUI.setCheckboxRow(rowItems_[IDX_USE_TAILSCALE], KOREADER_STORE.getUseTailscale());
 #endif

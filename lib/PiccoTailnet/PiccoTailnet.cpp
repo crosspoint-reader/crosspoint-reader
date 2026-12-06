@@ -33,6 +33,20 @@ constexpr uint32_t writeTimeoutMs = 3000;
 std::array<char, 128> enrollmentKey{};
 tailtiny_t* session = nullptr;
 bool stopPending = false;
+bool sleepBudgetActive = false;
+uint32_t sleepBudgetStartedAt = 0;
+
+uint32_t remainingSleepBudget() {
+  if (!sleepBudgetActive) return UINT32_MAX;
+  const uint32_t elapsed = millis() - sleepBudgetStartedAt;
+  return elapsed < registrationTimeoutMs ? registrationTimeoutMs - elapsed : 0;
+}
+
+uint32_t boundedTimeout(uint32_t timeout) {
+  const uint32_t remaining = remainingSleepBudget();
+  return remaining < timeout ? remaining : timeout;
+}
+
 enum class StartPhase { Idle, Resolving, Connecting };
 enum class DnsStatus { Pending, Resolved, Failed };
 StartPhase startPhase = StartPhase::Idle;
@@ -126,6 +140,8 @@ class TunnelClient final : public Client {
     const int fd = tailtiny_tcp_fd(socket);
     if (fd < 0) return 0;
     const uint32_t startedAt = millis();
+    const uint32_t timeoutMs = boundedTimeout(writeTimeoutMs);
+    if (!timeoutMs) return 0;
     while (true) {
       const int sent = ::send(fd, buffer, length, MSG_DONTWAIT);
       if (sent >= 0) return static_cast<size_t>(sent);
@@ -134,8 +150,8 @@ class TunnelClient final : public Client {
         return 0;
       }
       const uint32_t elapsed = millis() - startedAt;
-      if (elapsed >= writeTimeoutMs) return 0;
-      const uint32_t remaining = writeTimeoutMs - elapsed;
+      if (elapsed >= timeoutMs) return 0;
+      const uint32_t remaining = timeoutMs - elapsed;
       timeval timeout{static_cast<time_t>(remaining / 1000), static_cast<suseconds_t>((remaining % 1000) * 1000)};
       fd_set writable;
       FD_ZERO(&writable);
@@ -184,7 +200,9 @@ class TunnelClient final : public Client {
     if (!peerAddress || port != peerPort || !session || !tailtiny_is_connected(session) || !hasPeer(peerAddress)) {
       return 0;
     }
-    socket = tailtiny_tcp_connect(session, peerAddress, port, connectionTimeoutMs);
+    const uint32_t timeoutMs = boundedTimeout(connectionTimeoutMs);
+    if (!timeoutMs) return 0;
+    socket = tailtiny_tcp_connect(session, peerAddress, port, timeoutMs);
     return socket != nullptr;
   }
 
@@ -207,7 +225,10 @@ TunnelClient transport;
 bool beginNode(const char* authKey, uint32_t syncPeer, void (*loginCallback)(const char*, void*) = nullptr) {
   if (stopPending && !stop()) return false;
   if (session || WiFi.status() != WL_CONNECTED) return false;
-  if (trustedtime::trustedNow() == 0 && !trustedtime::syncNow(5000)) return false;
+  if (trustedtime::trustedNow() == 0) {
+    const uint32_t timeoutMs = boundedTimeout(5000);
+    if (!timeoutMs || !trustedtime::syncNow(timeoutMs)) return false;
+  }
 
   tailtiny_config_t config{};
   config.auth_key = authKey;
@@ -228,7 +249,7 @@ bool beginNode(const char* authKey, uint32_t syncPeer, void (*loginCallback)(con
 bool connectNode(const char* authKey, uint32_t syncPeer = 0) {
   if (!beginNode(authKey, syncPeer)) return false;
   const uint32_t startedAt = millis();
-  while (millis() - startedAt < registrationTimeoutMs) {
+  while (millis() - startedAt < registrationTimeoutMs && remainingSleepBudget()) {
     if (tailtiny_is_connected(session)) {
       logMemory("joined");
       return true;
@@ -281,9 +302,18 @@ bool enroll(const std::string& authKey) {
   return joined && !session && saveEnrollment();
 }
 
+void beginSleepBudget() {
+  sleepBudgetStartedAt = millis();
+  sleepBudgetActive = true;
+}
+
+void endSleepBudget() { sleepBudgetActive = false; }
+
+bool sleepBudgetExpired() { return remainingSleepBudget() == 0; }
+
 bool beginStart(const std::string& serverUrl) {
-  if (startPhase != StartPhase::Idle || session || stopPending || !isEnrolled() || WiFi.status() != WL_CONNECTED ||
-      !serverUrl.starts_with("https://") || serverUrl.size() > UINT16_MAX) {
+  if (sleepBudgetExpired() || startPhase != StartPhase::Idle || session || stopPending || !isEnrolled() ||
+      WiFi.status() != WL_CONNECTED || !serverUrl.starts_with("https://") || serverUrl.size() > UINT16_MAX) {
     return false;
   }
 
@@ -324,7 +354,7 @@ bool beginStart(const std::string& serverUrl) {
 StartStatus pollStart() {
   const uint32_t elapsed = millis() - startTime;
   if (startPhase == StartPhase::Idle || stopPending || WiFi.status() != WL_CONNECTED ||
-      elapsed >= registrationTimeoutMs) {
+      elapsed >= registrationTimeoutMs || sleepBudgetExpired()) {
     return StartStatus::Failed;
   }
   if (startPhase == StartPhase::Resolving) {
@@ -387,7 +417,9 @@ bool configureHttp(freeink::SecureHttpClient& http, const std::string& url, bool
     http.setInsecure();
     return true;
   }
-  if (!session || !tailtiny_is_connected(session) || !url.starts_with("https://")) return false;
+  const uint32_t remaining = remainingSleepBudget();
+  if (!remaining || !session || !tailtiny_is_connected(session) || !url.starts_with("https://")) return false;
+  if (sleepBudgetActive) http.setTimeout(remaining);
   http.setTransport(&transport);
   http.setCACert(piccoPublicRoots);
   return true;
