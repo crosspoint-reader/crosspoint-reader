@@ -6,6 +6,9 @@
 #include <Logging.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include <PiccoTailnet.h>
+#endif
 #include <esp_wifi.h>
 
 #include <algorithm>
@@ -131,6 +134,21 @@ void KOReaderSyncActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (KOREADER_STORE.getUseTailscale()) {
+    if (!piccoTailnet::start(KOREADER_STORE.getBaseUrl())) {
+      tailnetStarted = !piccoTailnet::stop();
+      {
+        RenderLock lock(*this);
+        state = SYNC_FAILED;
+        statusMessage = tr(STR_TAILNET_START_FAILED);
+      }
+      requestUpdate(true);
+      return;
+    }
+    tailnetStarted = true;
+  }
+#endif
   {
     RenderLock lock(*this);
     state = SYNCING;
@@ -313,8 +331,13 @@ void KOReaderSyncActivity::performUpload() {
     result = syncEngine::push(progress);
   }
 
-  // Drop the radio while user reads the result; full teardown happens at silent reboot.
+  // Drop the radio while the user reads the result, after tunnel teardown.
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (tailnetStarted) tailnetStarted = !piccoTailnet::stop();
+  if (!tailnetStarted) esp_wifi_stop();
+#else
   esp_wifi_stop();
+#endif
 
   if (result != KOReaderSyncClient::OK) {
     {
@@ -368,6 +391,13 @@ void KOReaderSyncActivity::onEnter() {
 void KOReaderSyncActivity::onExit() {
   Activity::onExit();
 
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (tailnetStarted && !piccoTailnet::stop()) {
+    silentRestartToReader();
+    return;
+  }
+  tailnetStarted = false;
+#endif
   if (wifiActivated) {
     WiFi.disconnect(false);
     delay(30);

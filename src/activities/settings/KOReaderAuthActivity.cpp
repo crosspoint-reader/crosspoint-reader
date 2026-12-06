@@ -4,6 +4,9 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <WiFi.h>
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include <PiccoTailnet.h>
+#endif
 
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncClient.h"
@@ -32,7 +35,22 @@ void KOReaderAuthActivity::onWifiSelectionComplete(const bool success) {
   }
   requestUpdate();
 
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (KOREADER_STORE.getUseTailscale() && (!piccoTailnet::start(KOREADER_STORE.getBaseUrl()))) {
+    piccoTailnet::stop();
+    {
+      RenderLock lock(*this);
+      state = FAILED;
+      errorMessage = tr(STR_TAILNET_START_FAILED);
+    }
+    requestUpdate();
+    return;
+  }
+#endif
   performAuthentication();
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (KOREADER_STORE.getUseTailscale()) piccoTailnet::stop();
+#endif
 }
 
 void KOReaderAuthActivity::performAuthentication() {
@@ -69,6 +87,12 @@ void KOReaderAuthActivity::onEnter() {
 
 void KOReaderAuthActivity::onExit() {
   Activity::onExit();
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (KOREADER_STORE.getUseTailscale() && !piccoTailnet::stop()) {
+    silentRestart();
+    return;
+  }
+#endif
 
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);

@@ -3,6 +3,10 @@
 #include <GfxRenderer.h>
 #include <HttpHeader.h>
 #include <I18n.h>
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include <PiccoTailnet.h>
+#include <WiFi.h>
+#endif
 
 #include <memory>
 #include <string>
@@ -12,6 +16,11 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include "SilentRestart.h"
+#include "TailnetJoinActivity.h"
+#include "activities/network/WifiSelectionActivity.h"
+#endif
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -30,12 +39,32 @@ constexpr int IDX_SYNC_CLIPPINGS = 9;
 constexpr int IDX_SYNC_ON_SLEEP = 10;
 constexpr int IDX_SIGN_UP = 11;
 constexpr int IDX_AUTHENTICATE = 12;
+#ifdef CROSSPOINT_PICCO_TAILNET
+constexpr int IDX_USE_TAILSCALE = 13;
+constexpr int IDX_JOIN_TAILNET = 14;
+constexpr int IDX_JOIN_TAILNET_KEY = 15;
+#endif
 
-constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {
-    StrId::STR_USERNAME,        StrId::STR_PASSWORD,        StrId::STR_SYNC_SERVER_URL,   StrId::STR_SERVER_TYPE,
-    StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2, StrId::STR_DOCUMENT_MATCHING, StrId::STR_SEND_METADATA,
-    StrId::STR_SYNC_BEHAVIOR,   StrId::STR_SYNC_CLIPPINGS,  StrId::STR_SYNC_ON_SLEEP,     StrId::STR_SIGN_UP,
-    StrId::STR_AUTHENTICATE};
+constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_USERNAME,
+                                                                   StrId::STR_PASSWORD,
+                                                                   StrId::STR_SYNC_SERVER_URL,
+                                                                   StrId::STR_SERVER_TYPE,
+                                                                   StrId::STR_CUSTOM_HEADER_1,
+                                                                   StrId::STR_CUSTOM_HEADER_2,
+                                                                   StrId::STR_DOCUMENT_MATCHING,
+                                                                   StrId::STR_SEND_METADATA,
+                                                                   StrId::STR_SYNC_BEHAVIOR,
+                                                                   StrId::STR_SYNC_CLIPPINGS,
+                                                                   StrId::STR_SYNC_ON_SLEEP,
+                                                                   StrId::STR_SIGN_UP,
+                                                                   StrId::STR_AUTHENTICATE
+#ifdef CROSSPOINT_PICCO_TAILNET
+                                                                   ,
+                                                                   StrId::STR_USE_TAILSCALE,
+                                                                   StrId::STR_JOIN_TAILNET,
+                                                                   StrId::STR_TAILNET_JOIN_KEY
+#endif
+};
 
 constexpr int SERVER_TYPE_ITEMS = 3;
 constexpr StrId serverTypeNames[SERVER_TYPE_ITEMS] = {StrId::STR_CROSSPOINT, StrId::STR_KOSYNC_SERVER,
@@ -148,10 +177,65 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     KOREADER_STORE.saveToFile();
     requestUpdate();
   } else if (index == IDX_SYNC_ON_SLEEP) {
+#ifdef CROSSPOINT_PICCO_TAILNET
+    if (KOREADER_STORE.getUseTailscale()) return;
+#endif
     KOREADER_STORE.setSyncOnSleep(!KOREADER_STORE.getSyncOnSleep());
     KOREADER_STORE.saveToFile();
     requestUpdate();
-  } else if (index == IDX_SIGN_UP) {
+  }
+#ifdef CROSSPOINT_PICCO_TAILNET
+  else if (index == IDX_USE_TAILSCALE) {
+    KOREADER_STORE.setUseTailscale(!KOREADER_STORE.getUseTailscale());
+    KOREADER_STORE.saveToFile();
+    requestUpdate();
+  } else if (index == IDX_JOIN_TAILNET || index == IDX_JOIN_TAILNET_KEY) {
+    const auto join = [this, index](wifi_mode_t previousWifiMode) {
+      if (index == IDX_JOIN_TAILNET) {
+        startActivityForResult(std::make_unique<TailnetJoinActivity>(renderer, mappedInput, previousWifiMode),
+                               [](const ActivityResult&) {});
+        return;
+      }
+      startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_TAILNET_AUTH_KEY),
+                                                                     "", 256, InputType::Password),
+                             [this, previousWifiMode](const ActivityResult& result) {
+                               if (result.isCancelled) {
+                                 if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                                 return;
+                               }
+                               const auto& key = std::get<KeyboardResult>(result.data).text;
+                               const bool joined = !key.empty() && piccoTailnet::enroll(key);
+                               if (!piccoTailnet::stop()) {
+                                 silentRestart();
+                                 return;
+                               }
+                               if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                               const char* options[] = {tr(STR_DONE)};
+                               optionPopup.showMessage(tr(STR_JOIN_TAILNET),
+                                                       (joined ? tr(STR_TAILNET_JOINED) : tr(STR_TAILNET_JOIN_FAILED)),
+                                                       options, 1, 0, nullptr);
+                               requestUpdate();
+                             });
+    };
+    const auto previousWifiMode = WiFi.getMode();
+    if (WiFi.status() == WL_CONNECTED) {
+      join(previousWifiMode);
+    } else {
+      startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+                             [join, previousWifiMode](const ActivityResult& result) {
+                               if (result.isCancelled) {
+                                 if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                                 return;
+                               }
+                               join(previousWifiMode);
+                             });
+    }
+  }
+#endif
+  else if (index == IDX_SIGN_UP) {
+#ifdef CROSSPOINT_PICCO_TAILNET
+    if (KOREADER_STORE.getUseTailscale()) return;
+#endif
     if (!KOREADER_STORE.hasCredentials()) return;
     startActivityForResult(
         std::make_unique<KOReaderAuthActivity>(renderer, mappedInput, KOReaderAuthActivity::Mode::SIGN_UP),
@@ -199,6 +283,12 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
     } else if (i == IDX_MATCH_METHOD) {
       rowValues_[i] =
           KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);
+#ifdef CROSSPOINT_PICCO_TAILNET
+    } else if (i == IDX_SYNC_ON_SLEEP && KOREADER_STORE.getUseTailscale()) {
+      rowValues_[i] = tr(STR_TAILNET_SLEEP_UNAVAILABLE);
+    } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY) {
+      rowValues_[i].clear();
+#endif
     } else if (i == IDX_SEND_METADATA || i == IDX_SYNC_CLIPPINGS || i == IDX_SYNC_ON_SLEEP) {
       rowValues_[i].clear();
     } else if (i == IDX_SYNC_BEHAVIOR) {
@@ -211,7 +301,14 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
   }
   GUI.setCheckboxRow(rowItems_[IDX_SEND_METADATA], KOREADER_STORE.getSendMetadata());
   GUI.setCheckboxRow(rowItems_[IDX_SYNC_CLIPPINGS], KOREADER_STORE.getSyncClippings());
-  GUI.setCheckboxRow(rowItems_[IDX_SYNC_ON_SLEEP], KOREADER_STORE.getSyncOnSleep());
+#ifdef CROSSPOINT_PICCO_TAILNET
+  rowItems_[IDX_SYNC_ON_SLEEP].toggle = false;
+  if (!KOREADER_STORE.getUseTailscale())
+#endif
+    GUI.setCheckboxRow(rowItems_[IDX_SYNC_ON_SLEEP], KOREADER_STORE.getSyncOnSleep());
+#ifdef CROSSPOINT_PICCO_TAILNET
+  GUI.setCheckboxRow(rowItems_[IDX_USE_TAILSCALE], KOREADER_STORE.getUseTailscale());
+#endif
 
   fui::ListProps props;
   props.items = rowItems_;

@@ -5,6 +5,10 @@
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 #include <Memory.h>
+#if defined(CROSSPOINT_PICCO_TAILNET)
+#include <PiccoTailnet.h>
+#include <PiccoTlsMemory.h>
+#endif
 #include <strings.h>
 
 #include <cstring>
@@ -16,7 +20,9 @@ SyncRequest::SyncRequest() {
   buffer = makeUniqueNoThrow<char[]>(BUFFER_SIZE).release();
 #endif
   http = makeUniqueNoThrow<freeink::SecureHttpClient>();
+#if !defined(CROSSPOINT_PICCO_TAILNET)
   if (http) http->setInsecure();
+#endif
 }
 
 SyncRequest::~SyncRequest() {
@@ -66,6 +72,13 @@ bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocu
 
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
   doc.clear();
+#if defined(CROSSPOINT_PICCO_TAILNET)
+  const bool useTailscale = KOREADER_STORE.getUseTailscale();
+  const piccoTlsMemory::HttpsScope memoryScope(useTailscale);
+  if (!piccoTailnet::configureHttp(*http, url, useTailscale)) return false;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return false;
+#endif
   if (!http->begin(url)) {
     LOG_ERR("SYNC", "Invalid sync URL");
     return false;

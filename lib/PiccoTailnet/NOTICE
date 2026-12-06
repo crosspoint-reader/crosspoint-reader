@@ -1,0 +1,3 @@
+public-roots.pem is the unmodified CA bundle from Certifi 2026.11.20.
+https://pypi.org/project/certifi/2026.11.20/
+See LICENSE.certifi.
