@@ -33,14 +33,17 @@ single tap to act without waiting for a possible second tap.
 
 ## XTC and XTCH reader modes
 
-In Normal mode on all supported devices, a page wider than the screen is scaled
-down to fit the screen width. Pages that already fit are unchanged. If a scaled
+In Normal mode on the Xteink X3 and original X4, a page wider than the screen is
+scaled down to fit the screen width. Pages that already fit are unchanged. If a scaled
 page is at most 10 pixels taller than the available screen area, it is scaled a
 little further to fit and centered. For taller pages, the page-turn buttons move
 through the page by about half the screen height. At the bottom, the next press
 opens the next page at its top. At the top, a backward press opens the previous
 page at its bottom. Bluetooth remote page turns still change pages without
 panning.
+
+On other devices, oversized pages are not automatically scaled or panned; page
+turns continue to change pages.
 
 The explicit Zoom and Rotation modes are available on the **Xteink X3 and original X4** e-readers,
 including X3 units that use the newer UC8279 display controller. They are not

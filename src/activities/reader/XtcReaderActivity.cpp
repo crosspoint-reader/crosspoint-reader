@@ -90,8 +90,6 @@ void XtcReaderActivity::openChapterSelection(const bool returnToMenu) {
 #else
           (void)returnToMenu;
           if (!result.isCancelled) {
-            autoBottomPage.store(UINT32_MAX, std::memory_order_release);
-            autoFitPage.store(UINT32_MAX, std::memory_order_release);
             currentPage.store(std::get<PageResult>(result.data).page);
             requestUpdate();
           }
@@ -486,28 +484,17 @@ bool XtcReaderActivity::handleZoomInput() {
 
 #endif
 
+#if XTC_ZOOM_SUPPORTED
 void XtcReaderActivity::syncPageViewport(const uint32_t page, const uint16_t pageWidth, const uint16_t pageHeight,
                                          const uint8_t bitDepth) {
   const ViewportBounds bounds = pageViewportBounds(bitDepth);
   bool force = viewportDirty.exchange(false, std::memory_order_acq_rel);
-#if !XTC_ZOOM_SUPPORTED
-  force |= autoBottomPage.load(std::memory_order_acquire) == page;
-#endif
   if (!force && zoomPage == page && zoom.viewport.imageWidth == pageWidth && zoom.viewport.imageHeight == pageHeight &&
       zoom.viewport.viewportWidth == bounds.width && zoom.viewport.viewportHeight == bounds.height &&
       zoom.viewport.originX == bounds.originX && zoom.viewport.originY == bounds.originY) {
-#if !XTC_ZOOM_SUPPORTED
-    autoFitPage.store(pageWidth > bounds.width ? page : UINT32_MAX, std::memory_order_release);
-#endif
     return;
   }
 
-#if !XTC_ZOOM_SUPPORTED
-  uint32_t bottomPage = page;
-  pageEntry = autoBottomPage.compare_exchange_strong(bottomPage, UINT32_MAX, std::memory_order_acq_rel)
-                  ? PageEntry::Bottom
-                  : PageEntry::Top;
-#endif
   switch (zoom.mode) {
     case xtczoom::Mode::Normal:
       if (pageWidth > bounds.width) {
@@ -533,12 +520,8 @@ void XtcReaderActivity::syncPageViewport(const uint32_t page, const uint16_t pag
   }
   pageEntry = PageEntry::Top;
   zoomPage = page;
-#if !XTC_ZOOM_SUPPORTED
-  autoFitPage.store(pageWidth > bounds.width ? page : UINT32_MAX, std::memory_order_release);
-#endif
 }
 
-#if XTC_ZOOM_SUPPORTED
 void XtcReaderActivity::markPageChanged(const uint32_t page) {
   pageEntry = PageEntry::Top;
   viewportDirty.store(true, std::memory_order_release);
@@ -628,9 +611,7 @@ void XtcReaderActivity::renderBook() {
     }
   }
 #else
-  if ((autoFitPage.load(std::memory_order_acquire) != page || lastSavedPage != page) && saveProgress(page)) {
-    lastSavedPage = page;
-  }
+  saveProgress(page);
 #endif
 }
 
@@ -696,6 +677,7 @@ XtcReaderActivity::StatusBarBand XtcReaderActivity::getStatusBarBand(const Statu
   return band;
 }
 
+#if XTC_ZOOM_SUPPORTED
 XtcReaderActivity::ViewportBounds XtcReaderActivity::pageViewportBounds(const uint8_t bitDepth) const {
   const int screenWidth = renderer.getScreenWidth();
   const int screenHeight = renderer.getScreenHeight();
@@ -725,6 +707,7 @@ XtcReaderActivity::ViewportBounds XtcReaderActivity::pageViewportBounds(const ui
   }
   return bounds;
 }
+#endif
 
 void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const StatusBarOverlayPosition position,
                                                const uint32_t page) const {
@@ -759,7 +742,9 @@ void XtcReaderActivity::renderPage(const uint32_t page) {
   const uint16_t pageWidth = pageInfo.width;
   const uint16_t pageHeight = pageInfo.height;
   const uint8_t bitDepth = pageInfo.bitDepth;
+#if XTC_ZOOM_SUPPORTED
   syncPageViewport(page, pageWidth, pageHeight, bitDepth);
+#endif
 
   const size_t pageBufferSize = xtcpage::bufferBytes(pageWidth, pageHeight, bitDepth);
   auto pageBuffer = makeUniqueNoThrow<uint8_t[]>(pageBufferSize);
@@ -783,15 +768,13 @@ void XtcReaderActivity::renderPage(const uint32_t page) {
 
   const auto renderCurrentPass = [&](const xtcpage::RenderPass pass) {
     const auto drawPixel = [&](uint16_t x, uint16_t y, bool black) { renderer.drawPixel(x, y, black); };
-    const bool useViewport =
 #if XTC_ZOOM_SUPPORTED
-        zoom.mode != xtczoom::Mode::Normal ||
-#endif
-        pageWidth > zoom.viewport.viewportWidth;
+    const bool useViewport = zoom.mode != xtczoom::Mode::Normal || pageWidth > zoom.viewport.viewportWidth;
     if (useViewport) {
       return xtcpage::renderViewportPass(pageBuffer.get(), pageBufferSize, pageWidth, pageHeight, bitDepth,
                                          zoom.viewport, pass, drawPixel);
     }
+#endif
     return xtcpage::renderPass(pageBuffer.get(), pageBufferSize, pageWidth, pageHeight, bitDepth, pass,
                                static_cast<uint16_t>(renderer.getScreenWidth()),
                                static_cast<uint16_t>(renderer.getScreenHeight()), drawPixel);
@@ -882,24 +865,12 @@ bool XtcReaderActivity::pageTurn(bool isForward) {
   return changed;
 #else
   uint32_t page = currentPage.load();
-  if (autoFitPage.load(std::memory_order_acquire) == page) {
-    RenderLock lock(*this);
-    if (autoFitPage.load(std::memory_order_acquire) == currentPage.load() &&
-        xtczoom::panRotated(zoom.viewport, isForward) == xtczoom::PanResult::Moved) {
-      return false;
-    }
-    page = currentPage.load();
-  }
   if (isForward) {
     if (page < xtc->getPageCount()) {
-      autoBottomPage.store(UINT32_MAX, std::memory_order_release);
-      autoFitPage.store(UINT32_MAX, std::memory_order_release);
       currentPage.store(page + 1);
       return true;
     }
   } else if (page > 0) {
-    autoBottomPage.store(page - 1, std::memory_order_release);
-    autoFitPage.store(UINT32_MAX, std::memory_order_release);
     currentPage.store(page - 1);
     return true;
   }
@@ -990,8 +961,6 @@ bool XtcReaderActivity::skipPages(int amount) {
   const int newPage =
       std::clamp(static_cast<int>(currentPage.load()) + amount, 0, static_cast<int>(xtc->getPageCount()));
   if (newPage != static_cast<int>(currentPage.load())) {
-    autoBottomPage.store(UINT32_MAX, std::memory_order_release);
-    autoFitPage.store(UINT32_MAX, std::memory_order_release);
     currentPage.store(static_cast<uint32_t>(newPage));
     return true;
   }
@@ -1032,8 +1001,6 @@ bool XtcReaderActivity::remotePageTurn(bool forward, bool chapter) {
   if (chapter) return skipPages(forward ? 1 : -1);
   const uint32_t page = currentPage.load();
   if ((forward && page >= xtc->getPageCount()) || (!forward && page == 0)) return false;
-  autoBottomPage.store(UINT32_MAX, std::memory_order_release);
-  autoFitPage.store(UINT32_MAX, std::memory_order_release);
   currentPage.store(forward ? page + 1 : page - 1);
   return true;
 #endif
@@ -1053,8 +1020,6 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
   }
 #else
   const uint32_t page = xtc && xtc->getPageCount() > 0 ? xtc->getPageCount() - 1 : 0;
-  autoBottomPage.store(page, std::memory_order_release);
-  autoFitPage.store(UINT32_MAX, std::memory_order_release);
   currentPage.store(page);
 #endif
 }

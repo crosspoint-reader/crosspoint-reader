@@ -73,11 +73,13 @@ void ReaderActivity::recordPageTurnLocked(const bool forward, const bool succeed
 #endif
 
 void ReaderActivity::completeSessionRender() {
+#if XTC_ZOOM_SUPPORTED
   uint32_t pageIdentity = 0;
   if (getSessionPageIdentity(pageIdentity)) {
     readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints(), pageIdentity);
     return;
   }
+#endif
   readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
 }
 

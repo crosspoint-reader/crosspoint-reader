@@ -4280,84 +4280,43 @@ int checkUnsupportedOversizedPageNavigation() {
   XtcReaderActivity activity;
   activity.xtc->pageWidth = 1056;
   activity.xtc->pageHeight = 2400;
-  activity.syncPageViewport(0, 1056, 2400, 1);
-  if (activity.pageTurn(true) || activity.currentPage.load() != 0) {
-    return fail("First forward press on an oversized page must pan on every device");
+  if (!activity.pageTurn(true) || activity.currentPage.load() != 1) {
+    return fail("Unsupported profile must turn the oversized page on the first forward press");
   }
-  if (activity.zoom.viewport.offsetY != 396 || activity.pageTurn(true) || activity.zoom.viewport.offsetY != 408 ||
-      !activity.pageTurn(true) || activity.currentPage.load() != 1) {
-    return fail("Forward press at bottom must advance on the unsupported profile");
+  if (!activity.pageTurn(false) || activity.currentPage.load() != 0) {
+    return fail("Unsupported profile must turn back on the first backward press");
   }
-  activity.syncPageViewport(1, 1056, 2400, 1);
-  if (activity.zoom.viewport.offsetY != 0 || !activity.pageTurn(false) || activity.currentPage.load() != 0) {
-    return fail("Backward press from the top must return to the previous page");
+  return 0;
+}
+
+int checkUnsupportedOversizedUnscaledRendering() {
+  XtcReaderActivity activity;
+  activity.renderer.width = 4;
+  activity.renderer.height = 3;
+  const std::vector<uint8_t> mono(32, 0xBD);
+  if (!activity.renderCurrentPassForTest(mono.data(), mono.size(), 8, 32, 1, xtcpage::RenderPass::Mono) ||
+      activity.renderer.drawnPixels.size() != 3u) {
+    return fail("Unsupported monochrome page must draw the visible source column without scaling");
   }
-  activity.syncPageViewport(0, 1056, 2400, 1);
-  if (activity.zoom.viewport.offsetY != 408 || activity.pageTurn(false) || activity.zoom.viewport.offsetY != 396 ||
-      activity.pageTurn(false) || activity.zoom.viewport.offsetY != 0) {
-    return fail("Previous oversized page must open at the bottom and pan upward");
+  for (const auto& pixel : activity.renderer.drawnPixels) {
+    if (pixel.x != 1 || !pixel.black) return fail("Unsupported monochrome page drew an incorrect source column");
+  }
+  activity.renderer.drawnPixels.clear();
+  std::vector<uint8_t> gray(64, 0);
+  for (size_t rowByte = 0; rowByte < 4; ++rowByte) gray[4 + rowByte] = 0xFF;
+  gray[24] = 0x80;
+  if (!activity.renderCurrentPassForTest(gray.data(), gray.size(), 8, 32, 2, xtcpage::RenderPass::GrayscaleBase) ||
+      activity.renderer.drawnPixels.size() != 1u || activity.renderer.drawnPixels[0].x != 1 ||
+      activity.renderer.drawnPixels[0].y != 0 || !activity.renderer.drawnPixels[0].black) {
+    return fail("Unsupported grayscale page must draw the visible source pixel without scaling");
   }
   return 0;
 }
 
 int checkUnsupportedOversizedRemoteTurn() {
   XtcReaderActivity activity;
-  activity.syncPageViewport(0, 1056, 2400, 1);
   if (!activity.remotePageTurn(true, false) || activity.currentPage.load() != 1) {
     return fail("Remote page turn must not become an automatic viewport pan");
-  }
-  return 0;
-}
-
-int checkUnsupportedPanKeepsDwell() {
-  XtcReaderActivity activity;
-  activity.syncPageViewport(0, 1056, 2400, 1);
-  gMillis = 0;
-  gEpoch = 100;
-  activity.completeSessionRenderForTest();
-  gMillis = 5000;
-  gEpoch = 105;
-  const bool pannedAsTurn = activity.pageTurn(true);
-  activity.notePageTurn(true, pannedAsTurn);
-  activity.completeSessionRenderForTest();
-  gMillis = 10000;
-  gEpoch = 110;
-  const bool lastPan = activity.pageTurn(true);
-  activity.notePageTurn(true, lastPan);
-  activity.completeSessionRenderForTest();
-  const bool advanced = activity.pageTurn(true);
-  activity.notePageTurn(true, advanced);
-  activity.completeSessionRenderForTest();
-  if (activity.session().durationSeconds() != 10u) {
-    return fail("Automatic viewport redraw must not reset reading dwell");
-  }
-  return 0;
-}
-
-int checkUnsupportedPanAvoidsProgressRewrite() {
-  ProgressFile::reset();
-  XtcReaderActivity activity;
-  activity.syncPageViewport(0, 1056, 2400, 1);
-  activity.renderBook();
-  activity.pageTurn(true);
-  activity.renderBook();
-  if (ProgressFile::writeCount() != 1 || ProgressFile::lastWrittenPage() != 0) {
-    return fail("Panning must not rewrite unchanged XTC progress");
-  }
-  return 0;
-}
-
-int checkUnsupportedOutgoingRenderKeepsBottomEntry() {
-  XtcReaderActivity activity;
-  activity.currentPage = 1;
-  activity.syncPageViewport(1, 528, 792, 1);
-  if (!activity.pageTurn(false)) return fail("test setup could not navigate backward");
-  // An outgoing page render may finish syncing after the main task changes page.
-  activity.viewportDirty.store(true, std::memory_order_release);
-  activity.syncPageViewport(1, 528, 792, 1);
-  activity.syncPageViewport(0, 1056, 2400, 1);
-  if (activity.zoom.viewport.offsetY != 408) {
-    return fail("Outgoing render consumed the destination page's bottom entry");
   }
   return 0;
 }
@@ -5979,22 +5938,16 @@ int main(int argc, char** argv) {
   if (check == "rotation_local_remote_lock_identity") return checkRotationLocalRemoteLockAndIdentityOrdering();
 #if !XTC_ZOOM_SUPPORTED
   if (check == "unsupported_oversized_navigation") return checkUnsupportedOversizedPageNavigation();
+  if (check == "unsupported_unscaled_rendering") return checkUnsupportedOversizedUnscaledRendering();
   if (check == "unsupported_oversized_remote") return checkUnsupportedOversizedRemoteTurn();
-  if (check == "unsupported_pan_keeps_dwell") return checkUnsupportedPanKeepsDwell();
-  if (check == "unsupported_pan_progress") return checkUnsupportedPanAvoidsProgressRewrite();
-  if (check == "unsupported_outgoing_bottom_entry") return checkUnsupportedOutgoingRenderKeepsBottomEntry();
 #endif
-  if (check == "normal_half_paging" || check == "unsupported_half_paging") return checkNormalHalfViewportPaging();
-  if (check == "normal_half_status" || check == "unsupported_half_status") return checkNormalHalfPagingStatusBar();
-  if (check == "normal_small_overflow" || check == "unsupported_small_overflow") return checkSmallOverflowFit();
-  if (check == "normal_fit_width_sampling" || check == "unsupported_fit_width_sampling")
-    return checkNormalFitWidthSampling();
-  if (check == "normal_fit_width_status_bar" || check == "unsupported_fit_width_status_bar")
-    return checkNormalFitWidthStatusBar();
-  if (check == "normal_return_end_bottom" || check == "unsupported_return_end_bottom")
-    return checkNormalReturnFromEndStartsAtBottom();
-  if (check == "normal_mixed_backward" || check == "unsupported_mixed_backward")
-    return checkMixedSizeBackwardEntry();
+  if (check == "normal_half_paging") return checkNormalHalfViewportPaging();
+  if (check == "normal_half_status") return checkNormalHalfPagingStatusBar();
+  if (check == "normal_small_overflow") return checkSmallOverflowFit();
+  if (check == "normal_fit_width_sampling") return checkNormalFitWidthSampling();
+  if (check == "normal_fit_width_status_bar") return checkNormalFitWidthStatusBar();
+  if (check == "normal_return_end_bottom") return checkNormalReturnFromEndStartsAtBottom();
+  if (check == "normal_mixed_backward") return checkMixedSizeBackwardEntry();
 #if XTC_ZOOM_SUPPORTED
   if (check == "rotation_half_paging") return checkRotationHalfViewportPaging();
   if (check == "zoom_fitted_coverage") return checkZoomCoversFittedPages();
@@ -6123,25 +6076,16 @@ CHECKS = {
     "zoom_tall_coverage",
     "zoom_fit_thresholds",
     "unsupported_oversized_navigation",
+    "unsupported_unscaled_rendering",
     "unsupported_oversized_remote",
-    "unsupported_pan_keeps_dwell",
-    "unsupported_pan_progress",
-    "unsupported_outgoing_bottom_entry",
     "normal_fit_width_sampling",
     "normal_small_overflow",
     "normal_half_paging",
-    "unsupported_half_paging",
     "normal_half_status",
-    "unsupported_half_status",
     "rotation_half_paging",
-    "unsupported_small_overflow",
-    "unsupported_fit_width_sampling",
     "normal_fit_width_status_bar",
-    "unsupported_fit_width_status_bar",
     "normal_return_end_bottom",
-    "unsupported_return_end_bottom",
     "normal_mixed_backward",
-    "unsupported_mixed_backward",
     "rotation_end_transition_release_ownership",
     "initial_progress_persisted",
     "chapter_selection_same_page_dwell",
@@ -6163,18 +6107,9 @@ CHECKS = {
 # These checks pin the develop baseline in an unsupported X4 Pro build. The
 # generated harness must therefore be compiled without an X3/X4 device flag.
 UNSUPPORTED_CHECKS = {
-    "unsupported_half_paging",
-    "unsupported_half_status",
-    "unsupported_small_overflow",
-    "unsupported_fit_width_sampling",
-    "unsupported_fit_width_status_bar",
-    "unsupported_return_end_bottom",
-    "unsupported_mixed_backward",
     "unsupported_oversized_navigation",
+    "unsupported_unscaled_rendering",
     "unsupported_oversized_remote",
-    "unsupported_pan_keeps_dwell",
-    "unsupported_pan_progress",
-    "unsupported_outgoing_bottom_entry",
     "unsupported_local_nav_baseline",
     "unsupported_remote_develop_fallback",
     "unsupported_same_page_render_anchor",

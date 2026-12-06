@@ -19,6 +19,7 @@ void ReaderSession::noteTurn(const bool forward, const bool succeeded) {
 #endif
 }
 
+#if XTC_ZOOM_SUPPORTED
 void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp) {
   completeRender(monotonicMs, trustedEpoch, progressBp, false, 0);
 }
@@ -30,6 +31,9 @@ void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t t
 
 void ReaderSession::completeRender(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp,
                                    const bool usePageIdentity, const uint32_t pageIdentity) {
+#else
+void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp) {
+#endif
   const uint16_t progress = clampProgress(progressBp);
 #if XTC_ZOOM_SUPPORTED
   const bool completedForward = pendingForward.exchange(false, std::memory_order_acq_rel);
@@ -51,6 +55,7 @@ void ReaderSession::completeRender(const uint32_t monotonicMs, const int64_t tru
     }
   }
 
+#if XTC_ZOOM_SUPPORTED
   // Same-page redraws retain dwell; navigation must not commit the same interval twice.
   const bool samePage = !completedForward && usePageIdentity && hasIdentity && hasAnchor && anchorEpoch > 0 &&
                         anchorIdentity == pageIdentity;
@@ -67,6 +72,12 @@ void ReaderSession::completeRender(const uint32_t monotonicMs, const int64_t tru
   } else {
     hasIdentity = false;
   }
+#else
+  anchorMs = monotonicMs;
+  anchorEpoch = trustedEpoch;
+  anchorProgress = progress;
+  hasAnchor = true;
+#endif
 }
 
 #if XTC_ZOOM_SUPPORTED
@@ -89,9 +100,9 @@ void ReaderSession::reset() {
   startProgress = 0;
   endProgress = 0;
   hasAnchor = false;
+#if XTC_ZOOM_SUPPORTED
   anchorIdentity = 0;
   hasIdentity = false;
-#if XTC_ZOOM_SUPPORTED
   pendingForward.store(false, std::memory_order_release);
 #else
   pendingForward = false;

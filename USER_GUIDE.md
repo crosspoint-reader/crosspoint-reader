@@ -692,6 +692,10 @@ saved and chooses which mode a long Confirm enters from Normal mode. It defaults
 to Zoom. In either active mode, **long press Back** or **long press Confirm**
 returns to portrait Normal mode.
 
+On X3 and original X4, Normal mode also fits pages wider than the screen and
+pans through fitted pages that remain taller than the screen before turning.
+Other devices retain unscaled page rendering and ordinary page turns.
+
 **Zoom** magnifies the Normal-mode page by 2×. **Short press Back** pans left, **short press
 Confirm** pans right, **front Left** pans up, and **front Right** pans down.
 Each press moves about half a screen. A page that fills the Normal viewport has
