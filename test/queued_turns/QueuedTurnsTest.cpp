@@ -78,7 +78,6 @@ namespace {
 // that are already waiting, as it does in EpubReaderActivity::loop().
 struct LoopFrame {
   int8_t pending = 0;
-  bool turnGuardActive = false;
   bool sectionLoaded = false;
   unsigned long msSinceTurn = 0;
   int press = 0;  // +1 forward, -1 back, 0 none
@@ -94,7 +93,7 @@ struct LoopFrame {
       applied = turns;
       return carriedByApply;
     };
-    if (drainQueuedTurns(pending, turnGuardActive, sectionLoaded, msSinceTurn, apply) == QueuedTurnsPass::Done) return;
+    if (drainQueuedTurns(pending, sectionLoaded, msSinceTurn, apply) == QueuedTurnsPass::Done) return;
     ++inputReads;
     if (press == 0) return;
     if (!sectionLoaded && pending != 0) pending = queueTurn(pending, press > 0);
@@ -156,23 +155,4 @@ TEST(QueuedTurnsDrain, ALoadedChapterTakesTheQueueAndKeepsWhatIsCarried) {
   EXPECT_EQ(frame.applied, 4);
   EXPECT_EQ(frame.inputReads, 0);
   EXPECT_EQ(frame.pending, 3);
-}
-
-TEST(QueuedTurnsDrain, ABusyPanelLeavesTheQueueAndReadsInput) {
-  LoopFrame frame;
-  frame.pending = 2;
-  frame.turnGuardActive = true;
-  frame.sectionLoaded = true;
-  frame.run();
-  EXPECT_EQ(frame.applyCalls, 0);
-  EXPECT_EQ(frame.inputReads, 1);
-  EXPECT_EQ(frame.pending, 2);
-}
-
-TEST(QueuedTurnsDrain, AnEmptyQueueReadsInput) {
-  LoopFrame frame;
-  frame.sectionLoaded = true;
-  frame.run();
-  EXPECT_EQ(frame.applyCalls, 0);
-  EXPECT_EQ(frame.inputReads, 1);
 }

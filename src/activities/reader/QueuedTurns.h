@@ -48,18 +48,13 @@ constexpr bool queuedTurnsAwaitSection(const unsigned long msSinceTurn) {
 // stop because the frame was spent on the queue.
 enum class QueuedTurnsPass { ReadInput, Done };
 
-// One look at the queue per loop frame. With the panel free and a chapter loaded, the queued turns
-// are handed to applyTurns, which returns the ones to carry to a later frame. With no chapter
-// loaded they wait for it, and the frame goes on to read input so a press can still add to them
-// or take one back; once the wait has run out they are dropped.
+// The caller has pending turns and holds the render lock. applyTurns returns the turns to carry.
+// While a chapter loads, continue reading presses so the user can adjust the pending turns.
 template <typename ApplyTurns>
-QueuedTurnsPass drainQueuedTurns(int8_t& pending, const bool turnGuardActive, const bool sectionLoaded,
-                                 const unsigned long msSinceTurn, ApplyTurns&& applyTurns) {
-  if (pending == 0 || turnGuardActive) return QueuedTurnsPass::ReadInput;
+QueuedTurnsPass drainQueuedTurns(int8_t& pending, const bool sectionLoaded, const unsigned long msSinceTurn,
+                                 ApplyTurns&& applyTurns) {
   if (sectionLoaded) {
-    const int8_t turns = pending;
-    pending = 0;
-    pending = applyTurns(turns);
+    pending = applyTurns(pending);
     return QueuedTurnsPass::Done;
   }
   if (queuedTurnsAwaitSection(msSinceTurn)) return QueuedTurnsPass::ReadInput;

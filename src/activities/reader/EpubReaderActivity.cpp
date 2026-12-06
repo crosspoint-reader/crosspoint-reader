@@ -1019,25 +1019,24 @@ void EpubReaderActivity::loop() {
       held = turns.held;
     }
     bool succeeded = false;
-    while (queued > 0 && section) {
-      const bool turned = pageTurnLocked(forward);
-      readerSession.noteTurn(forward, turned);
-      if (!turned) break;
+    while (queued > 0 && section && !isAtEndOfBook()) {
+      if (!pageTurnLocked(forward)) break;
       succeeded = true;
       --queued;
     }
+    readerSession.noteTurn(forward, succeeded);
     queuedTurnTouch = succeeded && pendingManualTurnTouch;
     pendingManualTurnTouch = false;
     requestUpdate();
     // Held turns follow the render that finds where the chapter ends; a run
     // that crossed into another chapter resumes once that chapter has loaded.
-    const int carried = queuedTurnsToCarry(queued, held, !section);
+    const int carried = isAtEndOfBook() ? 0 : queuedTurnsToCarry(queued, held, !section);
     return static_cast<int8_t>(forward ? carried : -carried);
   };
   if (pendingManualTurn != 0 && !turnGuardActive) {
     RenderLock lock(RenderLock::Mode::Try);
     turnGuardActive = !lock.ownsLock();
-    if (!turnGuardActive && drainQueuedTurns(pendingManualTurn, false, section != nullptr, millis() - lastPageTurnTime,
+    if (!turnGuardActive && drainQueuedTurns(pendingManualTurn, section != nullptr, millis() - lastPageTurnTime,
                                              applyQueuedTurns) == QueuedTurnsPass::Done) {
       lock.unlock();
       if (queuedTurnTouch) haptic_feedback::touchAction();
@@ -1083,21 +1082,15 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  if (!section) {
-    if (pendingManualTurn != 0) {
-      // Turns carried over a chapter edge are waiting for the chapter to load: a press counts
-      // toward them, so one the other way takes a carried turn back.
-      pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
-      pendingManualTurnTouch = touch.prev || touch.next;
-      return;
-    }
-    requestUpdate();
-    return;
-  }
-
-  if (turnGuardActive) {
+  const bool sectionLoaded = section != nullptr;
+  // While a chapter loads, presses can adjust turns carried over from the previous chapter.
+  if (sectionLoaded ? turnGuardActive : pendingManualTurn != 0) {
     pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
     pendingManualTurnTouch = touch.prev || touch.next;
+    return;
+  }
+  if (!sectionLoaded) {
+    requestUpdate();
     return;
   }
 
