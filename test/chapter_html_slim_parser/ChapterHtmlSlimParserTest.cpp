@@ -549,6 +549,33 @@ TEST_F(ChapterHtmlSlimParserTest, SmallCapsSpanMarksWordsWithoutChangingText) {
   EXPECT_EQ(block.wordStyle(2) & EpdFontFamily::SMALL_CAPS, 0);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, TextTransformChangesStoredText) {
+  const XML_Char* upper[] = {"style", "text-transform: uppercase", nullptr};
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", upper);  // block-level, inherited by its text
+  ChapterHtmlSlimParser::characterData(&parser, "Dungeon caf\xc3\xa9 ", 14);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  ChapterHtmlSlimParser::characterData(&parser, "\xe2\x80\x9cthe end ", 11);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  ChapterHtmlSlimParser::characterData(&parser, "QUIET", 5);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::characterData(&parser, "ly", 2);  // same word, back to uppercase
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 6);
+  EXPECT_STREQ(block.wordText(0), "DUNGEON");
+  EXPECT_STREQ(block.wordText(1), "CAF\xc3\x89");
+  EXPECT_STREQ(block.wordText(2), "\xe2\x80\x9cThe");  // the opening quote is skipped
+  EXPECT_STREQ(block.wordText(3), "End");
+  EXPECT_STREQ(block.wordText(4), "quiet");
+  EXPECT_STREQ(block.wordText(5), "LY");
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) {
   renderer.sdFont = true;
   ParsedText text;

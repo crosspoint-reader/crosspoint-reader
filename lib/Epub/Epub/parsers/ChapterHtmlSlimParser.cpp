@@ -24,6 +24,7 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
 #include "Epub/htmlEntities.h"
+#include "Epub/hyphenation/HyphenationCommon.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
 constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
@@ -302,6 +303,10 @@ void ChapterHtmlSlimParser::applyInlinePresentationToEntry(StyleStackEntry& entr
     entry.hasSmallCaps = true;
     entry.smallCaps = css.smallCaps;
   }
+  if (css.hasTextTransform()) {
+    entry.hasTextTransform = true;
+    entry.textTransform = css.textTransform;
+  }
   if (css.defined.fontFamily) {
     entry.hasFontFamily = true;
     entry.fontFamily = css.fontFamily;
@@ -324,8 +329,8 @@ void ChapterHtmlSlimParser::pushBlockTextStyleEntry(const CssStyle& cssStyle) {
       cssStyle.hasFontSize() || std::any_of(inlineStyleStack.begin(), inlineStyleStack.end(),
                                             [](const StyleStackEntry& entry) { return entry.hasFontScale; });
   if (!cssStyle.hasFontWeight() && !cssStyle.hasFontStyle() && !cssStyle.hasTextDecoration() &&
-      !cssStyle.hasSmallCaps() && !cssStyle.defined.whiteSpace && !cssStyle.hasDirection() &&
-      !cssStyle.hasTextAlign() && !sized && !cssStyle.defined.fontFamily) {
+      !cssStyle.hasSmallCaps() && !cssStyle.hasTextTransform() && !cssStyle.defined.whiteSpace &&
+      !cssStyle.hasDirection() && !cssStyle.hasTextAlign() && !sized && !cssStyle.defined.fontFamily) {
     return;
   }
 
@@ -385,6 +390,8 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   effectiveTextDecoration =
       currentCssStyle.hasTextDecoration() ? currentCssStyle.textDecoration : CssTextDecoration::None;
   effectiveSmallCaps = currentCssStyle.hasSmallCaps() && currentCssStyle.smallCaps;
+  effectiveTextTransform =
+      currentCssStyle.hasTextTransform() ? currentCssStyle.textTransform : CssTextTransform::None;
   effectivePreserveWhitespace = currentCssStyle.defined.whiteSpace && currentCssStyle.preserveWhitespace;
   bool paragraphDirectionDefined = false;
   bool paragraphIsRtl = false;
@@ -419,6 +426,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     if (entry.hasSmallCaps) {
       effectiveSmallCaps = entry.smallCaps;
     }
+    if (entry.hasTextTransform) effectiveTextTransform = entry.textTransform;
     if (entry.hasDirection) {
       effectiveDirectionDefined = true;
       effectiveDirection = entry.direction;
@@ -815,6 +823,32 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
   currentPageVisibleOffsetSet = true;
 }
 
+// text-transform on a NUL-terminated word, in place; returns its new length.
+// Every case pair mapped here is the same UTF-8 length or shorter, so the word
+// never grows. capitalizePending is set at whitespace and block starts and
+// carries across the pieces of one word: the first cased letter or digit ends
+// it, so leading punctuation is skipped.
+// Lowercase covers Latin and Cyrillic, uppercase also Greek.
+static int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
+  const auto* in = reinterpret_cast<const unsigned char*>(word);
+  char* out = word;
+  uint32_t cp;
+  while ((cp = utf8NextCodepoint(&in))) {
+    const bool cased = utf8SmallCapsUpper(cp) != cp || toLowerLatin(cp) != cp || toLowerCyrillic(cp) != cp;
+    uint32_t mapped = cp;
+    if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
+      mapped = utf8SmallCapsUpper(cp);
+    } else if (transform == CssTextTransform::Lowercase) {
+      mapped = toLowerCyrillic(toLowerLatin(cp));
+    }
+    if (cased || (cp >= '0' && cp <= '9')) capitalizePending = false;
+    // Writing never overtakes reading: mapped is no longer than cp.
+    out = utf8AppendCodepoint(out, mapped);
+  }
+  *out = '\0';
+  return static_cast<int>(out - word);
+}
+
 // flush the contents of partWordBuffer to currentTextBlock
 void ChapterHtmlSlimParser::flushPartWordBuffer() {
   // Block creation failed (OOM): drop the buffered text; parseStep() is about
@@ -855,6 +889,9 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
 
   // flush the buffer
   partWordBuffer[partWordBufferIndex] = '\0';
+  if (effectiveTextTransform != CssTextTransform::None) {
+    partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, capitalizePending);
+  }
   const size_t wordBytes = static_cast<size_t>(partWordBufferIndex);
   if (insideTableCell && !tableRowStacked && tableRowTextBytes + wordBytes > MAX_GRID_TABLE_ROW_BYTES) {
     fallbackTableRowToStacked();
@@ -913,6 +950,7 @@ void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
 void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, const bool paragraphEnd) {
   if (stopRequested) return;
   nextWordContinues = false;  // New block = new paragraph, no continuation
+  capitalizePending = true;
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
     if (currentTextBlock->isEmpty()) {
@@ -2415,8 +2453,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->bodyFontFamily = cssStyle.fontFamily;
     }
     if (sized || cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
-        cssStyle.hasSmallCaps() || cssStyle.defined.whiteSpace || cssStyle.hasDirection() ||
-        cssStyle.hasVerticalAlign() || inheritedTableTextAlign || cssStyle.defined.fontFamily) {
+        cssStyle.hasSmallCaps() || cssStyle.hasTextTransform() || cssStyle.defined.whiteSpace ||
+        cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || inheritedTableTextAlign ||
+        cssStyle.defined.fontFamily) {
       // Flush buffer before style change so preceding text gets current style
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
@@ -2598,6 +2637,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       }
       // Whitespace is a real word boundary — reset continuation state
       self->nextWordContinues = false;
+      self->capitalizePending = true;
       // Skip the whitespace char
       continue;
     }

@@ -449,6 +449,27 @@ TEST_F(CssParserTest, CacheRoundTripsContextualAndFontSizeRules) {
   EXPECT_EQ(reader.resolveStyle("span", "b a", "t").fontWeight, CssFontWeight::Bold);
 }
 
+TEST_F(CssParserTest, ParsesTextTransformThroughCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".up { text-transform: uppercase; }\n"
+                    ".low { text-transform: LOWERCASE; }\n"
+                    ".cap { text-transform: capitalize; }\n"
+                    ".none { text-transform: none; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.resolveStyle("span", "up").textTransform, CssTextTransform::Uppercase);
+  EXPECT_EQ(reader.resolveStyle("span", "low").textTransform, CssTextTransform::Lowercase);
+  EXPECT_EQ(reader.resolveStyle("span", "cap").textTransform, CssTextTransform::Capitalize);
+  const CssStyle none = reader.resolveStyle("span", "none");
+  EXPECT_TRUE(none.hasTextTransform());
+  EXPECT_EQ(none.textTransform, CssTextTransform::None);
+  EXPECT_FALSE(reader.resolveStyle("span", "other").hasTextTransform());
+}
+
 TEST_F(CssParserTest, ParsesSmallCapsAndForcedPageBreaks) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer,

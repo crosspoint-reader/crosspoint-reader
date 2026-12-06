@@ -155,6 +155,9 @@ bool BookFontSystem::readFamilyBytes(Family& family) {
 }
 
 bool BookFontSystem::loadFont(Family& family, const uint8_t pointSize, const int fontId) {
+  // Glyphs a book's font lacks (embedded fonts are often subset to the
+  // characters the publisher expected) come from the reader font.
+  renderer_->setGlyphFallbackFont(fontId, SETTINGS.getReaderFontId());
   for (auto& loaded : loaded_) {
     if (loaded.fontId == fontId) {
       loaded.lastUse = ++clock_;
