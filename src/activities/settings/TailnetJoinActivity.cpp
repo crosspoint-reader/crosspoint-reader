@@ -21,6 +21,9 @@ constexpr uint32_t pollIntervalMs = 1000;
 
 void TailnetJoinActivity::onEnter() {
   Activity::onEnter();
+  ActivityResult result;
+  result.isCancelled = true;
+  setResult(std::move(result));
   startedAt = millis();
   requestUpdateAndWait();
   if (!piccoTailnet::beginQrJoin()) {
@@ -98,6 +101,13 @@ void TailnetJoinActivity::loop() {
         approvalUrl.clear();
     }
     if (next == State::Joined || next == State::Failed) cleanup();
+    if (next == State::Joined) {
+      setResult(ActivityResult{});
+      if (completion == Completion::ReturnOnSuccess) {
+        finish();
+        return;
+      }
+    }
     requestUpdate();
   }
 }
@@ -111,7 +121,9 @@ void TailnetJoinActivity::render(RenderLock&&) {
   const int top = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   if (state == State::Approval && !approvalUrl.empty()) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_TAILNET_SCAN_QR));
-    const int qrTop = top + renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
+    renderer.drawCenteredText(UI_10_FONT_ID, top + renderer.getLineHeight(UI_10_FONT_ID),
+                              tr(STR_TAILNET_WAIT_FOR_JOINED));
+    const int qrTop = top + 2 * renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
     QrUtils::drawQrCode(renderer, Rect{20, qrTop, width - 40, height - qrTop - metrics.buttonHintsHeight}, approvalUrl);
   } else {
     const char* message = state == State::Joined     ? tr(STR_TAILNET_JOINED)

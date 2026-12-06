@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace piccoTlsMemory {
 
 class HttpsScope final {
@@ -11,6 +13,7 @@ class HttpsScope final {
 
  private:
   const bool previous;
+  uint32_t startedAt = 0;
 };
 
 }  // namespace piccoTlsMemory

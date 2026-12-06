@@ -451,11 +451,11 @@ It also interoperates with KOReader apps/devices when they use the same server a
 
 On Picco builds with Tailscale support, the reader can use an existing account on a private CrossPoint Sync server in your tailnet. The server's HTTPS hostname must resolve through public DNS to its Tailscale IPv4 address and present a publicly trusted certificate for that hostname.
 
-1. Open **Settings → Connectivity → CrossPoint Sync** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
+1. Open **Settings → Connectivity → CrossPoint Sync** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. Wait until the reader shows **Joined** before leaving the screen. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
 2. Set **Sync Server URL** to the server's HTTPS URL. Enter the existing account's username and password.
-3. Turn on **Use Tailscale for sync**, then choose **Authenticate**. Use **Sync Progress** from an open book to pull or upload your position.
+3. Turn on **Use Tailscale for sync**, then choose **Authenticate**. If the reader has not joined yet, scan the QR code and approve it; authentication starts automatically once it joins. Use **Sync Progress** from an open book to pull or upload your position. Press **Back** while **Connecting to Tailscale** is shown to cancel and return to your book.
 
-An enrolled reader reuses its saved Tailscale identity after sleep and restart. Skip the join step when the reader is already enrolled.
+An enrolled reader reuses its saved Tailscale identity after sleep and restart. Skip the join step when the reader is already enrolled. To replace an expired, revoked, or unwanted identity, choose **Forget tailnet** in CrossPoint Sync settings and confirm. This keeps your sync account, server URL, and Tailscale routing choice. Join the tailnet again before syncing. You can remove the old reader node in the Tailscale admin console.
 
 Create sync accounts on the server. While private routing is selected, automatic sync on sleep is unavailable. Switching private routing off restores the saved sleep-sync preference.
 

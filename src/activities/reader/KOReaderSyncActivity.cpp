@@ -136,17 +136,13 @@ void KOReaderSyncActivity::onWifiSelectionComplete(const bool success) {
 
 #ifdef CROSSPOINT_PICCO_TAILNET
   if (KOREADER_STORE.getUseTailscale()) {
-    if (!piccoTailnet::start(KOREADER_STORE.getBaseUrl())) {
-      tailnetStarted = !piccoTailnet::stop();
-      {
-        RenderLock lock(*this);
-        state = SYNC_FAILED;
-        statusMessage = tr(STR_TAILNET_START_FAILED);
-      }
-      requestUpdate(true);
-      return;
+    {
+      RenderLock lock(*this);
+      state = CONNECTING;
+      statusMessage = tr(STR_TAILNET_JOIN_WAITING);
     }
-    tailnetStarted = true;
+    requestUpdate(true);
+    return;
   }
 #endif
   {
@@ -600,7 +596,11 @@ void KOReaderSyncActivity::render(RenderLock&&) {
     return;
   }
 
-  if (state == SYNCING || state == UPLOADING) {
+  if (state == CONNECTING || state == SYNCING || state == UPLOADING) {
+    if (state == CONNECTING) {
+      const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top, statusMessage.c_str(), true, EpdFontFamily::BOLD);
     renderer.displayBuffer();
     return;
@@ -650,6 +650,54 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 }
 
 void KOReaderSyncActivity::loop() {
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (state == CONNECTING) {
+    int x = 0;
+    int y = 0;
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    const bool tappedBack =
+        mappedInput.wasScreenTapped(x, y) && y >= renderer.getScreenHeight() - metrics.buttonHintsHeight;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || tappedBack) {
+      LOG_DBG("TAILNET", "Manual sync connection cancelled");
+      returnToReader();
+      return;
+    }
+
+    auto status = piccoTailnet::StartStatus::Failed;
+    if (tailnetStarted) {
+      status = piccoTailnet::pollStart();
+    } else {
+      // A failed start can leave a session for onExit to clean up.
+      tailnetStarted = true;
+      if (piccoTailnet::beginStart(KOREADER_STORE.getBaseUrl())) return;
+    }
+
+    switch (status) {
+      case piccoTailnet::StartStatus::Waiting:
+        return;
+      case piccoTailnet::StartStatus::Failed: {
+        {
+          RenderLock lock(*this);
+          state = SYNC_FAILED;
+          statusMessage = tr(STR_TAILNET_START_FAILED);
+        }
+        markAutoReturn();
+        requestUpdate(true);
+        return;
+      }
+      case piccoTailnet::StartStatus::Connected: {
+        {
+          RenderLock lock(*this);
+          state = SYNCING;
+          statusMessage = tr(STR_CALC_HASH);
+        }
+        requestUpdate(true);
+        performSync();
+        return;
+      }
+    }
+  }
+#endif
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {
       returnToReader();

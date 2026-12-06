@@ -1,6 +1,9 @@
 #include "PiccoTlsMemory.h"
 
 #ifdef CROSSPOINT_PICCO_TAILNET
+#include <Arduino.h>
+#include <HalMemory.h>
+#include <Logging.h>
 #include <esp_heap_caps.h>
 #include <esp_memory_utils.h>
 #include <freertos/FreeRTOS.h>
@@ -13,8 +16,26 @@ thread_local bool useHttpsPsram = false;
 }
 
 namespace piccoTlsMemory {
-HttpsScope::HttpsScope(bool usePsram) : previous(useHttpsPsram) { useHttpsPsram = usePsram; }
-HttpsScope::~HttpsScope() { useHttpsPsram = previous; }
+HttpsScope::HttpsScope(bool usePsram) : previous(useHttpsPsram) {
+  useHttpsPsram = usePsram;
+#if LOG_LEVEL >= 2
+  if (usePsram) startedAt = millis();
+#endif
+}
+
+HttpsScope::~HttpsScope() {
+#if LOG_LEVEL >= 2
+  if (useHttpsPsram) {
+    const auto internal = HalMemory::getInternalHeap();
+    const auto psram = HalMemory::getPsramHeap();
+    LOG_DBG("TAILNET", "HTTPS ms=%u internal=%u largest=%u min=%u psram=%u stack_free=%u",
+            static_cast<unsigned>(millis() - startedAt), static_cast<unsigned>(internal.freeBytes),
+            static_cast<unsigned>(internal.largestBlockBytes), static_cast<unsigned>(internal.minFreeBytes),
+            static_cast<unsigned>(psram.freeBytes), static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+  }
+#endif
+  useHttpsPsram = previous;
+}
 }  // namespace piccoTlsMemory
 
 extern "C" void* __real_esp_mbedtls_mem_calloc(size_t count, size_t size);

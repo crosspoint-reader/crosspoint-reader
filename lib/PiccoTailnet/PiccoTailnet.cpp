@@ -1,19 +1,21 @@
 #include "PiccoTailnet.h"
 
+#include "PiccoTailnetStorage.h"
+
 #ifdef CROSSPOINT_PICCO_TAILNET
 
 #include <Arduino.h>
 #include <HalMemory.h>
 #include <Logging.h>
 #include <PiccoPublicRoots.h>
-#include <Preferences.h>
 #include <SecureHttpClient.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
 #include <http_parser.h>
-#include <lwip/netdb.h>
+#include <lwip/dns.h>
 #include <lwip/sockets.h>
+#include <lwip/tcpip.h>
 #include <tailtiny.h>
 
 #include <array>
@@ -24,14 +26,41 @@
 namespace piccoTailnet {
 namespace {
 
-constexpr char identityNamespace[] = "picco_tailnet";
-constexpr char enrolledKey[] = "enrolled";
 constexpr uint32_t registrationTimeoutMs = 25000;
+constexpr uint32_t timeSyncTimeoutMs = 5000;
 constexpr uint32_t connectionTimeoutMs = 8000;
 constexpr uint32_t writeTimeoutMs = 3000;
 std::array<char, 128> enrollmentKey{};
 tailtiny_t* session = nullptr;
 bool stopPending = false;
+enum class StartPhase { Idle, Resolving, Connecting };
+enum class DnsStatus { Pending, Resolved, Failed };
+StartPhase startPhase = StartPhase::Idle;
+uint32_t startTime = 0;
+std::string startHost;
+uint16_t startPort = 0;
+portMUX_TYPE dnsLock = portMUX_INITIALIZER_UNLOCKED;
+uint32_t dnsGeneration = 0;
+DnsStatus dnsStatus = DnsStatus::Pending;
+uint32_t dnsAddress = 0;
+
+void dnsFound(const char*, const ip_addr_t* address, void* arg) {
+  const auto generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+  portENTER_CRITICAL(&dnsLock);
+  if (generation == dnsGeneration) {
+    dnsAddress = address && IP_IS_V4(address) ? ntohl(ip4_addr_get_u32(ip_2_ip4(address))) : 0;
+    dnsStatus = dnsAddress ? DnsStatus::Resolved : DnsStatus::Failed;
+  }
+  portEXIT_CRITICAL(&dnsLock);
+}
+
+void invalidateDns() {
+  portENTER_CRITICAL(&dnsLock);
+  ++dnsGeneration;
+  dnsStatus = DnsStatus::Pending;
+  dnsAddress = 0;
+  portEXIT_CRITICAL(&dnsLock);
+}
 std::array<char, 256> loginUrl{};
 portMUX_TYPE loginUrlLock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -55,9 +84,10 @@ void clearLoginUrl() {
 void logMemory(const char* phase) {
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
-  LOG_DBG("TAILNET", "%s internal=%u largest=%u psram=%u largest=%u", phase, static_cast<unsigned>(internal.freeBytes),
-          static_cast<unsigned>(internal.largestBlockBytes), static_cast<unsigned>(psram.freeBytes),
-          static_cast<unsigned>(psram.largestBlockBytes));
+  LOG_DBG("TAILNET", "%s internal=%u largest=%u min=%u psram=%u largest=%u stack_free=%u", phase,
+          static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes),
+          static_cast<unsigned>(internal.minFreeBytes), static_cast<unsigned>(psram.freeBytes),
+          static_cast<unsigned>(psram.largestBlockBytes), static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
 }
 
 bool hasPeer(const uint32_t address) {
@@ -181,6 +211,7 @@ bool beginNode(const char* authKey, uint32_t syncPeer, void (*loginCallback)(con
 
   tailtiny_config_t config{};
   config.auth_key = authKey;
+  config.disable_config_httpd = true;
   config.derp_target_peer_ip = syncPeer;
   config.priority_peer_ip = syncPeer;
   config.login_url_cb = loginCallback;
@@ -209,27 +240,12 @@ bool connectNode(const char* authKey, uint32_t syncPeer = 0) {
   return false;
 }
 
-bool hasStoredIdentity() {
-  Preferences identity;
-  return identity.begin("microlink", true) && identity.getBytesLength("machine_pri") == 32 &&
-         identity.getBytesLength("wg_private") == 32 && identity.getBytesLength("disco_pri") == 32;
-}
-
-bool saveEnrollment() {
-  if (!hasStoredIdentity()) return false;
-  Preferences preferences;
-  return preferences.begin(identityNamespace) && preferences.putBool(enrolledKey, true) == 1;
-}
-
 }  // namespace
 
-bool isEnrolled() {
-  Preferences preferences;
-  return preferences.begin(identityNamespace, true) && preferences.getBool(enrolledKey) && hasStoredIdentity();
-}
+bool forget() { return stop() && forgetStoredIdentity(); }
 
 bool beginQrJoin() {
-  if (isEnrolled()) return false;
+  if (!completeForget() || isEnrolled()) return false;
   clearLoginUrl();
   return beginNode("", 0, publishLoginUrl);
 }
@@ -255,7 +271,8 @@ JoinStatus pollQrJoin(std::string& url) {
 
 bool enroll(const std::string& authKey) {
   if (stopPending && !stop()) return false;
-  if (session || isEnrolled() || !authKey.starts_with("tskey-auth-") || authKey.size() >= enrollmentKey.size()) {
+  if (session || !completeForget() || isEnrolled() || !authKey.starts_with("tskey-auth-") ||
+      authKey.size() >= enrollmentKey.size()) {
     return false;
   }
   std::memcpy(enrollmentKey.data(), authKey.c_str(), authKey.size() + 1);
@@ -264,9 +281,9 @@ bool enroll(const std::string& authKey) {
   return joined && !session && saveEnrollment();
 }
 
-bool start(const std::string& serverUrl) {
-  if (!isEnrolled() || WiFi.status() != WL_CONNECTED || !serverUrl.starts_with("https://") ||
-      serverUrl.size() > UINT16_MAX) {
+bool beginStart(const std::string& serverUrl) {
+  if (startPhase != StartPhase::Idle || session || stopPending || !isEnrolled() || WiFi.status() != WL_CONNECTED ||
+      !serverUrl.starts_with("https://") || serverUrl.size() > UINT16_MAX) {
     return false;
   }
 
@@ -276,27 +293,78 @@ bool start(const std::string& serverUrl) {
     return false;
   }
   const auto& hostField = parsed.field_data[UF_HOST];
-  auto host = serverUrl.substr(hostField.off, hostField.len);
   const uint16_t port = (parsed.field_set & (1 << UF_PORT)) ? parsed.port : 443;
-  if (!port) return false;
+  if (!port || !hostField.len || hostField.len >= DNS_MAX_NAME_LENGTH) return false;
 
-  addrinfo hints{};
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-  addrinfo* answers = nullptr;
-  if (lwip_getaddrinfo(host.c_str(), nullptr, &hints, &answers) != 0 || !answers) return false;
-  const uint32_t address = ntohl(reinterpret_cast<sockaddr_in*>(answers->ai_addr)->sin_addr.s_addr);
-  lwip_freeaddrinfo(answers);
+  startHost = serverUrl.substr(hostField.off, hostField.len);
+  startPort = port;
+  startTime = millis();
+  startPhase = StartPhase::Resolving;
+  if (trustedtime::trustedNow() == 0) trustedtime::startSync();
 
-  if (!address || !connectNode("", address)) return false;
-  transport.setPeer(std::move(host), port, address);
+  invalidateDns();
+  uint32_t generation;
+  portENTER_CRITICAL(&dnsLock);
+  generation = dnsGeneration;
+  portEXIT_CRITICAL(&dnsLock);
+  ip_addr_t address{};
+  LOCK_TCPIP_CORE();
+  const err_t result =
+      dns_gethostbyname_addrtype(startHost.c_str(), &address, dnsFound,
+                                 reinterpret_cast<void*>(static_cast<uintptr_t>(generation)), LWIP_DNS_ADDRTYPE_IPV4);
+  UNLOCK_TCPIP_CORE();
+  if (result == ERR_OK) {
+    dnsFound(nullptr, &address, reinterpret_cast<void*>(static_cast<uintptr_t>(generation)));
+  } else if (result != ERR_INPROGRESS) {
+    dnsFound(nullptr, nullptr, reinterpret_cast<void*>(static_cast<uintptr_t>(generation)));
+  }
   return true;
 }
 
+StartStatus pollStart() {
+  const uint32_t elapsed = millis() - startTime;
+  if (startPhase == StartPhase::Idle || stopPending || WiFi.status() != WL_CONNECTED ||
+      elapsed >= registrationTimeoutMs) {
+    return StartStatus::Failed;
+  }
+  if (startPhase == StartPhase::Resolving) {
+    DnsStatus status;
+    uint32_t address;
+    portENTER_CRITICAL(&dnsLock);
+    status = dnsStatus;
+    address = dnsAddress;
+    portEXIT_CRITICAL(&dnsLock);
+    if (status == DnsStatus::Failed) return StartStatus::Failed;
+    const bool timeReady = trustedtime::trustedNow() != 0;
+    if (!timeReady && elapsed >= timeSyncTimeoutMs) return StartStatus::Failed;
+    if (status == DnsStatus::Pending || !timeReady) return StartStatus::Waiting;
+    if (!beginNode("", address)) return StartStatus::Failed;
+    transport.setPeer(std::move(startHost), startPort, address);
+    startPhase = StartPhase::Connecting;
+  }
+  if (!session || tailtiny_get_state(session) == ML_STATE_ERROR) return StartStatus::Failed;
+  if (!tailtiny_is_connected(session)) return StartStatus::Waiting;
+  logMemory("joined");
+  return StartStatus::Connected;
+}
+
+bool start(const std::string& serverUrl) {
+  if (!beginStart(serverUrl)) return false;
+  StartStatus status;
+  while ((status = pollStart()) == StartStatus::Waiting) delay(50);
+  if (status == StartStatus::Connected) return true;
+  stop();
+  return false;
+}
+
 bool stop() {
+  invalidateDns();
+  startPhase = StartPhase::Idle;
+  startHost.clear();
   transport.clearPeer();
   const bool hadSession = session != nullptr;
   if (session) {
+    const uint32_t startedAt = millis();
     if (tailtiny_stop(session) != ESP_OK) {
       stopPending = true;
       LOG_ERR("TAILNET", "TailTiny did not stop");
@@ -304,6 +372,7 @@ bool stop() {
     }
     tailtiny_destroy(session);
     session = nullptr;
+    LOG_DBG("TAILNET", "Cleanup ms=%u", static_cast<unsigned>(millis() - startedAt));
   }
   stopPending = false;
   clearLoginUrl();

@@ -13,6 +13,9 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#ifdef CROSSPOINT_PICCO_TAILNET
+#include "TailnetJoinActivity.h"
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
@@ -28,29 +31,54 @@ void KOReaderAuthActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
+#ifdef CROSSPOINT_PICCO_TAILNET
+  if (mode == Mode::AUTHENTICATE && KOREADER_STORE.getUseTailscale() && !piccoTailnet::isEnrolled()) {
+    startActivityForResult(std::make_unique<TailnetJoinActivity>(renderer, mappedInput, WiFi.getMode(),
+                                                                 TailnetJoinActivity::Completion::ReturnOnSuccess),
+                           [this](const ActivityResult& result) {
+                             if (result.isCancelled) {
+                               finish();
+                               return;
+                             }
+                             authenticateOnWifi();
+                           });
+    return;
+  }
+#endif
+  authenticateOnWifi();
+}
+
+void KOReaderAuthActivity::authenticateOnWifi() {
   {
     RenderLock lock(*this);
     state = AUTHENTICATING;
     statusMessage = mode == Mode::SIGN_UP ? tr(STR_CREATING_ACCOUNT) : tr(STR_AUTHENTICATING);
   }
-  requestUpdate();
-
 #ifdef CROSSPOINT_PICCO_TAILNET
-  if (KOREADER_STORE.getUseTailscale() && (!piccoTailnet::start(KOREADER_STORE.getBaseUrl()))) {
-    piccoTailnet::stop();
-    {
-      RenderLock lock(*this);
-      state = FAILED;
-      errorMessage = tr(STR_TAILNET_START_FAILED);
+  if (KOREADER_STORE.getUseTailscale()) {
+    requestUpdateAndWait();
+    if (!piccoTailnet::start(KOREADER_STORE.getBaseUrl())) {
+      if (!piccoTailnet::stop()) {
+        silentRestart();
+        return;
+      }
+      {
+        RenderLock lock(*this);
+        state = FAILED;
+        errorMessage = tr(STR_TAILNET_START_FAILED);
+      }
+      requestUpdate();
+      return;
     }
-    requestUpdate();
+
+    performAuthentication();
+    if (!piccoTailnet::stop()) silentRestart();
     return;
   }
 #endif
+
+  requestUpdate();
   performAuthentication();
-#ifdef CROSSPOINT_PICCO_TAILNET
-  if (KOREADER_STORE.getUseTailscale()) piccoTailnet::stop();
-#endif
 }
 
 void KOReaderAuthActivity::performAuthentication() {

@@ -9,8 +9,11 @@
 
 class TailnetJoinActivity final : public Activity {
  public:
-  TailnetJoinActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, wifi_mode_t previousWifiMode)
-      : Activity("TailnetJoin", renderer, mappedInput), previousWifiMode(previousWifiMode) {}
+  enum class Completion { ShowResult, ReturnOnSuccess };
+
+  TailnetJoinActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, wifi_mode_t previousWifiMode,
+                      Completion completion = Completion::ShowResult)
+      : Activity("TailnetJoin", renderer, mappedInput), previousWifiMode(previousWifiMode), completion(completion) {}
 
   void onEnter() override;
   void onExit() override;
@@ -24,6 +27,7 @@ class TailnetJoinActivity final : public Activity {
   void cleanup();
 
   const wifi_mode_t previousWifiMode;
+  const Completion completion;
   bool cleanedUp = false;
   State state = State::Waiting;
   std::string approvalUrl;

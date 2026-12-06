@@ -43,6 +43,7 @@ constexpr int IDX_AUTHENTICATE = 12;
 constexpr int IDX_USE_TAILSCALE = 13;
 constexpr int IDX_JOIN_TAILNET = 14;
 constexpr int IDX_JOIN_TAILNET_KEY = 15;
+constexpr int IDX_FORGET_TAILNET = 16;
 #endif
 
 constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -62,7 +63,8 @@ constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_US
                                                                    ,
                                                                    StrId::STR_USE_TAILSCALE,
                                                                    StrId::STR_JOIN_TAILNET,
-                                                                   StrId::STR_TAILNET_JOIN_KEY
+                                                                   StrId::STR_TAILNET_JOIN_KEY,
+                                                                   StrId::STR_FORGET_TAILNET
 #endif
 };
 
@@ -185,7 +187,19 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     requestUpdate();
   }
 #ifdef CROSSPOINT_PICCO_TAILNET
-  else if (index == IDX_USE_TAILSCALE) {
+  else if (index == IDX_FORGET_TAILNET) {
+    const char* options[] = {tr(STR_CANCEL), tr(STR_FORGET_TAILNET)};
+    optionPopup.showMessage(
+        tr(STR_FORGET_TAILNET), tr(STR_FORGET_TAILNET_CONFIRM), options, 2, 0, [this](int selected) {
+          if (selected != 1) return;
+          const bool forgotten = piccoTailnet::forget();
+          const char* done[] = {tr(STR_DONE)};
+          optionPopup.showMessage(tr(STR_FORGET_TAILNET),
+                                  forgotten ? tr(STR_TAILNET_FORGOTTEN) : tr(STR_TAILNET_FORGET_FAILED), done, 1, 0,
+                                  nullptr);
+        });
+    requestUpdate();
+  } else if (index == IDX_USE_TAILSCALE) {
     KOREADER_STORE.setUseTailscale(!KOREADER_STORE.getUseTailscale());
     KOREADER_STORE.saveToFile();
     requestUpdate();
@@ -286,7 +300,8 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
 #ifdef CROSSPOINT_PICCO_TAILNET
     } else if (i == IDX_SYNC_ON_SLEEP && KOREADER_STORE.getUseTailscale()) {
       rowValues_[i] = tr(STR_TAILNET_SLEEP_UNAVAILABLE);
-    } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY) {
+    } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY ||
+               i == IDX_FORGET_TAILNET) {
       rowValues_[i].clear();
 #endif
     } else if (i == IDX_SEND_METADATA || i == IDX_SYNC_CLIPPINGS || i == IDX_SYNC_ON_SLEEP) {
