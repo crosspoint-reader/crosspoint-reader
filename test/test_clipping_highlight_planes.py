@@ -70,6 +70,7 @@ int main() {
   const bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
+  auto renderPage = [&] { assert(++order == 2); };
   auto renderStatusBar = [&] { assert(++order == 3); };
 """ + render + r"""
   BoardConfig::a4 = true;
