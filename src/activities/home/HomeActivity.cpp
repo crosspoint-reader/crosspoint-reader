@@ -109,7 +109,11 @@ static bool gridCoverFailed(const std::string& path) {
 
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
-    if (!book.coverBmpPath.empty() || gridCoverFailed(book.path)) continue;
+    if (gridCoverFailed(book.path)) {
+      book.coverBmpPath.clear();
+      continue;
+    }
+    if (!book.coverBmpPath.empty()) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
     if (FsHelpers::hasReflowableBookExtension(book.path)) {
@@ -184,7 +188,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       if (xtc->generateThumbBmp(height)) return;
     }
   }
-  if (showingLoading) gridCoverFailures.push_back(book.path);
+  gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
 }
 
