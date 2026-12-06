@@ -146,7 +146,7 @@ void ClipSelectionActivity::onEnter() {
     selected = rangeStart = hit;
     ignoreInitialTouch = true;
     // A single action runs now: the long-press suppresses the rest of the contact, so no release will arrive.
-    if (mode == Mode::Clip && longPressRunsAtOnce(lookupAvailable)) {
+    if (mode == Mode::Clip && actionTotal == 1 && runsAlone(actions[0])) {
       confirmSelection(actions[0]);
       return;
     }
@@ -445,15 +445,17 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   const int last = std::max(rangeStart, selected);
   ClippingResult result;
   result.action = action;
-  const auto heap = HalMemory::getDefaultHeap();
-  // reserve() aborts on OOM; leave room for the sort order and error popup too.
-  const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
-  const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
-  if (lowMemory || !buildSelectedText(first, last, result.text)) {
-    static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
-    requestUpdate();
-    return;
+  if (action != ClippingResult::Action::Bookmark) {
+    const auto heap = HalMemory::getDefaultHeap();
+    // reserve() aborts on OOM; leave room for the sort order and error popup too.
+    const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
+    const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
+    if (lowMemory || !buildSelectedText(first, last, result.text)) {
+      static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
+      actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
+      requestUpdate();
+      return;
+    }
   }
   result.startPageOffset = words[first].pageOffset;
   result.endPageOffset = words[last].pageOffset;
@@ -700,7 +702,11 @@ bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
   }
 
   if (buttons & Input::INPUT_CONFIRM) {
-    confirmSelection(isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip);
+    const auto action = isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip;
+    const auto end = actions.begin() + actionTotal;
+    if (rangeStart < 0 || isLookup() || std::find(actions.begin(), end, action) != end) {
+      confirmSelection(action);
+    }
     return true;
   }
 
@@ -765,11 +771,10 @@ Rect ClipSelectionActivity::actionRect() const {
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
   const int font = uiScaleSpec().smallFontId;
-  const int labelWidth =
-      std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),
-                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});
-  const int padding = metrics.menuSpacing;
   const int count = actionCount();
+  int labelWidth = 0;
+  for (int i = 0; i < count; ++i) labelWidth = std::max(labelWidth, renderer.getTextWidth(font, actionLabels[i]));
+  const int padding = metrics.menuSpacing;
   const int width = std::min(safe.width, count * (labelWidth + padding * 2) + padding * (count + 1));
   const int lines = labelWidth > (width - padding * (count + 1)) / count ? 2 : 1;
   const int height = std::max(36, renderer.getLineHeight(font) * lines + padding * 2);
