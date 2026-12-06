@@ -2666,9 +2666,9 @@ TEST(ReadingGuidelines, IncludesPartiallyVisibleFirstAndLastBodyLines) {
 TEST(ReadingGuidelines, InkBoundsIncludeBoldFocusReadingGlyphs) {
   GfxRenderer renderer;
   renderer.boldGlyphTop = 18;
-  auto focusedLine = std::make_unique<TextBlock>(
-      std::vector<std::string>{"abc"}, std::vector<int16_t>{0}, std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR},
-      std::vector<uint8_t>{1}, std::vector<uint16_t>{4});
+  auto focusedLine = std::make_unique<TextBlock>(std::vector<std::string>{"abc"}, std::vector<int16_t>{0},
+                                                 std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR},
+                                                 std::vector<uint8_t>{1}, std::vector<uint16_t>{4});
   Page page;
   page.elements.emplace_back(std::make_unique<PageLine>(std::move(focusedLine), 0, 10));
 
