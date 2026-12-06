@@ -263,13 +263,13 @@ void readPluginMetadata(const std::string& path, PluginRef& ref, const bool clas
   if (deserializeJson(doc, raw, DeserializationOption::Filter(filter)) != DeserializationError::Ok) return;
   if (doc["title"].is<const char*>()) ref.title = doc["title"].as<const char*>();
   if (doc["description"].is<const char*>()) ref.description = doc["description"].as<const char*>();
-  if (ref.version.empty()) {
+  if (ref.pickerValue.empty()) {
     const char* version = doc["version"] | "";
     const std::string_view value(version);
     const auto numeric = value.starts_with('v') || value.starts_with('V') ? value.substr(1) : value;
     uint32_t parts[3];
     if (numeric.size() <= 32 && PluginLocations::parseVersion(std::string(numeric), parts))
-      ref.version = "v" + std::string(numeric);
+      ref.pickerValue = "v" + std::string(numeric);
   }
   if (classifyDevice) {
     const char* browseUrl = doc["browse"]["url"] | "";
@@ -311,6 +311,10 @@ std::vector<PluginRef> discoverPlugins() {
     // manifest.json first, then device.json overrides (on-device authority).
     if (e.hasManifest) readPluginMetadata(e.dir + "/manifest.json", ref);
     if (e.hasDevice) readPluginMetadata(ref.manifestPath, ref, true);
+    // Reserve the chevron for device-launchable catalogs, not README-only rows.
+    if (ref.deviceKind == PluginLocations::DeviceKind::Catalog) {
+      ref.pickerValue += ref.pickerValue.empty() ? ">" : " >";
+    }
     plugins.push_back(std::move(ref));
   }
   std::sort(plugins.begin(), plugins.end(), [](const PluginRef& lhs, const PluginRef& rhs) {
@@ -2003,12 +2007,9 @@ void PluginCatalogActivity::rebuildRowItems() {
   if (state == State::PLUGIN_PICKER) {
     if (showPluginHubInstallRow) addRow(tr(STR_PLUGIN_HUB), tr(STR_PLUGIN_HUB_DESCRIPTION), ">");
     for (const auto& plugin : installedPlugins) {
-      const bool catalog = plugin.deviceKind == PluginLocations::DeviceKind::Catalog;
       const char* subtitle =
           plugin.deviceKind == PluginLocations::DeviceKind::None ? tr(STR_PLUGIN_WEB_ONLY) : plugin.description.c_str();
-      const char* value = plugin.version.c_str();
-      if (plugin.version.empty() && (catalog || !plugin.readmePath.empty())) value = ">";
-      addRow(plugin.title.c_str(), subtitle, value);
+      addRow(plugin.title.c_str(), subtitle, plugin.pickerValue.c_str());
     }
   } else if (state == State::LIST_PICKER) {
     for (const auto& list : manifest.browseLists) addRow(list.title.c_str());
