@@ -543,7 +543,8 @@ int main() {
 
 dictionary_source = (ROOT / "src/util/Dictionary.cpp").read_text()
 lookup_methods = "\n".join(block(dictionary_source, name) for name in (
-    "std::string Dictionary::cleanWord", "void Dictionary::stemVariants", "bool Dictionary::lookup"
+    "std::string Dictionary::cleanWord", "void Dictionary::stemVariants",
+    "std::string Dictionary::lowerCased", "bool Dictionary::lookup"
 ))
 lookup_harness = r'''
 #include <algorithm>
@@ -599,6 +600,7 @@ class Dictionary {
   bool readDefinition(DictLocation, std::string&, LookupResult*, bool = false, bool* = nullptr) { return false; }
   static std::string cleanWord(const char*);
   static void stemVariants(const std::string&, std::vector<std::string>&);
+  static std::string lowerCased(const std::string&);
   bool lookup(const char*, std::string&, std::string&, LookupResult*);
 };
 ''' + lookup_methods + r'''
@@ -637,6 +639,18 @@ int main() {
   auto arabicResult = Dictionary::LookupResult::Found;
   assert(!dictionary.lookup("شَكَّلَ", definition, headword, &arabicResult));
   assert(arabicResult == Dictionary::LookupResult::NotFound && dictionary.searchedWord == "شكّل");
+  // Capitals outside ASCII are retried in lowercase; an all-lowercase word is searched once.
+  assert(Dictionary::lowerCased("Θαύμασε Άνθρωπος ΈΉΊΌΎΏ ΪΫ") == "θαύμασε άνθρωπος έήίόύώ ϊϋ");
+  assert(Dictionary::lowerCased("Привет Ёж Їжак Über Łódź Ÿ İ ×") == "привет ёж їжак über łódź ÿ İ ×");
+  assert(Dictionary::lowerCased("café 日本語 שלום") == "café 日本語 שלום");
+  for (const auto& [word, lowered] : {std::pair{"Θαύμασε", "θαύμασε"}, {"Ξεκίνησαν", "ξεκίνησαν"}, {"Über", "über"}}) {
+    dictionary.searches = 0;
+    assert(!dictionary.lookup(word, definition, headword, nullptr));
+    assert(dictionary.searches == 2 && dictionary.searchedWord == lowered);
+    dictionary.searches = 0;
+    assert(!dictionary.lookup(lowered, definition, headword, nullptr));
+    assert(dictionary.searches == 1 && dictionary.searchedWord == lowered);
+  }
   for (const char* suffix : {"ing", "ed", "ies"}) {
     const std::string phrase = std::string(4096 - std::strlen(suffix), 'a') + suffix;
     auto result = Dictionary::LookupResult::Found;
