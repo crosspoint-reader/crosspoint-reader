@@ -2,6 +2,7 @@
 
 #include <BitmapHelpers.h>
 #include <BmpToBmpConverter.h>
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <Epub/converters/PngToFramebufferConverter.h>
 #include <FontCacheManager.h>
@@ -477,7 +478,7 @@ void setLCGState(const SleepRecentKind kind, uint32_t seed, uint32_t state, uint
   }
 }
 
-bool findNextValidSleepImage(HalFile& dir, const SleepRecentKind recentKind, char* name) {
+HalFile findNextSleepCandidate(HalFile& dir, const SleepRecentKind recentKind, char* name) {
   for (auto dirFile = dir.openNextFile(); dirFile; dirFile = dir.openNextFile()) {
     if (dirFile.isDirectory()) continue;
 
@@ -491,22 +492,29 @@ bool findNextValidSleepImage(HalFile& dir, const SleepRecentKind recentKind, cha
       continue;
     }
 
-    const bool isValid = isBmp ? [&dirFile]() {
-      Bitmap bitmap(dirFile);
-      return bitmap.parseHeaders() == BmpReaderError::Ok;
-    }()
-                               : isValidPngHeader(dirFile);
-    if (!isValid) {
-      LOG_DBG("SLP", "Skipping invalid sleep image: %s", name);
-      continue;
-    }
-    return true;
+    return dirFile;
   }
-  return false;
+  return {};
+}
+
+bool isValidSleepCandidate(HalFile& file, const char* name) {
+  if (FsHelpers::hasPngExtension(std::string_view{name})) return isValidPngHeader(file);
+  Bitmap bitmap(file);
+  return bitmap.parseHeaders() == BmpReaderError::Ok;
+}
+
+HalFile openSleepCandidate(const char* dirPath, uint16_t localIndex, SleepRecentKind recentKind, char* name) {
+  auto dir = Storage.open(dirPath);
+  if (!dir || !dir.isDirectory()) return {};
+  for (uint16_t index = 0; index < localIndex; ++index) {
+    if (!findNextSleepCandidate(dir, recentKind, name)) return {};
+  }
+  return findNextSleepCandidate(dir, recentKind, name);
 }
 
 bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, const SleepRecentKind recentKind,
                            std::string& selectedPath) {
+  selectedPath.clear();
   auto name = makeUniqueNoThrow<char[]>(MAX_SLEEP_FILE_NAME_LEN);
   if (!name) {
     LOG_ERR("SLP", "OOM: sleep filename buffer");
@@ -522,15 +530,13 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     if (!dir || !dir.isDirectory()) continue;
 
     const auto remainingCapacity = static_cast<uint16_t>(UINT16_MAX - fileCount);
-    while (directoryCounts[i] < remainingCapacity && findNextValidSleepImage(dir, recentKind, name.get())) {
+    while (directoryCounts[i] < remainingCapacity && findNextSleepCandidate(dir, recentKind, name.get())) {
       directoryCounts[i]++;
     }
     fileCount = static_cast<uint16_t>(fileCount + directoryCounts[i]);
   }
 
   if (fileCount == 0) return false;
-
-  uint16_t randomFileIndex = 0;
 
   // Hull-Dobell theorem conditions for full period over mod 2^k: odd increment c and multiplier a = 5
   // (a - 1 divisible by 4) give period m for any seed; m = 1 is trivial.
@@ -547,7 +553,13 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     lcgM <<= 1;
   }
 
+  const uint32_t lastShownIndex = lcgIndexesTotal == fileCount ? lcgState : lcgM;
   uint32_t lcgC = (lcgSeed * 2u + 1u) % lcgM;
+  const auto advanceIndex = [&]() {
+    do {
+      lcgState = (5u * lcgState + lcgC) % lcgM;
+    } while (lcgState >= fileCount);
+  };
 
   if (lcgIndexesLeft == 0 || lcgIndexesTotal != fileCount || lcgIndexesLeft > fileCount || lcgState >= lcgM) {
     uint16_t previousIndexes[CrossPointState::SLEEP_AVOID_REPEAT_LOOKBACK];
@@ -555,7 +567,7 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     const uint8_t window =
         static_cast<uint8_t>(std::min<uint16_t>(fileCount / 2, CrossPointState::SLEEP_AVOID_REPEAT_LOOKBACK));
     if (lcgIndexesLeft == 0 && lcgIndexesTotal == fileCount && lcgState < fileCount) {
-      // Invert the completed cycle (5 * 0xCCCCCCCD = 1 mod 2^32) to obtain recently shown image indexes
+      // Invert the completed cycle (5 * 0xCCCCCCCD = 1 mod 2^32) to obtain recently visited indexes.
       static constexpr uint32_t LCG_MULTIPLIER_INVERSE = 0xCCCCCCCDu;
       uint32_t previousState = lcgState;
       for (uint32_t step = 0; step < lcgM && previousCount < window; ++step) {
@@ -608,41 +620,76 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
       }
       if (overlapCount == 0) break;
     }
-    randomFileIndex = static_cast<uint16_t>(lcgState);
+    lcgC = (lcgSeed * 2u + 1u) % lcgM;
   } else {
-    for (uint32_t attempt = 0; attempt < lcgM; ++attempt) {
-      lcgState = (5u * lcgState + lcgC) % lcgM;
-      if (lcgState < fileCount) {
-        randomFileIndex = lcgState;
-        break;
+    advanceIndex();
+  }
+
+  bool wrapped = false;
+  std::unique_ptr<uint8_t[]> validCandidates;
+  const auto candidateBit = [](uint32_t index) { return 1u << (index % 8); };
+  for (uint16_t attempted = 0; attempted < fileCount; ++attempted) {
+    if (!validCandidates || (validCandidates[lcgState / 8] & candidateBit(lcgState))) {
+      const size_t directoryIndex = lcgState < directoryCounts[0] ? 0 : 1;
+      const uint16_t localIndex = directoryIndex == 0 ? lcgState : lcgState - directoryCounts[0];
+      const char* dirPath = dirPaths[directoryIndex];
+      auto file = openSleepCandidate(dirPath, localIndex, recentKind, name.get());
+      if (!file) return !selectedPath.empty();
+
+      if (validCandidates || isValidSleepCandidate(file, name.get())) {
+        const bool deferredLast = !selectedPath.empty();
+        selectedPath.reserve(strlen(dirPath) + 1 + strlen(name.get()));
+        selectedPath = dirPath;
+        selectedPath += '/';
+        selectedPath += name.get();
+        // Repeat the last image only if this search finds no other valid candidate.
+        if (lcgState != lastShownIndex) {
+          if (wrapped) {
+            // Start the next cycle at this pick. Seeds m/2 apart use the same increment.
+            if (lcgM > 2) lcgSeed = (lcgSeed + 1u + static_cast<uint32_t>(random(lcgM / 2u - 1u))) % lcgM;
+          }
+          if (wrapped || deferredLast) {
+            // Start at this pick so a deferred image still gets a turn in the cycle.
+            lcgIndexesLeft = fileCount;
+          }
+          setLCGState(recentKind, lcgSeed, lcgState, lcgIndexesLeft - 1, lcgIndexesTotal);
+          APP_STATE.saveToFile();
+          return true;
+        }
+      } else {
+        // Validate in directory order once, then retry in shuffle order using one bit per candidate.
+        file.close();
+        const size_t bitmapBytes = (static_cast<size_t>(fileCount) + 7) / 8;
+        validCandidates = makeUniqueNoThrow<uint8_t[]>(bitmapBytes);
+        if (!validCandidates) {
+          LOG_ERR("SLP", "OOM: sleep candidate map (%zu bytes)", bitmapBytes);
+          return !selectedPath.empty();
+        }
+        uint32_t index = 0;
+        for (size_t i = 0; i < DIRECTORY_COUNT; ++i) {
+          if (directoryCounts[i] == 0) continue;
+          auto dir = Storage.open(dirPaths[i]);
+          if (!dir || !dir.isDirectory()) return !selectedPath.empty();
+          for (uint16_t entry = 0; entry < directoryCounts[i]; ++entry, ++index) {
+            auto candidate = findNextSleepCandidate(dir, recentKind, name.get());
+            if (!candidate) return !selectedPath.empty();
+            if (index != lcgState && isValidSleepCandidate(candidate, name.get())) {
+              validCandidates[index / 8] |= candidateBit(index);
+            }
+          }
+        }
       }
     }
+
+    if (attempted + 1 == fileCount) break;
+    if (--lcgIndexesLeft == 0) {
+      lcgIndexesLeft = fileCount;
+      wrapped = true;
+    }
+    advanceIndex();
   }
 
-  size_t directoryIndex = 0;
-  uint16_t localIndex = randomFileIndex;
-  if (randomFileIndex >= directoryCounts[0]) {
-    directoryIndex = 1;
-    localIndex = static_cast<uint16_t>(randomFileIndex - directoryCounts[0]);
-  }
-
-  auto dir = Storage.open(dirPaths[directoryIndex]);
-  if (!dir || !dir.isDirectory()) {
-    LOG_ERR("SLP", "Failed to open selected sleep image directory: %s", dirPaths[directoryIndex]);
-    return false;
-  }
-  for (uint16_t index = 0; index <= localIndex; ++index) {
-    if (!findNextValidSleepImage(dir, recentKind, name.get())) return false;
-  }
-
-  const char* selectedDirPath = dirPaths[directoryIndex];
-  selectedPath.reserve(strlen(selectedDirPath) + 1 + strlen(name.get()));
-  selectedPath = selectedDirPath;
-  selectedPath += "/";
-  selectedPath += name.get();
-  setLCGState(recentKind, lcgSeed, lcgState, lcgIndexesLeft - 1, lcgIndexesTotal);
-  APP_STATE.saveToFile();
-  return true;
+  return !selectedPath.empty();
 }
 
 bool drawSleepPopupPreservingFrame(GfxRenderer& renderer) {
@@ -763,37 +810,40 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
 
   const bool thresholds = useOriginalCoverThresholds(renderer);
   const bool screenReady = source.getWidth() == renderer.getScreenWidth() &&
-                           source.getHeight() == renderer.getScreenHeight() && source.getBpp() <= 2;
-  if (!screenReady) {
-    // Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
-    const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
-    // Same-sized BMPs share a byte count, so the key also needs the modification time.
-    const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
-                            '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                            std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
-                            (thresholds ? "|t" : "");
-    const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
-    if (!Storage.exists(cachePath.c_str())) {
-      const std::string tmpPath = cachePath + ".tmp";
-      HalFile out;
-      bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
-                BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
-      if (out.isOpen()) ok = out.close() && ok;
-      ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
-      if (!ok) Storage.remove(tmpPath.c_str());
-    }
-    HalFile cached;
-    if (Storage.openFileForRead("SLP", cachePath, cached)) {
-      Bitmap bitmap(cached);
-      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-        renderBitmapSleepScreen(bitmap);
-        return true;
-      }
-      cached.close();
-      Storage.remove(cachePath.c_str());
-    }
-    LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
+                           source.getHeight() == renderer.getScreenHeight() && source.hasNativePalette();
+  if (screenReady) {
+    renderBitmapSleepScreen(source);
+    return true;
   }
+
+  // Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
+  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
+  const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
+                          '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
+                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
+                          (source.hasNativePalette() ? "|n" : "");
+  const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
+  if (!Storage.exists(cachePath.c_str())) {
+    const std::string tmpPath = cachePath + ".tmp";
+    HalFile out;
+    bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
+              BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
+    if (out.isOpen()) ok = out.close() && ok;
+    ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
+    if (!ok) Storage.remove(tmpPath.c_str());
+  }
+  HalFile cached;
+  if (Storage.openFileForRead("SLP", cachePath, cached)) {
+    Bitmap bitmap(cached);
+    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+      renderBitmapSleepScreen(bitmap);
+      return true;
+    }
+    cached.close();
+    Storage.remove(cachePath.c_str());
+  }
+  LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
 
   Bitmap bitmap(file, true, thresholds);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
@@ -815,11 +865,15 @@ void SleepActivity::renderCustomSleepScreen() const {
   renderDefaultSleepScreen();
 }
 
-// Sleep screens paint with a single HALF refresh (stock parity): the OEM X4
-// firmware's only clean refresh in normal operation is the single-pass 0xD7
-// sequence, used once for the sleep image. It never runs the multi-flash GC
-// waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
+// Sleep screens paint with kSleepClean: HALF, not
+// the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
+// complaint), except on Metalio.
 void SleepActivity::renderDefaultSleepScreen() const {
+  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+    renderBlankSleepScreen();
+  }
+
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
@@ -847,7 +901,13 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
-  if (!preserveBackground) renderer.clearScreen();
+  if (!preserveBackground) {
+    // Keep the popup visible through cover generation, then clean to white to prevent ghosting.
+    if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+      renderBlankSleepScreen();
+    }
+    renderer.clearScreen();
+  }
 
   const bool hasGreyscale = (bitmap.hasGreyscale() || (preserveBackground && overlayGrayCover)) &&
                             (preserveBackground || SETTINGS.sleepScreenCoverFilter ==
@@ -880,7 +940,11 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     return;
   }
   if (absolute) {
-    cleanBeforeAbsoluteGray(renderer);
+    // Full-screen modes already cleaned to white above; Cover + Transparent
+    // skips that clean, so its plain-cover fallback cleans here.
+    if (preserveBackground || SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+      cleanBeforeAbsoluteGray(renderer);
+    }
     if (!renderer.displayGrayscaleBase(sleepGrayscaleMode(renderer))) return;
   } else if (hasGreyscale) {
     // OEM grayscale pipeline base. Must stay HALF: the gray nudge LUT is
@@ -1100,8 +1164,16 @@ void SleepActivity::renderCoverSleepScreen() const {
 }
 
 void SleepActivity::renderLastScreenSleepScreen() const {
-  const auto pageHeight = renderer.getScreenHeight();
-  renderer.drawImage(MoonIcon, 0, pageHeight - MOONICON_HEIGHT, MOONICON_WIDTH, MOONICON_HEIGHT);
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  // Clear the rounded bottom corner too: how far its arc cuts in at the icon's bottom row.
+  const int radius = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
+                                                                 : BoardConfig::ACTIVE.cornerRadius;
+  const int d = std::max(0, radius - bottom);
+  const int intrusion =
+      radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
+  renderer.drawImage(MoonIcon, std::max(left, intrusion), renderer.getScreenHeight() - bottom - MOONICON_HEIGHT,
+                     MOONICON_WIDTH, MOONICON_HEIGHT);
   // Only the moon differs from the displayed frame, so a differential FAST
   // update adds it without the flashing clean pass (which sweeps the panel
   // through the inverse — a full white flash on a night-mode page).

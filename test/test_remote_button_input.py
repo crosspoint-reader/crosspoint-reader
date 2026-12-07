@@ -14,10 +14,14 @@ power_actions = "enum SHORT_PWRBTN {" + settings_header.split(
 methods = []
 for signature, following in (
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
+    ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
     methods.append(signature + source.split(signature, 1)[1].split(following, 1)[0])
+methods.append("#if FREEINK_CAP_TOUCH\n" + "bool MappedInputManager::wasPowerConfirmClick() const" + source.split(
+    "bool MappedInputManager::wasPowerConfirmClick() const", 1
+)[1].split("#endif", 1)[0] + "#endif\n")
 
 stub = r"""
 #pragma once
@@ -25,6 +29,7 @@ stub = r"""
 struct HalGPIO {
   enum { BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER };
   bool pressed = false, released = false, held = false;
+  bool physicalPowerHeld = false;
   uint8_t button = 0;
   unsigned long powerHeldMs = 20;
   void update() {}
@@ -33,6 +38,8 @@ struct HalGPIO {
   bool wasPressed(uint8_t b) const { return b == button && pressed; }
   bool wasReleased(uint8_t b) const { return b == button && released; }
   bool isPressed(uint8_t b) const { return b == button && held; }
+  bool isPowerButtonPhysicallyPressed() const { return physicalPowerHeld; }
+  bool hasTouch() const { return true; }
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
@@ -47,8 +54,14 @@ harness = r"""
 #include "MappedInputManager.h"
 class GfxRenderer {};
 namespace BoardConfig {
+  enum class InputStyle { DigitalButtons, DigitalConfirmPowerHold };
+  struct {
+    InputStyle inputStyle = InputStyle::DigitalButtons;
+  } ACTIVE;
   bool x4Pro = false;
   bool isX4Pro() { return x4Pro; }
+  bool paperMono = false;
+  bool isPaperMono() { return paperMono; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
@@ -57,6 +70,10 @@ struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
   int shortPwrBtn = IGNORE, doublePwrBtn = PWR_FRONTLIGHT;
+  static bool hasPowerDoubleClick() {
+    return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
+  }
+  uint16_t getPowerButtonDuration() const { return shortPwrBtn == SLEEP ? 10 : 400; }
   int vibration = VIBRATION_OFF, hapticIntensity = 0;
   int homeButtonTapAction = 0, homeButtonDoubleTapAction = 0, homeButtonLongPressAction = 0;
 } SETTINGS;
@@ -67,6 +84,7 @@ struct HalHaptics {
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
+bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -75,6 +93,13 @@ int main() {
   GfxRenderer renderer;
   MappedInputManager input(gpio, renderer);
   using Button = MappedInputManager::Button;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  input.update();
+  assert(input.injectRemoteClick(RemoteButton::Home));
+  assert(input.wasHomeGesture() && !input.wasReleased(Button::Back));
+  input.update();
+  assert(!input.wasHomeGesture());
+#endif
   struct Mapping { RemoteButton remote; Button button; Button other; };
   for (const auto mapping : {
       Mapping{RemoteButton::Confirm, Button::Confirm, Button::Back},
@@ -113,6 +138,96 @@ int main() {
   }
   gpio.held = false;
   assert(input.injectRemoteClick(RemoteButton::Back));
+
+  // All power-bound reader shortcuts share duration and startup qualification.
+  const auto doubleAction = SETTINGS.doublePwrBtn;
+  SETTINGS.doublePwrBtn = SETTINGS.IGNORE;
+  gpio.button = HalGPIO::BTN_POWER;
+  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU}) {
+    SETTINGS.shortPwrBtn = action;
+    for (bool restartHold : {false, true}) {
+      input.beginPowerInput(false, restartHold);
+      gpio.held = true; gpio.released = false; gpio.powerHeldMs = 100;
+      input.update();
+      gpio.held = false; gpio.released = true; gpio.physicalPowerHeld = true;
+      input.update(true);
+      assert((input.homeButtonAction() != HomeButtonAction::Ignore) == !restartHold);
+      gpio.released = false; gpio.physicalPowerHeld = false;
+      input.update();
+      assert((input.homeButtonAction() != HomeButtonAction::Ignore) == !restartHold);
+      input.update();
+      assert(input.homeButtonAction() == HomeButtonAction::Ignore);
+    }
+    input.beginPowerInput(false, false);
+    gpio.held = true; gpio.powerHeldMs = 0;
+    input.update();
+    gpio.held = false; gpio.released = true; gpio.powerHeldMs = 1000;
+    input.update(true);
+    assert(input.homeButtonAction() == HomeButtonAction::Ignore);
+    gpio.released = false;
+    input.update();
+    assert(input.homeButtonAction() == HomeButtonAction::Ignore);
+  }
+
+  // Sticky's consumed key remains physically held before logical Power appears.
+  SETTINGS.shortPwrBtn = SETTINGS.IGNORE;
+  BoardConfig::ACTIVE.inputStyle = BoardConfig::InputStyle::DigitalConfirmPowerHold;
+  gpio.released = false; gpio.held = false; gpio.physicalPowerHeld = true;
+  input.beginPowerInput(true, true);
+  input.update();
+  assert(!input.powerSleepRequested() && input.suppressPowerAfterRestart());
+  input.beginPowerInput(input.suppressPowerAfterRestart(), true);
+  gpio.held = true; gpio.powerHeldMs = 1000;
+  input.update();
+  assert(!input.powerSleepRequested());
+  gpio.held = false; gpio.physicalPowerHeld = false; gpio.released = true;
+  input.update();
+  assert(input.wasPowerReleaseConsumed() && !input.wasShortPowerReleased());
+  assert(!input.powerSleepRequested());
+
+  // Sticky Sleep emits logical Power immediately; work can delay polling until release.
+  SETTINGS.shortPwrBtn = SETTINGS.SLEEP;
+  input.beginPowerInput(false, false);
+  gpio.released = false; gpio.held = true; gpio.powerHeldMs = 0;
+  input.update();
+  assert(!input.powerSleepRequested());
+  gpio.held = false; gpio.released = true; gpio.powerHeldMs = 600;
+  input.update();
+  assert(input.powerSleepRequested());
+  assert(input.wasPowerReleaseConsumed() && !input.wasShortPowerReleased());
+  checkSleepDispatch(input, gpio);
+  gpio.released = false;
+  input.update();
+  assert(!input.powerSleepRequested());
+
+  // A shared key released before its logical Power threshold emits Confirm instead.
+  SETTINGS.shortPwrBtn = SETTINGS.IGNORE;
+  gpio.button = HalGPIO::BTN_CONFIRM;
+  gpio.released = true;
+  input.beginPowerInput(true, true);
+  input.update();
+  assert(input.wasPowerReleaseConsumed());
+  assert(!input.wasShortPowerReleased());
+  input.beginPowerInput(false, false);
+  input.update();
+  assert(!input.wasPowerReleaseConsumed());
+  assert(input.wasReleased(Button::Confirm) && !input.wasShortPowerReleased());
+  BoardConfig::ACTIVE.inputStyle = BoardConfig::InputStyle::DigitalButtons;
+
+#if FREEINK_CAP_TOUCH
+  SETTINGS.shortPwrBtn = SETTINGS.PWR_CONFIRM;
+  gpio.button = HalGPIO::BTN_POWER;
+  for (bool suppress : {false, true}) {
+    input.beginPowerInput(suppress, suppress);
+    gpio.held = true; gpio.released = false; gpio.powerHeldMs = 0;
+    input.update();
+    gpio.held = false; gpio.released = true; gpio.powerHeldMs = 100;
+    input.update();
+    assert(input.wasPressed(Button::Confirm) == !suppress);
+    assert(input.wasReleased(Button::Confirm) == !suppress);
+  }
+#endif
+  SETTINGS.doublePwrBtn = doubleAction;
 }
 """
 harness = harness.replace("POWER_ACTIONS", power_actions)
@@ -190,6 +305,7 @@ void checkPowerClicks() {
   HalGPIO gpio;
   GfxRenderer renderer;
   MappedInputManager input(gpio, renderer);
+  input.beginPowerInput(false, false);
   gpio.button = HalGPIO::BTN_POWER;
   auto frame = [&](unsigned long time, bool pressed, bool held, bool released, unsigned long duration) {
     clockMs = time;
@@ -236,11 +352,53 @@ void checkPowerClicks() {
   assert(!input.wasPowerSingleClick());
   // Configured Sleep is still dispatched separately from the single-click marker.
   SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+  // The Paper Mono SDK reports a PMIC click with a zero hold duration.
+  BoardConfig::paperMono = true;
+  const unsigned long allowSleepAt = 7200;
   frame(7000, true, true, false, 0);
-  frame(7020, false, false, true, 20);
-  assert(!input.powerSleepClick());
-  frame(7521, false, false, false, 20);
-  assert(input.powerSleepClick());
+  frame(7020, false, false, true, 0);
+  // Input was sampled during startup, but this loop reached sleep dispatch late.
+  clockMs = 7201;
+  dispatchSleep(input, gpio, true, allowSleepAt, 7020);
+  assert(!slept);
+  // The double-click wait would end after the startup sleep guard expires.
+  frame(7521, false, false, false, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(!slept);
+  // A fresh click after startup still sleeps after the double-click wait.
+  frame(7600, true, true, false, 0);
+  frame(7620, false, false, true, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(!slept);
+  frame(8121, false, false, false, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(slept && !forwardedRelease);
+  BoardConfig::paperMono = false;
+
+  // Wake and restart contacts must never enter the configurable click classifier.
+  SETTINGS.shortPwrBtn = CrossPointSettings::PWR_SYNC;
+  for (const bool suppress : {false, true}) {
+    input.beginPowerInput(suppress, true);
+    frame(8200, false, true, false, 0);
+    frame(8220, false, false, true, 20);
+    assert(input.wasPowerReleaseConsumed());
+    assert(!input.wasPowerSingleClick() && !pickerConfirms(input));
+    frame(8721, false, false, false, 20);
+    assert(input.homeButtonAction() == HomeButtonAction::Ignore);
+    assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
+  }
+  // A fresh press after the suppressed contact is released still dispatches normally.
+  frame(9000, true, true, false, 0);
+  frame(9020, false, false, true, 20);
+  frame(9521, false, false, false, 20);
+  assert(input.homeButtonAction() == HomeButtonAction::Sync);
+
+  SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+  frame(10000, true, true, false, 0);
+  frame(10600, false, false, true, 600);
+  assert(input.powerSleepRequested() && input.wasPowerReleaseConsumed());
+  assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
+  checkSleepDispatch(input, gpio);
 }
 
 int main() {
@@ -252,15 +410,58 @@ int main() {
 }
 """
 harness = harness.replace("PICKER_CONFIRM_CONDITION", picker_confirm)
+main_source = (ROOT / "src/main.cpp").read_text()
+# Rejected wakes must return to sleep before any frontlight restoration.
+wake_validation = main_source.index("  switch (wakeupReason) {")
+wake_validation_end = main_source.index("\n  }\n", wake_validation) + len("\n  }\n")
+frontlight_init = main_source.index("  Frontlight.begin(")
+assert wake_validation_end < frontlight_init < main_source.index("  handleSlideSwitch();", wake_validation_end)
+release_guard = main_source.split("  if (mappedInputManager.wasPowerReleaseConsumed()) {", 1)[1].split(
+    "  const bool powerDoubleClickEnabled =", 1)[0]
+sleep_dispatch = main_source.split("  const bool awaitingClickWindow =", 1)[1].split(
+    "#if FREEINK_DEVICE_PAPERMONO", 1)[0]
+dispatch_harness = r"""
+bool slept = false, forwardedRelease = false;
+void enterDeepSleep() { slept = true; }
+#define LOG_DBG(...) ((void)0)
+void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
+                   bool powerDoubleClickEnabled, unsigned long allowSleepAt,
+                   unsigned long loopStartTime = millis()) {
+  slept = forwardedRelease = false;
+  if (mappedInputManager.wasPowerReleaseConsumed()) {
+""" + release_guard + "  const bool awaitingClickWindow =" + sleep_dispatch + r"""
+  forwardedRelease = true;
+}
+void checkSleepDispatch(MappedInputManager& input, HalGPIO& gpio) {
+  dispatchSleep(input, gpio, false, 0);
+  assert(slept && !forwardedRelease);
+  dispatchSleep(input, gpio, true, 0);  // A long release is not a double-click candidate.
+  assert(slept && !forwardedRelease);
+  dispatchSleep(input, gpio, false, millis() + 1);
+  assert(!slept && !forwardedRelease);  // Startup delay still consumes the release.
+  input.beginPowerInput(true, true);
+  input.update();
+  dispatchSleep(input, gpio, false, 0);
+  assert(!slept && !forwardedRelease);
+  input.beginPowerInput(false, false);
+  gpio.powerHeldMs = 150;
+  input.update();
+  dispatchSleep(input, gpio, true, 0);
+  assert(!slept);  // Short click still waits for X4 Pro's double-click window.
+}
+"""
+harness = harness.replace("void checkRemoteButtons() {", dispatch_harness + "void checkRemoteButtons() {")
 with tempfile.TemporaryDirectory() as directory:
     directory = Path(directory)
     (directory / "HalGPIO.h").write_text(stub)
     cpp = directory / "remote_input.cpp"
     executable = directory / "remote_input"
     cpp.write_text("#include <initializer_list>\n" + harness)
-    subprocess.run([
-        "c++", "-std=c++20", "-DFREEINK_CAP_TOUCH=0", "-I", str(directory),
-        "-I", str(ROOT / "src"), str(cpp), "-o", str(executable),
-    ], check=True)
-    subprocess.run([str(executable)], check=True)
+    for hook_flags in ([], ["-DCROSSPOINT_SERIAL_TEST_HOOKS"]):
+        for touch in (0, 1):
+            subprocess.run([
+                "c++", "-std=c++20", *hook_flags, f"-DFREEINK_CAP_TOUCH={touch}", "-I", str(directory),
+                "-I", str(ROOT / "src"), str(cpp), "-o", str(executable),
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
 print("Remote button input regression checks passed")
