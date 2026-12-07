@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "util/HomeButtonInput.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/PowerButtonInput.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
@@ -292,7 +293,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t clockHasBeenSynced = 0;
   // Text rendering settings
   uint8_t extraParagraphSpacing = 1;
-  uint8_t paragraphIndentSpaces = 2;
+  uint8_t paragraphIndentation = PARAGRAPH_INDENT_OPTION_TWO;
+  uint8_t getParagraphIndentSpaces() const { return paragraphIndentWidth(paragraphIndentation); }
   static constexpr uint8_t WORD_SPACING_MIN = 50;
   static constexpr uint8_t WORD_SPACING_MAX = 200;
   static constexpr uint8_t WORD_SPACING_STEP = 25;

@@ -352,6 +352,16 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
   }
 }
 
+inline std::vector<std::string> paragraphIndentLabels() {
+  std::vector<std::string> options;
+  options.reserve(PARAGRAPH_INDENT_OPTION_COUNT);
+  options.emplace_back(tr(STR_STATE_OFF));
+  for (uint8_t option = PARAGRAPH_INDENT_OPTION_ZERO; option < PARAGRAPH_INDENT_OPTION_COUNT; ++option) {
+    options.push_back(std::to_string(paragraphIndentWidth(option)));
+  }
+  return options;
+}
+
 // Visits the settings shown on this device in list order, one at a time, for
 // callers that need not hold the whole list in memory. Entries whose key
 // wants(key) rejects are skipped before their options are built; wants gets
@@ -376,6 +386,13 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
     if (dictionaryPending && s.category == StrId::STR_CAT_CONTROLS) visitDictionary();
     if (!wants(s.key)) return;
     buildFontOptions(s, registry);
+    if (s.valuePtr == &CrossPointSettings::paragraphIndentation) {
+      s.type = SettingType::ENUM;
+      s.valuePtr = nullptr;
+      s.valueGetter = [] { return SETTINGS.paragraphIndentation; };
+      s.valueSetter = [](uint8_t option) { SETTINGS.paragraphIndentation = option; };
+      s.enumStringValues = paragraphIndentLabels();
+    }
     visit(s);
   };
   forEachBaseSetting(each);
