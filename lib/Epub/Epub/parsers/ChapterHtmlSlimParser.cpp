@@ -669,6 +669,14 @@ bool endsCapitalizePending(const uint32_t cp) {
   return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
 }
 
+void advanceCapitalizePending(const char* word, bool& capitalizePending) {
+  const auto* in = reinterpret_cast<const unsigned char*>(word);
+  uint32_t cp;
+  while (capitalizePending && (cp = utf8NextCodepoint(&in))) {
+    if (endsCapitalizePending(cp)) capitalizePending = false;
+  }
+}
+
 int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
   const auto* in = reinterpret_cast<const unsigned char*>(word);
   char* out = word;
@@ -707,6 +715,8 @@ bool ChapterHtmlSlimParser::captureDropCapCodepoint(const char* bytes, const int
   int transformedLength = length;
   if (effectiveTextTransform != CssTextTransform::None) {
     transformedLength = applyTextTransform(transformed, effectiveTextTransform, capitalizePending);
+  } else if (capitalizePending) {
+    advanceCapitalizePending(transformed, capitalizePending);
   }
   memcpy(dropCap.text + dropCap.length, transformed, static_cast<size_t>(transformedLength));
   dropCap.length = static_cast<uint8_t>(dropCap.length + transformedLength);
@@ -911,6 +921,8 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
   partWordBuffer[partWordBufferIndex] = '\0';
   if (effectiveTextTransform != CssTextTransform::None) {
     partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, capitalizePending);
+  } else if (capitalizePending) {
+    advanceCapitalizePending(partWordBuffer, capitalizePending);
   }
   const size_t wordBytes = static_cast<size_t>(partWordBufferIndex);
   if (insideTableCell && !tableRowStacked && tableRowTextBytes + wordBytes > MAX_GRID_TABLE_ROW_BYTES) {
@@ -2569,6 +2581,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       return;
     }
     self->wordsExtractedInBlock = 0;
+    self->capitalizePending = true;
   }
 
   // Collect footnote link display text (for the number label)
@@ -2695,6 +2708,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->flushPartWordBuffer();
 
       self->nextWordContinues = true;  // Next real word attaches to this space (no break).
+      self->capitalizePending = true;
 
       i++;  // Skip the second byte (0xA0)
       continue;
@@ -2715,6 +2729,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->flushPartWordBuffer();
 
       self->nextWordContinues = true;
+      self->capitalizePending = true;
 
       i += 2;  // Skip the remaining two bytes (0x80 0xAF)
       continue;
@@ -2974,6 +2989,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       LOG_ERR("EHP", "OOM: text block after table");
     }
     self->wordsExtractedInBlock = 0;
+    self->capitalizePending = true;
   }
 
   // Leaving bold tag

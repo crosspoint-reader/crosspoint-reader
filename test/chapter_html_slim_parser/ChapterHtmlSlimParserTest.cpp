@@ -641,6 +641,48 @@ TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesExtendedCyrillicAccentedGr
   EXPECT_STREQ(block.wordText(8), "\xce\x95\xce\x9b\xce\x9b\xce\x86\xce\x94\xce\x91");
 }
 
+TEST_F(ChapterHtmlSlimParserTest, CapitalizeHandlesNoBreakSpacesNonePrefixAndPostTableText) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* none[] = {"style", "text-transform: none", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "div", cap);
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser,
+                                       "chapter\xc2\xa0one\xe2\x80\xaf"
+                                       "two ",
+                                       20);
+  ChapterHtmlSlimParser::startElement(&parser, "span", none);
+  ChapterHtmlSlimParser::characterData(&parser, "foo", 3);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::characterData(&parser, "bar", 3);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlSlimParser::startElement(&parser, "table", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "tr", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "td", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "cell", 4);
+  ChapterHtmlSlimParser::endElement(&parser, "td");
+  ChapterHtmlSlimParser::endElement(&parser, "tr");
+  ChapterHtmlSlimParser::endElement(&parser, "table");
+  ChapterHtmlSlimParser::characterData(&parser, "after", 5);
+  ChapterHtmlSlimParser::endElement(&parser, "div");
+  parser.makePages();
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  std::vector<std::vector<std::string>> lines;
+  for (const auto& element : parser.currentPage->elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+    std::vector<std::string> words;
+    for (int i = 0; i < block.wordCount(); ++i) words.emplace_back(block.wordText(i));
+    lines.push_back(std::move(words));
+  }
+  EXPECT_EQ(lines, (std::vector<std::vector<std::string>>{
+                       {"Chapter", " ", "One", " ", "Two", "foo", "bar"},
+                       {"Cell"},
+                       {"After"},
+                   }));
+}
+
 TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
   const XML_Char* pre[] = {"style", "white-space: pre; text-transform: capitalize", nullptr};
   parser.beginParse();
