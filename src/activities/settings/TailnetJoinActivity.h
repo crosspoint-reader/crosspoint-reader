@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include <esp_wifi_types.h>
 
 #include <string>

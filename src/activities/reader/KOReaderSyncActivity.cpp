@@ -6,8 +6,8 @@
 #include <Logging.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
-#ifdef CROSSPOINT_PICCO_TAILNET
-#include <PiccoTailnet.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
 #endif
 #include <esp_wifi.h>
 
@@ -134,7 +134,7 @@ void KOReaderSyncActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   if (KOREADER_STORE.getUseTailscale()) {
     {
       RenderLock lock(*this);
@@ -328,8 +328,8 @@ void KOReaderSyncActivity::performUpload() {
   }
 
   // Drop the radio while the user reads the result, after tunnel teardown.
-#ifdef CROSSPOINT_PICCO_TAILNET
-  if (tailnetStarted) tailnetStarted = !piccoTailnet::stop();
+#ifdef CROSSPOINT_TAILNET
+  if (tailnetStarted) tailnetStarted = !tailnet::stop();
   if (!tailnetStarted) esp_wifi_stop();
 #else
   esp_wifi_stop();
@@ -387,8 +387,8 @@ void KOReaderSyncActivity::onEnter() {
 void KOReaderSyncActivity::onExit() {
   Activity::onExit();
 
-#ifdef CROSSPOINT_PICCO_TAILNET
-  if (tailnetStarted && !piccoTailnet::stop()) {
+#ifdef CROSSPOINT_TAILNET
+  if (tailnetStarted && !tailnet::stop()) {
     silentRestartToReader();
     return;
   }
@@ -650,7 +650,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 }
 
 void KOReaderSyncActivity::loop() {
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   if (state == CONNECTING) {
     int x = 0;
     int y = 0;
@@ -663,19 +663,19 @@ void KOReaderSyncActivity::loop() {
       return;
     }
 
-    auto status = piccoTailnet::StartStatus::Failed;
+    auto status = tailnet::StartStatus::Failed;
     if (tailnetStarted) {
-      status = piccoTailnet::pollStart();
+      status = tailnet::pollStart();
     } else {
       // A failed start can leave a session for onExit to clean up.
       tailnetStarted = true;
-      if (piccoTailnet::beginStart(KOREADER_STORE.getBaseUrl())) return;
+      if (tailnet::beginStart(KOREADER_STORE.getBaseUrl())) return;
     }
 
     switch (status) {
-      case piccoTailnet::StartStatus::Waiting:
+      case tailnet::StartStatus::Waiting:
         return;
-      case piccoTailnet::StartStatus::Failed: {
+      case tailnet::StartStatus::Failed: {
         {
           RenderLock lock(*this);
           state = SYNC_FAILED;
@@ -685,7 +685,7 @@ void KOReaderSyncActivity::loop() {
         requestUpdate(true);
         return;
       }
-      case piccoTailnet::StartStatus::Connected: {
+      case tailnet::StartStatus::Connected: {
         {
           RenderLock lock(*this);
           state = SYNCING;

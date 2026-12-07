@@ -1,6 +1,6 @@
-#include "PiccoTlsMemory.h"
+#include "TailnetTlsMemory.h"
 
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include <Arduino.h>
 #include <HalMemory.h>
 #include <Logging.h>
@@ -15,7 +15,7 @@ namespace {
 thread_local bool useHttpsPsram = false;
 }
 
-namespace piccoTlsMemory {
+namespace tailnetTlsMemory {
 HttpsScope::HttpsScope(bool usePsram) : previous(useHttpsPsram) {
   useHttpsPsram = usePsram;
 #if LOG_LEVEL >= 2
@@ -36,7 +36,7 @@ HttpsScope::~HttpsScope() {
 #endif
   useHttpsPsram = previous;
 }
-}  // namespace piccoTlsMemory
+}  // namespace tailnetTlsMemory
 
 extern "C" void* __real_esp_mbedtls_mem_calloc(size_t count, size_t size);
 extern "C" void* __real_wolfSSL_Malloc(size_t size);

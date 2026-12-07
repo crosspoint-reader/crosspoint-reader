@@ -1,10 +1,10 @@
-# Private CrossPoint Sync on BOOX Picco
+# Private CrossPoint Sync over Tailscale
 
-Design confirmed on 2026-12-05. Implementation and device validation are pending.
+Design confirmed on 2026-12-05. Hardware testing has been performed on the BOOX Picco.
 
 ## Agreed scope
 
-- Develop on the CrossPoint Reader fork. The BOOX Picco is the first hardware target. Support for other readers can come later.
+- Develop on the CrossPoint Reader fork.
 - Use TailTiny to give the reader its own identity in a tailnet coordinated by hosted Tailscale. The user operates the private CrossPoint Sync server on that same tailnet.
 - Use the existing manual reading-progress sync flow for the first demo and release. Sync on Sleep is follow-up work. While private sync is selected, show that Sync on Sleep is unavailable and preserve its saved preference for when the user switches back.
 - Use the configured HTTPS hostname. Ordinary DNS on Wi-Fi resolves it to the server's Tailscale IPv4 address. Connect to that address through TailTiny and use the original hostname for TLS SNI and server certificate verification.

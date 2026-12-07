@@ -4,9 +4,9 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
-#if defined(CROSSPOINT_PICCO_TAILNET)
-#include <PiccoTailnet.h>
-#include <PiccoTlsMemory.h>
+#if defined(CROSSPOINT_TAILNET)
+#include <Tailnet.h>
+#include <TailnetTlsMemory.h>
 #endif
 
 #include <string>
@@ -68,12 +68,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
   if (insufficientHeap()) return LOW_MEMORY;
 
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  const piccoTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
 #endif
   freeink::SecureHttpClient http;
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  if (!piccoTailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
 #else
   if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
@@ -101,7 +101,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
 
 KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   lastHttpCode = 0;
-#if defined(CROSSPOINT_PICCO_TAILNET)
+#if defined(CROSSPOINT_TAILNET)
   if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
 #endif
   if (!KOREADER_STORE.hasCredentials()) {
@@ -119,12 +119,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   std::string body;
   serializeJson(doc, body);
 
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  const piccoTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
 #endif
   freeink::SecureHttpClient http;
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  if (!piccoTailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
 #else
   if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
@@ -161,12 +161,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
   if (insufficientHeap()) return LOW_MEMORY;
 
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  const piccoTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
 #endif
   freeink::SecureHttpClient http;
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  if (!piccoTailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
 #else
   if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
@@ -177,14 +177,14 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   }
   applyCustomHeaders(http);
   applyAuthHeaders(http);
-#if defined(CROSSPOINT_PICCO_TAILNET)
+#if defined(CROSSPOINT_TAILNET)
   std::string response;
   const int httpCode = http.GET(
       [&](const uint8_t* data, size_t length) {
         response.append(reinterpret_cast<const char*>(data), length);
         return true;
       },
-      piccoTailnet::sleepBudgetExpired);
+      tailnet::sleepBudgetExpired);
   if (http.aborted()) return NETWORK_ERROR;
 #else
   const int httpCode = http.GET();
@@ -315,12 +315,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
 
   LOG_DBG("KOSync", "Request body: %s", body.c_str());
 
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  const piccoTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
 #endif
   freeink::SecureHttpClient http;
-#if defined(CROSSPOINT_PICCO_TAILNET)
-  if (!piccoTailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
 #else
   if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
@@ -332,10 +332,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   applyCustomHeaders(http);
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
-#if defined(CROSSPOINT_PICCO_TAILNET)
+#if defined(CROSSPOINT_TAILNET)
   const int httpCode = http.sendRequest(
       "PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(), [](const uint8_t*, size_t) { return true; },
-      piccoTailnet::sleepBudgetExpired);
+      tailnet::sleepBudgetExpired);
   if (http.aborted()) return NETWORK_ERROR;
 #else
   const int httpCode = http.sendRequest("PUT", body);

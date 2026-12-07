@@ -1,14 +1,14 @@
-#include "PiccoTailnet.h"
+#include "Tailnet.h"
 
-#include "PiccoTailnetStorage.h"
+#include "TailnetStorage.h"
 
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 
 #include <Arduino.h>
 #include <HalMemory.h>
 #include <Logging.h>
-#include <PiccoPublicRoots.h>
 #include <SecureHttpClient.h>
+#include <TailnetPublicRoots.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <freertos/FreeRTOS.h>
@@ -23,7 +23,7 @@
 #include <cstring>
 #include <utility>
 
-namespace piccoTailnet {
+namespace tailnet {
 namespace {
 
 constexpr uint32_t registrationTimeoutMs = 25000;
@@ -421,10 +421,10 @@ bool configureHttp(freeink::SecureHttpClient& http, const std::string& url, bool
   if (!remaining || !session || !tailtiny_is_connected(session) || !url.starts_with("https://")) return false;
   if (sleepBudgetActive) http.setTimeout(remaining);
   http.setTransport(&transport);
-  http.setCACert(piccoPublicRoots);
+  http.setCACert(tailnetPublicRoots);
   return true;
 }
 
-}  // namespace piccoTailnet
+}  // namespace tailnet
 
 #endif

@@ -20,8 +20,8 @@
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
 #include <WiFi.h>
-#ifdef CROSSPOINT_PICCO_TAILNET
-#include <PiccoTailnet.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
 #endif
 #include <XteinkDetect.h>
 #ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
@@ -536,17 +536,17 @@ static bool syncBookOnSleep(const bool allowNetwork) {
     GfxRenderer::FrameBufferLoan loan(renderer);
     if (!syncEngine::prepareSleepSync()) return true;
   }
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   const bool privateSync = KOREADER_STORE.getUseTailscale();
   bool connected = true;
   if (privateSync) {
-    piccoTailnet::beginSleepBudget();
+    tailnet::beginSleepBudget();
     const uint32_t startedAt = millis();
-    auto status = piccoTailnet::StartStatus::Failed;
-    if (piccoTailnet::beginStart(KOREADER_STORE.getBaseUrl())) {
-      while ((status = piccoTailnet::pollStart()) == piccoTailnet::StartStatus::Waiting) delay(50);
+    auto status = tailnet::StartStatus::Failed;
+    if (tailnet::beginStart(KOREADER_STORE.getBaseUrl())) {
+      while ((status = tailnet::pollStart()) == tailnet::StartStatus::Waiting) delay(50);
     }
-    connected = status == piccoTailnet::StartStatus::Connected;
+    connected = status == tailnet::StartStatus::Connected;
     LOG_INF("SLP", "Sleep tailnet connect=%d in %lu ms", connected, static_cast<unsigned long>(millis() - startedAt));
   }
   if (connected)
@@ -561,13 +561,13 @@ static bool syncBookOnSleep(const bool allowNetwork) {
     syncEngine::syncOnSleep();
     LOG_INF("SLP", "Sleep sync exchange took %lu ms", static_cast<unsigned long>(millis() - syncStartedAt));
   }
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   if (privateSync) {
     const uint32_t stopStartedAt = millis();
-    const bool stopped = piccoTailnet::stop();
+    const bool stopped = tailnet::stop();
     if (!stopped) LOG_ERR("SLP", "Sleep tailnet stop failed; entering deep sleep");
     LOG_INF("SLP", "Sleep tailnet stop took %lu ms", static_cast<unsigned long>(millis() - stopStartedAt));
-    piccoTailnet::endSleepBudget();
+    tailnet::endSleepBudget();
     if (!stopped) return false;
   }
 #endif

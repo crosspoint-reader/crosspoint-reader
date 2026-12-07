@@ -6,7 +6,7 @@ namespace freeink {
 class SecureHttpClient;
 }
 
-namespace piccoTailnet {
+namespace tailnet {
 
 enum class JoinStatus { Waiting, NeedsApproval, Joined, Failed };
 enum class StartStatus { Waiting, Connected, Failed };
@@ -25,4 +25,4 @@ StartStatus pollStart();
 bool stop();
 bool configureHttp(freeink::SecureHttpClient& http, const std::string& url, bool useTailscale);
 
-}  // namespace piccoTailnet
+}  // namespace tailnet

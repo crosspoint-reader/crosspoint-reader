@@ -29,7 +29,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [3.6.5 OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries)
       - [3.6.6 Web Settings (Wi-Fi + OPDS)](#366-web-settings-wi-fi--opds)
       - [3.6.7 KOReader Sync Quick Setup](#367-koreader-sync-quick-setup)
-        - [Private CrossPoint Sync over Tailscale on BOOX Picco](#private-crosspoint-sync-over-tailscale-on-boox-picco)
+        - [Private CrossPoint Sync over Tailscale](#private-crosspoint-sync-over-tailscale)
         - [Option A: CrossPoint Sync Server (`sync.crosspointreader.com`, default)](#option-a-crosspoint-sync-server-synccrosspointreadercom-default)
         - [Option B: Legacy Public KOReader Server (`sync.koreader.rocks`)](#option-b-legacy-public-koreader-server-synckoreaderrocks)
         - [Option C: Self-Hosted Server (Docker Compose)](#option-c-self-hosted-server-docker-compose)
@@ -447,9 +447,11 @@ It also interoperates with KOReader apps/devices when they use the same server a
 
 **Send Metadata** remains the privacy switch for bibliographic data. Turn it off if you want to sync progress without sending title, author, ISBN/ASIN, or series information.
 
-##### Private CrossPoint Sync over Tailscale on BOOX Picco
+##### Private CrossPoint Sync over Tailscale
 
-On Picco builds with Tailscale support, the reader can use an existing account on a private CrossPoint Sync server in your tailnet. The server's HTTPS hostname must resolve through public DNS to its Tailscale IPv4 address and present a publicly trusted certificate for that hostname.
+On builds with Tailscale support, you can use an existing account on a private CrossPoint Sync server in your tailnet. The server's HTTPS hostname must resolve through public DNS to its Tailscale IPv4 address and present a publicly trusted certificate for that hostname.
+
+Hardware testing has been performed on the BOOX Picco.
 
 1. Open **Settings → Connectivity → CrossPoint Sync** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. Wait until the reader shows **Joined** before leaving the screen. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
 2. Set **Sync Server URL** to the server's HTTPS URL. Enter the existing account's username and password.

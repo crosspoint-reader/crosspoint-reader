@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace piccoTlsMemory {
+namespace tailnetTlsMemory {
 
 class HttpsScope final {
  public:
@@ -16,4 +16,4 @@ class HttpsScope final {
   uint32_t startedAt = 0;
 };
 
-}  // namespace piccoTlsMemory
+}  // namespace tailnetTlsMemory

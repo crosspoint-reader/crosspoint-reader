@@ -3,8 +3,8 @@
 #include <GfxRenderer.h>
 #include <HttpHeader.h>
 #include <I18n.h>
-#ifdef CROSSPOINT_PICCO_TAILNET
-#include <PiccoTailnet.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
 #include <WiFi.h>
 #endif
 
@@ -16,7 +16,7 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include "SilentRestart.h"
 #include "TailnetJoinActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -39,7 +39,7 @@ constexpr int IDX_SYNC_CLIPPINGS = 9;
 constexpr int IDX_SYNC_ON_SLEEP = 10;
 constexpr int IDX_SIGN_UP = 11;
 constexpr int IDX_AUTHENTICATE = 12;
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 constexpr int IDX_USE_TAILSCALE = 13;
 constexpr int IDX_JOIN_TAILNET = 14;
 constexpr int IDX_JOIN_TAILNET_KEY = 15;
@@ -59,7 +59,7 @@ constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_US
                                                                    StrId::STR_SYNC_ON_SLEEP,
                                                                    StrId::STR_SIGN_UP,
                                                                    StrId::STR_AUTHENTICATE
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
                                                                    ,
                                                                    StrId::STR_USE_TAILSCALE,
                                                                    StrId::STR_JOIN_TAILNET,
@@ -183,13 +183,13 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     KOREADER_STORE.saveToFile();
     requestUpdate();
   }
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   else if (index == IDX_FORGET_TAILNET) {
     const char* options[] = {tr(STR_CANCEL), tr(STR_FORGET_TAILNET)};
     optionPopup.showMessage(
         tr(STR_FORGET_TAILNET), tr(STR_FORGET_TAILNET_CONFIRM), options, 2, 0, [this](int selected) {
           if (selected != 1) return;
-          const bool forgotten = piccoTailnet::forget();
+          const bool forgotten = tailnet::forget();
           const char* done[] = {tr(STR_DONE)};
           optionPopup.showMessage(tr(STR_FORGET_TAILNET),
                                   forgotten ? tr(STR_TAILNET_FORGOTTEN) : tr(STR_TAILNET_FORGET_FAILED), done, 1, 0,
@@ -215,8 +215,8 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
                                  return;
                                }
                                const auto& key = std::get<KeyboardResult>(result.data).text;
-                               const bool joined = !key.empty() && piccoTailnet::enroll(key);
-                               if (!piccoTailnet::stop()) {
+                               const bool joined = !key.empty() && tailnet::enroll(key);
+                               if (!tailnet::stop()) {
                                  silentRestart();
                                  return;
                                }
@@ -291,7 +291,7 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
     } else if (i == IDX_MATCH_METHOD) {
       rowValues_[i] =
           KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
     } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY ||
                i == IDX_FORGET_TAILNET) {
       rowValues_[i].clear();
@@ -309,7 +309,7 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
   GUI.setCheckboxRow(rowItems_[IDX_SEND_METADATA], KOREADER_STORE.getSendMetadata());
   GUI.setCheckboxRow(rowItems_[IDX_SYNC_CLIPPINGS], KOREADER_STORE.getSyncClippings());
   GUI.setCheckboxRow(rowItems_[IDX_SYNC_ON_SLEEP], KOREADER_STORE.getSyncOnSleep());
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   GUI.setCheckboxRow(rowItems_[IDX_USE_TAILSCALE], KOREADER_STORE.getUseTailscale());
 #endif
 

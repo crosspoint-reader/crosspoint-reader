@@ -1,11 +1,12 @@
-#include "PiccoTailnetStorage.h"
+#include "TailnetStorage.h"
 
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include <Preferences.h>
 #include <tailtiny.h>
 
-namespace piccoTailnet {
+namespace tailnet {
 namespace {
+// Keep the namespace used by existing installations.
 constexpr char identityNamespace[] = "picco_tailnet";
 constexpr char enrolledKey[] = "enrolled";
 constexpr char forgetPendingKey[] = "forget_pending";
@@ -40,5 +41,5 @@ bool forgetStoredIdentity() {
   if (!preferences.begin(identityNamespace) || preferences.putBool(forgetPendingKey, true) != 1) return false;
   return completeForget();
 }
-}  // namespace piccoTailnet
+}  // namespace tailnet
 #endif

@@ -1,8 +1,8 @@
 #pragma once
 
-namespace piccoTailnet {
+namespace tailnet {
 bool isEnrolled();
 bool forgetStoredIdentity();
 bool completeForget();
 bool saveEnrollment();
-}  // namespace piccoTailnet
+}  // namespace tailnet

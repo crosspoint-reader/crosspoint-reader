@@ -4,8 +4,8 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <WiFi.h>
-#ifdef CROSSPOINT_PICCO_TAILNET
-#include <PiccoTailnet.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
 #endif
 
 #include "KOReaderCredentialStore.h"
@@ -13,7 +13,7 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include "TailnetJoinActivity.h"
 #endif
 #include "components/UITheme.h"
@@ -31,8 +31,8 @@ void KOReaderAuthActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
-#ifdef CROSSPOINT_PICCO_TAILNET
-  if (mode == Mode::AUTHENTICATE && KOREADER_STORE.getUseTailscale() && !piccoTailnet::isEnrolled()) {
+#ifdef CROSSPOINT_TAILNET
+  if (mode == Mode::AUTHENTICATE && KOREADER_STORE.getUseTailscale() && !tailnet::isEnrolled()) {
     startActivityForResult(std::make_unique<TailnetJoinActivity>(renderer, mappedInput, WiFi.getMode(),
                                                                  TailnetJoinActivity::Completion::ReturnOnSuccess),
                            [this](const ActivityResult& result) {
@@ -54,11 +54,11 @@ void KOReaderAuthActivity::authenticateOnWifi() {
     state = AUTHENTICATING;
     statusMessage = mode == Mode::SIGN_UP ? tr(STR_CREATING_ACCOUNT) : tr(STR_AUTHENTICATING);
   }
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
   if (KOREADER_STORE.getUseTailscale()) {
     requestUpdateAndWait();
-    if (!piccoTailnet::start(KOREADER_STORE.getBaseUrl())) {
-      if (!piccoTailnet::stop()) {
+    if (!tailnet::start(KOREADER_STORE.getBaseUrl())) {
+      if (!tailnet::stop()) {
         silentRestart();
         return;
       }
@@ -72,7 +72,7 @@ void KOReaderAuthActivity::authenticateOnWifi() {
     }
 
     performAuthentication();
-    if (!piccoTailnet::stop()) silentRestart();
+    if (!tailnet::stop()) silentRestart();
     return;
   }
 #endif
@@ -115,8 +115,8 @@ void KOReaderAuthActivity::onEnter() {
 
 void KOReaderAuthActivity::onExit() {
   Activity::onExit();
-#ifdef CROSSPOINT_PICCO_TAILNET
-  if (KOREADER_STORE.getUseTailscale() && !piccoTailnet::stop()) {
+#ifdef CROSSPOINT_TAILNET
+  if (KOREADER_STORE.getUseTailscale() && !tailnet::stop()) {
     silentRestart();
     return;
   }

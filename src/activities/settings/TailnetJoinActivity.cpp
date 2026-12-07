@@ -1,9 +1,9 @@
-#ifdef CROSSPOINT_PICCO_TAILNET
+#ifdef CROSSPOINT_TAILNET
 #include "TailnetJoinActivity.h"
 
 #include <GfxRenderer.h>
 #include <I18n.h>
-#include <PiccoTailnet.h>
+#include <Tailnet.h>
 #include <WiFi.h>
 
 #include <utility>
@@ -26,7 +26,7 @@ void TailnetJoinActivity::onEnter() {
   setResult(std::move(result));
   startedAt = millis();
   requestUpdateAndWait();
-  if (!piccoTailnet::beginQrJoin()) {
+  if (!tailnet::beginQrJoin()) {
     RenderLock lock(*this);
     state = State::Failed;
   }
@@ -42,7 +42,7 @@ void TailnetJoinActivity::onExit() {
 void TailnetJoinActivity::cleanup() {
   if (cleanedUp) return;
   cleanedUp = true;
-  if (!piccoTailnet::stop()) {
+  if (!tailnet::stop()) {
     silentRestart();
     return;
   }
@@ -75,19 +75,19 @@ void TailnetJoinActivity::loop() {
   if (now - lastPollAt < pollIntervalMs) return;
   lastPollAt = now;
   std::string url;
-  const auto status = piccoTailnet::pollQrJoin(url);
+  const auto status = tailnet::pollQrJoin(url);
   State next = State::Waiting;
   switch (status) {
-    case piccoTailnet::JoinStatus::Waiting:
+    case tailnet::JoinStatus::Waiting:
       next = State::Waiting;
       break;
-    case piccoTailnet::JoinStatus::NeedsApproval:
+    case tailnet::JoinStatus::NeedsApproval:
       next = State::Approval;
       break;
-    case piccoTailnet::JoinStatus::Joined:
+    case tailnet::JoinStatus::Joined:
       next = State::Joined;
       break;
-    case piccoTailnet::JoinStatus::Failed:
+    case tailnet::JoinStatus::Failed:
       next = State::Failed;
       break;
   }

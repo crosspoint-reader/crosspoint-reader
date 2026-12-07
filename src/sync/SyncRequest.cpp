@@ -5,9 +5,9 @@
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 #include <Memory.h>
-#if defined(CROSSPOINT_PICCO_TAILNET)
-#include <PiccoTailnet.h>
-#include <PiccoTlsMemory.h>
+#if defined(CROSSPOINT_TAILNET)
+#include <Tailnet.h>
+#include <TailnetTlsMemory.h>
 #endif
 #include <strings.h>
 
@@ -20,7 +20,7 @@ SyncRequest::SyncRequest() {
   buffer = makeUniqueNoThrow<char[]>(BUFFER_SIZE).release();
 #endif
   http = makeUniqueNoThrow<freeink::SecureHttpClient>();
-#if !defined(CROSSPOINT_PICCO_TAILNET)
+#if !defined(CROSSPOINT_TAILNET)
   if (http) http->setInsecure();
 #endif
 }
@@ -72,10 +72,10 @@ bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocu
 
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
   doc.clear();
-#if defined(CROSSPOINT_PICCO_TAILNET)
+#if defined(CROSSPOINT_TAILNET)
   const bool useTailscale = KOREADER_STORE.getUseTailscale();
-  const piccoTlsMemory::HttpsScope memoryScope(useTailscale);
-  if (!piccoTailnet::configureHttp(*http, url, useTailscale)) return false;
+  const tailnetTlsMemory::HttpsScope memoryScope(useTailscale);
+  if (!tailnet::configureHttp(*http, url, useTailscale)) return false;
 #else
   if (KOREADER_STORE.getUseTailscale()) return false;
 #endif
@@ -101,9 +101,9 @@ bool SyncRequest::transfer(const std::string& url, const char* method, const siz
     received += length;
     return true;
   };
-#if defined(CROSSPOINT_PICCO_TAILNET)
+#if defined(CROSSPOINT_TAILNET)
   const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize, receive,
-                                       piccoTailnet::sleepBudgetExpired);
+                                       tailnet::sleepBudgetExpired);
 #else
   const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize, receive);
 #endif

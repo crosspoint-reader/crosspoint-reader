@@ -1,4 +1,4 @@
-"""Build the Wi-Fi-only TailTiny sources with Picco's Arduino toolchain."""
+"""Build the Wi-Fi-only TailTiny sources with the Arduino toolchain."""
 from pathlib import Path
 
 Import("env")
@@ -7,7 +7,7 @@ project = Path(env.subst("$PROJECT_DIR"))
 tailtiny = project / "third_party/tailtiny/components/tailtiny"
 wireguard = tailtiny / "components/wireguard_lwip/src"
 if not (tailtiny / "include/tailtiny.h").is_file():
-    raise RuntimeError("Initialize the TailTiny submodule before building Picco")
+    raise RuntimeError("Initialize the TailTiny submodule before building with Tailnet support")
 
 tailtiny_env = env.Clone()
 tailtiny_env.AppendUnique(
