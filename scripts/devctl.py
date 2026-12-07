@@ -8,7 +8,7 @@ Steps run in order; the run stops at the first failed step and exits non-zero (-
 them all and exits non-zero if any failed). Either way it stops when it is OUT OF STEP (below).
 
   cmd:<TEXT>            send "CMD:<TEXT>", wait for its reply line, print it
-                        (fails on a *_ERROR / *_TIMEOUT reply); cmd:SCREENSHOT reads the frame
+                        (fails on a *_ERROR / *_ERR / *_TIMEOUT reply); cmd:SCREENSHOT reads the frame
                         off the line without saving it
   btn:<NAME>[:<how>]    CMD:BTN:<NAME>[:<how>], then wait until the device is idle (CMD:IDLE with
                         the default 10 s plus the hold)
@@ -109,10 +109,15 @@ def split_fields(text):
     return fields
 
 
+def command_name(text):
+    """The name of command `text`, as the device takes it: after spaces and tabs around the command, up to a ':' or,
+    as the bench commands write it (KEY NEXT), a space or a tab."""
+    return re.split(r"[: \t]", text.strip(" \t"), maxsplit=1)[0]
+
+
 def reply_family(text):
-    """Replies to command `text` start with its name and '_' or ':' (IDLE:, IDLE_TIMEOUT:, ...).
-    The name is taken as the device takes it, after spaces and tabs around the command."""
-    return re.compile(re.escape(text.strip(" \t").split(":", 1)[0]) + "[_:]")
+    """Replies to command `text` start with its name and '_' or ':' (IDLE:, IDLE_TIMEOUT:, KEY_OK, ...)."""
+    return re.compile(re.escape(command_name(text)) + "[_:]")
 
 
 def is_reply_to(line, family):
@@ -122,14 +127,15 @@ def is_reply_to(line, family):
 
 
 def is_failure(reply):
-    """Whether a reply reports a failure: its type (before the first ':') ends in _ERROR or _TIMEOUT.
-    The rest of the line is data, such as a book title."""
-    return reply.split(":", 1)[0].endswith(("_ERROR", "_TIMEOUT"))
+    """Whether a reply reports a failure: its type (before the first ':') ends in _ERROR or _TIMEOUT, or in _ERR, as
+    the bench commands answer (KEY_ERR). The rest of the line is data, such as a book title."""
+    return reply.split(":", 1)[0].endswith(("_ERROR", "_ERR", "_TIMEOUT"))
 
 
 def reply_timeout(text):
     """Seconds to wait for the reply to CMD:<text>: as long as the device may take to send it."""
-    name, _, arg = text.strip(" \t").partition(":")
+    name = command_name(text)
+    arg = text.strip(" \t")[len(name) + 1:].strip(" \t")
     if name != "IDLE":
         return REPLY_TIMEOUT_S
     # The device reads ASCII digits with an optional sign; it refuses anything else at once.
@@ -377,7 +383,7 @@ def wait_idle(device, arg=""):
 def run_step(device, step, rotate, fields):
     """Runs one step and returns whether it passed. `fields` keeps the last STATE's fields."""
     kind, _, rest = step.partition(":")
-    if kind == "cmd" and rest.strip(" \t").split(":", 1)[0] == "SCREENSHOT":
+    if kind == "cmd" and command_name(rest) == "SCREENSHOT":
         # The frame after SCREENSHOT_START must be read off the line, not left there as log noise.
         error = device.screenshot(None, 0)
         print("SCREENSHOT_END (frame read, not saved; shot:<file.png> saves it)" if error is None else

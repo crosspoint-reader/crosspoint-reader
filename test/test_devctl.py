@@ -156,6 +156,18 @@ class DevctlTest(unittest.TestCase):
         device = open_device(port)
         self.assertEqual(device.command(" STATE "), "STATE: activity=Home")
 
+    # The bench commands write their name with a space (KEY NEXT) and answer a bare KEY_OK, or KEY_ERR for a failure.
+    def test_a_bench_command_gets_its_reply_and_err_fails_it(self):
+        port = FakePort(replies={b"CMD:KEY NEXT\n": (b"KEY_OK\n", 0), b"CMD:TAP 0.5 0.5\n": (b"TAP_ERR\n", 0)})
+        device = open_device(port)
+        ok, out = run(device, ["cmd:KEY NEXT", "cmd:TAP 0.5 0.5"])
+        self.assertFalse(ok)
+        self.assertIn("KEY_OK", out)
+        self.assertIn("TAP_ERR", out)
+        self.assertNotIn("OUT OF STEP", out)
+        self.assertTrue(devctl.is_failure("TAP_ERR"))
+        self.assertFalse(devctl.is_failure("TAP_OK"))
+
     # The reply comes, but late: long after any quiet wait. It must not pass for the next STATE's.
     @patch.object(devctl, "REPLY_TIMEOUT_S", 0.2)
     def test_a_reply_timeout_stops_the_run_even_with_keep_going(self):
@@ -334,6 +346,7 @@ class DevctlTest(unittest.TestCase):
         self.assertEqual(devctl.reply_timeout(" IDLE:30000 "), 35)
         self.assertEqual(devctl.reply_timeout("IDLE:+30000"), 35)
         self.assertEqual(devctl.reply_timeout("IDLE:900000"), 605, "the device caps it at 600 s")
+        self.assertEqual(devctl.reply_timeout("IDLE 30000"), 35, "the device ends a name at a space too")
         self.assertEqual(devctl.reply_timeout("STATE"), 20)
 
     # A step's text goes to the device as written, so the wait must come from that text: a
