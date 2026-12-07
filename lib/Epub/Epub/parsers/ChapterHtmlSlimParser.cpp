@@ -647,6 +647,46 @@ bool isDropCapPunctuation(const uint32_t cp) {
   return cp == 0xA1 || cp == 0xAB || cp == 0xBB || cp == 0xBF || (cp >= 0x2010 && cp <= 0x205E) ||
          (cp >= 0x3008 && cp <= 0x3011);
 }
+
+// text-transform on a NUL-terminated word, in place; returns its new length.
+// Every case pair mapped here is the same UTF-8 length or shorter, so the word
+// never grows. capitalizePending is set at whitespace and block starts and
+// carries across the pieces of one word: the first non-punctuation character
+// ends it, so leading punctuation is skipped without deferring capitalization
+// past unmapped letters.
+// Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
+// single-codepoint uppercase form (such as ß) unchanged.
+uint32_t toLowerGreek(const uint32_t cp) {
+  if (cp == 0x386) return 0x3AC;
+  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
+  if (cp == 0x38C) return 0x3CC;
+  if (cp >= 0x38E && cp <= 0x38F) return cp + 0x3F;
+  if ((cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) || (cp >= 0x3AA && cp <= 0x3AB)) return cp + 0x20;
+  return cp;
+}
+
+bool endsCapitalizePending(const uint32_t cp) {
+  return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
+}
+
+int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
+  const auto* in = reinterpret_cast<const unsigned char*>(word);
+  char* out = word;
+  uint32_t cp;
+  while ((cp = utf8NextCodepoint(&in))) {
+    uint32_t mapped = cp;
+    if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
+      mapped = utf8SmallCapsUpper(cp);
+    } else if (transform == CssTextTransform::Lowercase) {
+      mapped = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
+    }
+    if (endsCapitalizePending(cp)) capitalizePending = false;
+    // Writing never overtakes reading: mapped is no longer than cp.
+    out = utf8AppendCodepoint(out, mapped);
+  }
+  *out = '\0';
+  return static_cast<int>(out - word);
+}
 }  // namespace
 
 // Returns false (and restores the captured text to the word buffer) once the
@@ -661,13 +701,20 @@ bool ChapterHtmlSlimParser::captureDropCapCodepoint(const char* bytes, const int
     cancelDropCapToWord();
     return false;
   }
-  memcpy(dropCap.text + dropCap.length, bytes, static_cast<size_t>(length));
-  dropCap.length = static_cast<uint8_t>(dropCap.length + length);
+  char transformed[5];
+  memcpy(transformed, bytes, static_cast<size_t>(length));
+  transformed[length] = '\0';
+  int transformedLength = length;
+  if (effectiveTextTransform != CssTextTransform::None) {
+    transformedLength = applyTextTransform(transformed, effectiveTextTransform, capitalizePending);
+  }
+  memcpy(dropCap.text + dropCap.length, transformed, static_cast<size_t>(transformedLength));
+  dropCap.length = static_cast<uint8_t>(dropCap.length + transformedLength);
   dropCap.text[dropCap.length] = '\0';
   dropCap.codepoints++;
   if (dropCap.spanDepth < 0) {
     // ::first-letter takes leading punctuation plus the first letter.
-    const auto* cursor = reinterpret_cast<const unsigned char*>(bytes);
+    const auto* cursor = reinterpret_cast<const unsigned char*>(transformed);
     if (!isDropCapPunctuation(utf8NextCodepoint(&cursor))) dropCap.firstLetterPending = false;
   }
   return true;
@@ -820,46 +867,6 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
   // contains leading formatting whitespace before its first rendered word.
   currentPageVisibleOffset = completedPageCount == 0 ? 0 : offset;
   currentPageVisibleOffsetSet = true;
-}
-
-// text-transform on a NUL-terminated word, in place; returns its new length.
-// Every case pair mapped here is the same UTF-8 length or shorter, so the word
-// never grows. capitalizePending is set at whitespace and block starts and
-// carries across the pieces of one word: the first non-punctuation character
-// ends it, so leading punctuation is skipped without deferring capitalization
-// past unmapped letters.
-// Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
-// single-codepoint uppercase form (such as ß) unchanged.
-static uint32_t toLowerGreek(const uint32_t cp) {
-  if (cp == 0x386) return 0x3AC;
-  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
-  if (cp == 0x38C) return 0x3CC;
-  if (cp >= 0x38E && cp <= 0x38F) return cp + 0x3F;
-  if ((cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) || (cp >= 0x3AA && cp <= 0x3AB)) return cp + 0x20;
-  return cp;
-}
-
-static bool endsCapitalizePending(const uint32_t cp) {
-  return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
-}
-
-static int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
-  const auto* in = reinterpret_cast<const unsigned char*>(word);
-  char* out = word;
-  uint32_t cp;
-  while ((cp = utf8NextCodepoint(&in))) {
-    uint32_t mapped = cp;
-    if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
-      mapped = utf8SmallCapsUpper(cp);
-    } else if (transform == CssTextTransform::Lowercase) {
-      mapped = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
-    }
-    if (endsCapitalizePending(cp)) capitalizePending = false;
-    // Writing never overtakes reading: mapped is no longer than cp.
-    out = utf8AppendCodepoint(out, mapped);
-  }
-  *out = '\0';
-  return static_cast<int>(out - word);
 }
 
 // flush the contents of partWordBuffer to currentTextBlock

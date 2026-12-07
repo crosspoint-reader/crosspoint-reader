@@ -1069,6 +1069,36 @@ TEST_F(ChapterBlockDecorationTest, FloatedLeadingSpanBecomesDropCap) {
   EXPECT_STREQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordText(0), "he");
 }
 
+TEST_F(ChapterBlockDecorationTest, DropCapAppliesTextTransformAndAdvancesCapitalize) {
+  open("p", "text-transform: capitalize");
+  open("span", "float: left; font-size: 3em");
+  text("t");
+  close("span");
+  text("he " + words(30));
+  close("p");
+
+  open("p", "text-transform: uppercase");
+  open("span", "float: left; font-size: 3em");
+  text("t");
+  close("span");
+  text("he " + words(30));
+  close("p");
+
+  const auto caps = elementsWithTag(TAG_PageDropCap);
+  ASSERT_EQ(caps.size(), 2u);
+  EXPECT_STREQ(static_cast<const PageDropCap*>(caps[0])->getText(), "T");
+  EXPECT_STREQ(static_cast<const PageDropCap*>(caps[1])->getText(), "T");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 2u);
+  EXPECT_STREQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordText(0), "he");
+  bool sawUpperHe = false;
+  for (const auto* line : lines) {
+    const auto& block = *static_cast<const PageLine*>(line)->getBlock();
+    if (block.wordCount() > 0 && strcmp(block.wordText(0), "HE") == 0) sawUpperHe = true;
+  }
+  EXPECT_TRUE(sawUpperHe);
+}
+
 TEST_F(ChapterTightSpacingTest, TightDropCapMovesWithAllSpannedLines) {
   open("p", nullptr);
   text("Before");
