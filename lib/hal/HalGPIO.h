@@ -149,6 +149,8 @@ class HalGPIO {
     tapHoldMs = holdMs;
     return true;
   }
+  // True from injectTap() until the loop pass that reports the tap's lift has ended.
+  bool injectedTapPending() const { return tapPhase != 0; }
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 

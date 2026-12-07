@@ -15,8 +15,23 @@ std::string_view trim(std::string_view text);
 // "NAME" and "rest" of "NAME:rest"; rest is empty when there is no ':'.
 void splitHead(std::string_view text, std::string_view& head, std::string_view& rest);
 
+// A command's name and argument: "NAME:arg", or "NAME arg" as CrossPoint's bench commands write it
+// (CMD:KEY NEXT). After a space the argument is trimmed; after ':' it is taken as it is.
+void splitCommand(std::string_view text, std::string_view& name, std::string_view& arg);
+
 // A decimal integer, optionally signed, with nothing else around it and within int range.
 bool parseInt(std::string_view text, int& out);
+
+// CMD:KEY's key, in any case: CONFIRM, BACK, HOME, NEXT or PREV.
+enum class BenchKey : uint8_t { Confirm, Back, Home, Next, Prev };
+bool parseBenchKey(std::string_view arg, BenchKey& key);
+
+// CMD:TAP's "<fx> <fy> [<ms>]", words split by spaces or tabs: a point of the screen as it is shown,
+// as fractions 0..1 of its width and height from the top left ("0", "1", "0.25", ".5"; digits past
+// the sixth decimal are dropped), in millionths, and how long the finger stays down (0 when not
+// given). False, with nothing written, for anything else: a sign, an exponent, a value above 1.
+constexpr uint32_t BENCH_FRACTION_ONE = 1000000;
+bool parseBenchTap(std::string_view arg, uint32_t& fx, uint32_t& fy, int& holdMs);
 
 // How CMD:BTN:<name>[:LONG|:DOUBLE|:<ms>] presses the button.
 enum class PressKind : uint8_t { Short, Long, Double, Hold };

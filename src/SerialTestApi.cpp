@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
+#include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
 #include <HalPowerManager.h>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 
+#include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
 #include "activities/RenderLock.h"
 #include "util/ButtonPressQueue.h"
@@ -23,6 +25,8 @@
 #include "util/LineFraming.h"
 #include "util/ScreenshotInfo.h"
 #include "util/SerialCommandGrammar.h"
+
+extern MappedInputManager mappedInputManager;  // main.cpp: CMD:KEY clicks through it
 
 namespace SerialTestApi {
 
@@ -283,6 +287,108 @@ void cmdScreenshot(std::string_view /*arg*/) {
   }
 }
 
+// ---- KEY / TAP / LIGHT ----------------------------------------------------------------------
+
+// CMD:KEY, CMD:TAP and CMD:LIGHT, with the arguments and the bare <NAME>_OK / <NAME>_ERR replies of
+// #4678 (Justin Mitchell), which camera benches such as eink-bench and agent-eyes send and check for.
+// The reason for an ERR goes to the log.
+void replyBench(const char* name, const char* refusal = nullptr, const std::string_view arg = {}) {
+  char head[16];
+  snprintf(head, sizeof(head), "%s_%s", name, refusal ? "ERR" : "OK");
+  if (refusal) LOG_INF("SER", "%s refused: %s %.*s", name, refusal, static_cast<int>(arg.size()), arg.data());
+  reply(head);
+}
+
+// CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+void cmdKey(const std::string_view arg) {
+  using SerialCommandGrammar::BenchKey;
+  BenchKey key = BenchKey::Confirm;
+  if (!SerialCommandGrammar::parseBenchKey(arg, key)) {
+    replyBench("KEY", "unknown key", arg);
+    return;
+  }
+  RemoteButton button = RemoteButton::None;
+  switch (key) {
+    case BenchKey::Confirm:
+      button = RemoteButton::Confirm;
+      break;
+    case BenchKey::Back:
+      button = RemoteButton::Back;
+      break;
+    case BenchKey::Home:
+      button = RemoteButton::Home;
+      break;
+    case BenchKey::Next:
+      button = RemoteButton::Next;
+      break;
+    case BenchKey::Prev:
+      button = RemoteButton::Previous;
+      break;
+  }
+  // Refused while a key is down or a click is still to be taken.
+  if (!mappedInputManager.injectRemoteClick(button)) {
+    replyBench("KEY", "busy");
+    return;
+  }
+  idleGate.noteEffect(presses.takenPresses());
+  replyBench("KEY");
+}
+
+// CMD:TAP <fx> <fy> [<ms>]: a touch at a fraction of the screen as it is shown, from the top left,
+// held <ms> milliseconds (default: lifted on the next loop pass).
+void cmdTap(const std::string_view arg) {
+  uint32_t fx = 0;
+  uint32_t fy = 0;
+  int holdMs = 0;
+  if (!SerialCommandGrammar::parseBenchTap(arg, fx, fy, holdMs)) {
+    replyBench("TAP", "not a point", arg);
+    return;
+  }
+  const float x = static_cast<float>(fx) / SerialCommandGrammar::BENCH_FRACTION_ONE;
+  const float y = static_cast<float>(fy) / SerialCommandGrammar::BENCH_FRACTION_ONE;
+  // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+  float nx = x;
+  float ny = y;
+  switch (screen->getOrientation()) {
+    case GfxRenderer::Portrait:
+      nx = y;
+      ny = 1.0f - x;
+      break;
+    case GfxRenderer::PortraitInverted:
+      nx = 1.0f - y;
+      ny = x;
+      break;
+    case GfxRenderer::LandscapeClockwise:
+      nx = 1.0f - x;
+      ny = 1.0f - y;
+      break;
+    default:
+      break;
+  }
+  if (!gpio.injectTap(nx, ny, static_cast<unsigned long>(holdMs))) {
+    replyBench("TAP", "busy");
+    return;
+  }
+  idleGate.noteEffect(presses.takenPresses());
+  replyBench("TAP");
+}
+
+// CMD:LIGHT <percent>: frontlight brightness, 0 = off. Not saved.
+void cmdLight(const std::string_view arg) {
+  int percent = 0;
+  if (!SerialCommandGrammar::parseInt(arg, percent) || percent < 0 || percent > 100) {
+    replyBench("LIGHT", "not a percentage", arg);
+    return;
+  }
+  if (!Frontlight.present()) {
+    replyBench("LIGHT", "no frontlight");
+    return;
+  }
+  if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+  Frontlight.setOn(percent > 0);
+  replyBench("LIGHT");
+}
+
 // ---- Dispatch -------------------------------------------------------------------------------
 
 void cmdHelp(std::string_view arg);
@@ -293,8 +399,8 @@ struct Command {
   Handler run;
 };
 constexpr Command COMMANDS[] = {
-    {"BTN", &cmdButton}, {"ACT", &cmdActivity},          {"STATE", &cmdState},
-    {"IDLE", &cmdIdle},  {"SCREENSHOT", &cmdScreenshot}, {"HELP", &cmdHelp},
+    {"BTN", &cmdButton}, {"ACT", &cmdActivity}, {"STATE", &cmdState},           {"IDLE", &cmdIdle}, {"KEY", &cmdKey},
+    {"TAP", &cmdTap},    {"LIGHT", &cmdLight},  {"SCREENSHOT", &cmdScreenshot}, {"HELP", &cmdHelp},
 };
 
 void cmdHelp(std::string_view /*arg*/) {
@@ -310,7 +416,7 @@ void handleLine(const std::string_view line) {
   const std::string_view command = SerialCommandGrammar::trim(line.substr(4));  // after "CMD:"
   std::string_view name;
   std::string_view arg;
-  SerialCommandGrammar::splitHead(command, name, arg);
+  SerialCommandGrammar::splitCommand(command, name, arg);
   const auto* entry =
       std::find_if(std::begin(COMMANDS), std::end(COMMANDS), [&](const Command& c) { return name == c.name; });
   if (entry == std::end(COMMANDS)) {
@@ -354,7 +460,8 @@ void serviceIdle() {
   IdleGate::Sample sample;
   sample.nowMs = millis();
   sample.busy = busyReason();
-  sample.effectHandled = presses.idle();
+  // A press played out, a click taken, a tap lifted.
+  sample.effectHandled = presses.idle() && !mappedInputManager.hasRemoteClick() && !gpio.injectedTapPending();
   sample.renderPasses = activityManager.renderPassCount();
   sample.droppedPresses = presses.droppedPresses();
   sample.takenPresses = presses.takenPresses();

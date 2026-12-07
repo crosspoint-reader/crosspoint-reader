@@ -49,6 +49,87 @@ TEST(SerialCommandGrammar, SplitHeadCutsAtTheFirstColon) {
   EXPECT_TRUE(rest.empty());
 }
 
+TEST(SerialCommandGrammar, ACommandNameEndsAtAColonOrASpace) {
+  std::string_view name;
+  std::string_view arg;
+  SerialCommandGrammar::splitCommand("BTN:RIGHT:LONG", name, arg);
+  EXPECT_EQ(name, "BTN");
+  EXPECT_EQ(arg, "RIGHT:LONG");
+  SerialCommandGrammar::splitCommand("KEY  NEXT", name, arg);
+  EXPECT_EQ(name, "KEY");
+  EXPECT_EQ(arg, "NEXT") << "after a space the argument is trimmed";
+  SerialCommandGrammar::splitCommand("TAP\t0.5 0.5", name, arg);
+  EXPECT_EQ(name, "TAP");
+  EXPECT_EQ(arg, "0.5 0.5");
+  SerialCommandGrammar::splitCommand("ACT:READER: /a b.epub", name, arg);
+  EXPECT_EQ(arg, "READER: /a b.epub") << "after ':' it is taken as it is";
+  SerialCommandGrammar::splitCommand("STATE", name, arg);
+  EXPECT_EQ(name, "STATE");
+  EXPECT_TRUE(arg.empty());
+}
+
+TEST(SerialCommandGrammar, BenchKeysInAnyCase) {
+  using SerialCommandGrammar::BenchKey;
+  BenchKey key = BenchKey::Back;
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchKey("NEXT", key));
+  EXPECT_EQ(key, BenchKey::Next);
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchKey("confirm", key));
+  EXPECT_EQ(key, BenchKey::Confirm);
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchKey("Prev", key));
+  EXPECT_EQ(key, BenchKey::Prev);
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchKey("HOME", key));
+  EXPECT_EQ(key, BenchKey::Home);
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchKey("", key));
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchKey("NEXTT", key));
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchKey("LEFT", key)) << "BTN's names are not KEY's";
+}
+
+TEST(SerialCommandGrammar, BenchTapTakesTwoFractionsAndAHold) {
+  uint32_t fx = 0;
+  uint32_t fy = 0;
+  int holdMs = -1;
+  // What agent-eyes sends: six decimals.
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchTap("0.250000 0.750000", fx, fy, holdMs));
+  EXPECT_EQ(fx, 250000u);
+  EXPECT_EQ(fy, 750000u);
+  EXPECT_EQ(holdMs, 0);
+  // What eink-bench's scripts send, and a hold.
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchTap("0.49 0.925 800", fx, fy, holdMs));
+  EXPECT_EQ(fx, 490000u);
+  EXPECT_EQ(fy, 925000u);
+  EXPECT_EQ(holdMs, 800);
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchTap("0\t1  25", fx, fy, holdMs));
+  EXPECT_EQ(fx, 0u);
+  EXPECT_EQ(fy, 1000000u);
+  EXPECT_EQ(holdMs, 25);
+}
+
+TEST(SerialCommandGrammar, BenchTapDropsDigitsPastTheSixthDecimalButNotPastOne) {
+  uint32_t fx = 0;
+  uint32_t fy = 0;
+  int holdMs = 0;
+  ASSERT_TRUE(SerialCommandGrammar::parseBenchTap("0.12345678 1.000000000", fx, fy, holdMs));
+  EXPECT_EQ(fx, 123456u);
+  EXPECT_EQ(fy, 1000000u);
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchTap("0.5 1.0000001", fx, fy, holdMs));
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchTap("0.5 1.5", fx, fy, holdMs));
+  EXPECT_FALSE(SerialCommandGrammar::parseBenchTap("2 0.5", fx, fy, holdMs));
+}
+
+TEST(SerialCommandGrammar, BenchTapRefusesAnythingElse) {
+  uint32_t fx = 7;
+  uint32_t fy = 7;
+  int holdMs = 7;
+  for (const char* bad :
+       {"", "0.5", "0.5,0.5", "-0.1 0.5", "+0.5 0.5", "0.5 5e-1", "0.5 0.5 -1", "0.5 0.5 +1", "0.5 0.5 1.5", "0 1 .5",
+        "0.5 0.5 10 x", ". 0.5", "00.5 0.5", "0.5. 0.5", "0.5 0.5 99999999999"}) {
+    EXPECT_FALSE(SerialCommandGrammar::parseBenchTap(bad, fx, fy, holdMs)) << bad;
+  }
+  EXPECT_EQ(fx, 7u) << "nothing is written when the line is refused";
+  EXPECT_EQ(fy, 7u);
+  EXPECT_EQ(holdMs, 7);
+}
+
 TEST(SerialCommandGrammar, ParseIntTakesSignedDecimalsInRange) {
   int v = 0;
   EXPECT_TRUE(parseInt("0", v));
