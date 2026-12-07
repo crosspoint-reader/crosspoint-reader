@@ -500,6 +500,28 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
   return true;
 }
 
+void MappedInputManager::consumeHeldButtons() const {
+  // The old latches name buttons by their role before the change.
+  longPressFiredButtons = 0;
+  suppressedReleaseButtons = 0;
+  for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
+    if (!isPressed(static_cast<Button>(value))) continue;
+    longPressFiredButtons |= 1u << value;
+    suppressedReleaseButtons |= 1u << value;
+  }
+}
+
+bool MappedInputManager::isHeldPageButtonSwapped() const {
+  if (isPressed(Button::Left) || isPressed(Button::Right)) return isNavDirectionSwapped();
+  if (isPressed(Button::Up) || isPressed(Button::Down)) {
+    // With both side buttons on one role there is nothing to swap.
+    const auto layout = SETTINGS.sideButtonLayout;
+    return (layout == CrossPointSettings::PREV_NEXT || layout == CrossPointSettings::NEXT_PREV) &&
+           areSidePageButtonsSwapped();
+  }
+  return false;
+}
+
 void MappedInputManager::suppressNextRelease(const Button button) const {
   suppressedReleaseButtons |= 1u << static_cast<uint8_t>(button);
 }
