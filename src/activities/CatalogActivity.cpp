@@ -174,7 +174,8 @@ void CatalogActivity::onDownloadProgress(const size_t downloaded, const size_t t
 HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& url, const std::string& dest,
                                                             const std::string& user, const std::string& password,
                                                             const std::vector<HttpDownloader::Header>& headers,
-                                                            const std::string* postBody, const char* postContentType) {
+                                                            const std::string* postBody, const char* postContentType,
+                                                            const HttpDownloader::Route route) {
   downloadProgress = downloadTotal = 0;
   lastDownloadStatus = 0;
   lastRenderedPercent = -1;
@@ -184,19 +185,19 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
   // refuse to start below the floor. A doomed transfer otherwise dies
   // mid-stream with MEMORY_E, or abort()s on an interior allocation.
   if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
-  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-      ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
+  if (!HttpDownloader::hasTransferMemory(route)) {
     LOG_ERR("CAT", "Low heap for download (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     return HttpDownloader::HTTP_ERROR;
   }
   if (postBody) {
+    if (route != HttpDownloader::Route::Direct) return HttpDownloader::HTTP_ERROR;
     return HttpDownloader::postToFile(
         url, *postBody, postContentType ? postContentType : "application/octet-stream", dest,
         [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload);
   }
   const auto result = HttpDownloader::downloadToFile(
       url, dest, [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload,
-      user, password, headers);
+      user, password, headers, false, route);
   // lastStatus() is only fresh when this request reached the server.
   if (result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED) {
     lastDownloadStatus = HttpDownloader::lastStatus();

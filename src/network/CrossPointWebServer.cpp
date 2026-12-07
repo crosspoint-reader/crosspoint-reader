@@ -1873,6 +1873,7 @@ void CrossPointWebServer::handlePostOpdsServer() {
       return;
     }
     const auto* existing = OPDS_STORE.getServer(static_cast<size_t>(idx));
+    if (existing) opdsServer.useTailscale = existing->useTailscale;
     // Preserve existing password if not explicitly provided
     if (!hasPasswordField && existing) password = existing->password;
     opdsServer.password = password;

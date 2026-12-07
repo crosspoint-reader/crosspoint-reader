@@ -35,6 +35,9 @@ class HttpDownloader {
   static constexpr uint32_t MIN_TLS_MAX_ALLOC = 20000;
 
   using Header = std::pair<std::string, std::string>;
+  enum class Route { Direct, Tailnet };
+
+  static bool hasTransferMemory(Route route);
 
   /**
    * HTTP status of the last request, or 0 when it never got a response (DNS,
@@ -80,6 +83,7 @@ class HttpDownloader {
     int* statusOut = nullptr;
     std::string* wwwAuthenticateOut = nullptr;
     bool captureErrorBody = false;
+    Route route = Route::Direct;
   };
 
   static bool fetchUrl(const std::string& url, const DataCallback& onData, const FetchOptions& options);
@@ -90,7 +94,7 @@ class HttpDownloader {
    * capped at a few KB. Returns true when the response status is 2xx.
    */
   static bool postForm(const std::string& url, const std::string& formBody, std::string& outResponse,
-                       int* statusOut = nullptr);
+                       int* statusOut = nullptr, Route route = Route::Direct);
 
   /**
    * Download a file to the SD card with optional credentials. `headers` are
@@ -104,7 +108,8 @@ class HttpDownloader {
   static DownloadError downloadToFile(const std::string& url, const std::string& destPath,
                                       ProgressCallback progress = nullptr, const bool* cancelFlag = nullptr,
                                       const std::string& username = "", const std::string& password = "",
-                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false);
+                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false,
+                                      Route route = Route::Direct);
 
   /**
    * POST a body (e.g. an LCP license to the fulfillment service) and stream

@@ -21,6 +21,11 @@ enum class SettingAction {
   ClockSettings,
   KOReaderSync,
   OPDSBrowser,
+#ifdef CROSSPOINT_TAILNET
+  JoinTailnet,
+  JoinTailnetWithKey,
+  ForgetTailnet,
+#endif
   Network,
   Bluetooth,
   ClearCache,
@@ -213,6 +218,10 @@ class SettingsActivity final : public UiListActivity {
   void rebuildRowItems();
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
+#ifdef CROSSPOINT_TAILNET
+  void joinTailnet(bool useAuthKey);
+  void forgetTailnet();
+#endif
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);

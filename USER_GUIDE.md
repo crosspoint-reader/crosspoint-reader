@@ -404,6 +404,8 @@ CrossPoint supports saving multiple OPDS servers and switching between them when
    
    - **Username / Password**: Optional credentials for authenticated servers.
 
+   - **Use Tailscale** (on builds with Tailscale support): Route this catalog over the reader's existing tailnet enrollment. Join once under **Settings → Connectivity → Join tailnet**. Use a publicly trusted HTTPS hostname that resolves through public DNS to the server's Tailscale IPv4 address. Keep catalog requests and book links on the same HTTPS origin. Redirects to a different host, port, or scheme are rejected.
+
 4. Use **Delete Server** inside a server entry to remove it.
 
 Behavior notes:
@@ -453,11 +455,11 @@ On builds with Tailscale support, you can use an existing account on a private C
 
 Hardware testing has been performed on the BOOX Picco.
 
-1. Open **Settings → Connectivity → CrossPoint Sync** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. Wait until the reader shows **Joined** before leaving the screen. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
-2. Set **Sync Server URL** to the server's HTTPS URL. Enter the existing account's username and password.
+1. Open **Settings → Connectivity** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. Wait until the reader shows **Joined** before leaving the screen. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
+2. Open **CrossPoint Sync** and set **Sync Server URL** to the server's HTTPS URL. Enter the existing account's username and password.
 3. Turn on **Use Tailscale for sync**, then choose **Authenticate**. If the reader has not joined yet, scan the QR code and approve it; authentication starts automatically once it joins. Use **Sync Progress** from an open book to pull or upload your position. Press **Back** while **Connecting to Tailscale** is shown to cancel and return to your book.
 
-An enrolled reader reuses its saved Tailscale identity after sleep and restart. Skip the join step when the reader is already enrolled. To replace an expired, revoked, or unwanted identity, choose **Forget tailnet** in CrossPoint Sync settings and confirm. This keeps your sync account, server URL, and Tailscale routing choice. Join the tailnet again before syncing. You can remove the old reader node in the Tailscale admin console.
+An enrolled reader reuses its saved Tailscale identity after sleep and restart. Skip the join step when the reader is already enrolled. To replace an expired, revoked, or unwanted identity, choose **Forget tailnet** in **Settings → Connectivity** and confirm. CrossPoint keeps your sync and OPDS server settings. Join the tailnet again before using either private service. You can remove the old reader node in the Tailscale admin console.
 
 Create sync accounts on the server. The existing Sync on Sleep preference also applies to private routing.
 

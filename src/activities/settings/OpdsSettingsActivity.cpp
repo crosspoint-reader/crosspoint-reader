@@ -13,9 +13,13 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Editable fields: Name, URL, Username, Password, Custom Header 1, Custom
-// Header 2. Existing servers also show a Delete option (BASE_ITEMS + 1).
+// The optional routing row follows the custom headers.
+#ifdef CROSSPOINT_TAILNET
+constexpr int TAILNET_INDEX = 6;
+constexpr int BASE_ITEMS = TAILNET_INDEX + 1;
+#else
 constexpr int BASE_ITEMS = 6;
+#endif
 constexpr int CUSTOM_HEADER_1_INDEX = 4;
 constexpr int CUSTOM_HEADER_2_INDEX = 5;
 }  // namespace
@@ -25,9 +29,17 @@ OpdsSettingsActivity::OpdsSettingsActivity(GfxRenderer& renderer, MappedInputMan
     : UiListActivity("OpdsSettings", renderer, mappedInput), serverIndex(serverIndex) {
   // Labels never change (unlike the values, which track editServer's fields
   // live), so they're set once here rather than every buildScreen() call.
-  static constexpr StrId fieldNames[BASE_ITEMS] = {StrId::STR_SERVER_NAME,     StrId::STR_OPDS_SERVER_URL,
-                                                   StrId::STR_USERNAME,        StrId::STR_PASSWORD,
-                                                   StrId::STR_CUSTOM_HEADER_1, StrId::STR_CUSTOM_HEADER_2};
+  static constexpr StrId fieldNames[BASE_ITEMS] = {StrId::STR_SERVER_NAME,
+                                                   StrId::STR_OPDS_SERVER_URL,
+                                                   StrId::STR_USERNAME,
+                                                   StrId::STR_PASSWORD,
+                                                   StrId::STR_CUSTOM_HEADER_1,
+                                                   StrId::STR_CUSTOM_HEADER_2
+#ifdef CROSSPOINT_TAILNET
+                                                   ,
+                                                   StrId::STR_OPDS_USE_TAILSCALE
+#endif
+  };
   for (int i = 0; i < BASE_ITEMS; i++) {
     fieldRowItems[i].label = I18N.get(fieldNames[i]);
     fieldRowItems[i].actionValue = static_cast<int16_t>(i);
@@ -170,6 +182,12 @@ void OpdsSettingsActivity::handleSelection() {
     startActivityForResult(
         std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, I18N.get(label), prefill, 160, InputType::Text),
         handler);
+#ifdef CROSSPOINT_TAILNET
+  } else if (nav.selected == TAILNET_INDEX) {
+    editServer.useTailscale = !editServer.useTailscale;
+    saveServer();
+    requestUpdate();
+#endif
   } else if (nav.selected == BASE_ITEMS && !isNewServer) {
     // Delete flow is only available for existing servers.
     if (!OPDS_STORE.removeServer(static_cast<size_t>(serverIndex))) {
@@ -211,6 +229,10 @@ void OpdsSettingsActivity::buildScreen(UiScreen& screen) {
     fieldRowItems[CUSTOM_HEADER_1_INDEX + i].value =
         headerDisplayBuf[i].empty() ? tr(STR_NOT_SET) : headerDisplayBuf[i].c_str();
   }
+
+#ifdef CROSSPOINT_TAILNET
+  fieldRowItems[TAILNET_INDEX].value = editServer.useTailscale ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
+#endif
 
   fui::ListProps props;
   props.items = fieldRowItems;

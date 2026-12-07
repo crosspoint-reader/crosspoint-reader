@@ -14,7 +14,7 @@ class KOReaderSettingsActivity final : public UiListActivity {
   explicit KOReaderSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
 #ifdef CROSSPOINT_TAILNET
-  static constexpr int MENU_ITEMS = 17;
+  static constexpr int MENU_ITEMS = 14;
 #else
   static constexpr int MENU_ITEMS = 13;
 #endif

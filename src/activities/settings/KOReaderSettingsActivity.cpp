@@ -3,10 +3,6 @@
 #include <GfxRenderer.h>
 #include <HttpHeader.h>
 #include <I18n.h>
-#ifdef CROSSPOINT_TAILNET
-#include <Tailnet.h>
-#include <WiFi.h>
-#endif
 
 #include <memory>
 #include <string>
@@ -16,11 +12,6 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
-#ifdef CROSSPOINT_TAILNET
-#include "SilentRestart.h"
-#include "TailnetJoinActivity.h"
-#include "activities/network/WifiSelectionActivity.h"
-#endif
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -41,9 +32,6 @@ constexpr int IDX_SIGN_UP = 11;
 constexpr int IDX_AUTHENTICATE = 12;
 #ifdef CROSSPOINT_TAILNET
 constexpr int IDX_USE_TAILSCALE = 13;
-constexpr int IDX_JOIN_TAILNET = 14;
-constexpr int IDX_JOIN_TAILNET_KEY = 15;
-constexpr int IDX_FORGET_TAILNET = 16;
 #endif
 
 constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -61,10 +49,7 @@ constexpr StrId menuNames[KOReaderSettingsActivity::MENU_ITEMS] = {StrId::STR_US
                                                                    StrId::STR_AUTHENTICATE
 #ifdef CROSSPOINT_TAILNET
                                                                    ,
-                                                                   StrId::STR_USE_TAILSCALE,
-                                                                   StrId::STR_JOIN_TAILNET,
-                                                                   StrId::STR_TAILNET_JOIN_KEY,
-                                                                   StrId::STR_FORGET_TAILNET
+                                                                   StrId::STR_USE_TAILSCALE
 #endif
 };
 
@@ -184,63 +169,10 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     requestUpdate();
   }
 #ifdef CROSSPOINT_TAILNET
-  else if (index == IDX_FORGET_TAILNET) {
-    const char* options[] = {tr(STR_CANCEL), tr(STR_FORGET_TAILNET)};
-    optionPopup.showMessage(
-        tr(STR_FORGET_TAILNET), tr(STR_FORGET_TAILNET_CONFIRM), options, 2, 0, [this](int selected) {
-          if (selected != 1) return;
-          const bool forgotten = tailnet::forget();
-          const char* done[] = {tr(STR_DONE)};
-          optionPopup.showMessage(tr(STR_FORGET_TAILNET),
-                                  forgotten ? tr(STR_TAILNET_FORGOTTEN) : tr(STR_TAILNET_FORGET_FAILED), done, 1, 0,
-                                  nullptr);
-        });
-    requestUpdate();
-  } else if (index == IDX_USE_TAILSCALE) {
+  else if (index == IDX_USE_TAILSCALE) {
     KOREADER_STORE.setUseTailscale(!KOREADER_STORE.getUseTailscale());
     KOREADER_STORE.saveToFile();
     requestUpdate();
-  } else if (index == IDX_JOIN_TAILNET || index == IDX_JOIN_TAILNET_KEY) {
-    const auto join = [this, index](wifi_mode_t previousWifiMode) {
-      if (index == IDX_JOIN_TAILNET) {
-        startActivityForResult(std::make_unique<TailnetJoinActivity>(renderer, mappedInput, previousWifiMode),
-                               [](const ActivityResult&) {});
-        return;
-      }
-      startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_TAILNET_AUTH_KEY),
-                                                                     "", 256, InputType::Password),
-                             [this, previousWifiMode](const ActivityResult& result) {
-                               if (result.isCancelled) {
-                                 if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
-                                 return;
-                               }
-                               const auto& key = std::get<KeyboardResult>(result.data).text;
-                               const bool joined = !key.empty() && tailnet::enroll(key);
-                               if (!tailnet::stop()) {
-                                 silentRestart();
-                                 return;
-                               }
-                               if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
-                               const char* options[] = {tr(STR_DONE)};
-                               optionPopup.showMessage(tr(STR_JOIN_TAILNET),
-                                                       (joined ? tr(STR_TAILNET_JOINED) : tr(STR_TAILNET_JOIN_FAILED)),
-                                                       options, 1, 0, nullptr);
-                               requestUpdate();
-                             });
-    };
-    const auto previousWifiMode = WiFi.getMode();
-    if (WiFi.status() == WL_CONNECTED) {
-      join(previousWifiMode);
-    } else {
-      startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                             [join, previousWifiMode](const ActivityResult& result) {
-                               if (result.isCancelled) {
-                                 if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
-                                 return;
-                               }
-                               join(previousWifiMode);
-                             });
-    }
   }
 #endif
   else if (index == IDX_SIGN_UP) {
@@ -292,8 +224,7 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
       rowValues_[i] =
           KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::FILENAME ? tr(STR_FILENAME) : tr(STR_BINARY);
 #ifdef CROSSPOINT_TAILNET
-    } else if (i == IDX_USE_TAILSCALE || i == IDX_JOIN_TAILNET || i == IDX_JOIN_TAILNET_KEY ||
-               i == IDX_FORGET_TAILNET) {
+    } else if (i == IDX_USE_TAILSCALE) {
       rowValues_[i].clear();
 #endif
     } else if (i == IDX_SEND_METADATA || i == IDX_SYNC_CLIPPINGS || i == IDX_SYNC_ON_SLEEP) {
