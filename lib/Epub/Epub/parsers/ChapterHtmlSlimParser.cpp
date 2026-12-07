@@ -648,12 +648,6 @@ bool isDropCapPunctuation(const uint32_t cp) {
          (cp >= 0x3008 && cp <= 0x3011);
 }
 
-// text-transform on a NUL-terminated word, in place; returns its new length.
-// Every case pair mapped here is the same UTF-8 length or shorter, so the word
-// never grows. capitalizePending is set at whitespace and block starts and
-// carries across the pieces of one word: the first non-punctuation character
-// ends it, so leading punctuation is skipped without deferring capitalization
-// past unmapped letters.
 // Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
 // single-codepoint uppercase form (such as ß) unchanged.
 uint32_t toLowerGreek(const uint32_t cp) {
@@ -677,6 +671,12 @@ void advanceCapitalizePending(const char* word, bool& capitalizePending) {
   }
 }
 
+// text-transform on a NUL-terminated word, in place; returns its new length.
+// Every case pair mapped here is the same UTF-8 length or shorter, so the word
+// never grows. capitalizePending is set at whitespace and block starts and
+// carries across the pieces of one word: the first non-punctuation character
+// ends it, so leading punctuation is skipped without deferring capitalization
+// past unmapped letters.
 int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
   const auto* in = reinterpret_cast<const unsigned char*>(word);
   char* out = word;
