@@ -23,7 +23,8 @@ long_press = source[source.index("bool MappedInputManager::wasLongPressed("):
                     source.index("unsigned long MappedInputManager::getHeldTime()")]
 epub_reader = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 rotation_step = epub_reader[epub_reader.index("    const bool stepBack = "):
-                            epub_reader.index("    applyOrientation(newOrientation);")]
+                            epub_reader.index("    if (touch.prev || touch.next) haptic_feedback::touchAction(true);",
+                                              epub_reader.index("    const bool stepBack = "))]
 
 stub = r"""
 #pragma once
@@ -152,10 +153,12 @@ int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappe
   assert(turn.prev != turn.next);
   const bool nextTriggered = turn.next;
   const uint8_t before = SETTINGS.orientation;
+  const auto applyOrientation = [&renderer](const uint8_t orientation) {
+    SETTINGS.orientation = orientation;
+    renderer.orientation = static_cast<GfxRenderer::Orientation>(orientation);
+  };
+  // The reader's own lines: the direction, applyOrientation() and consumeHeldButtons().
 """ + rotation_step + r"""
-  SETTINGS.orientation = newOrientation;
-  renderer.orientation = static_cast<GfxRenderer::Orientation>(newOrientation);
-  mappedInput.consumeHeldButtons();
   // Still held under the new mapping: no second rotation.
   gpio.heldTime += 100;
   const auto held = detectPageTurn(mappedInput);
@@ -175,7 +178,7 @@ int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappe
   const auto shortPress = detectPageTurn(mappedInput);
   assert(shortPress.prev != shortPress.next);
   gpio.released = -1;
-  return (newOrientation - before + 4) % 4;
+  return (SETTINGS.orientation - before + 4) % 4;
 }
 int checkLongPressRotation(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& input) {
   int holds = 0;
