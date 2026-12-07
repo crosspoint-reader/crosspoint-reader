@@ -544,12 +544,13 @@ TEST(BookFontFallback, DrawsReplacementGlyphWhenBothFontsMiss) {
       {6, 8, fp4::fromPixel(7), 0, 8, 0, 0},    // 'a'
       {7, 9, fp4::fromPixel(8), 0, 9, 0, 0},    // U+FFFD
   };
-  static constexpr EpdUnicodeInterval builtinIntervals[] = {{'T', 'T', 0}, {REPLACEMENT_GLYPH, REPLACEMENT_GLYPH, 2}};
+  static constexpr EpdUnicodeInterval builtinIntervals[] = {
+      {'T', 'T', 0}, {0x2588, 0x2588, 0}, {REPLACEMENT_GLYPH, REPLACEMENT_GLYPH, 2}};
   static constexpr EpdUnicodeInterval customIntervals[] = {{'a', 'a', 1}};
   EpdFontData builtinData = kTestFontData;
   builtinData.glyph = glyphs;
   builtinData.intervals = builtinIntervals;
-  builtinData.intervalCount = 2;
+  builtinData.intervalCount = 3;
   EpdFontData customData = kTestFontData;
   customData.glyph = glyphs;
   customData.intervals = customIntervals;
@@ -565,6 +566,11 @@ TEST(BookFontFallback, DrawsReplacementGlyphWhenBothFontsMiss) {
   GlyphBitmapSource source;
   EXPECT_EQ(family.getGlyphMetrics('?', scratch, EpdFontFamily::REGULAR, &source), &glyphs[2]);
   EXPECT_EQ(source.font, &builtinData);
+  // A real fallback block wins; a block neither font has is synthesized, not replaced.
+  EXPECT_EQ(family.getGlyphMetrics(0x2588, scratch, EpdFontFamily::REGULAR, &source), &glyphs[0]);
+  ASSERT_EQ(family.getGlyphMetrics(0x25A0, scratch, EpdFontFamily::REGULAR, &source), &scratch);
+  EXPECT_EQ(source.index, GlyphBitmapSource::SOLID);
+  EXPECT_EQ(source.font, &customData);
   int width = 0;
   int height = 0;
   family.getTextDimensions("T?a", &width, &height);
