@@ -1,8 +1,8 @@
 # Serial Test API
 
-Development builds can be driven over the USB serial port. A host (a person at a terminal, a
-script, or a coding agent) sends one text line per command and gets one reply line back: press a
-button, open a screen or a book, ask what is on screen, wait until the device has finished
+Development builds can be driven over the USB serial port. A host (a person at a terminal, a script,
+or a coding agent) sends one text line per command and gets one reply line back: press a button, tap
+the screen, open a screen or a book, ask what is on screen, wait until the device has finished
 drawing, take a screenshot. This page lists the commands and shows how to use them from a script.
 
 - [Why it exists](#why-it-exists)
@@ -81,19 +81,20 @@ A command is one line:
 
 ```text
 CMD:<NAME>[:<argument>]
+CMD:<NAME> <argument>
 ```
 
-ending in `\n` (or `\r`, or both). Lines that do not start with `CMD:` are ignored, so a terminal's
-stray keys do no harm. The main loop reads at most one command per pass and acts on it before it
-reads the next. Every command answers with exactly one line (`SCREENSHOT` with its first line, the
-frame and a last line), and the reply's first word says what it is: `BTN_OK`, `ACT_ERROR:...`,
-`STATE:...`. An unknown command gets `CMD_ERROR:unknown command <text>`, a line longer than 255
-bytes `CMD_ERROR:line too long`. Such a line does not fit the USB receive buffer, so its end is
-usually lost: the error then comes with the next line end, and the command on that line is lost
-with it. When the host stops reading, the device gives up on a reply after 2 s (on a frame after
-15 s); the next reply then starts with a line end, so it arrives on a line of its own, and is
-dropped if that line end cannot be sent either. A `SCREENSHOT` whose first line could not be sent
-sends no frame.
+(the name ends at the first `:`, space or tab) ending in `\n` (or `\r`, or both). Lines that do not
+start with `CMD:` are ignored, so a terminal's stray keys do no harm. The main loop reads at most
+one command per pass and acts on it before it reads the next. Every command answers with exactly one
+line (`SCREENSHOT` with its first line, the frame and a last line), and the reply's first word says
+what it is: `BTN_OK`, `ACT_ERROR:...`, `STATE:...`, `KEY_ERR`. An unknown command gets
+`CMD_ERROR:unknown command <text>`, a line longer than 255 bytes `CMD_ERROR:line too long`. Such a
+line does not fit the USB receive buffer, so its end is usually lost: the error then comes with the
+next line end, and the command on that line is lost with it. When the host stops reading, the device
+gives up on a reply after 2 s (on a frame after 15 s); the next reply then starts with a line end,
+so it arrives on a line of its own, and is dropped if that line end cannot be sent either. A
+`SCREENSHOT` whose first line could not be sent sends no frame.
 
 A reply is sent when the command has been *accepted*, not when its effect is on screen: `BTN_OK`
 means the press is queued. Send `CMD:IDLE` after a command to wait until the device has handled it
@@ -185,8 +186,8 @@ the timeout (default 10000 ms, at most 600000). A timeout that is not a positive
 `IDLE_ERROR:bad timeout <arg>`.
 
 Idle means: no screen change queued, no frame requested, being drawn or waited for, and the last
-`BTN` press handled and the frame it caused drawn (or 1 s passed without one, for a press that
-changed nothing). All of that for 250 ms in a row.
+`BTN` press, `KEY` click or `TAP` handled and the frame it caused drawn (or 1 s passed without one,
+for one that changed nothing). All of that for 250 ms in a row.
 
 The `<reason>` of a timeout names the last thing that kept the device busy (`transition`, `render`,
 `input`), or `settling` if nothing did.
@@ -216,9 +217,35 @@ in release builds, so `scripts/debugging_monitor.py` reads both. Errors:
 `SCREENSHOT_ERROR:transfer stalled` (the host stopped reading for 15 s; in place of the last line,
 after the part of the frame that was sent).
 
+### Camera benches: `KEY`, `TAP`, `LIGHT`
+
+```text
+CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV
+CMD:TAP <fx> <fy> [<ms>]
+CMD:LIGHT <percent>
+```
+
+The commands of #4678, written and answered as camera benches such as eink-bench and agent-eyes
+send them: words split by spaces, a bare `<NAME>_OK` or `<NAME>_ERR` reply. The reason for an `ERR`
+goes to the log (`[SER] KEY refused: unknown key ...`).
+
+- `KEY` clicks a key as a page turner does (`MappedInputManager::injectRemoteClick`): `NEXT` and
+  `PREV` are the next and previous navigation keys, `HOME` goes home on any board. The key's name
+  may be in any case. `KEY_ERR` for an unknown key, while Confirm or Back is held, in a loop pass in
+  which a key went down or up, and while the last click is not yet taken.
+- `TAP` touches the screen at a fraction 0..1 of its width and height as it is shown, from the top
+  left (`0`, `1`, `0.25`, `.5`; digits past the sixth decimal are dropped), and lifts the finger
+  after `<ms>` milliseconds, or on the next loop pass. `TAP_ERR` for anything else (a sign, an
+  exponent, a value above 1, a word after the hold) and until the last tap's lift has been taken.
+  Like `BTN_OK`, `TAP_OK` means queued, on a board without touch as well.
+- `LIGHT` sets the frontlight's brightness, `0` turns it off. It is not saved. `LIGHT_ERR` for a
+  value outside 0..100 and on a board without a frontlight.
+
+`KEY` and `TAP` count for `IDLE` as a `BTN` press does.
+
 ### `HELP`
 
-`HELP: BTN ACT STATE IDLE SCREENSHOT HELP`: the commands this build has.
+`HELP: BTN ACT STATE IDLE KEY TAP LIGHT SCREENSHOT HELP`: the commands this build has.
 
 ## Driving it from a script: `scripts/devctl.py`
 
@@ -234,7 +261,7 @@ python3 scripts/devctl.py --port /dev/ttyACM0 --log run.log \
 
 | Step | Does |
 | --- | --- |
-| `cmd:<TEXT>` | sends `CMD:<TEXT>`, prints the reply, fails when the reply's type (before the first `:`) ends in `_ERROR` or `_TIMEOUT`; `cmd:SCREENSHOT` reads the frame off the line without saving it |
+| `cmd:<TEXT>` | sends `CMD:<TEXT>`, prints the reply, fails when the reply's type (before the first `:`) ends in `_ERROR`, `_ERR` or `_TIMEOUT`; `cmd:SCREENSHOT` reads the frame off the line without saving it |
 | `btn:<NAME>[:<how>]` | `CMD:BTN:...`, then `CMD:IDLE` with the default 10 s plus the hold |
 | `state` | sends `CMD:STATE` and keeps its fields |
 | `check:<key>=<regex>` | the last `state` step's field must match the regex as a whole |
@@ -270,7 +297,7 @@ so a reply outstanding when the device resets never comes, and the run stops `OU
   board`. Where the input code does not read the hook (M5Stack PaperColor), `BTN` answers `BTN_OK`
   but the press is given up after 1 s and nothing happens; the next `IDLE` answers
   `IDLE_ERROR:press dropped` and `STATE` shows `btn_dropped`.
-- Touch is not covered; the touch boards' buttons are.
+- `TAP` is one finger, down and up at one point: no swipe, no second finger.
 - `IDLE` looks at the frame buffer, not the panel: on screens that refresh the panel in the
   background (the reader's overlays), the waveform may still be running when `IDLE` answers.
 - A press does not reach code that reads the key contacts directly (`gpio.rawInputActive()`): on
