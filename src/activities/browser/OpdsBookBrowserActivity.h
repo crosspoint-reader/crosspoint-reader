@@ -84,6 +84,12 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   // must outlive the client, so it is declared first.
   OpdsHttpTransport opdsTransport;
   freeink::opds::OpdsClient opdsClient{opdsTransport};
+#ifdef CROSSPOINT_TAILNET
+  enum class TailnetState { Idle, Connecting, Connected };
+  TailnetState tailnetState = TailnetState::Idle;
+  void pollTailnet();
+  bool stopTailnet();
+#endif
 
   // --- CatalogActivity / UiListActivity contract -----------------------------
   int listCount() const override { return state == State::BROWSING ? static_cast<int>(entries.size()) : 0; }

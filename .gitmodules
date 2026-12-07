@@ -1,4 +1,8 @@
 [submodule "freeink-sdk"]
 	path = freeink-sdk
-	url = https://github.com/Free-Ink/freeink-sdk.git
-	branch = main
+	url = https://github.com/junr03/freeink-sdk.git
+	branch = feat/securenet-external-transport
+[submodule "tailtiny"]
+	path = third_party/tailtiny
+	url = https://github.com/junr03/tailtiny.git
+	branch = fix/picco-tailnet-recovery

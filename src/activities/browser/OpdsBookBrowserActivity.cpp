@@ -1,5 +1,11 @@
 #include "OpdsBookBrowserActivity.h"
 
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
+
+#include "SilentRestart.h"
+#endif
+
 #include <Arduino.h>
 #include <FontCacheManager.h>
 #include <FreeInkUIIcon.h>
@@ -80,7 +86,9 @@ StrId feedFailureMessage() {
 
 OpdsBookBrowserActivity::OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                  OpdsServer server)
-    : CatalogActivity("OpdsBookBrowser", renderer, mappedInput), server(std::move(server)) {}
+    : CatalogActivity("OpdsBookBrowser", renderer, mappedInput),
+      server(std::move(server)),
+      opdsTransport(this->server.useTailscale ? HttpDownloader::Route::Tailnet : HttpDownloader::Route::Direct) {}
 
 void OpdsBookBrowserActivity::onEnter() {
   CatalogActivity::onEnter();
@@ -111,6 +119,9 @@ void OpdsBookBrowserActivity::onExit() {
     if (Storage.exists(detailCoverPath.c_str())) Storage.remove(detailCoverPath.c_str());
     detailCoverPath.clear();
   }
+#ifdef CROSSPOINT_TAILNET
+  if (!stopTailnet()) return;
+#endif
   CatalogActivity::onExit();
 }
 
@@ -121,6 +132,16 @@ void OpdsBookBrowserActivity::activateIndex(const int index) {
 }
 
 bool OpdsBookBrowserActivity::handleCustomInput() {
+#ifdef CROSSPOINT_TAILNET
+  if (tailnetState == TailnetState::Connecting) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      onBackButton();
+    } else {
+      pollTailnet();
+    }
+    return true;
+  }
+#endif
   if (state == State::BROWSING &&
       (!pageNextHref.empty() || !pagePrevHref.empty() || !pageFirstHref.empty() || !pageLastHref.empty())) {
     // On a paginated feed the side buttons belong to feed pages exclusively.
@@ -302,6 +323,25 @@ void OpdsBookBrowserActivity::drawFooter() {
 }
 
 void OpdsBookBrowserActivity::startBrowse() {
+  if (server.useTailscale) {
+#ifdef CROSSPOINT_TAILNET
+    if (tailnetState == TailnetState::Idle) {
+      if (!tailnet::beginStart(UrlUtils::ensureProtocol(server.url))) {
+        fail(StrId::STR_TAILNET_START_FAILED);
+        return;
+      }
+      tailnetState = TailnetState::Connecting;
+      state = State::CHECK_WIFI;
+      statusMessage = tr(STR_TAILNET_JOIN_WAITING);
+      requestUpdate();
+      return;
+    }
+    if (tailnetState == TailnetState::Connecting) return;
+#else
+    fail(StrId::STR_FEED_UNREACHABLE);
+    return;
+#endif
+  }
   {
     RenderLock lock;
     releaseEntries();  // harmless when already empty
@@ -310,6 +350,31 @@ void OpdsBookBrowserActivity::startBrowse() {
   beginLoading();
   fetchFeed(currentPath);
 }
+
+#ifdef CROSSPOINT_TAILNET
+void OpdsBookBrowserActivity::pollTailnet() {
+  switch (tailnet::pollStart()) {
+    case tailnet::StartStatus::Waiting:
+      return;
+    case tailnet::StartStatus::Failed:
+      if (stopTailnet()) fail(StrId::STR_TAILNET_START_FAILED);
+      return;
+    case tailnet::StartStatus::Connected:
+      tailnetState = TailnetState::Connected;
+      startBrowse();
+      return;
+  }
+}
+
+bool OpdsBookBrowserActivity::stopTailnet() {
+  if (tailnetState != TailnetState::Idle && !tailnet::stop()) {
+    silentRestart();
+    return false;
+  }
+  tailnetState = TailnetState::Idle;
+  return true;
+}
+#endif
 
 void OpdsBookBrowserActivity::downloadFinished(bool) {
   // Reload the released catalog (entries were freed for the TLS session).
@@ -569,7 +634,8 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
       const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth(downloadUrl);
       std::vector<HttpDownloader::Header> headers = dlAuth.headers;
       if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
-      result = downloadFile(downloadUrl, filename, dlAuth.username, dlAuth.password, headers);
+      result = downloadFile(downloadUrl, filename, dlAuth.username, dlAuth.password, headers, nullptr, nullptr,
+                            opdsTransport.route());
     }
     if (attempt != 0 || result != HttpDownloader::UNAUTHORIZED || HttpDownloader::lastStatus() != 401 ||
         HttpDownloader::lastAnswerRedirected() ||
@@ -623,6 +689,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
     options.bearer = auth.bearer;
     options.headers = auth.headers;
     options.statusOut = &status;
+    options.route = opdsTransport.route();
     constexpr size_t MAX_LICENSE_BYTES = 256 * 1024;
     const bool ok = HttpDownloader::fetchUrl(
         licenseUrl,
@@ -657,6 +724,10 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
     RenderLock lock;
     releaseEntries();
   }
+#ifdef CROSSPOINT_TAILNET
+  // The catalog has finished serving the license. Release the tunnel before fulfillment.
+  if (!stopTailnet()) return;
+#endif
   const auto result = downloadFile(freeink::content::LCP_FULFILL_URL, filename, "", "", {}, &licenseText,
                                    "application/vnd.readium.lcp.license.v1.0+json");
   if (result != HttpDownloader::OK) {
@@ -948,14 +1019,16 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
   std::string tmp = "/.crosspoint/opds_cover";
   tmp += isPng ? ".png" : ".jpg";
 
-  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP) {
+  if (server.useTailscale ? !HttpDownloader::hasTransferMemory(opdsTransport.route())
+                          : ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP) {
     LOG_INF("OPDS", "Skipping cover: low heap");
     return;
   }
   const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(url);
   std::vector<HttpDownloader::Header> headers = auth.headers;
   if (!auth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + auth.bearer});
-  const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers);
+  const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers,
+                                                     false, opdsTransport.route());
   if (result != HttpDownloader::OK) {
     LOG_ERR("OPDS", "Cover download failed: %d", static_cast<int>(result));
     if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());

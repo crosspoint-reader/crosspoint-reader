@@ -8,6 +8,9 @@
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
+#endif
 #include <WiFi.h>
 
 #include <algorithm>
@@ -34,6 +37,10 @@
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
 #include "TextSettingsActivity.h"
+#ifdef CROSSPOINT_TAILNET
+#include "TailnetJoinActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
+#endif
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
@@ -189,6 +196,11 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
+#ifdef CROSSPOINT_TAILNET
+  addAction(SettingsSection::Network, StrId::STR_JOIN_TAILNET, SettingAction::JoinTailnet);
+  addAction(SettingsSection::Network, StrId::STR_TAILNET_JOIN_KEY, SettingAction::JoinTailnetWithKey);
+  addAction(SettingsSection::Network, StrId::STR_FORGET_TAILNET, SettingAction::ForgetTailnet);
+#endif
   if (bleturner::status().compiledIn) {
     addAction(SettingsSection::Network, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
   }
@@ -276,6 +288,63 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
   // the repaint that rebuilds the interaction table in the new layout.
   resetUi();
 }
+
+#ifdef CROSSPOINT_TAILNET
+void SettingsActivity::joinTailnet(const bool useAuthKey) {
+  const auto previousWifiMode = WiFi.getMode();
+  const auto join = [this, useAuthKey, previousWifiMode] {
+    if (!useAuthKey) {
+      startActivityForResult(std::make_unique<TailnetJoinActivity>(renderer, mappedInput, previousWifiMode),
+                             [this](const ActivityResult&) { requestUpdate(); });
+      return;
+    }
+    startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_TAILNET_AUTH_KEY), "",
+                                                                   256, InputType::Password),
+                           [this, previousWifiMode](const ActivityResult& result) {
+                             if (result.isCancelled) {
+                               if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                               return;
+                             }
+                             const auto& key = std::get<KeyboardResult>(result.data).text;
+                             const bool joined = !key.empty() && tailnet::enroll(key);
+                             if (!tailnet::stop()) {
+                               silentRestart();
+                               return;
+                             }
+                             if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                             const char* options[] = {tr(STR_DONE)};
+                             optionPopup.showMessage(tr(STR_JOIN_TAILNET),
+                                                     joined ? tr(STR_TAILNET_JOINED) : tr(STR_TAILNET_JOIN_FAILED),
+                                                     options, 1, 0, nullptr);
+                             requestUpdate();
+                           });
+  };
+  if (WiFi.status() == WL_CONNECTED) {
+    join();
+    return;
+  }
+  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+                         [join, previousWifiMode](const ActivityResult& result) {
+                           if (result.isCancelled) {
+                             if (WiFi.getMode() != previousWifiMode) WiFi.mode(previousWifiMode);
+                             return;
+                           }
+                           join();
+                         });
+}
+
+void SettingsActivity::forgetTailnet() {
+  const char* options[] = {tr(STR_CANCEL), tr(STR_FORGET_TAILNET)};
+  optionPopup.showMessage(tr(STR_FORGET_TAILNET), tr(STR_FORGET_TAILNET_CONFIRM), options, 2, 0, [this](int selected) {
+    if (selected != 1) return;
+    const bool forgotten = tailnet::forget();
+    const char* done[] = {tr(STR_DONE)};
+    optionPopup.showMessage(tr(STR_FORGET_TAILNET),
+                            forgotten ? tr(STR_TAILNET_FORGOTTEN) : tr(STR_TAILNET_FORGET_FAILED), done, 1, 0, nullptr);
+  });
+  requestUpdate();
+}
+#endif
 
 bool SettingsActivity::handleCustomInput() {
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
@@ -412,6 +481,15 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::OPDSBrowser:
         startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
         break;
+#ifdef CROSSPOINT_TAILNET
+      case SettingAction::JoinTailnet:
+      case SettingAction::JoinTailnetWithKey:
+        joinTailnet(setting.action == SettingAction::JoinTailnetWithKey);
+        break;
+      case SettingAction::ForgetTailnet:
+        forgetTailnet();
+        break;
+#endif
       case SettingAction::Network: {
         auto activity = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
         if (!activity) {

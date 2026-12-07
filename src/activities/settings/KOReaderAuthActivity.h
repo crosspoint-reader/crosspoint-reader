@@ -31,5 +31,6 @@ class KOReaderAuthActivity final : public Activity {
   std::string errorMessage;
 
   void onWifiSelectionComplete(bool success);
+  void authenticateOnWifi();
   void performAuthentication();
 };

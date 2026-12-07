@@ -5,6 +5,10 @@
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 #include <Memory.h>
+#if defined(CROSSPOINT_TAILNET)
+#include <Tailnet.h>
+#include <TailnetTlsMemory.h>
+#endif
 #include <strings.h>
 
 #include <cstring>
@@ -16,7 +20,9 @@ SyncRequest::SyncRequest() {
   buffer = makeUniqueNoThrow<char[]>(BUFFER_SIZE).release();
 #endif
   http = makeUniqueNoThrow<freeink::SecureHttpClient>();
+#if !defined(CROSSPOINT_TAILNET)
   if (http) http->setInsecure();
+#endif
 }
 
 SyncRequest::~SyncRequest() {
@@ -66,6 +72,13 @@ bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocu
 
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
   doc.clear();
+#if defined(CROSSPOINT_TAILNET)
+  const bool useTailscale = KOREADER_STORE.getUseTailscale();
+  const tailnetTlsMemory::HttpsScope memoryScope(useTailscale);
+  if (!tailnet::configureHttp(*http, url, useTailscale)) return false;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return false;
+#endif
   if (!http->begin(url)) {
     LOG_ERR("SYNC", "Invalid sync URL");
     return false;
@@ -82,13 +95,18 @@ bool SyncRequest::transfer(const std::string& url, const char* method, const siz
   if (!customAuthorization) http->addHeader("Authorization", KOREADER_STORE.getBasicAuthorization());
   http->addHeader("Content-Type", "application/json");
   size_t received = 0;
-  const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize,
-                                       [&](const uint8_t* data, const size_t length) {
-                                         if (length >= BUFFER_SIZE - received) return false;
-                                         memcpy(buffer + received, data, length);
-                                         received += length;
-                                         return true;
-                                       });
+  const auto receive = [&](const uint8_t* data, const size_t length) {
+    if (length >= BUFFER_SIZE - received) return false;
+    memcpy(buffer + received, data, length);
+    received += length;
+    return true;
+  };
+#if defined(CROSSPOINT_TAILNET)
+  const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize, receive,
+                                       tailnet::sleepBudgetExpired);
+#else
+  const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize, receive);
+#endif
   if (status != 200 || !http->responseComplete()) {
     LOG_ERR("SYNC", "HTTP %d (complete=%d)", status, http->responseComplete());
     return false;

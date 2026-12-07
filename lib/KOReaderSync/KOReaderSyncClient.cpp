@@ -4,6 +4,10 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
+#if defined(CROSSPOINT_TAILNET)
+#include <Tailnet.h>
+#include <TailnetTlsMemory.h>
+#endif
 
 #include <string>
 
@@ -64,8 +68,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
   LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
   if (insufficientHeap()) return LOW_MEMORY;
 
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#endif
   freeink::SecureHttpClient http;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
+#endif
   if (!http.begin(url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
@@ -89,6 +101,9 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
 
 KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   lastHttpCode = 0;
+#if defined(CROSSPOINT_TAILNET)
+  if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
+#endif
   if (!KOREADER_STORE.hasCredentials()) {
     LOG_DBG("KOSync", "No credentials configured");
     return NO_CREDENTIALS;
@@ -104,8 +119,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   std::string body;
   serializeJson(doc, body);
 
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#endif
   freeink::SecureHttpClient http;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
+#endif
   if (!http.begin(url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
@@ -138,15 +161,35 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
   LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
   if (insufficientHeap()) return LOW_MEMORY;
 
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#endif
   freeink::SecureHttpClient http;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
+#endif
   if (!http.begin(url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
   }
   applyCustomHeaders(http);
   applyAuthHeaders(http);
+#if defined(CROSSPOINT_TAILNET)
+  std::string response;
+  const int httpCode = http.GET(
+      [&](const uint8_t* data, size_t length) {
+        response.append(reinterpret_cast<const char*>(data), length);
+        return true;
+      },
+      tailnet::sleepBudgetExpired);
+  if (http.aborted()) return NETWORK_ERROR;
+#else
   const int httpCode = http.GET();
+  const auto& response = http.getString();
+#endif
   lastHttpCode = httpCode;
 
   LOG_DBG("KOSync", "Get progress response: %d", httpCode);
@@ -167,7 +210,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 
   if (httpCode >= 200 && httpCode < 300) {
     JsonDocument doc;
-    const DeserializationError error = deserializeJson(doc, http.getString().c_str());
+    const DeserializationError error = deserializeJson(doc, response.c_str());
     http.end();
 
     if (error) {
@@ -272,8 +315,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
 
   LOG_DBG("KOSync", "Request body: %s", body.c_str());
 
+#if defined(CROSSPOINT_TAILNET)
+  const tailnetTlsMemory::HttpsScope memoryScope(KOREADER_STORE.getUseTailscale());
+#endif
   freeink::SecureHttpClient http;
+#if defined(CROSSPOINT_TAILNET)
+  if (!tailnet::configureHttp(http, url, KOREADER_STORE.getUseTailscale())) return NETWORK_ERROR;
+#else
+  if (KOREADER_STORE.getUseTailscale()) return NETWORK_ERROR;
   http.setInsecure();
+#endif
   if (!http.begin(url)) {
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     return NETWORK_ERROR;
@@ -281,7 +332,14 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
   applyCustomHeaders(http);
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
+#if defined(CROSSPOINT_TAILNET)
+  const int httpCode = http.sendRequest(
+      "PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(), [](const uint8_t*, size_t) { return true; },
+      tailnet::sleepBudgetExpired);
+  if (http.aborted()) return NETWORK_ERROR;
+#else
   const int httpCode = http.sendRequest("PUT", body);
+#endif
   http.end();
   lastHttpCode = httpCode;
 

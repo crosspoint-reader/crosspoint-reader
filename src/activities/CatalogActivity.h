@@ -75,7 +75,8 @@ class CatalogActivity : public UiListActivity {
                                              const std::string& user = {}, const std::string& password = {},
                                              const std::vector<HttpDownloader::Header>& headers = {},
                                              const std::string* postBody = nullptr,
-                                             const char* postContentType = nullptr);
+                                             const char* postContentType = nullptr,
+                                             HttpDownloader::Route route = HttpDownloader::Route::Direct);
   void screenHeader(UiScreen& screen, const char* title);
   bool buildStatusScreen(UiScreen& screen, bool boldError = true, bool showDownloadTotal = false);
 

@@ -10,6 +10,7 @@ fo::HttpResult OpdsHttpTransport::get(const std::string& url, const fo::HttpAuth
                                       const fo::OpdsDataSink& onChunk) {
   fo::HttpResult result;
   HttpDownloader::FetchOptions options;
+  options.route = route_;
   options.username = auth.username;
   options.password = auth.password;
   options.bearer = auth.bearer;
@@ -26,7 +27,7 @@ fo::HttpResult OpdsHttpTransport::get(const std::string& url, const fo::HttpAuth
 
 bool OpdsHttpTransport::postForm(const std::string& url, const std::string& body, std::string& outResponse,
                                  int& outStatus) {
-  return HttpDownloader::postForm(url, body, outResponse, &outStatus);
+  return HttpDownloader::postForm(url, body, outResponse, &outStatus, route_);
 }
 
 std::string OpdsHttpTransport::resolveUrl(const std::string& base, const std::string& ref) {

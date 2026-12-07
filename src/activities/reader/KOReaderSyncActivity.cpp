@@ -6,6 +6,9 @@
 #include <Logging.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
+#ifdef CROSSPOINT_TAILNET
+#include <Tailnet.h>
+#endif
 #include <esp_wifi.h>
 
 #include <algorithm>
@@ -131,6 +134,17 @@ void KOReaderSyncActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
+#ifdef CROSSPOINT_TAILNET
+  if (KOREADER_STORE.getUseTailscale()) {
+    {
+      RenderLock lock(*this);
+      state = CONNECTING;
+      statusMessage = tr(STR_TAILNET_JOIN_WAITING);
+    }
+    requestUpdate(true);
+    return;
+  }
+#endif
   {
     RenderLock lock(*this);
     state = SYNCING;
@@ -313,8 +327,13 @@ void KOReaderSyncActivity::performUpload() {
     result = syncEngine::push(progress);
   }
 
-  // Drop the radio while user reads the result; full teardown happens at silent reboot.
+  // Drop the radio while the user reads the result, after tunnel teardown.
+#ifdef CROSSPOINT_TAILNET
+  if (tailnetStarted) tailnetStarted = !tailnet::stop();
+  if (!tailnetStarted) esp_wifi_stop();
+#else
   esp_wifi_stop();
+#endif
 
   if (result != KOReaderSyncClient::OK) {
     {
@@ -368,6 +387,13 @@ void KOReaderSyncActivity::onEnter() {
 void KOReaderSyncActivity::onExit() {
   Activity::onExit();
 
+#ifdef CROSSPOINT_TAILNET
+  if (tailnetStarted && !tailnet::stop()) {
+    silentRestartToReader();
+    return;
+  }
+  tailnetStarted = false;
+#endif
   if (wifiActivated) {
     WiFi.disconnect(false);
     delay(30);
@@ -570,7 +596,11 @@ void KOReaderSyncActivity::render(RenderLock&&) {
     return;
   }
 
-  if (state == SYNCING || state == UPLOADING) {
+  if (state == CONNECTING || state == SYNCING || state == UPLOADING) {
+    if (state == CONNECTING) {
+      const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top, statusMessage.c_str(), true, EpdFontFamily::BOLD);
     renderer.displayBuffer();
     return;
@@ -620,6 +650,54 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 }
 
 void KOReaderSyncActivity::loop() {
+#ifdef CROSSPOINT_TAILNET
+  if (state == CONNECTING) {
+    int x = 0;
+    int y = 0;
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    const bool tappedBack =
+        mappedInput.wasScreenTapped(x, y) && y >= renderer.getScreenHeight() - metrics.buttonHintsHeight;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || tappedBack) {
+      LOG_DBG("TAILNET", "Manual sync connection cancelled");
+      returnToReader();
+      return;
+    }
+
+    auto status = tailnet::StartStatus::Failed;
+    if (tailnetStarted) {
+      status = tailnet::pollStart();
+    } else {
+      // A failed start can leave a session for onExit to clean up.
+      tailnetStarted = true;
+      if (tailnet::beginStart(KOREADER_STORE.getBaseUrl())) return;
+    }
+
+    switch (status) {
+      case tailnet::StartStatus::Waiting:
+        return;
+      case tailnet::StartStatus::Failed: {
+        {
+          RenderLock lock(*this);
+          state = SYNC_FAILED;
+          statusMessage = tr(STR_TAILNET_START_FAILED);
+        }
+        markAutoReturn();
+        requestUpdate(true);
+        return;
+      }
+      case tailnet::StartStatus::Connected: {
+        {
+          RenderLock lock(*this);
+          state = SYNCING;
+          statusMessage = tr(STR_CALC_HASH);
+        }
+        requestUpdate(true);
+        performSync();
+        return;
+      }
+    }
+  }
+#endif
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {
       returnToReader();

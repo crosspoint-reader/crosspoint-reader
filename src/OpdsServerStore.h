@@ -20,6 +20,7 @@ struct OpdsServer {
   // edit path; an empty name marks an unused slot.
   static constexpr size_t MAX_CUSTOM_HEADERS = 2;
   std::array<HttpHeader, MAX_CUSTOM_HEADERS> customHeaders;
+  bool useTailscale = false;
 
   // Headers with a non-empty name, ready to hand to HttpDownloader.
   std::vector<HttpDownloader::Header> activeCustomHeaders() const;

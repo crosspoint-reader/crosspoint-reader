@@ -29,6 +29,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [3.6.5 OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries)
       - [3.6.6 Web Settings (Wi-Fi + OPDS)](#366-web-settings-wi-fi--opds)
       - [3.6.7 KOReader Sync Quick Setup](#367-koreader-sync-quick-setup)
+        - [Private CrossPoint Sync over Tailscale](#private-crosspoint-sync-over-tailscale)
         - [Option A: CrossPoint Sync Server (`sync.crosspointreader.com`, default)](#option-a-crosspoint-sync-server-synccrosspointreadercom-default)
         - [Option B: Legacy Public KOReader Server (`sync.koreader.rocks`)](#option-b-legacy-public-koreader-server-synckoreaderrocks)
         - [Option C: Self-Hosted Server (Docker Compose)](#option-c-self-hosted-server-docker-compose)
@@ -403,6 +404,8 @@ CrossPoint supports saving multiple OPDS servers and switching between them when
    
    - **Username / Password**: Optional credentials for authenticated servers.
 
+   - **Use Tailscale** (on builds with Tailscale support): Route this catalog over the reader's existing tailnet enrollment. Join once under **Settings → Connectivity → Join tailnet**. Use a publicly trusted HTTPS hostname that resolves through public DNS to the server's Tailscale IPv4 address. Keep catalog requests and book links on the same HTTPS origin. Redirects to a different host, port, or scheme are rejected.
+
 4. Use **Delete Server** inside a server entry to remove it.
 
 Behavior notes:
@@ -445,6 +448,20 @@ It also interoperates with KOReader apps/devices when they use the same server a
 - **Other** - For custom servers that explicitly support CrossPoint's enhanced payload. Rich position is enabled, and when **Send Metadata** is on CrossPoint may also send recognized ISBN, ASIN, series name, and series index in addition to title/author metadata.
 
 **Send Metadata** remains the privacy switch for bibliographic data. Turn it off if you want to sync progress without sending title, author, ISBN/ASIN, or series information.
+
+##### Private CrossPoint Sync over Tailscale
+
+On builds with Tailscale support, you can use an existing account on a private CrossPoint Sync server in your tailnet. The server's HTTPS hostname must resolve through public DNS to its Tailscale IPv4 address and present a publicly trusted certificate for that hostname.
+
+Hardware testing has been performed on the BOOX Picco.
+
+1. Open **Settings → Connectivity** and choose **Join tailnet**. Connect to Wi-Fi, then scan the QR code with your phone and approve the reader in Tailscale. Wait until the reader shows **Joined** before leaving the screen. The join screen times out after three minutes; press Back to cancel. If you cannot use the QR code, choose **Join tailnet with auth key** and enter a non-ephemeral, one-use auth key from your Tailscale admin console.
+2. Open **CrossPoint Sync** and set **Sync Server URL** to the server's HTTPS URL. Enter the existing account's username and password.
+3. Turn on **Use Tailscale for sync**, then choose **Authenticate**. If the reader has not joined yet, scan the QR code and approve it; authentication starts automatically once it joins. Use **Sync Progress** from an open book to pull or upload your position. Press **Back** while **Connecting to Tailscale** is shown to cancel and return to your book.
+
+An enrolled reader reuses its saved Tailscale identity after sleep and restart. Skip the join step when the reader is already enrolled. To replace an expired, revoked, or unwanted identity, choose **Forget tailnet** in **Settings → Connectivity** and confirm. CrossPoint keeps your sync and OPDS server settings. Join the tailnet again before using either private service. You can remove the old reader node in the Tailscale admin console.
+
+Create sync accounts on the server. The existing Sync on Sleep preference also applies to private routing.
 
 ##### Option A: CrossPoint Sync Server (`sync.crosspointreader.com`, default)
 
@@ -578,7 +595,7 @@ Once any of the options above is set up, press **Confirm** while reading to open
 - With the server type set to **CrossPoint** or **Other**, manual **Sync Progress** also syncs this book's bookmarks and uploads your reading sessions, if the server offers these features. If it does not, or this step fails, progress sync still continues.
   - **Bookmarks:** each bookmark's position, text excerpt, and name are uploaded. Bookmarks added, renamed, or deleted on one device appear on your other devices after they sync.
   - **Reading sessions:** CrossPoint records each reading session in `/.crosspoint/reading_sessions.jsonl` on the SD card, even before sync is set up, and never trims that file. Each line also stores the book's path and title, which are not uploaded. A sync uploads sessions the server does not have yet, up to 200 per sync, so a long history is uploaded over several syncs. Each session carries the book id, start time, active reading time, time zone offset, and an id that includes this device's hardware address.
-- **Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, CrossPoint joins a saved Wi-Fi network that is in range, preferring the last one you used (if the battery is at least 20%), and syncs that book after the sleep screen appears: bookmarks, reading sessions, clippings if enabled, and your position. Your position is uploaded only when the server is not further ahead; a further position on the server waits for a manual **Sync Progress**. Going to sleep takes a few seconds longer and uses more battery. If the network is not reachable, the device just sleeps.
+- **Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, CrossPoint joins a saved Wi-Fi network that is in range, preferring the last one you used (if the battery is at least 20%), and syncs that book after the sleep screen appears: bookmarks, reading sessions, clippings if enabled, and your position. Your position is uploaded only when the server is not further ahead; a further position on the server waits for a manual **Sync Progress**. Sleep can take longer and use more battery while a sync runs. If the network is not reachable, the device just sleeps.
 - With **Sync Behavior** set to **Ask every time**, choose **Apply Remote** to jump to remote progress or **Upload Local** to push current progress.
 - With **Sync Behavior** set to **Smart sync**, CrossPoint auto-resolves simple cases: upload when no remote progress exists, confirm and leave both unchanged when local and remote progress are already synchronized, upload when local progress is further ahead, or apply remote when remote progress is further ahead.
 

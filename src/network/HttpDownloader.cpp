@@ -3,6 +3,11 @@
 #include <Arduino.h>
 #include <Logging.h>
 #include <ResumableFetch.h>
+#ifdef CROSSPOINT_TAILNET
+#include <HalMemory.h>
+#include <Tailnet.h>
+#include <TailnetTlsMemory.h>
+#endif
 
 #include <algorithm>
 #include <functional>
@@ -24,13 +29,23 @@ constexpr int MAX_REDIRECTS = 5;
 // must not balloon the heap.
 constexpr size_t MAX_RESPONSE_BYTES = 4096;
 
-void applyCommonClientSetup(freeink::SecureHttpClient& http) {
+bool configureClient(freeink::SecureHttpClient& http, [[maybe_unused]] const std::string& url,
+                     const HttpDownloader::Route route) {
   http.setTimeout(HTTP_TIMEOUT_MS);
-  http.setInsecure();
+  if (route == HttpDownloader::Route::Tailnet) {
+#ifdef CROSSPOINT_TAILNET
+    if (!tailnet::configureHttp(http, url, true)) return false;
+#else
+    return false;
+#endif
+  } else {
+    http.setInsecure();
+  }
   // setUserAgent replaces SecureHttpClient's built-in UA; addHeader would
   // append a second User-Agent header, which strict servers reject (aiohttp
   // answers 400 "Duplicate 'User-Agent' header found").
   http.setUserAgent("CrossPoint-ESP32-" CROSSPOINT_VERSION);
+  return true;
 }
 
 // Written after every request, and read by the UI right after a failure.
@@ -46,16 +61,25 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
                                            const std::string& password,
                                            const std::vector<HttpDownloader::Header>& headers,
                                            const freeink::FetchSink& sink, const bool* cancelFlag = nullptr,
-                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false) {
+                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false,
+                                           const HttpDownloader::Route route = HttpDownloader::Route::Direct) {
   WifiPowerSaveGuard psGuard;
   freeink::FetchOptions options;
-  options.redirectToHttp = downgradeRedirectsToHttp;
+  const bool privateRoute = route == HttpDownloader::Route::Tailnet;
+#ifdef CROSSPOINT_TAILNET
+  const tailnetTlsMemory::HttpsScope memoryScope(privateRoute);
+#endif
+  options.redirectToHttp = !privateRoute && downgradeRedirectsToHttp;
   bool answeredBySameOrigin = true;
+  bool rejectedRoute = false;
   const freeink::FetchResult result = freeink::fetchResumable(
       url, options,
       [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
         answeredBySameOrigin = sameOrigin;
-        applyCommonClientSetup(http);
+        // Requests on the private route cannot leave the pinned origin.
+        // SecureHttpClient checks shouldAbort before opening each connection.
+        rejectedRoute = (privateRoute && !sameOrigin) || !configureClient(http, url, route);
+        if (rejectedRoute) return;
         // Credentials and caller headers stay with the starting origin; a
         // redirect elsewhere (or to plain http) gets neither.
         if (sameOrigin) {
@@ -65,12 +89,13 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
         LOG_DBG("HTTP", "wolfSSL GET: %s (heap %u, max block %u)", url.c_str(), (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
       },
-      sink, [cancelFlag] { return cancelFlag && *cancelFlag; });
+      sink, [&] { return rejectedRoute || (cancelFlag && *cancelFlag); });
   if (bytesOut) *bytesOut = result.bytes;
   // FetchResult::status is -1 when no response arrived (bad URL, DNS, connect, TLS).
   g_lastStatus = result.status < 0 ? 0 : result.status;
   g_lastRedirected = !answeredBySameOrigin;
 
+  if (rejectedRoute) return HttpDownloader::HTTP_ERROR;
   if (result.aborted) return HttpDownloader::ABORTED;
   if (result.stopped) return HttpDownloader::FILE_ERROR;
   if (result.status == 401 || result.status == 403) {
@@ -89,6 +114,18 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
 }
 
 }  // namespace
+
+bool HttpDownloader::hasTransferMemory(const Route route) {
+  if (route == Route::Tailnet) {
+#ifdef CROSSPOINT_TAILNET
+    const auto heap = HalMemory::getPsramHeap();
+    return heap.freeBytes >= MIN_TLS_FREE_HEAP && heap.largestBlockBytes >= MIN_TLS_MAX_ALLOC;
+#else
+    return false;
+#endif
+  }
+  return ESP.getFreeHeap() >= MIN_TLS_FREE_HEAP && ESP.getMaxAllocHeap() >= MIN_TLS_MAX_ALLOC;
+}
 
 int HttpDownloader::lastStatus() { return g_lastStatus; }
 
@@ -113,14 +150,17 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData
   int status = 0;
   bool sinkStopped = false;
   if (options.wwwAuthenticateOut) options.wwwAuthenticateOut->clear();
+#ifdef CROSSPOINT_TAILNET
+  const tailnetTlsMemory::HttpsScope memoryScope(options.route == Route::Tailnet);
+#endif
   for (int hop = 0; hop <= MAX_REDIRECTS; ++hop) {
     freeink::SecureHttpClient http;
-    if (!http.begin(current)) {
+    if (!http.begin(current) || (options.route == Route::Tailnet && freeink::fetchOrigin(current) != startOrigin) ||
+        !configureClient(http, current, options.route)) {
       LOG_ERR("HTTP", "bad URL: %s", current.c_str());
       status = 0;
       break;
     }
-    applyCommonClientSetup(http);
     // Credentials belong to the starting origin only: a redirect to another
     // origin (a CDN) must not receive them.
     if (freeink::fetchOrigin(current) == startOrigin) {
@@ -160,16 +200,18 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData
 }
 
 bool HttpDownloader::postForm(const std::string& url, const std::string& formBody, std::string& outResponse,
-                              int* statusOut) {
+                              int* statusOut, const Route route) {
   WifiPowerSaveGuard psGuard;
+#ifdef CROSSPOINT_TAILNET
+  const tailnetTlsMemory::HttpsScope memoryScope(route == Route::Tailnet);
+#endif
   outResponse.clear();
   freeink::SecureHttpClient http;
-  if (!http.begin(url)) {
-    LOG_ERR("HTTP", "bad URL: %s", url.c_str());
+  if (!http.begin(url) || !configureClient(http, url, route)) {
+    LOG_ERR("HTTP", "Could not configure request: %s", url.c_str());
     if (statusOut) *statusOut = 0;
     return false;
   }
-  applyCommonClientSetup(http);
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   LOG_DBG("HTTP", "wolfSSL POST: %s", url.c_str());
   const int status = http.sendRequest("POST", reinterpret_cast<const uint8_t*>(formBody.data()), formBody.size(),
@@ -202,7 +244,7 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
     LOG_ERR("HTTP", "bad URL: %s", url.c_str());
     return HTTP_ERROR;
   }
-  applyCommonClientSetup(http);
+  configureClient(http, url, Route::Direct);
   http.addHeader("Content-Type", contentType);
 
   size_t downloaded = 0;
@@ -257,7 +299,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
                                                              ProgressCallback progress, const bool* cancelFlag,
                                                              const std::string& username, const std::string& password,
                                                              const std::vector<Header>& headers,
-                                                             bool downgradeRedirectsToHttp) {
+                                                             const bool downgradeRedirectsToHttp, const Route route) {
   LOG_DBG("HTTP", "Downloading: %s -> %s", url.c_str(), destPath.c_str());
 
   // Stage in <dest>.part: a failed or cancelled download never replaces an
@@ -281,7 +323,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   size_t downloaded = 0;
   const DownloadError result =
-      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp);
+      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp, route);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   if (file.isOpen()) file.close();
