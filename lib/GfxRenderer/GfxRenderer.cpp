@@ -317,7 +317,8 @@ void GfxRenderer::relinkGlyphFallbacks() {
     const auto font = fontMap.find(fontId);
     if (font == fontMap.end()) continue;
     const auto fallback = fontMap.find(fallbackId);
-    font->second.setGlyphFallback(fallback != fontMap.end() && fallbackId != fontId ? &fallback->second : nullptr);
+    font->second.setGlyphFallback(fallback != fontMap.end() && fallbackId != fontId ? &fallback->second : nullptr,
+                                  /*omitMissing=*/false);
   }
 }
 

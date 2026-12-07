@@ -7,7 +7,7 @@
 #include "ShapingTokens.h"
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
-                            int* maxY, const EpdFont* fallback) const {
+                            int* maxY, const EpdFont* fallback, const bool omitMissing) const {
   *minX = startX;
   *minY = startY;
   *maxX = startX;
@@ -35,7 +35,7 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     }
 
     EpdGlyph solidFallback;
-    const EpdFont* face = fontForCodepoint(cp, fallback);
+    const EpdFont* face = fontForCodepoint(cp, fallback, omitMissing);
     if (fallback && !face) continue;
     const EpdGlyph* glyph = face->getGlyphMetrics(cp, solidFallback);
     if (!glyph) {
@@ -59,9 +59,10 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     const int raiseBy = isCombining ? combiningMark::raiseAboveBase(anchor, glyph->top, glyph->height, lastBaseTop) : 0;
 
     if (!isCombining && prevCp != 0) {
-      const auto kernFP = isShaped || shaping::isGlyphToken(prevCp) || face != fontForCodepoint(prevCp, fallback)
-                              ? 0
-                              : face->getKerning(prevCp, cp);  // 4.4 kern
+      const auto kernFP =
+          isShaped || shaping::isGlyphToken(prevCp) || face != fontForCodepoint(prevCp, fallback, omitMissing)
+              ? 0
+              : face->getKerning(prevCp, cp);  // 4.4 kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
@@ -86,10 +87,11 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   }
 }
 
-void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback) const {
+void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback,
+                                const bool omitMissing) const {
   int minX = 0, minY = 0, maxX = 0, maxY = 0;
 
-  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback);
+  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback, omitMissing);
 
   *w = maxX - minX;
   *h = maxY - minY;
@@ -224,11 +226,16 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
   return cp;
 }
 
-const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallback) const {
+const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallback, const bool omitMissing) const {
   if (!fallback || hasCodepoint(cp)) return this;
   if (fallback != this && fallback->hasCodepoint(cp)) return fallback;
   // Neither has it: a solid block is still synthesized from this font's metrics.
-  return syntheticGlyph::isSolid(cp) ? this : nullptr;
+  if (syntheticGlyph::isSolid(cp)) return this;
+  if (omitMissing) return nullptr;
+  if (cp == 0x02BB && (hasCodepoint(0x2018) || fallback->hasCodepoint(0x2018))) {
+    return hasCodepoint(0x2018) ? this : fallback;
+  }
+  return fallback->hasCodepoint(REPLACEMENT_GLYPH) ? fallback : this;
 }
 
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
