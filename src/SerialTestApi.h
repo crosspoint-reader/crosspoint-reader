@@ -1,6 +1,6 @@
 #pragma once
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 
 class GfxRenderer;
 

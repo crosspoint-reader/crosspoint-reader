@@ -74,7 +74,7 @@ class ActivityManager {
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   // For the serial test API: render passes started, and whether one is running (render() may let
   // go of the render lock before it returns).
   std::atomic<uint32_t> renderPassesStarted{0};
@@ -142,7 +142,7 @@ class ActivityManager {
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   // For the serial test API (SerialTestApi.cpp). Main loop only.
   bool hasPendingTransition() const { return pendingAction != PendingAction::None; }
   // A frame is requested, being drawn, or waited for.

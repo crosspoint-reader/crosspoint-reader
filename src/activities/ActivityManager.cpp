@@ -89,12 +89,12 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
       renderPassActive.store(true, std::memory_order_release);
       renderPassesStarted.fetch_add(1, std::memory_order_relaxed);
 #endif
       currentActivity->render(std::move(lock));
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
       renderPassActive.store(false, std::memory_order_release);
 #endif
       paintedVisit.store(renderingVisit, std::memory_order_release);
@@ -568,7 +568,7 @@ void RenderLock::unlock() {
  */
 bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 bool ActivityManager::isRenderBusy() const {
   taskENTER_CRITICAL(&activityManagerSpinlock);  // waitingTaskHandle's writers take this lock too
   const bool renderWaitedFor = waitingTaskHandle != nullptr;

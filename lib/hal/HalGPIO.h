@@ -152,7 +152,7 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   // Buttons the serial test API holds down (1 << BTN_*), until the next call. They enter through
   // the SDK's board-button hook, so they pass the same debounce, hold timing and remapping as a
   // key. False when the board's own hook occupies it: no held buttons there.

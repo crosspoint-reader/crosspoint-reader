@@ -36,11 +36,12 @@ code paths, not a back door.
 
 ## Which builds have it
 
-The development environments `default`, `x4pro`, `x4c`, `papermono`, `metalio_eink4`, `eego_a4`
-and `picco` are built with `-DENABLE_SERIAL_CONTROL=1`. Release, release-candidate and `slim`
-builds leave it off and keep only the original `CMD:SCREENSHOT` (`SCREENSHOT_START:<bytes>`, the
-frame, `SCREENSHOT_END`); their code is unchanged. `sticky` leaves it off too: its USB-C port
-reaches the chip's UART through a bridge, not the USB serial port the commands are read from.
+The development environments (`default`, `x4pro`, `x4c`, `papermono`, `metalio_eink4`, `eego_a4`,
+`picco`, `onepage` and `sticky`) are built with `-DCROSSPOINT_SERIAL_TEST_HOOKS`, the flag of the
+serial test hooks. Release, release-candidate and `slim` builds leave it off and keep only the
+original `CMD:SCREENSHOT` (`SCREENSHOT_START:<bytes>`, the frame, `SCREENSHOT_END`); their code is
+unchanged. `sticky` carries the API but cannot be reached: its USB-C port reaches the chip's UART
+through a bridge, not the USB serial port the commands are read from.
 
 To try it in another environment, make a local one in `platformio.local.ini` that keeps the
 environment's own flags:
@@ -50,7 +51,7 @@ environment's own flags:
 extends = env:gh_release
 build_flags =
   ${env:gh_release.build_flags}
-  -DENABLE_SERIAL_CONTROL=1
+  -DCROSSPOINT_SERIAL_TEST_HOOKS
 ```
 
 The full set costs about 7 KB of flash and 680 B of static RAM on the `default` (ESP32-C3) build:
@@ -292,4 +293,4 @@ so a reply outstanding when the device resets never comes, and the run stops `OU
    `COMMANDS`. Reply exactly once, with a prefix of its own (`NAME_OK`, `NAME_ERROR:<why>`).
 2. Parse arguments in `src/util/SerialCommandGrammar.*` and test them in `test/serial_test_api/`.
 3. Take the route the UI takes (a `goTo...()` call, a press) rather than reaching into a screen.
-4. Keep it inside `#if ENABLE_SERIAL_CONTROL`, and document it here.
+4. Keep it inside `#ifdef CROSSPOINT_SERIAL_TEST_HOOKS`, and document it here.

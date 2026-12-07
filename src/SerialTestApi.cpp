@@ -1,6 +1,6 @@
 #include "SerialTestApi.h"
 
-#if ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
