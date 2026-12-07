@@ -825,26 +825,36 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
 // text-transform on a NUL-terminated word, in place; returns its new length.
 // Every case pair mapped here is the same UTF-8 length or shorter, so the word
 // never grows. capitalizePending is set at whitespace and block starts and
-// carries across the pieces of one word: the first cased letter or digit ends
-// it, so leading punctuation is skipped.
+// carries across the pieces of one word: the first non-punctuation character
+// ends it, so leading punctuation is skipped without deferring capitalization
+// past unmapped letters.
 // Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
 // single-codepoint uppercase form (such as ß) unchanged.
-static uint32_t toLowerGreek(const uint32_t cp) { return cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2 ? cp + 0x20 : cp; }
+static uint32_t toLowerGreek(const uint32_t cp) {
+  if (cp == 0x386) return 0x3AC;
+  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
+  if (cp == 0x38C) return 0x3CC;
+  if (cp >= 0x38E && cp <= 0x38F) return cp + 0x3F;
+  if ((cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) || (cp >= 0x3AA && cp <= 0x3AB)) return cp + 0x20;
+  return cp;
+}
+
+static bool endsCapitalizePending(const uint32_t cp) {
+  return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
+}
 
 static int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
   const auto* in = reinterpret_cast<const unsigned char*>(word);
   char* out = word;
   uint32_t cp;
   while ((cp = utf8NextCodepoint(&in))) {
-    const uint32_t lower = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
-    const bool cased = lower != cp || utf8SmallCapsUpper(cp) != cp;
     uint32_t mapped = cp;
     if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
       mapped = utf8SmallCapsUpper(cp);
     } else if (transform == CssTextTransform::Lowercase) {
-      mapped = lower;
+      mapped = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
     }
-    if (cased || (cp >= '0' && cp <= '9')) capitalizePending = false;
+    if (endsCapitalizePending(cp)) capitalizePending = false;
     // Writing never overtakes reading: mapped is no longer than cp.
     out = utf8AppendCodepoint(out, mapped);
   }

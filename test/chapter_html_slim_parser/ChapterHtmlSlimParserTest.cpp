@@ -596,6 +596,51 @@ TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesGreekCapitals) {
   EXPECT_STREQ(block.wordText(1), "\xce\xb1\xce\xb2\xce\xb3");
 }
 
+TEST_F(ChapterHtmlSlimParserTest, TextTransformHandlesExtendedCyrillicAccentedGreekAndUnmappedLetters) {
+  const XML_Char* cap[] = {"style", "text-transform: capitalize", nullptr};
+  const XML_Char* lower[] = {"style", "text-transform: lowercase", nullptr};
+  const XML_Char* upper[] = {"style", "text-transform: uppercase", nullptr};
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+  // Європа, Ένα, ßabc must keep their second letter lowercase.
+  ChapterHtmlSlimParser::characterData(
+      &parser,
+      "\xd0\x84\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0 \xce\x88\xce\xbd\xce\xb1 \xc3\x9f"
+      "abc ",
+      26);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", lower);
+  // ЄВРОПА, Ґ, ΆΝΘΡΩΠΟΣ -> європа, ґ, άνθρωπος.
+  ChapterHtmlSlimParser::characterData(&parser,
+                                       "\xd0\x84\xd0\x92\xd0\xa0\xd0\x9e\xd0\x9f\xd0\x90 \xd2\x90 "
+                                       "\xce\x86\xce\x9d\xce\x98\xce\xa1\xce\xa9\xce\xa0\xce\x9f\xce\xa3 ",
+                                       33);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", upper);
+  // європа, ґ, ελλάδα -> ЄВРОПА, Ґ, ΕΛΛΆΔΑ.
+  ChapterHtmlSlimParser::characterData(
+      &parser,
+      "\xd1\x94\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0 \xd2\x91 \xce\xb5\xce\xbb\xce\xbb\xce\xac\xce\xb4\xce\xb1", 28);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  ASSERT_NE(parser.currentPage, nullptr);
+  const auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements.front()).getBlock();
+  ASSERT_EQ(block.wordCount(), 9);
+  EXPECT_STREQ(block.wordText(0), "\xd0\x84\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0");
+  EXPECT_STREQ(block.wordText(1), "\xce\x88\xce\xbd\xce\xb1");
+  EXPECT_STREQ(block.wordText(2),
+               "\xc3\x9f"
+               "abc");
+  EXPECT_STREQ(block.wordText(3), "\xd1\x94\xd0\xb2\xd1\x80\xd0\xbe\xd0\xbf\xd0\xb0");
+  EXPECT_STREQ(block.wordText(4), "\xd2\x91");
+  EXPECT_STREQ(block.wordText(5), "\xce\xac\xce\xbd\xce\xb8\xcf\x81\xcf\x89\xcf\x80\xce\xbf\xcf\x83");
+  EXPECT_STREQ(block.wordText(6), "\xd0\x84\xd0\x92\xd0\xa0\xd0\x9e\xd0\x9f\xd0\x90");
+  EXPECT_STREQ(block.wordText(7), "\xd2\x90");
+  EXPECT_STREQ(block.wordText(8), "\xce\x95\xce\x9b\xce\x9b\xce\x86\xce\x94\xce\x91");
+}
+
 TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
   const XML_Char* pre[] = {"style", "white-space: pre; text-transform: capitalize", nullptr};
   parser.beginParse();
