@@ -1681,6 +1681,22 @@ void CrossPointWebServer::handleGetSettings() const {
     resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
   });
 
+  if (wants("paragraphIndentSpaces")) {
+    doc.clear();
+    doc["key"] = "paragraphIndentSpaces";
+    doc["name"] = tr(STR_PARAGRAPH_INDENTATION);
+    doc["type"] = "value";
+    const uint8_t width = SETTINGS.getParagraphIndentSpaces();
+    doc["value"] = width == PARAGRAPH_INDENT_OFF ? 0 : width;
+    doc["min"] = 0;
+    doc["max"] = 5;
+    doc["step"] = 1;
+    if (!doc.overflowed()) {
+      if (seenFirst) reply.write(',');
+      serializeJson(doc, reply);
+    }
+  }
+
   reply.write("]");
   reply.end();
   LOG_DBG("WEB", "Served settings API");
@@ -1698,6 +1714,12 @@ void CrossPointWebServer::handlePostSettings() {
   if (err) {
     server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
     return;
+  }
+
+  // Legacy callers send a space width. The new key takes precedence.
+  const int legacyIndent = doc["paragraphIndentSpaces"] | -1;
+  if (doc["paragraphIndentation"].isNull() && legacyIndent >= 0 && legacyIndent <= 5) {
+    doc["paragraphIndentation"] = legacyIndent + PARAGRAPH_INDENT_OPTION_ZERO;
   }
 
   std::vector<DictionaryEntry> dictionaries;

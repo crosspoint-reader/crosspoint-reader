@@ -17,7 +17,6 @@
 #include "ReaderLineSpacing.h"
 #include "SettingsList.h"
 #include "fontIds.h"
-#include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
 
 namespace {
@@ -210,11 +209,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
-  const auto indentSpaces = doc["paragraphIndentSpaces"];
-  const bool hasSavedWidth = indentSpaces.is<int>();
-  const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
-  paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
+  const int indentOption = doc["paragraphIndentation"] | -1;
+  if (indentOption < 0 || indentOption >= PARAGRAPH_INDENT_OPTION_COUNT) {
+    const auto legacyWidth = doc["paragraphIndentSpaces"];
+    paragraphIndentation =
+        migrateParagraphIndentOption(legacyWidth.is<int>(), legacyWidth.as<int>(), extraParagraphSpacing != 0);
+    needsResave = true;
+  }
 
   // Older files stored one combined touch mode under "touchReaderControls":
   // 0=off, 1=tap, 2=swipe, 3=inverted tap. Split it into the master toggle
@@ -354,7 +355,7 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.characterSpacing = getCharacterSpacing();
   spec.wordSpacingPercent = wordSpacing;
   spec.extraParagraphSpacing = extraParagraphSpacing != 0;
-  spec.paragraphIndentSpaces = paragraphIndentSpaces;
+  spec.paragraphIndentSpaces = getParagraphIndentSpaces();
   spec.paragraphAlignment = paragraphAlignment;
   spec.viewportWidth = viewportWidth;
   spec.viewportHeight = viewportHeight;
