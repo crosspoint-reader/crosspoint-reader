@@ -390,8 +390,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   effectiveTextDecoration =
       currentCssStyle.hasTextDecoration() ? currentCssStyle.textDecoration : CssTextDecoration::None;
   effectiveSmallCaps = currentCssStyle.hasSmallCaps() && currentCssStyle.smallCaps;
-  effectiveTextTransform =
-      currentCssStyle.hasTextTransform() ? currentCssStyle.textTransform : CssTextTransform::None;
+  effectiveTextTransform = currentCssStyle.hasTextTransform() ? currentCssStyle.textTransform : CssTextTransform::None;
   effectivePreserveWhitespace = currentCssStyle.defined.whiteSpace && currentCssStyle.preserveWhitespace;
   bool paragraphDirectionDefined = false;
   bool paragraphIsRtl = false;
@@ -830,9 +829,7 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
 // it, so leading punctuation is skipped.
 // Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
 // single-codepoint uppercase form (such as ß) unchanged.
-static uint32_t toLowerGreek(const uint32_t cp) {
-  return cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2 ? cp + 0x20 : cp;
-}
+static uint32_t toLowerGreek(const uint32_t cp) { return cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2 ? cp + 0x20 : cp; }
 
 static int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
   const auto* in = reinterpret_cast<const unsigned char*>(word);
