@@ -90,6 +90,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 79
+
+Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
+
 ### Version 78
 
 Words are stored after CSS `text-transform` is applied (uppercase, lowercase or
