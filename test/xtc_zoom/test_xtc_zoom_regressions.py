@@ -266,10 +266,12 @@ HARNESS = r"""
 #define LOG_ERR(tag, ...) do { (void)(tag); } while (0)
 #define LOG_DBG(tag, ...) do { (void)(tag); } while (0)
 
+class HalFile;
 // Injectable progress-write seam. The real XtcReaderActivity::saveProgress
 // compiles against this namespace instead of src/activities/reader/ProgressFile.h,
 // so a check can fail one write and then succeed the next deterministically.
 namespace ProgressFile {
+bool openForRead(const char*, const std::string&, HalFile&);
 struct WriteCall {
   uint32_t page = 0;
 };
@@ -565,45 +567,48 @@ void (*RenderLock::beforeTry)() = nullptr;
 
 struct TrackedPage {
   static std::atomic<int> unlockedWrites;
-  uint32_t value = 0;
+  std::atomic<uint32_t> value{0};
 
   TrackedPage& operator=(uint32_t next) {
     store(next);
     return *this;
   }
-  operator uint32_t() const { return value; }
-  uint32_t load() const { return value; }
-  uint32_t load(std::memory_order) const { return value; }
+  operator uint32_t() const { return value.load(); }
+  uint32_t load() const { return value.load(); }
+  uint32_t load(std::memory_order order) const { return value.load(order); }
   void store(uint32_t next) {
     if (!RenderLock::holdsLock) ++unlockedWrites;
-    value = next;
+    value.store(next);
   }
-  void store(uint32_t next, std::memory_order) { store(next); }
+  void store(uint32_t next, std::memory_order order) {
+    if (!RenderLock::holdsLock) ++unlockedWrites;
+    value.store(next, order);
+  }
   uint32_t exchange(uint32_t next) {
-    const uint32_t previous = value;
-    store(next);
-    return previous;
+    if (!RenderLock::holdsLock) ++unlockedWrites;
+    return value.exchange(next);
   }
-  uint32_t exchange(uint32_t next, std::memory_order) { return exchange(next); }
+  uint32_t exchange(uint32_t next, std::memory_order order) {
+    if (!RenderLock::holdsLock) ++unlockedWrites;
+    return value.exchange(next, order);
+  }
   TrackedPage& operator++() {
     if (!RenderLock::holdsLock) ++unlockedWrites;
     ++value;
     return *this;
   }
-  TrackedPage operator++(int) {
-    TrackedPage previous = *this;
-    ++(*this);
-    return previous;
+  uint32_t operator++(int) {
+    if (!RenderLock::holdsLock) ++unlockedWrites;
+    return value++;
   }
   TrackedPage& operator--() {
     if (!RenderLock::holdsLock) ++unlockedWrites;
     --value;
     return *this;
   }
-  TrackedPage operator--(int) {
-    TrackedPage previous = *this;
-    --(*this);
-    return previous;
+  uint32_t operator--(int) {
+    if (!RenderLock::holdsLock) ++unlockedWrites;
+    return value--;
   }
 };
 std::atomic<int> TrackedPage::unlockedWrites{0};
@@ -684,6 +689,9 @@ class HalStorage {
   bool openFileForRead(const char*, const std::string&, HalFile&) { return false; }
 };
 #define Storage HalStorage::getInstance()
+bool ProgressFile::openForRead(const char* module, const std::string& cachePath, HalFile& file) {
+  return Storage.openFileForRead(module, cachePath + "/progress.bin", file);
+}
 
 struct Xtc {
   uint32_t pageCount = 10;
@@ -958,6 +966,7 @@ class XtcReaderActivity : public ReaderActivity {
   ButtonHold backHold;
   ButtonHold confirmHold;
   bool zoomFrontOnlyConsumed = false;
+  bool zoomBackReleaseConsumed = false;
 
   static uint8_t frontOwnershipBit(const xtczoom::Button button) {
     switch (button) {
@@ -981,8 +990,7 @@ class XtcReaderActivity : public ReaderActivity {
     return frontPressOwnedMask != 0 || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook());
   }
   bool suppressesBackNavigation() const override {
-    return backHold.zoomOwned ||
-           (zoomFrontOnlyConsumed && mappedInput.wasReleasedForZoom(MappedInputManager::Button::Back)) ||
+    return backHold.zoomOwned || zoomBackReleaseConsumed ||
            (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
             mappedInput.isPressed(MappedInputManager::Button::Back));
   }
@@ -2297,6 +2305,18 @@ int checkPageChangeLocks() {
   bool ok = true;
 
   {
+    TrackedPage sharedPage;
+    std::thread writer([&] {
+      for (uint32_t page = 0; page < 10000; ++page) sharedPage.store(page);
+    });
+    std::thread reader([&] {
+      for (int i = 0; i < 10000; ++i) (void)sharedPage.load();
+    });
+    writer.join();
+    reader.join();
+    if (sharedPage.load() != 9999) return fail("concurrent page observation lost the final value");
+  }
+  {
     HeldLock held;
     held.waitReady();
     TrackedPage::unlockedWrites = 0;
@@ -2666,6 +2686,7 @@ int checkNormalModePageTurnSkipsGeometryRead() {
   XtcReaderActivity activity;
   activity.xtc->pageCount = 20;
   activity.currentPage = 5;
+  activity.syncPageViewport(5, 528, 792, 1);
   activity.xtc->pageInfoCalls = 0;
 
   if (!activity.pageTurn(true)) {
@@ -2673,7 +2694,7 @@ int checkNormalModePageTurnSkipsGeometryRead() {
   }
 
   if (activity.xtc->pageInfoCalls != 0) {
-    return fail("normal-mode page turn read page geometry in the input path");
+    return fail("synchronized normal-mode page turn read page geometry in the input path");
   }
   return 0;
 }
@@ -4845,6 +4866,32 @@ int checkZoomFitThresholds() {
 
 int checkNormalOversizedPageNavigation() {
   {
+    XtcReaderActivity initial;
+    initial.xtc->pageCount = 3;
+    initial.xtc->pageGeometry = {{1056, 2400, 1}, {528, 792, 1}, {528, 792, 1}};
+    if (initial.pageTurn(true) || initial.currentPage.load() != 0) {
+      return fail("first forward press skipped the initial oversized page");
+    }
+    initial.syncPageViewport(0, 1056, 2400, 1);
+    if (initial.pageTurn(true) || initial.currentPage.load() != 0 || initial.zoom.viewport.offsetY == 0) {
+      return fail("first rendered oversized page did not pan");
+    }
+  }
+  {
+    XtcReaderActivity narrow;
+    narrow.xtc->pageGeometry = {{528, 792, 1}, {528, 792, 1}};
+    if (!narrow.pageTurn(true) || narrow.currentPage.load() != 1) {
+      return fail("initial narrow page did not allow a forward turn");
+    }
+  }
+  {
+    XtcReaderActivity damaged;
+    damaged.xtc->pageInfoFails = true;
+    if (!damaged.pageTurn(true) || damaged.currentPage.load() != 1) {
+      return fail("initial metadata failure trapped navigation");
+    }
+  }
+  {
     XtcReaderActivity rapid;
     rapid.xtc->pageGeometry = {{528, 792, 1}, {1056, 2400, 1}, {528, 792, 1}};
     rapid.syncPageViewport(0, 528, 792, 1);
@@ -5365,6 +5412,38 @@ int checkMissedConfirmAfterSuppressedFrame() {
 // A front press owned by zoom survives the long exit. Its release is cleaned up
 // in the reader; an independent side release in that same frame must still page.
 int checkSideEdgeWithCleanupSurvives() {
+  {
+    XtcReaderActivity activity;
+    prepareZoomActivity(activity);
+    ownFrontPress(activity, MappedInputManager::Button::Left);
+    primeLongZoomButton(activity, MappedInputManager::Button::Confirm);
+    if (!activity.handleZoomInput() || activity.zoom.mode != xtczoom::Mode::Normal) {
+      return fail("test setup: Confirm did not exit Zoom");
+    }
+    auto& input = activity.mappedInput;
+    const auto confirm = static_cast<size_t>(MappedInputManager::Button::Confirm);
+    const auto back = static_cast<size_t>(MappedInputManager::Button::Back);
+    const auto front = static_cast<size_t>(MappedInputManager::Button::Left);
+    input.heldByButton[confirm] = false;
+    input.releaseEdgeByButton[confirm] = true;
+    activityManagerFrame(activity);
+    input.releaseEdgeByButton[confirm] = false;
+    input.zoomReleaseButtons &= static_cast<uint16_t>(~(1u << confirm));
+    input.pressEdgeByButton[back] = true;
+    input.heldByButton[back] = true;
+    input.heldMs = 0;
+    activityManagerFrame(activity);
+    input.pressEdgeByButton[back] = false;
+    input.heldByButton[back] = false;
+    input.heldByButton[front] = false;
+    input.releaseEdgeByButton[back] = true;
+    input.releaseEdgeByButton[front] = true;
+    input.heldMs = 50;
+    if (activityManagerFrame(activity)) return fail("manager dropped the simultaneous release frame");
+    if (activity.goHomeCount + activity.activityManager.fileBrowserCalls != 1) {
+      return fail("fresh Back release was lost during owned front cleanup");
+    }
+  }
   XtcReaderActivity activity;
   prepareZoomActivity(activity);
   activity.xtc->pageCount = 20;
@@ -5916,14 +5995,26 @@ int checkUnsupportedRemoteDevelopFallback() {
     return fail("baseline remote chapter skip waited for the render lock");
   }
 
-  {
+  for (const bool chapter : {false, true}) {
     HeldLock held;
     held.waitReady();
-    const bool pageAccepted = activity.remotePageTurn(true, false);
-    const bool chapterAccepted = activity.remotePageTurn(true, true);
+    std::promise<void> attemptPromise;
+    auto attempt = attemptPromise.get_future();
+    std::promise<bool> resultPromise;
+    auto result = resultPromise.get_future();
+    remoteTryAttempt = &attemptPromise;
+    RenderLock::beforeTry = signalRemoteTryAttempt;
+    std::thread caller([&] { resultPromise.set_value(activity.remotePageTurn(true, chapter)); });
+    const bool observed = attempt.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const bool returned = result.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
     const uint32_t pageWhileHeld = activity.currentPage.load();
     held.finish();
-    if (pageAccepted || chapterAccepted || pageWhileHeld != 7) {
+    caller.join();
+    RenderLock::beforeTry = nullptr;
+    remoteTryAttempt = nullptr;
+    if (!observed) return fail("remote turn did not attempt the render lock");
+    if (!returned) return fail("remote turn blocked while the render lock was held");
+    if (result.get() || pageWhileHeld != 7) {
       return fail("remote turn changed page while another thread held the render lock");
     }
   }

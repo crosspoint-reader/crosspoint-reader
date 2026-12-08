@@ -50,6 +50,7 @@ class XtcReaderActivity final : public ReaderActivity {
   ButtonHold confirmHold;
   // Consuming a front gesture must not hide an independent side page turn.
   bool zoomFrontOnlyConsumed = false;
+  bool zoomBackReleaseConsumed = false;
 
   static uint8_t frontOwnershipBit(const xtczoom::Button button) {
     switch (button) {
@@ -125,8 +126,7 @@ class XtcReaderActivity final : public ReaderActivity {
     return frontPressOwnedMask != 0 || (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook());
   }
   bool suppressesBackNavigation() const override {
-    return backHold.zoomOwned ||
-           (zoomFrontOnlyConsumed && mappedInput.wasReleasedForZoom(MappedInputManager::Button::Back)) ||
+    return backHold.zoomOwned || zoomBackReleaseConsumed ||
            (zoom.mode != xtczoom::Mode::Normal && !isAtEndOfBook() &&
             mappedInput.isPressed(MappedInputManager::Button::Back));
   }

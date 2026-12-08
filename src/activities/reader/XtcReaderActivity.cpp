@@ -32,6 +32,7 @@ bool XtcReaderActivity::loadBook() {
   backHold = ButtonHold{};
   confirmHold = ButtonHold{};
   zoomFrontOnlyConsumed = false;
+  zoomBackReleaseConsumed = false;
   pendingProgressPage.store(UINT32_MAX, std::memory_order_release);
   closing.store(false, std::memory_order_release);
   chapterMenuTracking = false;
@@ -335,6 +336,7 @@ void XtcReaderActivity::reconcileFrontOwnership() {
 }
 
 bool XtcReaderActivity::handleZoomInput() {
+  zoomBackReleaseConsumed = false;
   // Check the runtime profile before claiming any gesture in combined builds.
   if (!gpio.isXteinkDevice() || !xtc || closing.load(std::memory_order_acquire)) {
     return false;
@@ -479,6 +481,7 @@ bool XtcReaderActivity::handleZoomInput() {
   // An independent side edge may still turn a page after consuming a front gesture.
   const bool zoomPanRelease =
       mode == xtczoom::Mode::Zoom && hasBackConfirmEvent && event.released && backConfirmConsumed;
+  zoomBackReleaseConsumed = zoomPanRelease && event.button == xtczoom::Button::Back;
   zoomFrontOnlyConsumed =
       !lockedAtEnd && (zoomPanRelease || (!hasBackConfirmEvent && (frontConsumed || consumeBackPress ||
                                                                    inactiveOwnedGesture || consumeAppliedLongRelease)));
@@ -588,6 +591,7 @@ void XtcReaderActivity::onExit() {
   backHold = ButtonHold{};
   confirmHold = ButtonHold{};
   zoomFrontOnlyConsumed = false;
+  zoomBackReleaseConsumed = false;
   chapterMenuTracking = false;
 #endif
   ReaderActivity::onExit();
@@ -858,7 +862,7 @@ bool XtcReaderActivity::pageTurn(bool isForward) {
     RenderLock lock(*this);
     if (closing.load(std::memory_order_acquire)) return false;
     if (zoom.mode == xtczoom::Mode::Normal && !isAtEndOfBook()) {
-      if (zoomPage != UINT32_MAX && (zoomPage != currentPage.load() || viewportDirty.load(std::memory_order_acquire))) {
+      if (zoomPage != currentPage.load() || viewportDirty.load(std::memory_order_acquire)) {
         xtc::PageInfo pageInfo;
         if (!xtc->getPageInfo(currentPage.load(), pageInfo)) {
           LOG_ERR("XTR", "Failed to get page %lu info: %s", currentPage.load(),
@@ -1064,7 +1068,7 @@ void XtcReaderActivity::loadProgress() {
   if (!xtc) return;
   bool loaded = false;
   HalFile f;
-  if (Storage.openFileForRead("XTC", xtc->getCachePath() + "/progress.bin", f)) {
+  if (ProgressFile::openForRead("XTC", xtc->getCachePath(), f)) {
     uint8_t data[4];
     if (f.read(data, 4) == 4) {
       uint32_t page = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
