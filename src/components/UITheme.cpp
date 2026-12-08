@@ -185,6 +185,14 @@ int UITheme::getReaderStatusBarHeight() {
   return getStatusBarHeight() - (BoardConfig::isEegoA4() ? getProgressBarHeight() : 0);
 }
 
+int UITheme::getStatusBarOffsetY(const GfxRenderer& renderer) {
+  const int drop = BoardConfig::ACTIVE.statusBarOffsetY;
+  if (drop == 0) return 0;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop));
+}
+
 // Centered text implementation that takes the safe area into account
 void UITheme::drawCenteredText(const GfxRenderer& renderer, Rect screen, int fontId, int y, const char* text,
                                bool black, EpdFontFamily::Style style) {
