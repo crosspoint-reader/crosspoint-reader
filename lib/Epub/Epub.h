@@ -23,6 +23,16 @@ class Epub {
     std::optional<float> seriesIndex;
   };
 
+  // The book's series as its package states it: the name, and its number in
+  // that series when given. Both empty for a book in no series. fromPackage is
+  // false when the package could not be read and title and author came from
+  // book.bin instead: then the series is unknown, not absent.
+  struct Series {
+    std::string name;
+    std::optional<float> index;
+    bool fromPackage = false;
+  };
+
  private:
   // the ncx file (EPUB 2)
   std::string tocNcxItem;
@@ -62,7 +72,10 @@ class Epub {
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
   bool load(bool buildIfMissing = true, bool skipLoadingCss = false);
-  bool loadMetadata(std::string& title, std::string& author);
+  // series, when given, receives the package's series name and number. Asking for
+  // it reads content.opf even when book.bin exists, because book.bin does not
+  // store it.
+  bool loadMetadata(std::string& title, std::string& author, Series* series = nullptr);
   bool loadSyncMetadata(SyncMetadata& metadata);
   bool clearCache() const;
   void setupCacheDir() const;

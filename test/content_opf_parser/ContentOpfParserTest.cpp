@@ -200,8 +200,37 @@ TEST(ContentOpfParserMetadata, StopsBeforeManifestWithoutOpeningTemporaryStorage
   EXPECT_EQ(parser.title, "A Wizard of Earthsea");
   EXPECT_EQ(parser.author, "Ursula K. Le Guin");
   EXPECT_EQ(parser.language, "en");
+  EXPECT_FALSE(parser.failed());
   EXPECT_EQ(Storage.writeOpens, 0);
   EXPECT_EQ(Storage.readOpens, 0);
+}
+
+TEST(ContentOpfParserMetadata, MalformedMetadataIsAFailureNotAnEarlyStop) {
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+    <dc:title>A Wizard of Earthsea</dc:title>
+    <dc:creator>Ursula K. Le Guin</dc:title>
+  </metadata><manifest/></package>)";
+  Storage = {};
+  ContentOpfParser parser("/missing-cache", "OPS/", xml.size(), nullptr, true);
+
+  ASSERT_TRUE(parser.setup());
+  EXPECT_EQ(parser.write(reinterpret_cast<const uint8_t*>(xml.data()), xml.size()), 0u);
+  EXPECT_TRUE(parser.failed());
+}
+
+TEST(ContentOpfParserMetadata, ErrorAfterCompleteMetadataIsStillAnEarlyStop) {
+  // The manifest ends the metadata; the error later in the same chunk is past
+  // everything a metadata-only read wants.
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+    <dc:title>A Wizard of Earthsea</dc:title>
+  </metadata><manifest><item id="a"></manifest></package>)";
+  Storage = {};
+  ContentOpfParser parser("/missing-cache", "OPS/", xml.size(), nullptr, true);
+
+  ASSERT_TRUE(parser.setup());
+  EXPECT_LT(parser.write(reinterpret_cast<const uint8_t*>(xml.data()), xml.size()), xml.size());
+  EXPECT_FALSE(parser.failed());
+  EXPECT_EQ(parser.title, "A Wizard of Earthsea");
 }
 
 TEST(ContentOpfParserMetadata, NeverEntersManifestWhenMetadataElementIsMissing) {

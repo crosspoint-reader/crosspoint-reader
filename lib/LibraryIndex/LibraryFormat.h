@@ -12,7 +12,8 @@
 //   folders       F variable-length records; the id of a folder IS its ordinal
 //   records       N x exactly 128 bytes, in folded-title order
 //   permutations  authorOrder[N] then arrivalOrder[N], both u16
-//   names         path hash, filename, display author, title, and source author blobs
+//   names         path hash, filename, display author, title, source author,
+//                 series number and series name blobs
 //
 // The fixed 128-byte record stride is the load-bearing choice: record k lives at
 // recordStart + 128k, so paging is O(1) in every sort order with no offset
@@ -33,7 +34,11 @@ inline constexpr uint8_t CLIX_FORMAT_VERSION = 2;
 // Bump when the fold or a permutation's sort key changes.
 // Forces fold and ranks to be rebuilt while firstSeen values are preserved, so
 // arrival history survives.
-inline constexpr uint8_t CLIX_FOLD_VERSION = 5;
+// 6: author order uses the series number, a new name-blob field. Metadata is
+// only reused from an index of the current fold version, so every book is read again.
+// 7: author order groups each author's books by series name, a further name-blob
+// field; again every book is read again.
+inline constexpr uint8_t CLIX_FOLD_VERSION = 7;
 
 inline constexpr uint32_t CLIX_ALIGN = 512;
 inline constexpr size_t CLIX_FOLD_BYTES = 96;

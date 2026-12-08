@@ -1,15 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "Epub.h"
 #include "LibraryBuilder.h"
 #include "LibraryIndexFile.h"
+#include "LibraryText.h"
 
 using namespace library;
 
@@ -473,6 +477,259 @@ TEST_F(LibraryBuilderTest, RebuildVotesFromSourceAuthorInsteadOfPriorCanonicalAu
   ASSERT_TRUE(index.readRecord(0, record));
   ASSERT_TRUE(index.readAuthor(record, author));
   EXPECT_EQ(author, "Victor Hugo");
+}
+
+namespace {
+
+// One author with books in no series and in two series: unnumbered, fractional,
+// zero, and two-digit numbers, with the series whose number runs lower ("The Cat
+// Who", 0 to 2) named after the one that runs higher ("Aardvark", 2 and 10). Plus
+// two numbered books with no author.
+void addSeriesBooks() {
+  const struct {
+    const char* path;
+    const char* title;
+    const char* author;
+    const char* series;
+    std::optional<float> index;
+  } books[] = {
+      {"/s/ten.epub", "Alpha Ten", "Lilian Jackson Braun", "Aardvark", 10.0f},
+      {"/s/two.epub", "Zulu Two", "Lilian Jackson Braun", "The Cat Who", 2.0f},
+      {"/s/half.epub", "Mike Half", "Lilian Jackson Braun", "The Cat Who", 0.5f},
+      {"/s/short1.epub", "Zeta Short", "Lilian Jackson Braun", "", std::nullopt},
+      {"/s/short2.epub", "Beta Short", "Lilian Jackson Braun", "", std::nullopt},
+      {"/s/zero.epub", "Yankee Zero", "Lilian Jackson Braun", "The Cat Who", 0.0f},
+      {"/s/two-b.epub", "Bravo Two", "Lilian Jackson Braun", "Aardvark", 2.0f},
+      // Series names that would reverse these two if unknown authors were grouped.
+      {"/s/anon2.epub", "Aaa Anon", "", "Zed", 2.0f},
+      {"/s/anon1.epub", "Bbb Anon", "", "Anon", 1.0f},
+  };
+  for (const auto& b : books) {
+    fake::add(b.path);
+    bookMetadata[b.path] = {b.title, b.author, true, b.series, b.index};
+  }
+}
+
+// Rows 0 and 1 are /a.epub and /b.epub, whose author "Author" sorts first. Then
+// Braun: no series, Aardvark 2 and 10, The Cat Who 0, 0.5 and 2. Unknown authors
+// keep title order.
+const char* const kSeriesAuthorOrder[] = {
+    "/s/short2.epub", "/s/short1.epub", "/s/two-b.epub", "/s/ten.epub",   "/s/zero.epub",
+    "/s/half.epub",   "/s/two.epub",    "/s/anon2.epub", "/s/anon1.epub",
+};
+
+void expectSeriesAuthorOrder(LibraryIndexFile& index) {
+  for (uint16_t row = 0; row < std::size(kSeriesAuthorOrder); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::AuthorAsc, row + 2), kSeriesAuthorOrder[row]) << "row " << row + 2;
+  }
+}
+
+}  // namespace
+
+TEST_F(LibraryBuilderTest, AuthorOrderFollowsSeriesNumberThenTitle) {
+  addSeriesBooks();
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.header().bookCount, 11u);
+  expectSeriesAuthorOrder(index);
+  // The title order ignores the series number.
+  EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, 0), "/s/anon2.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, 1), "/s/ten.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, 2), "/s/anon1.epub");
+}
+
+TEST_F(LibraryBuilderTest, LargeSeriesNumbersKeepTheirOrder) {
+  // Titles run opposite to the numbers, so a tie that fell back to title order
+  // would reverse them. The numbers cross every step of the sort code.
+  const struct {
+    const char* path;
+    const char* title;
+    float index;
+  } books[] = {
+      {"/n/99.epub", "Zulu", 99.99f},       {"/n/100.epub", "Yankee", 100.0f},   {"/n/150-4.epub", "X-ray", 150.4f},
+      {"/n/150-5.epub", "Whiskey", 150.5f}, {"/n/700.epub", "Victor", 700.0f},   {"/n/1000.epub", "Uniform", 1000.0f},
+      {"/n/1001.epub", "Tango", 1001.0f},   {"/n/3000.epub", "Sierra", 3000.0f}, {"/n/47533.epub", "Romeo", 47533.0f},
+  };
+  for (const auto& b : books) {
+    fake::add(b.path);
+    bookMetadata[b.path] = {b.title, "Cora Quill", true, "Long Run", b.index};
+  }
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  for (uint16_t row = 0; row < std::size(books); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::AuthorAsc, row + 2), books[row].path) << "row " << row + 2;
+  }
+}
+
+TEST_F(LibraryBuilderTest, ReusedMetadataKeepsTheSeriesNumber) {
+  addSeriesBooks();
+  initial();
+  // Changing one book rebuilds the index; every other book reuses its metadata.
+  fake::files["/a.epub"]->time++;
+  fake::parses = 0;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(fake::parses, 1u);
+  EXPECT_EQ(stats.metadataReused, 10);
+  EXPECT_TRUE(stats.indexReplaced);
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  expectSeriesAuthorOrder(index);
+  ClixRecord record{};
+  std::optional<float> seriesIndex;
+  for (uint16_t ordinal = 0; ordinal < index.header().bookCount; ordinal++) {
+    std::string path;
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    ASSERT_TRUE(index.readPath(record, path));
+    ASSERT_TRUE(index.readSeriesIndex(record, seriesIndex));
+    EXPECT_EQ(seriesIndex, bookMetadata[path].seriesIndex) << path;
+    std::string seriesName;
+    ASSERT_TRUE(index.readSeriesName(record, seriesName));
+    EXPECT_EQ(seriesName, bookMetadata[path].seriesName) << path;
+  }
+}
+
+TEST_F(LibraryBuilderTest, TitleFromTheReaderCacheAloneIsReadAgainForItsSeries) {
+  // The package could not be read; book.bin answered with title and author only.
+  bookMetadata["/a.epub"].fromCacheOnly = true;
+  initial();
+  {
+    LibraryIndexFile index;
+    ASSERT_TRUE(index.open(INDEX));
+    ClixRecord record{};
+    std::string title;
+    ASSERT_TRUE(index.readRecord(0, record));
+    ASSERT_TRUE(index.readTitle(record, title));
+    EXPECT_EQ(title, "Title");
+  }
+
+  // Now the package reads. A later build must look again rather than reuse the
+  // unknown series as "none".
+  bookMetadata["/a.epub"].fromCacheOnly = false;
+  bookMetadata["/a.epub"].seriesName = "Found";
+  bookMetadata["/a.epub"].seriesIndex = 3.0f;
+  fake::files["/b.epub"]->time++;
+  fake::parses = 0;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 2u);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  bool found = false;
+  for (uint16_t ordinal = 0; ordinal < index.header().bookCount; ordinal++) {
+    ClixRecord record{};
+    std::string path;
+    std::string seriesName;
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    ASSERT_TRUE(index.readPath(record, path));
+    if (path != "/a.epub") continue;
+    found = true;
+    ASSERT_TRUE(index.readSeriesName(record, seriesName));
+    EXPECT_EQ(seriesName, "Found");
+  }
+  EXPECT_TRUE(found);
+}
+
+// Two authors whose surname keys share the 12 bytes the sort key holds, in one
+// series with interleaved numbers, come out as two unbroken author runs.
+void expectAuthorsKeptApart(BuildStats& stats, const char* ann, const char* bob) {
+  const struct {
+    const char* path;
+    const char* author;
+    float index;
+  } books[] = {
+      {"/p/ann2.epub", ann, 2.0f},
+      {"/p/ann3.epub", ann, 3.0f},
+      {"/p/bob1.epub", bob, 1.0f},
+      {"/p/bob4.epub", bob, 4.0f},
+  };
+  for (const auto& b : books) {
+    fake::add(b.path);
+    // One series name for both, so the series grouping must not join them either.
+    bookMetadata[b.path] = {b.path, b.author, true, "Shared", b.index};
+  }
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  std::vector<std::string> paths;
+  for (uint16_t row = 2; row < 6; row++) paths.push_back(pathAt(index, SortOrder::AuthorAsc, row));
+  const std::vector<std::string> annFirst = {"/p/ann2.epub", "/p/ann3.epub", "/p/bob1.epub", "/p/bob4.epub"};
+  const std::vector<std::string> bobFirst = {"/p/bob1.epub", "/p/bob4.epub", "/p/ann2.epub", "/p/ann3.epub"};
+  EXPECT_TRUE(paths == annFirst || paths == bobFirst)
+      << paths[0] << " " << paths[1] << " " << paths[2] << " " << paths[3];
+}
+
+TEST_F(LibraryBuilderTest, AuthorsSharingAStoredSurnamePrefixAreNotMixedByNumber) {
+  // Both surname keys start "longsurnamea".
+  expectAuthorsKeptApart(stats, "Ann Longsurnameabc", "Bob Longsurnameabc");
+}
+
+TEST_F(LibraryBuilderTest, AuthorsWhoseFullKeysHashAlikeAreNotMixedByNumber) {
+  // Same stored prefix, and full surname keys whose 16-bit FNV-1a fold is
+  // equal: only an exact author identity keeps these two apart.
+  expectAuthorsKeptApart(stats, "Adaabg Longsurnameabc", "Adaafq Longsurnameabc");
+}
+
+// Books of one author in two series whose numbers interleave come out as two
+// unbroken series runs, either series first.
+void expectTwoSeriesRuns(BuildStats& stats, const std::string& first, const std::string& second) {
+  const std::string author = "Cora Quill";
+  const struct {
+    const char* path;
+    const std::string& series;
+    float index;
+  } books[] = {
+      {"/q/a1.epub", first, 1.0f},
+      {"/q/b2.epub", second, 2.0f},
+      {"/q/a3.epub", first, 3.0f},
+      {"/q/b4.epub", second, 4.0f},
+  };
+  for (const auto& b : books) {
+    fake::add(b.path);
+    bookMetadata[b.path] = {b.path, author, true, b.series, b.index};
+  }
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  std::vector<std::string> paths;
+  for (uint16_t row = 2; row < 6; row++) paths.push_back(pathAt(index, SortOrder::AuthorAsc, row));
+  const std::vector<std::string> aFirst = {"/q/a1.epub", "/q/a3.epub", "/q/b2.epub", "/q/b4.epub"};
+  const std::vector<std::string> bFirst = {"/q/b2.epub", "/q/b4.epub", "/q/a1.epub", "/q/a3.epub"};
+  EXPECT_TRUE(paths == aFirst || paths == bFirst) << paths[0] << " " << paths[1] << " " << paths[2] << " " << paths[3];
+}
+
+TEST_F(LibraryBuilderTest, SeriesSharingTheirFirst48FoldedBytesStaySeparate) {
+  const std::string stem(48, 'a');
+  expectTwoSeriesRuns(stats, stem + " one", stem + " two");
+}
+
+TEST_F(LibraryBuilderTest, SeriesNamesTheFoldEmptiesStaySeparate) {
+  ASSERT_TRUE(fold("!!!").empty());
+  ASSERT_TRUE(fold("???").empty());
+  expectTwoSeriesRuns(stats, "!!!", "???");
+}
+
+TEST_F(LibraryBuilderTest, IndexFromAnOlderFoldVersionRereadsEveryBook) {
+  addSeriesBooks();
+  initial();
+  ASSERT_EQ(offsetof(ClixHeader, foldVersion), 5u);
+  fake::files[INDEX]->bytes[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::parses = 0;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(fake::parses, 11u);
+  EXPECT_EQ(stats.metadataReused, 0);
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  expectSeriesAuthorOrder(index);
 }
 
 TEST_F(LibraryBuilderTest, EqualBasenamesInDifferentFoldersReconcileIndependently) {

@@ -65,6 +65,13 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
 }
 
+// The identity the index build groups a series by: its folded name, or its own
+// bytes when the fold leaves nothing (a script the fold drops, symbols only).
+std::string seriesGroupKey(const std::string& name) {
+  std::string key = library::fold(name);
+  return key.empty() ? name : key;
+}
+
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
@@ -721,10 +728,12 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     std::string* seriesName) {
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (seriesName) seriesName->clear();
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (!book) return false;
@@ -744,6 +753,7 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // The stored title when the book gave one, the filename otherwise.
     if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
     if (fileName) index.readName(record, *fileName);
+    if (seriesName && !index.readSeriesName(record, *seriesName)) seriesName->clear();
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -866,12 +876,23 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   if (winTitles.size() < cap) winTitles.resize(cap);
   if (winAuthors.size() < cap) winAuthors.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
+  // Series lines belong to the expanded Author list.
+  const bool seriesLines = authorGrouped && !groupsCollapsed;
+  if (seriesLines && winSeries.size() < cap) winSeries.resize(cap);
+  if (seriesLines && winSubheads.size() < cap) winSubheads.resize(cap);
+  int subheads = 0;
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
+  winSubheadPtrs.clear();
+  if (seriesLines && winSubheadPtrs.capacity() < cap) winSubheadPtrs.reserve(cap);
 
   int rows = 0;
   int headers = 0;
   uint32_t previousInitial = 0;
+  // Whether the build grouped the current author's books by series: not for an
+  // author whose author key is empty (no name, symbols only, or initials only),
+  // which it files with the unknown authors and leaves in title order.
+  bool authorSeriesGrouped = false;
   std::string rowFile;
   rowFile.reserve(128);
   // Capture this after syncTabListViewport(), which may clamp nav.top.
@@ -880,6 +901,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     std::string& title = winTitles[static_cast<size_t>(rows)];
     std::string& author = winAuthors[static_cast<size_t>(rows)];
     fui::ListItem item;
+    const char* subhead = nullptr;
     if (groupsCollapsed) {
       const int bookEntry = groupStarts[entry];
       if (authorGrouped) {
@@ -889,7 +911,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      std::string* series = seriesLines ? &winSeries[static_cast<size_t>(rows)] : nullptr;
+      if (!rowTextFor(entry, title, author, &rowFile, series)) continue;
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
@@ -899,6 +922,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         startsGroup = rows == 0 || initial != previousInitial;
         previousInitial = initial;
       }
+      if (startsGroup && seriesLines) authorSeriesGrouped = !author.empty() && !library::authorKey(author).empty();
       if (startsGroup) {
         std::string& heading = winHeaders[static_cast<size_t>(headers++)];
         if (authorGrouped)
@@ -906,6 +930,21 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         else
           formatInitialHeading(initial, heading);
         item.sectionHeading = heading.c_str();
+      }
+      // "Series: X" over the first row of each series within an author, and over
+      // the top row in view, so a page that opens mid-series still names it. In
+      // either sort direction the line sits above that series' first row shown.
+      // Names are compared folded, as the build grouped them, so "Discworld" and
+      // "DiscWorld" stay one series under one line. Unknown authors are many
+      // people whose books the build left in title order, so they get none.
+      if (series && !series->empty() && authorSeriesGrouped &&
+          (startsGroup || rows == 0 ||
+           seriesGroupKey(*series) != seriesGroupKey(winSeries[static_cast<size_t>(rows - 1)]))) {
+        std::string& line = winSubheads[static_cast<size_t>(subheads++)];
+        line.resize(series->size() + 64);
+        const int written = snprintf(&line[0], line.size(), tr(STR_LIBRARY_SERIES), series->c_str());
+        line.resize(written > 0 ? std::min(static_cast<size_t>(written), line.size() - 1) : 0);
+        subhead = line.c_str();
       }
       if (!authorGrouped && !author.empty()) item.subtitle = author.c_str();
     }
@@ -915,12 +954,14 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
+    if (seriesLines) winSubheadPtrs.push_back(subhead);
     rows++;
   }
 
   props.items = winItems.data();
   props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
   props.itemsWindowCount = static_cast<uint16_t>(winItems.size());
+  props.sectionSubheadings = seriesLines ? winSubheadPtrs.data() : nullptr;
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif

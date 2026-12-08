@@ -10,6 +10,7 @@
 #include <HalStorage.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "LibraryFormat.h"
@@ -85,6 +86,10 @@ class LibraryIndexFile {
   // Cleaned author spelling before the library-wide spelling vote. Empty is a
   // valid value, so success is independent of `out.empty()`.
   bool readSourceAuthor(const ClixRecord& record, std::string& out);
+  // The book's series number, if it gave one. False only on a read failure.
+  bool readSeriesIndex(const ClixRecord& record, std::optional<float>& out);
+  // The book's series name (empty: no series). False only on a read failure.
+  bool readSeriesName(const ClixRecord& record, std::string& out);
 
   // Absolute path of the book, rebuilt from its folder record.
   bool readPath(const ClixRecord& record, std::string& out);

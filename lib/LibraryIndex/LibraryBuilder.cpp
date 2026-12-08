@@ -12,8 +12,10 @@
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 #include "LibraryIndexFile.h"
 #include "LibraryText.h"
@@ -40,6 +42,7 @@ constexpr size_t NAME_BUF_SIZE = 512;
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
 constexpr size_t STAGE_NAME_BYTES = 255;
 constexpr size_t STAGE_AUTHOR_BYTES = 128;
+constexpr size_t STAGE_SERIES_BYTES = 96;
 // A folder path is stored behind one length byte in the folder section.
 constexpr size_t FOLDER_PATH_BYTES = 255;
 struct StagedEntry {
@@ -57,6 +60,15 @@ struct StagedEntry {
   // title on the other.
   uint8_t titleLen;
   char title[STAGE_NAME_BYTES];
+  // The book's series number, from its own metadata. Orders an author's books.
+  struct {
+    float value;
+    bool present;
+  } series;
+  // The book's series name, from its own metadata (empty: no series). Groups an
+  // author's books by series and heads each group in the Author view.
+  uint8_t seriesNameLen;
+  char seriesName[STAGE_SERIES_BYTES];
 };
 constexpr size_t STAGE_STRIDE = sizeof(StagedEntry);
 
@@ -82,6 +94,38 @@ bool sortKeyLess(const SortKey& a, const SortKey& b) {
   const int cmp = memcmp(a.key, b.key, sizeof(a.key));
   if (cmp != 0) return cmp < 0;
   return a.ordinal < b.ordinal;
+}
+
+// The author sort's tie-breaker within one author: 0 for a book with no series
+// number, so it comes first, then a code that keeps the numbers' order. Zero and
+// negative numbers share code 1. Above that the step grows with the number:
+// hundredths below 100, tenths below 1000, whole numbers up to 47,534, and the
+// top code beyond. Compared as an integer, this orders 0, 0.5, 2, 10, 150.5,
+// 700 and 1000 as numbers.
+uint16_t seriesSortCode(const bool hasIndex, const float index) {
+  if (!hasIndex) return 0;
+  if (!(index > 0.0f)) return 1;
+  if (index >= 47534.0f) return 0xFFFF;
+  long code;
+  if (index < 100.0f) {
+    code = 1 + lroundf(index * 100.0f);  // 1 .. 10001
+  } else if (index < 1000.0f) {
+    code = 10001 + lroundf((index - 100.0f) * 10.0f);  // 10001 .. 19001
+  } else {
+    code = 19001 + lroundf(index - 1000.0f);  // 19001 .. 65535
+  }
+  return static_cast<uint16_t>(std::min<long>(code, 0xFFFF));
+}
+
+// FNV-1a 32 of a series' folded name: tells apart two series whose folded names
+// share the stored prefix.
+uint32_t seriesNameHash(const std::string& folded) {
+  uint32_t hash = 2166136261u;
+  for (const char c : folded) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 16777619u;
+  }
+  return hash;
 }
 
 // Let FreeRTOS run the idle task during every long phase, including builds
@@ -330,6 +374,7 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   // and a name pulled out of one by pattern is a guess wearing a fact's clothes.
   std::string title = stemOf(name);
   std::string author;
+  Epub::Series series;
   bool titleFromBook = false;
   bool authorFromBook = false;
 
@@ -362,6 +407,11 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
       st.failed = true;
       return false;
     }
+    if (!st.previous->readSeriesIndex(priorRecord, series.index) ||
+        !st.previous->readSeriesName(priorRecord, series.name)) {
+      st.failed = true;
+      return false;
+    }
     entry.record = priorRecord;
     authorFromBook = !author.empty();
     if (hasBookTitle) {
@@ -390,10 +440,13 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
       }
     } else {
       Epub epub(fullPath, CACHE_DIR);
-      loaded = epub.loadMetadata(bookTitle, author);
+      loaded = epub.loadMetadata(bookTitle, author, &series);
     }
     if (loaded) {
-      entry.record.metadataStatus = CLIX_METADATA_EXTRACTED;
+      // Title and author from book.bin alone leave the series unknown. Recording
+      // that as extracted would let every later build reuse "no series"; as a
+      // failure, the next build reads the package again.
+      entry.record.metadataStatus = isXtc || series.fromPackage ? CLIX_METADATA_EXTRACTED : CLIX_METADATA_FAILED;
       if (!bookTitle.empty()) {
         title = std::move(bookTitle);
         titleFromBook = true;
@@ -445,6 +498,12 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   const std::string& shownTitle = titleFromBook ? title : kNoTitle;
   entry.titleLen = static_cast<uint8_t>(std::min<size_t>(shownTitle.size(), STAGE_NAME_BYTES));
   if (entry.titleLen > 0) memcpy(entry.title, shownTitle.data(), entry.titleLen);
+  entry.series.present = series.index.has_value();
+  entry.series.value = series.index.value_or(0.0f);
+  // Clipped at a whole UTF-8 character, like the fold.
+  const size_t seriesBytes = std::min(series.name.size(), STAGE_SERIES_BYTES);
+  entry.seriesNameLen = static_cast<uint8_t>(utf8SafeTruncateBuffer(series.name.data(), static_cast<int>(seriesBytes)));
+  memcpy(entry.seriesName, series.name.data(), entry.seriesNameLen);
   if (!reuseMetadata) {
     const size_t foldBytes = std::min(folded.size(), CLIX_FOLD_BYTES);
     entry.record.foldLen = static_cast<uint8_t>(utf8SafeTruncateBuffer(folded.data(), static_cast<int>(foldBytes)));
@@ -585,7 +644,7 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
 // truth.
 uint32_t blobBytesFor(const StagedEntry& entry, const StagedEntry& canonical) {
   return sizeof(entry.pathHash) + entry.record.nameLen + 1u + canonical.authorLen + 1u + entry.titleLen + 1u +
-         entry.authorLen;
+         entry.authorLen + 1u + (entry.series.present ? sizeof(entry.series.value) : 0u) + 1u + entry.seriesNameLen;
 }
 
 bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order, const uint16_t* resolvedFirstSeen,
@@ -701,7 +760,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // Author order has to be known BEFORE the records are written because its
   // permutation section is emitted first.
   // The title key array is already gone before this phase. At the 4096-record
-  // ceiling this checked, phase-local allocation is 57,344 bytes.
+  // ceiling this checked, phase-local allocation is 57,344 bytes, plus 16,384 for
+  // the series array during the surname sort.
   const bool rankable = coreSortsAvailable;
   if (rankable && n > 1) {
     LOG_DBG("LIBIDX", "author sort alloc: %u bytes, heap %u, max block %u", static_cast<unsigned>(n * sizeof(SortKey)),
@@ -862,7 +922,21 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // by surname, as a library would. Keying off the canonical name rather than the
   // raw one is what keeps a group whole: all of a group's books resolve to the
   // same string, so they cannot split across two places.
+  //
+  // Within one author, books follow their series: those in none first, then each
+  // series by name, and within one by number, then by title. Two people whose
+  // surname keys share the stored bytes are told apart by canonicalFrom, which
+  // is the same for all of one author's books and differs between authors.
+  // groupSeries holds the series number code per title position; the series
+  // names are applied per author run below. Without groupSeries the author's
+  // books stay in title order.
   if (!ioFailed && authorSort && canonicalFrom && n > 1) {
+    auto groupSeries = makeUniqueNoThrow<uint16_t[]>(n);
+    if (!groupSeries) {
+      LOG_ERR("LIBIDX", "OOM: %u-byte series array, author books stay in title order",
+              static_cast<unsigned>(n * sizeof(uint16_t)));
+      stats.ranksDegraded = true;
+    }
     for (uint16_t i = 0; i < n; i++) {
       serviceBuilder(serviceUnits);
       // canonicalFrom holds TITLE-order positions, and the staging file is keyed
@@ -890,11 +964,99 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
         memcpy(authorSort[i].key, key.data(), std::min(key.size(), sizeof(authorSort[i].key)));
       }
       authorSort[i].ordinal = i;
+
+      if (groupSeries) {
+        // Unknown authors are many people, so their books keep title order.
+        groupSeries[i] = 0;
+        if (!key.empty()) {
+          decltype(StagedEntry::series) series{};
+          if (!readStageAt(static_cast<uint64_t>(order[i]) * STAGE_STRIDE + offsetof(StagedEntry, series), &series,
+                           sizeof(series)))
+            break;
+          groupSeries[i] = seriesSortCode(series.present, series.value);
+        }
+      }
     }
     if (!ioFailed) {
       delay(1);
-      std::sort(authorSort.get(), authorSort.get() + n, sortKeyLess);
+      std::sort(authorSort.get(), authorSort.get() + n,
+                [gs = groupSeries.get(), cf = canonicalFrom.get()](const SortKey& a, const SortKey& b) {
+                  const int cmp = memcmp(a.key, b.key, sizeof(a.key));
+                  if (cmp != 0) return cmp < 0;
+                  if (cf[a.ordinal] != cf[b.ordinal]) return cf[a.ordinal] < cf[b.ordinal];
+                  if (gs && gs[a.ordinal] != gs[b.ordinal]) return gs[a.ordinal] < gs[b.ordinal];
+                  return a.ordinal < b.ordinal;
+                });
       delay(1);
+    }
+
+    // Within each author, gather the books of one series together: no series
+    // first, then each series by folded name, and inside it by number, then
+    // title. Each author's run is already in number-then-title order, so this
+    // re-sorts one run at a time with scratch sized to that run alone. A run
+    // whose scratch cannot be had keeps number order.
+    // name holds the folded series name's first 48 bytes for the order; nameHash
+    // covers the whole of it, so two series sharing that prefix stay apart.
+    struct SeriesKey {
+      char name[48];
+      uint32_t nameHash;
+      uint16_t code;
+      uint16_t ordinal;
+    };
+    uint16_t runStart = 0;
+    while (!ioFailed && groupSeries && runStart < n) {
+      uint16_t runEnd = runStart + 1;
+      const uint16_t author = canonicalFrom[authorSort[runStart].ordinal];
+      while (runEnd < n && memcmp(authorSort[runEnd].key, authorSort[runStart].key, sizeof(authorSort[0].key)) == 0 &&
+             canonicalFrom[authorSort[runEnd].ordinal] == author) {
+        runEnd++;
+      }
+      const uint16_t runLen = static_cast<uint16_t>(runEnd - runStart);
+      // Unknown authors (key all 0xFF) are many people: title order stays.
+      const bool unknown = static_cast<uint8_t>(authorSort[runStart].key[0]) == 0xFF;
+      if (runLen > 1 && !unknown) {
+        auto keys = makeUniqueNoThrow<SeriesKey[]>(runLen);
+        if (!keys) {
+          LOG_ERR("LIBIDX", "OOM: series grouping for a %u-book author", static_cast<unsigned>(runLen));
+        } else {
+          bool anySeries = false;
+          for (uint16_t j = 0; j < runLen && !ioFailed; j++) {
+            serviceBuilder(serviceUnits);
+            const uint16_t ordinal = authorSort[runStart + j].ordinal;
+            const uint64_t base = static_cast<uint64_t>(order[ordinal]) * STAGE_STRIDE;
+            uint8_t nameLen = 0;
+            char name[STAGE_SERIES_BYTES];
+            if (!readStageAt(base + offsetof(StagedEntry, seriesNameLen), &nameLen, sizeof(nameLen))) break;
+            nameLen = static_cast<uint8_t>(std::min<size_t>(nameLen, sizeof(name)));
+            if (nameLen > 0 && !readStageAt(base + offsetof(StagedEntry, seriesName), name, nameLen)) break;
+            memset(keys[j].name, 0, sizeof(keys[j].name));
+            keys[j].nameHash = 0;
+            if (nameLen > 0) {
+              anySeries = true;
+              // A name the fold empties (a script it drops, or symbols only) is
+              // keyed on its own bytes, so it stays a series of its own rather
+              // than joining the books in none.
+              std::string folded = fold(std::string_view(name, nameLen));
+              if (folded.empty()) folded.assign(name, nameLen);
+              memcpy(keys[j].name, folded.data(), std::min(folded.size(), sizeof(keys[j].name)));
+              keys[j].nameHash = seriesNameHash(folded);
+            }
+            keys[j].code = groupSeries[ordinal];
+            keys[j].ordinal = ordinal;
+          }
+          if (!ioFailed && anySeries) {
+            std::sort(keys.get(), keys.get() + runLen, [](const SeriesKey& a, const SeriesKey& b) {
+              const int cmp = memcmp(a.name, b.name, sizeof(a.name));
+              if (cmp != 0) return cmp < 0;
+              if (a.nameHash != b.nameHash) return a.nameHash < b.nameHash;
+              if (a.code != b.code) return a.code < b.code;
+              return a.ordinal < b.ordinal;
+            });
+            for (uint16_t j = 0; j < runLen; j++) authorSort[runStart + j].ordinal = keys[j].ordinal;
+          }
+        }
+      }
+      runStart = runEnd;
     }
   }
 
@@ -1000,8 +1162,9 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     serviceBuilder(serviceUnits);
     if (!fetch(order[i], entry)) break;
     entry.record.nameOff = nameCursor;
-    // The blob holds the path hash, basename, chosen author spelling, title, and
-    // source author spelling used by later rebuilds.
+    // The blob holds the path hash, basename, chosen author spelling, title,
+    // source author spelling used by later rebuilds, series number and series
+    // name.
     // Keeping them adjacent means no second offset has to live in the record.
     const auto* chosen = canonicalEntry(i);
     if (!chosen) break;
@@ -1038,6 +1201,11 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     if (entry.titleLen > 0) put(entry.title, entry.titleLen);
     put(&entry.authorLen, 1);
     if (entry.authorLen > 0) put(entry.author, entry.authorLen);
+    const uint8_t seriesLen = entry.series.present ? sizeof(entry.series.value) : 0;
+    put(&seriesLen, 1);
+    if (seriesLen > 0) put(&entry.series.value, seriesLen);
+    put(&entry.seriesNameLen, 1);
+    if (entry.seriesNameLen > 0) put(entry.seriesName, entry.seriesNameLen);
     blobWritten += blobBytesFor(entry, *chosen);
   }
   header.nameLen = blobWritten;
