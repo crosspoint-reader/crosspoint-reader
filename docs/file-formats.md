@@ -90,6 +90,14 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 78
+
+Words are stored after CSS `text-transform` is applied (uppercase, lowercase or
+capitalize), so a cached page holds the transformed text.
+
+CSS cache version 21 appends a `textTransform` byte to each style, after
+`preserveWhitespace`: 0 none, 1 uppercase, 2 lowercase, 3 capitalize, 4 not declared.
+
 ### Version 77
 
 The header gains a `publisherFonts` byte after `wordSpacingPercent` (0 off, 1 ignore

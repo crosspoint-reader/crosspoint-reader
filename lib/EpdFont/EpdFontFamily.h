@@ -45,7 +45,10 @@ class EpdFontFamily {
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
                                   GlyphBitmapSource* source = nullptr) const;
-  void setGlyphFallback(const EpdFontFamily* fallback) { glyphFallback = fallback; }
+  void setGlyphFallback(const EpdFontFamily* fallback, const bool omitMissing = true) {
+    glyphFallback = fallback;
+    omitMissingGlyphs = omitMissing;
+  }
 #if CROSSPOINT_VECTOR_FONTS
   void setGlyphLoadFailureFlag(const std::atomic<bool>* failure) { glyphLoadFailed = failure; }
 #endif
@@ -66,6 +69,7 @@ class EpdFontFamily {
   const EpdFont* boldItalic;
   float sizeInPixels;
   const EpdFontFamily* glyphFallback = nullptr;
+  bool omitMissingGlyphs = true;
 #if CROSSPOINT_VECTOR_FONTS
   const std::atomic<bool>* glyphLoadFailed = nullptr;
 #endif

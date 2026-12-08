@@ -51,6 +51,10 @@ class UITheme {
   static int getStatusBarHeight();
   static int getProgressBarHeight();
   static int getReaderStatusBarHeight();
+  // The board's statusBarOffsetY for the current orientation. The drop is tuned
+  // for the panel's bottom edge; an edge with a smaller inset gets less, so the
+  // status line keeps the same distance from the screen edge.
+  static int getStatusBarOffsetY(const GfxRenderer& renderer);
 
   // Reader bars (EPUB, FB2). The reserves are the page-margin space each screen edge gives to its bar and/or the
   // progress bar; the Y helpers give the bars' text lines (`renderer` supplies the viewable insets).

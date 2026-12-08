@@ -234,8 +234,16 @@ int UITheme::getReaderBottomBarY(const GfxRenderer& renderer, const bool laneFor
   if (laneForced && !SETTINGS.statusBarSpec().bottomBarVisible()) {
     reserve += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   }
-  // The text line sits at the top of the bottom block; statusBarOffsetY lowers it toward the edge.
-  return renderer.getScreenHeight() - marginBottom - reserve - 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+  // The text line sits at the top of the bottom block; the offset lowers it toward the edge.
+  return renderer.getScreenHeight() - marginBottom - reserve - 4 + getStatusBarOffsetY(renderer);
+}
+
+int UITheme::getStatusBarOffsetY(const GfxRenderer& renderer) {
+  const int drop = BoardConfig::ACTIVE.statusBarOffsetY;
+  if (drop == 0) return 0;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop));
 }
 
 // Centered text implementation that takes the safe area into account
