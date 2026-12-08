@@ -102,6 +102,45 @@ TEST(EmDashLineBreaking, MixedCjkMultiEmDashStaysTogether) {
   EXPECT_EQ(wordsOf(lines), expected);
 }
 
+TEST(EmDashLineBreaking, ClosingEmDashBeforePunctuationDoesNotSplit) {
+  // "hola" (32 px) + space (4 px) + "foo—." (40 px) = 76 px.
+  // Width 70 px fits "hola" + " " + "foo—" (68 px), but not ".".
+  // The period must stay attached to "foo—", wrapping "foo—." as one unit.
+  for (const char* token : {"foo—.", "foo—,", "foo—!", "foo—?", "foo—»"}) {
+    const auto lines = layout({"hola", token}, /*hyphenation=*/false, 70);
+    const std::vector<std::vector<std::string>> expected{{"hola"}, {token}};
+    EXPECT_EQ(wordsOf(lines), expected);
+  }
+}
+
+TEST(EmDashLineBreaking, ClosingEmDashBeforePeriodAcrossInlineTagDoesNotSplit) {
+  GfxRenderer renderer;
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(false, false, style, 0);
+  text.addWord("hola", EpdFontFamily::REGULAR);
+  text.addWord("foo—", EpdFontFamily::ITALIC);
+  text.addWord(".", EpdFontFamily::REGULAR, /*underline=*/false, /*attachToPrevious=*/true);
+
+  std::vector<std::vector<std::string>> actual;
+  text.layoutAndExtractLines(renderer, 0, 70, [&](std::unique_ptr<TextBlock> block, auto) {
+    auto& line = actual.emplace_back();
+    for (uint16_t i = 0; i < block->wordCount(); ++i) {
+      line.emplace_back(block->wordText(i));
+    }
+  });
+  const std::vector<std::vector<std::string>> expected{{"hola"}, {"foo—", "."}};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(EmDashLineBreaking, SpanishParentheticalEmDashBreaksBeforeWordNotBeforePeriod) {
+  // "hola—" (40 px), "dijo—." (48 px). Width 50 px splits after "hola—", keeping "dijo—." together.
+  const auto lines = layout({"hola—dijo—."}, /*hyphenation=*/false, 50);
+  const std::vector<std::vector<std::string>> expected{{"hola—"}, {"dijo—."}};
+  EXPECT_EQ(wordsOf(lines), expected);
+}
+
 TEST(PartialLineLayout, WiderRemainderDoesNotKeepSpeculativeHyphens) {
   Hyphenator::setPreferredLanguage("en");
   for (const bool hyphenation : {false, true}) {
