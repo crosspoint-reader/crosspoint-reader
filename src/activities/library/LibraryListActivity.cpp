@@ -890,7 +890,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   int headers = 0;
   uint32_t previousInitial = 0;
   // Whether the build grouped the current author's books by series: not for an
-  // author whose surname key is empty, which it files with the unknown authors.
+  // author whose author key is empty (no name, symbols only, or initials only),
+  // which it files with the unknown authors and leaves in title order.
   bool authorSeriesGrouped = false;
   std::string rowFile;
   rowFile.reserve(128);
@@ -921,7 +922,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         startsGroup = rows == 0 || initial != previousInitial;
         previousInitial = initial;
       }
-      if (startsGroup && seriesLines) authorSeriesGrouped = !author.empty() && !library::surnameKey(author).empty();
+      if (startsGroup && seriesLines) authorSeriesGrouped = !author.empty() && !library::authorKey(author).empty();
       if (startsGroup) {
         std::string& heading = winHeaders[static_cast<size_t>(headers++)];
         if (authorGrouped)
