@@ -106,7 +106,11 @@ std::optional<float> parseFiniteFloat(const std::string& value) {
   if (value.empty()) return std::nullopt;
   char* end = nullptr;
   const float parsed = std::strtof(value.c_str(), &end);
-  if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+  if (end == value.c_str()) return std::nullopt;
+  // Calibre writes `content="3.5"` without padding, but an exporter may pad the
+  // attribute. Trailing ASCII whitespace is not a malformed number.
+  while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r' || *end == '\f' || *end == '\v') ++end;
+  if (*end != '\0' || !std::isfinite(parsed)) return std::nullopt;
   return parsed;
 }
 }  // namespace

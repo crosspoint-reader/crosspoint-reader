@@ -54,6 +54,12 @@ std::string fold(std::string_view text);
 // number/non-letter. The Library renders 0 as its shared '#' group.
 uint32_t foldedGroupInitial(std::string_view folded);
 
+// Stable key for one Series group: the folded series name, or a sentinel shared
+// by every book without a series. A real punctuation-only name folds to an
+// empty string, which stays distinct from the no-series key (0xFF is not a
+// valid UTF-8 byte, so no folded name can collide with it).
+std::string seriesGroupKey(std::string_view seriesName);
+
 // Tidy a person's name for DISPLAY, without reordering it.
 //
 // Drops bracketed spans ("George Sand [Sand, George]"), everything after a

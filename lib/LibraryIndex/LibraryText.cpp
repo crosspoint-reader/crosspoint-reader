@@ -222,6 +222,11 @@ std::string fold(const std::string_view text) {
   return out;
 }
 
+std::string seriesGroupKey(const std::string_view seriesName) {
+  if (seriesName.empty()) return std::string(1, static_cast<char>(0xFF));
+  return fold(seriesName);
+}
+
 uint32_t foldedGroupInitial(const std::string_view folded) {
   if (folded.empty()) return 0;
   const auto* cursor = reinterpret_cast<const unsigned char*>(folded.data());

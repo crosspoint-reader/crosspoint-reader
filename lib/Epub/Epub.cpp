@@ -113,7 +113,7 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
 
 bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const bool writeSpineEntries,
                            const bool metadataOnly, ZipFile* sharedZip, const bool normalizeLookup,
-                           bool* noCoverPathFound) {
+                           bool* noCoverPathFound, SyncMetadata* sync) {
   std::string contentOpfFilePath;
   if (!findContentOpfFile(&contentOpfFilePath, sharedZip)) {
     LOG_ERR("EBP", "Could not find content.opf in zip");
@@ -154,6 +154,13 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   bookMetadata.title = utf8ComposeNfc(opfParser.title);
   bookMetadata.author = utf8ComposeNfc(opfParser.author);
   bookMetadata.language = opfParser.language;
+  if (sync != nullptr) {
+    // Same NFC treatment as title/author, so the cached-book path and this one
+    // write byte-compatible series names into the Library index.
+    sync->series = utf8ComposeNfc(opfParser.series);
+    sync->seriesIndex = opfParser.seriesIndex;
+    sync->seriesKnown = true;
+  }
 
   if (metadataOnly) {
     LOG_DBG("EBP", "Successfully parsed package metadata");
@@ -727,9 +734,10 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   return true;
 }
 
-bool Epub::loadMetadata(std::string& title, std::string& author) {
+bool Epub::loadMetadata(std::string& title, std::string& author, SyncMetadata* sync) {
   title.clear();
   author.clear();
+  if (sync != nullptr) *sync = {};
 
   if (Txt::isTxtOrMd(filepath)) {
     title = utf8ComposeNfc(FsHelpers::getFileNameWithoutExtension(filepath));
@@ -754,7 +762,8 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
   }
 
   BookMetadataCache::BookMetadata metadata;
-  const bool loaded = parseContentOpf(metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/true, &zip);
+  const bool loaded =
+      parseContentOpf(metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/true, &zip, false, nullptr, sync);
   zip.close();
   if (!loaded) return false;
 
@@ -797,8 +806,9 @@ bool Epub::loadSyncMetadata(SyncMetadata& metadata) {
 
   metadata.isbn = std::move(parser.isbn);
   metadata.asin = std::move(parser.asin);
-  metadata.series = std::move(parser.series);
+  metadata.series = utf8ComposeNfc(parser.series);
   metadata.seriesIndex = parser.seriesIndex;
+  metadata.seriesKnown = true;
   return true;
 }
 
