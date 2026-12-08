@@ -97,14 +97,24 @@ bool sortKeyLess(const SortKey& a, const SortKey& b) {
 }
 
 // The author sort's tie-breaker within one author: 0 for a book with no series
-// number, so it comes first, else 1 + the number in hundredths. Compared as an
-// integer, this orders 0, 0.5, 2 and 10 as numbers.
+// number, so it comes first, then a code that keeps the numbers' order. Zero and
+// negative numbers share code 1. Above that the step grows with the number:
+// hundredths below 100, tenths below 1000, whole numbers up to 47,534, and the
+// top code beyond. Compared as an integer, this orders 0, 0.5, 2, 10, 150.5,
+// 700 and 1000 as numbers.
 uint16_t seriesSortCode(const bool hasIndex, const float index) {
   if (!hasIndex) return 0;
-  const float hundredths = index * 100.0f;
-  if (!(hundredths > 0.0f)) return 1;
-  if (hundredths >= 65534.0f) return 0xFFFF;
-  return static_cast<uint16_t>(1 + lroundf(hundredths));
+  if (!(index > 0.0f)) return 1;
+  if (index >= 47534.0f) return 0xFFFF;
+  long code;
+  if (index < 100.0f) {
+    code = 1 + lroundf(index * 100.0f);  // 1 .. 10001
+  } else if (index < 1000.0f) {
+    code = 10001 + lroundf((index - 100.0f) * 10.0f);  // 10001 .. 19001
+  } else {
+    code = 19001 + lroundf(index - 1000.0f);  // 19001 .. 65535
+  }
+  return static_cast<uint16_t>(std::min<long>(code, 0xFFFF));
 }
 
 // FNV-1a 32 of a series' folded name: tells apart two series whose folded names

@@ -889,6 +889,9 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   int rows = 0;
   int headers = 0;
   uint32_t previousInitial = 0;
+  // Whether the build grouped the current author's books by series: not for an
+  // author whose surname key is empty, which it files with the unknown authors.
+  bool authorSeriesGrouped = false;
   std::string rowFile;
   rowFile.reserve(128);
   // Capture this after syncTabListViewport(), which may clamp nav.top.
@@ -918,6 +921,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         startsGroup = rows == 0 || initial != previousInitial;
         previousInitial = initial;
       }
+      if (startsGroup && seriesLines) authorSeriesGrouped = !author.empty() && !library::surnameKey(author).empty();
       if (startsGroup) {
         std::string& heading = winHeaders[static_cast<size_t>(headers++)];
         if (authorGrouped)
@@ -932,7 +936,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
       // Names are compared folded, as the build grouped them, so "Discworld" and
       // "DiscWorld" stay one series under one line. Unknown authors are many
       // people whose books the build left in title order, so they get none.
-      if (series && !series->empty() && !author.empty() &&
+      if (series && !series->empty() && authorSeriesGrouped &&
           (startsGroup || rows == 0 ||
            seriesGroupKey(*series) != seriesGroupKey(winSeries[static_cast<size_t>(rows - 1)]))) {
         std::string& line = winSubheads[static_cast<size_t>(subheads++)];

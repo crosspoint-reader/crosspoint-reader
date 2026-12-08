@@ -540,6 +540,31 @@ TEST_F(LibraryBuilderTest, AuthorOrderFollowsSeriesNumberThenTitle) {
   EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, 2), "/s/anon1.epub");
 }
 
+TEST_F(LibraryBuilderTest, LargeSeriesNumbersKeepTheirOrder) {
+  // Titles run opposite to the numbers, so a tie that fell back to title order
+  // would reverse them. The numbers cross every step of the sort code.
+  const struct {
+    const char* path;
+    const char* title;
+    float index;
+  } books[] = {
+      {"/n/99.epub", "Zulu", 99.99f},       {"/n/100.epub", "Yankee", 100.0f},   {"/n/150-4.epub", "X-ray", 150.4f},
+      {"/n/150-5.epub", "Whiskey", 150.5f}, {"/n/700.epub", "Victor", 700.0f},   {"/n/1000.epub", "Uniform", 1000.0f},
+      {"/n/1001.epub", "Tango", 1001.0f},   {"/n/3000.epub", "Sierra", 3000.0f}, {"/n/47533.epub", "Romeo", 47533.0f},
+  };
+  for (const auto& b : books) {
+    fake::add(b.path);
+    bookMetadata[b.path] = {b.title, "Cora Quill", true, "Long Run", b.index};
+  }
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  for (uint16_t row = 0; row < std::size(books); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::AuthorAsc, row + 2), books[row].path) << "row " << row + 2;
+  }
+}
+
 TEST_F(LibraryBuilderTest, ReusedMetadataKeepsTheSeriesNumber) {
   addSeriesBooks();
   initial();
