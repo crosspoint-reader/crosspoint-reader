@@ -1335,6 +1335,37 @@ TEST_F(ChapterBlockDecorationTest, FirstLetterRuleCapturesQuoteAndLetter) {
   EXPECT_STREQ(static_cast<const PageDropCap*>(caps[0])->getText(), "\xe2\x80\x9cI");
 }
 
+TEST_F(ChapterBlockDecorationTest, FirstLineRuleSetsOnlyTheFirstLineInSmallCaps) {
+  const ScopedTempDir tempDir;
+  const auto cssPath = tempDir.path() / "first-line.css";
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+    const std::string css = "p.lead:first-line { font-variant: small-caps; }";
+    output.write(css.data(), css.size());
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  text(words(40));
+  close("p");
+  open("p", nullptr);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 4u);
+  const auto smallCaps = [](const PageElement* line, const size_t word) {
+    return (static_cast<const PageLine*>(line)->getBlock()->wordStyle(word) & EpdFontFamily::SMALL_CAPS) != 0;
+  };
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  for (size_t i = 0; i < first.wordCount(); ++i) EXPECT_TRUE(smallCaps(lines[0], i)) << i;
+  for (size_t line = 1; line < lines.size(); ++line) EXPECT_FALSE(smallCaps(lines[line], 0)) << line;
+}
+
 // A drop cap draws codepoints one by one; Indic text must shape as a whole word.
 TEST_F(ChapterBlockDecorationTest, IndicFloatedSpanStaysText) {
   open("p", nullptr);

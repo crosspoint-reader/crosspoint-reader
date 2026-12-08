@@ -627,12 +627,22 @@ uint8_t ChapterHtmlSlimParser::dropCapLines(const CssStyle& style) {
   return large ? static_cast<uint8_t>(std::clamp(static_cast<int>(style.fontSize.value + 0.5f), 2, 4)) : 3;
 }
 
+void ChapterHtmlSlimParser::applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr) {
+  if (!cssParser || !cssParser->hasPseudoElementRules() || !currentTextBlock) return;
+  const auto elementDepth = static_cast<size_t>(depth);
+  const CssStyle firstLine =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLine);
+  if (firstLine.hasSmallCaps() && firstLine.smallCaps) currentTextBlock->setFirstLineSmallCaps();
+}
+
 void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std::string& classAttr,
                                                   const char* idAttr) {
-  if (!cssParser || !cssParser->hasFirstLetterRules() || tableDepth > 0 || dropCap.length > 0) return;
+  if (!cssParser || !cssParser->hasPseudoElementRules() || tableDepth > 0 || dropCap.length > 0) return;
   const auto elementDepth = static_cast<size_t>(depth);
-  const CssStyle firstLetter = cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
-                                                       elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, true);
+  const CssStyle firstLetter =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLetter);
   const uint8_t lines = dropCapLines(firstLetter);
   if (lines == 0) return;
   dropCap.firstLetterPending = true;
@@ -2320,6 +2330,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->startNewTextBlock(accumulated.withoutBottom());
     self->pushBlockTextStyleEntry(cssStyle);
     self->armFirstLetterDropCap(name, classAttr, idAttr);
+    self->applyFirstLineStyle(name, classAttr, idAttr);
     self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
     self->updateEffectiveInlineStyle();
   } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
@@ -2350,6 +2361,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->pushBlockTextStyleEntry(cssStyle);
       self->updateEffectiveInlineStyle();
       if (strcmp(name, "li") != 0) self->armFirstLetterDropCap(name, classAttr, idAttr);
+      self->applyFirstLineStyle(name, classAttr, idAttr);
 
       if (strcmp(name, "li") == 0) {
         // Innermost open <ul>/<ol> (if any) decides whether this item gets a bullet,
