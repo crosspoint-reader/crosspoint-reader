@@ -23,7 +23,10 @@
 #include "GlyphBitmap.h"
 
 namespace {
-// Synthesized small caps: lowercase letters draw as capitals at roughly x-height.
+// Small caps draw lowercase letters as capitals from the reader font at this scale,
+// which puts their cap height a little above the body x-height.
+constexpr float SMALL_CAPS_FONT_SCALE = 0.8f;
+// Without a smaller font size, they are synthesized from the full-size capitals.
 constexpr int SMALL_CAPS_SCALE_NUM = 3;
 constexpr int SMALL_CAPS_SCALE_DEN = 4;
 constexpr int32_t scaleSmallCapAdvance(const int32_t advanceFP) {
@@ -813,10 +816,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
 
+  const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
+    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
     return;
   }
+  const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
+  bool prevFromSmallFont = false;
 
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
@@ -865,16 +872,21 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       cp = font.applyLigatures(cp, textCursor, style);
     }
 
+    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
+    const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     EpdGlyph scratch;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, scratch, style);
+    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style);
     // Neither the UI font nor its built-in fallback covers cp.
-    if (!glyph && !isShapedGlyph && font.hasGlyphFallback()) continue;
+    if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
     // Differential rounding: snap (previous advance + current kern) as one unit so
     // identical character pairs always produce the same pixel step regardless of
-    // where they fall on the line.
+    // where they fall on the line. No kern across a small caps font switch.
     if (prevCp != 0) {
-      const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);  // 4.4 fixed-point kern
+      const auto kernFP = prevFromSmallFont == fromSmallFont
+                              ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
+                              : 0;  // 4.4 fixed-point kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
 
@@ -886,28 +898,33 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     int dy = shaped.dy;
     shaped.reset();
 
-    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
     if (isSupSub) {
       // Halve the advance so the cursor advances by the same amount the scaled glyph
       // actually occupies, keeping spacing correct without needing a separate smaller font.
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
       dx /= 2;
       dy /= 2;
-    } else if (isSmallCap) {
+    } else if (isSmallCap && !fromSmallFont) {
       prevAdvanceFP = scaleSmallCapAdvance(prevAdvanceFP);
     }
 
     if (isSupSub) {
       // yPos already carries the vertical offset applied by TextBlock::render().
       renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, 1, 2);
-    } else if (isSmallCap) {
+    } else if (isSmallCap && !fromSmallFont) {
       renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, SMALL_CAPS_SCALE_NUM,
                        SMALL_CAPS_SCALE_DEN);
     } else {
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
+      renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
     prevCp = cp;
+    prevFromSmallFont = fromSmallFont;
   }
+}
+
+int GfxRenderer::smallCapsFontId(const int fontId) const {
+  const int id = resolveFontVariant(fontId, SMALL_CAPS_FONT_SCALE);
+  return id != 0 && id != fontId && ensureFontLoaded(id) ? id : 0;
 }
 
 namespace {
@@ -2347,6 +2364,10 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       return 0;
     }
     const auto& font = fontIt->second;
+    const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
+    const auto smallSdIt = sdCardFonts_.find(smallFontId);
+    const bool smallHasTable = smallSdIt != sdCardFonts_.end() && smallSdIt->second->hasAdvanceTable();
+    const uint8_t smallStyleIdx = smallHasTable ? resolveSdCardStyle(*smallSdIt->second, style) : 0;
     shaping::PendingGlyph shaped;
     while (uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       if (shapedText && shaped.consume(cp)) continue;
@@ -2368,16 +2389,27 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       const bool isSmallCap = smallCapCp != cp;
       cp = smallCapCp;
-      int32_t advFP = sdIt->second->getAdvance(cp, styleIdx);
-      if (advFP == 0 || (syntheticGlyph::isSolid(cp) && !font.hasCodepoint(cp, style))) {
-        EpdGlyph scratch;
-        const EpdGlyph* glyph = font.getGlyphMetrics(cp, scratch, style);
-        advFP = glyph ? glyph->advanceX : 0;
+      const bool fromSmallFont = isSmallCap && smallFontId != 0 && !isSupSub;
+      int32_t advFP = 0;
+      if (fromSmallFont) {
+        advFP = smallHasTable ? smallSdIt->second->getAdvance(cp, smallStyleIdx) : 0;
+        if (advFP == 0) {
+          EpdGlyph scratch;
+          const EpdGlyph* glyph = fontMap.find(smallFontId)->second.getGlyphMetrics(cp, scratch, style);
+          advFP = glyph ? glyph->advanceX : 0;
+        }
+      } else {
+        advFP = sdIt->second->getAdvance(cp, styleIdx);
+        if (advFP == 0 || (syntheticGlyph::isSolid(cp) && !font.hasCodepoint(cp, style))) {
+          EpdGlyph scratch;
+          const EpdGlyph* glyph = font.getGlyphMetrics(cp, scratch, style);
+          advFP = glyph ? glyph->advanceX : 0;
+        }
       }
       if (prevCp != 0) {
         widthPx += fp4::toPixel(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
       }
-      prevAdvanceFP = isSupSub ? (advFP + 1) / 2 : (isSmallCap ? scaleSmallCapAdvance(advFP) : advFP);
+      prevAdvanceFP = isSupSub ? (advFP + 1) / 2 : (isSmallCap && !fromSmallFont ? scaleSmallCapAdvance(advFP) : advFP);
       prevCp = cp;
     }
     widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
@@ -2396,6 +2428,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   const auto& font = fontIt->second;
   if (font.hasGlyphFallback()) ensureSdGlyphsResident(resolvedFontId, text, style, true);
+  const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
+  const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
+  bool prevFromSmallFont = false;
   shaping::PendingGlyph shaped;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
     if (shapedText && shaped.consume(cp)) continue;
@@ -2412,26 +2447,33 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       cp = font.applyLigatures(cp, text, style);
     }
 
+    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
+    const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     // Shaped glyphs carry their advance; only fetch the glyph when they don't.
     EpdGlyph scratch;
-    const EpdGlyph* glyph = isShapedGlyph && shaped.advanceFP >= 0 ? nullptr : font.getGlyphMetrics(cp, scratch, style);
+    const EpdGlyph* glyph =
+        isShapedGlyph && shaped.advanceFP >= 0 ? nullptr : glyphFont.getGlyphMetrics(cp, scratch, style);
     // Neither the UI font nor its built-in fallback covers cp.
-    if (!glyph && !isShapedGlyph && font.hasGlyphFallback()) continue;
+    if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
-      const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);  // 4.4 fixed-point kern
+      const auto kernFP = prevFromSmallFont == fromSmallFont
+                              ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
+                              : 0;  // 4.4 fixed-point kern
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
     prevAdvanceFP = shaped.advanceOr(glyph ? glyph->advanceX : 0);
     shaped.reset();
-    if ((style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
+    if (isSupSub) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
-    } else if (isSmallCap) {
+    } else if (isSmallCap && !fromSmallFont) {
       prevAdvanceFP = scaleSmallCapAdvance(prevAdvanceFP);
     }
     prevCp = cp;
+    prevFromSmallFont = fromSmallFont;
   }
   widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
   return widthPx;

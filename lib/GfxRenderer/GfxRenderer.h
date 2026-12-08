@@ -210,6 +210,9 @@ class GfxRenderer {
                ? fontVariantProvider_.resolveFamily(fontVariantProvider_.ctx, family, scale)
                : 0;
   }
+  // The smaller reader font that small caps draw their lowercase letters from, or 0
+  // when there is none and they are scaled down from the full-size capitals.
+  int smallCapsFontId(int fontId) const;
   // True when fontId is registered, loading it through the variant provider if needed.
   bool ensureFontLoaded(const int fontId) const {
     if (fontMap.count(fontId) != 0) return true;
