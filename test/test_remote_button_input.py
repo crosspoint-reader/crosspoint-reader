@@ -19,9 +19,9 @@ for signature, following in (
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
     methods.append(signature + source.split(signature, 1)[1].split(following, 1)[0])
-methods.append("#if FREEINK_CAP_TOUCH\n" + "bool MappedInputManager::wasPowerConfirmClick() const" + source.split(
+methods.append("bool MappedInputManager::wasPowerConfirmClick() const" + source.split(
     "bool MappedInputManager::wasPowerConfirmClick() const", 1
-)[1].split("#endif", 1)[0] + "#endif\n")
+)[1].split("bool MappedInputManager::injectRemoteClick(", 1)[0])
 
 stub = r"""
 #pragma once
@@ -214,7 +214,6 @@ int main() {
   assert(input.wasReleased(Button::Confirm) && !input.wasShortPowerReleased());
   BoardConfig::ACTIVE.inputStyle = BoardConfig::InputStyle::DigitalButtons;
 
-#if FREEINK_CAP_TOUCH
   SETTINGS.shortPwrBtn = SETTINGS.PWR_CONFIRM;
   gpio.button = HalGPIO::BTN_POWER;
   for (bool suppress : {false, true}) {
@@ -226,7 +225,19 @@ int main() {
     assert(input.wasPressed(Button::Confirm) == !suppress);
     assert(input.wasReleased(Button::Confirm) == !suppress);
   }
-#endif
+  // Without a double-click action, a short click is Back on its own frame.
+  SETTINGS.shortPwrBtn = SETTINGS.PWR_BACK;
+  input.beginPowerInput(false, false);
+  gpio.held = true; gpio.released = false; gpio.powerHeldMs = 0;
+  input.update();
+  assert(!input.wasPressed(Button::Back));
+  gpio.held = false; gpio.released = true; gpio.powerHeldMs = 100;
+  input.update();
+  assert(input.wasPressed(Button::Back) && input.wasReleased(Button::Back));
+  assert(!input.wasReleased(Button::Confirm) && input.getHeldTime() == 0);
+  gpio.released = false;
+  input.update();
+  assert(!input.wasPressed(Button::Back) && !input.wasReleased(Button::Back));
   SETTINGS.doublePwrBtn = doubleAction;
 }
 """
@@ -401,7 +412,45 @@ void checkPowerClicks() {
   checkSleepDispatch(input, gpio);
 }
 
+// Single click Confirm, double click Back, hold sleeps.
+void checkPowerConfirmBack() {
+  using Button = MappedInputManager::Button;
+  SETTINGS.shortPwrBtn = CrossPointSettings::PWR_CONFIRM;
+  SETTINGS.doublePwrBtn = CrossPointSettings::PWR_BACK;
+  HalGPIO gpio;
+  GfxRenderer renderer;
+  MappedInputManager input(gpio, renderer);
+  input.beginPowerInput(false, false);
+  gpio.button = HalGPIO::BTN_POWER;
+  auto frame = [&](unsigned long time, bool pressed, bool held, bool released, unsigned long duration) {
+    clockMs = time;
+    gpio.pressed = pressed; gpio.held = held; gpio.released = released; gpio.powerHeldMs = duration;
+    input.update();
+  };
+  frame(2000, true, true, false, 0);
+  frame(2020, false, false, true, 20);
+  assert(!input.wasReleased(Button::Confirm) && !input.wasReleased(Button::Back));
+  frame(2521, false, false, false, 20);
+  assert(input.wasReleased(Button::Confirm) && !input.wasReleased(Button::Back));
+  frame(2522, false, false, false, 20);
+  assert(!input.wasReleased(Button::Confirm));
+  frame(3000, true, true, false, 0);
+  frame(3020, false, false, true, 20);
+  frame(3100, true, true, false, 0);
+  frame(3120, false, false, true, 20);
+  assert(input.wasPressed(Button::Back) && input.wasReleased(Button::Back));
+  assert(!input.wasReleased(Button::Confirm) && input.getHeldTime() == 0);
+  frame(3700, false, false, false, 20);
+  assert(!input.wasReleased(Button::Back) && !input.wasReleased(Button::Confirm));
+  frame(4000, true, true, false, 0);
+  frame(4600, false, true, false, 600);
+  assert(input.powerSleepRequested());
+  frame(4900, false, false, true, 900);
+  assert(!input.wasReleased(Button::Back) && !input.wasReleased(Button::Confirm));
+}
+
 int main() {
+  checkPowerConfirmBack();
   for (const bool x4Pro : {false, true}) {
     BoardConfig::x4Pro = x4Pro;
     checkRemoteButtons();
