@@ -717,8 +717,16 @@ Written by `lib/LibraryIndex/LibraryBuilder.cpp`, read by `LibraryIndexFile`. On
 file describing every book on the card, so the shelf can sort and search
 thousands of titles without opening any of them.
 
-Format version 2. An index written by another version fails validation on open
-and is rebuilt; that is the entire migration mechanism.
+Format version 4. An index written by another version fails validation on open
+and is rebuilt; that is the entire migration mechanism. The version-4 rebuild
+is one-time: series data lives only in the index, so the first Library entry
+after the firmware update walks the card. Arrival order keeps the file
+modification time as its primary key, so Recent survives for normal cards; only
+equal or zero timestamps can move once because older `firstSeen` values are not
+read across a format bump. The rebuild needs free space for the new index and
+its staging file. If the card is too full, the previous index is kept, but this
+firmware no longer accepts the older file, so free up space and refresh the
+Library to recover.
 
 ### Layout
 
@@ -727,8 +735,8 @@ and is rebuilt; that is the entire migration mechanism.
 | Header | 0 | 64 bytes, `ClixHeader` |
 | Folders | `folderStart` | length-prefixed paths, one per folder |
 | Records | `recordStart` | `bookCount` × 128-byte `ClixRecord` |
-| Permutations | `permStart` | `bookCount` u16 author order, then `bookCount` u16 arrival order |
-| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author (see below) |
+| Permutations | `permStart` | `bookCount` u16 author order, then arrival order, then series ascending, then series descending |
+| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author, series name, series index (see below) |
 
 The arrival permutation runs oldest first, keyed by the record's FAT
 modification time (when the file landed on the card); `firstSeen` — the
@@ -752,7 +760,11 @@ one person. `authorKey` is a GROUPING key, not an ordering one: the shelf orders
 surname, derived separately from the display name.
 
 The byte before the folded title records metadata extraction status: not
-attempted, extracted, or failed. The final four bytes contain the packed FAT
+attempted, extracted, or failed. For EPUBs, an extracted record also carries
+`SERIES_READ` when the series fields were read successfully; the series itself
+may still be empty. A failed series read leaves the bit clear so the next
+rebuild re-parses that book instead of reusing the incomplete record. The final
+four bytes contain the packed FAT
 modification date and time returned by SdFat. A zero timestamp is not trusted.
 These fields occupy the alignment and reserved bytes from version 1, so the
 record remains exactly 128 bytes.
@@ -771,7 +783,14 @@ Per record, at `nameStart + nameOff`:
 [u8][author]     display author, one spelling chosen per authorKey across the library
 [u8][title]      the book's own title, or length 0 if it never gave one
 [u8][source]     cleaned author spelling before the library-wide spelling vote
+[u8][series]     series display name, NFC, or length 0
+[u8][index]      canonical volume number text (`%.6g`), or length 0
 ```
+
+A series name and its number are stored separately so a later rebuild can
+reconstruct the numeric sort key. The number is canonical text: `%.6g` renders
+`3.5` as `3.5` and `10` as `10`; a value of 1e6 or more appears in exponent form
+(`1e+06`). That is parseable and not a realistic series value.
 
 The filename must stay the first textual field and stay the filename: `readPath`
 rebuilds a book's path from it, so writing the display title there makes the book
@@ -780,6 +799,26 @@ impossible to open. That was a real defect, and it is why title has its own fiel
 The source author is separate from the displayed canonical author so a later
 rebuild can repeat the spelling vote after books are added or removed. Existing
 display reads still stop at the author or title fields and retain their offsets.
+
+### Series ordering
+
+The ascending series permutation orders by the folded series name, then the
+numeric volume value. Books without a series come last, in title order. A series
+without a number follows its numbered volumes. Equal series and volume fall back
+to the record ordinal, which is title order, so the order is total.
+
+The descending permutation is stored separately because it is not a reversal of
+ascending: series groups are reversed and numbered volumes descend, but a
+series' unnumbered volumes remain after its numbered volumes. The no-series
+group is first when descending, with its books still in title order.
+
+The initial sort key holds only the first 16 folded bytes. After it, contiguous
+runs with an equal key are refined by re-reading the full stored fold from the
+staging file and sorting the next 16-byte chunk, recursively up to the 128-byte
+stored fold. This keeps distinct series that share a long prefix — for example
+"The Chronicles of Narnia" and "The Chronicles of Prydain" — from interleaving
+their volumes. Names identical for the full 128 stored bytes are treated as one
+series, matching their truncated display.
 
 ### Freshness and unchanged rebuilds
 
@@ -795,12 +834,20 @@ check, not a forced metadata reread.
 
 ### Header flags
 
-`RANKS_DEGRADED` says one or more orders fell back to walk order because a
-checked sort allocation failed. Title and author each use a phase-local
+`RANKS_DEGRADED` says a checked sort or author-spelling allocation failed. An
+order whose key array could not be allocated falls back to the record order
+(walk order when the title sort itself failed, otherwise title order), and
+author spellings may not be harmonised. Title and author each use a phase-local
 `SortKey[bookCount]` allocation (14 bytes per book, 57,344 bytes at the 4,096-book
 format ceiling); the first array is released before the second is requested.
-Sorting is therefore best effort through the full format limit rather than
-being disabled at an arbitrary library size.
+The series order adds a `SeriesSortKey[bookCount]` allocation (24 bytes per
+book, 98,304 bytes at the ceiling), made after the name blobs and after the
+author, spelling, arrival, and canonical arrays are released. The descending
+permutation is derived from the sorted ascending groups into one extra
+`uint16_t[bookCount]` array (8,192 bytes at the ceiling). A library with no
+series at all (including every metadata-disabled build) skips both allocations
+and writes identity permutations. Sorting is therefore best effort through the
+full format limit rather than being disabled at an arbitrary library size.
 
 `DEDUP_DEGRADED` says a directory exceeded the fixed 1024-entry duplicate-key
 buffer, or that its fallible 8 KiB allocation failed. The walk still indexes

@@ -1,5 +1,6 @@
 #include "LibraryListActivity.h"
 
+#include <Arduino.h>
 #include <BoardConfig.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
@@ -43,11 +44,12 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
-constexpr int TAB_SLOTS = AUTHOR_TAB + 1;
+constexpr int SERIES_TAB = 3;
+constexpr int TAB_SLOTS = SERIES_TAB + 1;
 
 constexpr bool isDescending(const library::SortOrder order) {
   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
-         order == library::SortOrder::AuthorDesc;
+         order == library::SortOrder::AuthorDesc || order == library::SortOrder::SeriesDesc;
 }
 
 constexpr bool isRecentSort(const library::SortOrder order) {
@@ -58,26 +60,42 @@ constexpr bool isAuthorSort(const library::SortOrder order) {
   return order == library::SortOrder::AuthorAsc || order == library::SortOrder::AuthorDesc;
 }
 
+constexpr bool isSeriesSort(const library::SortOrder order) {
+  return order == library::SortOrder::SeriesAsc || order == library::SortOrder::SeriesDesc;
+}
+
 constexpr library::SortOrder orderForTab(const int tab, const uint8_t descendingTabs) {
   const bool descending = (descendingTabs & (1u << tab)) != 0;
   if (tab == TITLE_TAB) return descending ? library::SortOrder::TitleDesc : library::SortOrder::TitleAsc;
   if (tab == AUTHOR_TAB) return descending ? library::SortOrder::AuthorDesc : library::SortOrder::AuthorAsc;
+  if (tab == SERIES_TAB) return descending ? library::SortOrder::SeriesDesc : library::SortOrder::SeriesAsc;
   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
 }
 
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
+  if (tab == SERIES_TAB) return tr(STR_LIBRARY_TAB_SERIES);
   return tr(STR_LIBRARY_TAB_RECENT);
+}
+
+// The group heading names the series; books without one share a final group
+// instead of being scattered under an invented series name.
+void formatSeriesHeading(const std::string& seriesName, std::string& out) {
+  if (seriesName.empty())
+    out = tr(STR_LIBRARY_UNKNOWN_SERIES);
+  else
+    out = seriesName;
 }
 
 }  // namespace
 
 LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiTabListActivity("Library", renderer, mappedInput, true) {
-  // Three short tab labels: a full-slot pill would stretch across a third of
-  // the screen, so cap it at the label plus padding (slots stay put).
-  tabPillMaxPad = 16;
+  // Four short tab labels share the strip. Cap each pill close to its label
+  // (slots stay put) while leaving the active tab's direction arrow room, so
+  // "Recent"/"Author"/"Series" are not ellipsized at the portrait UI scale.
+  tabPillMaxPad = 4;
 }
 
 void LibraryListActivity::onEnter() {
@@ -252,8 +270,8 @@ void LibraryListActivity::activateIndex(const int index) {
 }
 
 // Row long-press prompts delete wherever grouping does not own the gesture:
-// an active search is already a flat list the reader narrowed down on purpose
-// ("find it, hold it, delete it"). Unfiltered Title/Author lists keep
+// an active search is a narrowed result the reader picked on purpose ("find it,
+// hold it, delete it"). Unfiltered Title/Author/Series lists keep
 // collapse-to-groups. The Recent shelf always opens the row options menu.
 bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
 
@@ -354,6 +372,9 @@ void LibraryListActivity::promptRebuildIndex() {
 }
 
 void LibraryListActivity::resetAfterRebuild() {
+  // A manual rebuild can change whether the sort allocations succeeded; keep
+  // the tab bar and header in step with the index just installed.
+  degraded = index.isOpen() && index.ranksDegraded();
   // Sort positions, group starts, and pinned rows all point into the old order.
   applyFilter();
   resolvePinned();
@@ -552,7 +573,11 @@ int LibraryListActivity::rowFor(const int entry) const {
   return row;
 }
 
-bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
+bool LibraryListActivity::groupable() const {
+  // Title, Author, and Series all collapse to their group headings; Recent is
+  // already an activity-ordered shelf and stays flat.
+  return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0;
+}
 
 uint32_t LibraryListActivity::titleInitialFor(const int entry) {
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -577,17 +602,27 @@ bool LibraryListActivity::buildGroupStarts() {
   groupCount = 0;
   uint32_t previousInitial = 0;
   std::string previousAuthor;
+  std::string previousSeriesKey;
   std::string title;
   std::string author;
+  std::string seriesName;
+  std::string seriesIndex;
   previousAuthor.reserve(128);
+  previousSeriesKey.reserve(128);
   title.reserve(128);
   author.reserve(128);
+  seriesName.reserve(128);
   for (int entry = 0; entry < count; entry++) {
     bool startsGroup = entry == 0;
     if (isAuthorSort(sortOrder)) {
       rowTextFor(entry, title, author);
       startsGroup = startsGroup || author != previousAuthor;
       previousAuthor = author;
+    } else if (isSeriesSort(sortOrder)) {
+      rowTextFor(entry, title, author, nullptr, &seriesName, &seriesIndex);
+      std::string seriesKey = library::seriesGroupKey(seriesName);
+      startsGroup = startsGroup || seriesKey != previousSeriesKey;
+      previousSeriesKey = std::move(seriesKey);
     } else {
       const uint32_t initial = titleInitialFor(entry);
       startsGroup = startsGroup || initial != previousInitial;
@@ -663,7 +698,9 @@ void LibraryListActivity::applyFilter() {
 
   uint16_t matchCount = 0;
   std::string author;
+  std::string seriesName;
   for (int row = 0; row < total; row++) {
+    if ((row & 0x1F) == 0) delay(1);
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
@@ -677,6 +714,15 @@ void LibraryListActivity::applyFilter() {
     // Alice Hunter is the case the shelf exists to answer.
     author.clear();
     if (index.readAuthor(record, author) && library::matchesQuery(library::fold(author), needle)) {
+      matches[matchCount++] = static_cast<uint16_t>(row);
+      continue;
+    }
+    // Series names are not folded in the record. The name-only field is read
+    // for a book that matched neither title nor author; search runs when the
+    // keyboard returns, not on every keystroke, so no resident per-book series
+    // cache is warranted.
+    if (index.readSeriesName(record, seriesName) && !seriesName.empty() &&
+        library::matchesQuery(library::fold(seriesName), needle)) {
       matches[matchCount++] = static_cast<uint16_t>(row);
     }
   }
@@ -721,10 +767,13 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     std::string* seriesName, std::string* seriesIndex) {
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (seriesName) seriesName->clear();
+  if (seriesIndex) seriesIndex->clear();
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (!book) return false;
@@ -744,6 +793,13 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // The stored title when the book gave one, the filename otherwise.
     if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
     if (fileName) index.readName(record, *fileName);
+    if (seriesName != nullptr && seriesIndex != nullptr) {
+      if (!index.readSeries(record, *seriesName, *seriesIndex)) {
+        // A malformed record must not hide the book. Leave the series empty.
+        seriesName->clear();
+        seriesIndex->clear();
+      }
+    }
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -846,8 +902,14 @@ void LibraryListActivity::navigateButtons() {
 void LibraryListActivity::buildRows(UiScreen& screen) {
   auto& nav = activeNav();
   const int count = listCount();
-  const bool authorGrouped = isAuthorSort(sortOrder);
-  const bool grouped = !isRecentSort(sortOrder);
+  // A degraded rebuild has no trustworthy order keys. Hide headings in every
+  // tab rather than label walk/record order with a plausible-looking group.
+  const bool authorGrouped = !degraded && isAuthorSort(sortOrder);
+  const bool seriesView = isSeriesSort(sortOrder);
+  const bool seriesGrouped = !degraded && seriesView;
+  // `grouped` selects the title-initial headings; Series has its own heading
+  // path below.
+  const bool grouped = !degraded && !isRecentSort(sortOrder) && !seriesView;
 
   fui::ListProps props;
   props.count = static_cast<uint16_t>(count);
@@ -859,6 +921,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
   props.headerUnderline = false;
+  if (seriesView) {
+    // A long series name wraps instead of clipping the volume number or author.
+    // Set before viewport sync so row measurement sees the two-line style.
+    props.subtitleText = screen.theme().smallText;
+    props.subtitleText.maxLines = 2;
+  }
   syncTabListViewport(screen, props);
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
@@ -874,6 +942,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   uint32_t previousInitial = 0;
   std::string rowFile;
   rowFile.reserve(128);
+  // Reused for each Series row; page-bounded like the window strings.
+  std::string seriesName;
+  std::string seriesIndex;
+  std::string seriesLabel;
+  std::string previousSeriesKey;
+  previousSeriesKey.reserve(128);
   // Capture this after syncTabListViewport(), which may clamp nav.top.
   const int windowStart = static_cast<int>(props.topIndex);
   for (int entry = windowStart; entry < count && rows < static_cast<int>(cap); entry++) {
@@ -885,15 +959,48 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
       if (authorGrouped) {
         rowTextFor(bookEntry, title, author);
         formatAuthorHeading(author, title);
+      } else if (seriesGrouped) {
+        rowTextFor(bookEntry, title, author, nullptr, &seriesName, &seriesIndex);
+        formatSeriesHeading(seriesName, title);
       } else {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      if (!rowTextFor(entry, title, author, &rowFile, seriesView ? &seriesName : nullptr,
+                      seriesView ? &seriesIndex : nullptr))
+        continue;
+      if (seriesView) {
+        // The heading already names the series when grouped, so the row only
+        // needs the volume number and author. In a degraded build there are no
+        // headings, so keep the full number + series + author label.
+        seriesLabel.clear();
+        if (!seriesIndex.empty()) {
+          seriesLabel += "#";
+          seriesLabel += seriesIndex;
+        }
+        if (!seriesGrouped && !seriesName.empty()) {
+          // Degraded fallback: no heading, so keep the series name.
+          if (!seriesLabel.empty()) seriesLabel += " ";
+          seriesLabel += seriesName;
+        }
+        if (!author.empty()) {
+          if (!seriesLabel.empty()) seriesLabel += " · ";
+          seriesLabel += author;
+        }
+        author = seriesLabel;
+      }
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
         startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
+      } else if (seriesGrouped) {
+        // Every page shows the group under its first visible row. Using that
+        // row's spelling keeps this stateless and cheap; case/accent variants
+        // of one folded series may therefore show different spellings on
+        // different pages.
+        std::string seriesKey = library::seriesGroupKey(seriesName);
+        startsGroup = rows == 0 || seriesKey != previousSeriesKey;
+        previousSeriesKey = std::move(seriesKey);
       } else if (grouped) {
         initial = titleInitialFor(entry);
         startsGroup = rows == 0 || initial != previousInitial;
@@ -903,6 +1010,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         std::string& heading = winHeaders[static_cast<size_t>(headers++)];
         if (authorGrouped)
           formatAuthorHeading(author, heading);
+        else if (seriesGrouped)
+          formatSeriesHeading(seriesName, heading);
         else
           formatInitialHeading(initial, heading);
         item.sectionHeading = heading.c_str();
