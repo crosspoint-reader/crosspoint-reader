@@ -8,6 +8,7 @@
 
 using library::authorKey;
 using library::fold;
+using library::seriesGroupKey;
 
 namespace {
 
@@ -46,6 +47,36 @@ TEST(LibraryFold, BothNormalisationsAgree) {
     EXPECT_EQ(fold(p.nfd), p.expected) << "NFD input: " << p.nfd;
     EXPECT_EQ(fold(p.nfc), fold(p.nfd)) << "forms disagree for " << p.expected;
   }
+}
+
+TEST(LibrarySeriesGroup, CaseAndAccentVariantsShareOneGroupKey) {
+  EXPECT_EQ(seriesGroupKey("The Expanse"), seriesGroupKey("the expanse"));
+  EXPECT_EQ(seriesGroupKey("\xC3\x89lan Chronicles"), seriesGroupKey("Elan Chronicles"));
+}
+
+TEST(LibrarySeriesGroup, DistinctSeriesKeepDistinctKeys) {
+  EXPECT_NE(seriesGroupKey("The Chronicles of Narnia"), seriesGroupKey("The Chronicles of Prydain"));
+  EXPECT_NE(seriesGroupKey("The Expanse"), seriesGroupKey("The Expanse Novels"));
+}
+
+TEST(LibrarySeriesGroup, NoSeriesHasOneKeyDistinctFromARealEmptyFold) {
+  EXPECT_EQ(seriesGroupKey(""), seriesGroupKey(""));
+  EXPECT_NE(seriesGroupKey(""), seriesGroupKey("!!!"));
+}
+
+TEST(LibrarySeriesGroup, AdjacentDisplayVariantsProduceOneBoundary) {
+  // This is the boundary rule the shelf uses: compare each row's key with the
+  // preceding row's key. Case/accent variants share one boundary; an empty
+  // name starts the no-series boundary.
+  const char* names[] = {"\xC3\x89lan Chronicles", "Elan Chronicles", "The Expanse", "the expanse", ""};
+  std::string previousKey;
+  int boundaries = 0;
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    const std::string key = seriesGroupKey(names[i]);
+    if (i == 0 || key != previousKey) boundaries++;
+    previousKey = key;
+  }
+  EXPECT_EQ(boundaries, 3);
 }
 
 TEST(LibraryFold, LettersWithoutCanonicalDecomposition) {
