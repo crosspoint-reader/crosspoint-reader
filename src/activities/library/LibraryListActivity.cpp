@@ -65,6 +65,13 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
 }
 
+// The identity the index build groups a series by: its folded name, or its own
+// bytes when the fold leaves nothing (a script the fold drops, symbols only).
+std::string seriesGroupKey(const std::string& name) {
+  std::string key = library::fold(name);
+  return key.empty() ? name : key;
+}
+
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
@@ -721,10 +728,12 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     std::string* seriesName) {
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (seriesName) seriesName->clear();
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
     if (!book) return false;
@@ -744,6 +753,7 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // The stored title when the book gave one, the filename otherwise.
     if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
     if (fileName) index.readName(record, *fileName);
+    if (seriesName && !index.readSeriesName(record, *seriesName)) seriesName->clear();
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -866,6 +876,11 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   if (winTitles.size() < cap) winTitles.resize(cap);
   if (winAuthors.size() < cap) winAuthors.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
+  // Series lines belong to the expanded Author list.
+  const bool seriesLines = authorGrouped && !groupsCollapsed;
+  if (seriesLines && winSeries.size() < cap) winSeries.resize(cap);
+  if (seriesLines && winSubheads.size() < cap) winSubheads.resize(cap);
+  int subheads = 0;
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
 
@@ -889,7 +904,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      std::string* series = seriesLines ? &winSeries[static_cast<size_t>(rows)] : nullptr;
+      if (!rowTextFor(entry, title, author, &rowFile, series)) continue;
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
@@ -906,6 +922,21 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         else
           formatInitialHeading(initial, heading);
         item.sectionHeading = heading.c_str();
+      }
+      // "Series: X" over the first row of each series within an author, and over
+      // the top row in view, so a page that opens mid-series still names it. In
+      // either sort direction the line sits above that series' first row shown.
+      // Names are compared folded, as the build grouped them, so "Discworld" and
+      // "DiscWorld" stay one series under one line. Unknown authors are many
+      // people whose books the build left in title order, so they get none.
+      if (series && !series->empty() && !author.empty() &&
+          (startsGroup || rows == 0 ||
+           seriesGroupKey(*series) != seriesGroupKey(winSeries[static_cast<size_t>(rows - 1)]))) {
+        std::string& line = winSubheads[static_cast<size_t>(subheads++)];
+        line.resize(series->size() + 64);
+        const int written = snprintf(&line[0], line.size(), tr(STR_LIBRARY_SERIES), series->c_str());
+        line.resize(written > 0 ? std::min(static_cast<size_t>(written), line.size() - 1) : 0);
+        item.sectionSubheading = line.c_str();
       }
       if (!authorGrouped && !author.empty()) item.subtitle = author.c_str();
     }

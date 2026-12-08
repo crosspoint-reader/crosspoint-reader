@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,9 @@ class BookMetadataCache {
     std::string language;
     std::string coverItemHref;
     std::string textReferenceHref;
+    // Filled by the package parser only. Not stored in book.bin.
+    std::string seriesName;
+    std::optional<float> seriesIndex;
   };
 
   struct SpineEntry {

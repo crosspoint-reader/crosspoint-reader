@@ -108,6 +108,8 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   bookMetadata.title = utf8ComposeNfc(opfParser.title);
   bookMetadata.author = utf8ComposeNfc(opfParser.author);
   bookMetadata.language = opfParser.language;
+  bookMetadata.seriesName = utf8ComposeNfc(opfParser.series);
+  bookMetadata.seriesIndex = opfParser.seriesIndex;
 
   if (metadataOnly) {
     LOG_DBG("EBP", "Successfully parsed package metadata");
@@ -681,39 +683,51 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   return true;
 }
 
-bool Epub::loadMetadata(std::string& title, std::string& author) {
+bool Epub::loadMetadata(std::string& title, std::string& author, Series* series) {
   title.clear();
   author.clear();
+  if (series) *series = Series{};
 
   if (Txt::isTxtOrMd(filepath)) {
     title = utf8ComposeNfc(FsHelpers::getFileNameWithoutExtension(filepath));
     return true;
   }
 
-  auto metadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
-  if (metadataCache && metadataCache->load()) {
+  // book.bin does not store the series, so a caller that asks for it is
+  // answered from the package first, and from book.bin, without a series, only
+  // if the package cannot be read.
+  const auto loadFromCache = [&]() {
+    const auto metadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+    if (!metadataCache) {
+      LOG_ERR("EBP", "Could not allocate metadata cache reader");
+      return false;
+    }
+    if (!metadataCache->load()) return false;
     title = metadataCache->coreMetadata.title;
     author = metadataCache->coreMetadata.author;
     return true;
-  }
-  if (!metadataCache) {
-    LOG_ERR("EBP", "Could not allocate metadata cache reader");
-  }
-  metadataCache.reset();
+  };
+  if (!series && loadFromCache()) return true;
+  const bool cacheFallback = series != nullptr;
 
   ZipFile zip(filepath);
   if (!zip.open()) {
     LOG_DBG("EBP", "Could not open ePub for package metadata: %s", filepath.c_str());
-    return false;
+    return cacheFallback && loadFromCache();
   }
 
   BookMetadataCache::BookMetadata metadata;
   const bool loaded = parseContentOpf(metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/true, &zip);
   zip.close();
-  if (!loaded) return false;
+  if (!loaded) return cacheFallback && loadFromCache();
 
   title = std::move(metadata.title);
   author = std::move(metadata.author);
+  if (series) {
+    series->name = std::move(metadata.seriesName);
+    series->index = metadata.seriesIndex;
+    series->fromPackage = true;
+  }
   return true;
 }
 

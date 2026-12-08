@@ -5,6 +5,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "LibraryText.h"
@@ -229,6 +230,27 @@ bool LibraryIndexFile::readTitle(const ClixRecord& record, std::string& out) {
 
 bool LibraryIndexFile::readSourceAuthor(const ClixRecord& record, std::string& out) {
   return readBlobField(record, 2, out);
+}
+
+bool LibraryIndexFile::readSeriesIndex(const ClixRecord& record, std::optional<float>& out) {
+  out.reset();
+  std::string bytes;
+  if (!readBlobField(record, 3, bytes)) return !readFailed;
+  if (bytes.size() == sizeof(float)) {
+    float value = 0.0f;
+    memcpy(&value, bytes.data(), sizeof(value));
+    if (std::isfinite(value)) out = value;
+  }
+  return true;
+}
+
+// Absent in an index written before the field existed, which reads as no series.
+bool LibraryIndexFile::readSeriesName(const ClixRecord& record, std::string& out) {
+  if (!readBlobField(record, 4, out)) {
+    out.clear();
+    return !readFailed;
+  }
+  return true;
 }
 
 bool LibraryIndexFile::readPath(const ClixRecord& record, std::string& out) {

@@ -715,7 +715,7 @@ and is rebuilt; that is the entire migration mechanism.
 | Folders | `folderStart` | length-prefixed paths, one per folder |
 | Records | `recordStart` | `bookCount` × 128-byte `ClixRecord` |
 | Permutations | `permStart` | `bookCount` u16 author order, then `bookCount` u16 arrival order |
-| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author (see below) |
+| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author, series number, series name (see below) |
 
 The arrival permutation runs oldest first, keyed by the record's FAT
 modification time (when the file landed on the card); `firstSeen` — the
@@ -724,6 +724,11 @@ filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
+Fold version 6 orders each author's books by series number and adds the series number to the
+name blob. Metadata is reused only from an index of the current fold version, so the bump also
+makes every book's metadata be read again.
+Fold version 7 groups each author's books by series name and adds the series name to the
+name blob; it too makes every book's metadata be read again.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -758,6 +763,9 @@ Per record, at `nameStart + nameOff`:
 [u8][author]     display author, one spelling chosen per authorKey across the library
 [u8][title]      the book's own title, or length 0 if it never gave one
 [u8][source]     cleaned author spelling before the library-wide spelling vote
+[u8][series]     the book's series number as a little-endian float32, or length 0 if none
+[u8][seriesName] the book's series name (at most 96 bytes, cut at a whole UTF-8
+                 character), or length 0 if none
 ```
 
 The filename must stay the first textual field and stay the filename: `readPath`
@@ -767,6 +775,14 @@ impossible to open. That was a real defect, and it is why title has its own fiel
 The source author is separate from the displayed canonical author so a later
 rebuild can repeat the spelling vote after books are added or removed. Existing
 display reads still stop at the author or title fields and retain their offsets.
+
+The series name and number come from the book's own metadata (`calibre:series` and
+`calibre:series_index`, else an EPUB 3 series collection's title and `group-position`), never
+from the filename. In the author order, each author's books in no series come first in title
+order, then each series by its folded name, and within a series by number (books without one
+first), with ties broken by title. Both are kept so a rebuild that reuses a book's metadata
+keeps its place, and the Library's Author view heads each series with its name. Books with an
+unknown author stay in title order.
 
 ### Freshness and unchanged rebuilds
 
@@ -786,6 +802,10 @@ check, not a forced metadata reread.
 checked sort allocation failed. Title and author each use a phase-local
 `SortKey[bookCount]` allocation (14 bytes per book, 57,344 bytes at the 4,096-book
 format ceiling); the first array is released before the second is requested.
+The author sort also allocates 4 bytes per book for the series order; if that
+fails, the flag is set and each author's books stay in title order. Grouping by series
+name then takes 56 bytes per book of one author at a time; an author whose scratch
+cannot be allocated keeps number order, without the flag.
 Sorting is therefore best effort through the full format limit rather than
 being disabled at an arbitrary library size.
 
