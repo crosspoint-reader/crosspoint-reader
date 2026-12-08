@@ -436,8 +436,8 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
     return false;
   }
   ctx.reader.setFill(pngIdatFillCallback, &ctx);
-  // PNG IDAT data is zlib-wrapped (2-byte header + trailing adler32)
-  ctx.reader.setZlibWrapped();
+  // Keep zlib framing but skip the extra checksum pass over the cover pixels.
+  ctx.reader.setZlibWrapped(InflateStream::Adler32::Skip);
 
   int outWidth;
   int outHeight;
