@@ -34,6 +34,7 @@ class ContentOpfParser final : public Print {
   BookMetadataCache* cache;
   const bool metadataOnly;
   bool metadataComplete = false;
+  bool parseFailed = false;
   HalFile tempItemStore;
   std::string coverItemId;
   bool hasExplicitStartReference = false;
@@ -107,6 +108,9 @@ class ContentOpfParser final : public Print {
   ~ContentOpfParser() override;
 
   bool setup();
+  // True when parsing stopped on an error before the wanted part was read. A
+  // metadata-only read that stops early reports its short write as success.
+  bool failed() const { return parseFailed; }
 
   size_t write(uint8_t) override;
   size_t write(const uint8_t* buffer, size_t size) override;

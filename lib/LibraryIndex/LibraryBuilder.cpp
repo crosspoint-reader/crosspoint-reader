@@ -96,7 +96,7 @@ bool sortKeyLess(const SortKey& a, const SortKey& b) {
   return a.ordinal < b.ordinal;
 }
 
-// Low 16 bits of the author sort's tie-breaker: 0 for a book with no series
+// The author sort's tie-breaker within one author: 0 for a book with no series
 // number, so it comes first, else 1 + the number in hundredths. Compared as an
 // integer, this orders 0, 0.5, 2 and 10 as numbers.
 uint16_t seriesSortCode(const bool hasIndex, const float index) {
@@ -105,17 +105,6 @@ uint16_t seriesSortCode(const bool hasIndex, const float index) {
   if (!(hundredths > 0.0f)) return 1;
   if (hundredths >= 65534.0f) return 0xFFFF;
   return static_cast<uint16_t>(1 + lroundf(hundredths));
-}
-
-// High 16 bits: one value per author, so two people whose surname keys share
-// the 12 stored bytes still form two groups instead of one mixed by number.
-uint16_t authorGroupHash(const std::string& key) {
-  uint32_t hash = 2166136261u;  // FNV-1a 32
-  for (const char c : key) {
-    hash ^= static_cast<unsigned char>(c);
-    hash *= 16777619u;
-  }
-  return static_cast<uint16_t>(hash ^ (hash >> 16));
 }
 
 // FNV-1a 32 of a series' folded name: tells apart two series whose folded names
@@ -925,15 +914,17 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // same string, so they cannot split across two places.
   //
   // Within one author, books follow their series: those in none first, then each
-  // series by name, and within one by number, then by title. groupSeries holds
-  // the author hash and series number code per title position; the series names
-  // are applied per author run below. Without groupSeries the author's books
-  // stay in title order.
+  // series by name, and within one by number, then by title. Two people whose
+  // surname keys share the stored bytes are told apart by canonicalFrom, which
+  // is the same for all of one author's books and differs between authors.
+  // groupSeries holds the series number code per title position; the series
+  // names are applied per author run below. Without groupSeries the author's
+  // books stay in title order.
   if (!ioFailed && authorSort && canonicalFrom && n > 1) {
-    auto groupSeries = makeUniqueNoThrow<uint32_t[]>(n);
+    auto groupSeries = makeUniqueNoThrow<uint16_t[]>(n);
     if (!groupSeries) {
       LOG_ERR("LIBIDX", "OOM: %u-byte series array, author books stay in title order",
-              static_cast<unsigned>(n * sizeof(uint32_t)));
+              static_cast<unsigned>(n * sizeof(uint16_t)));
       stats.ranksDegraded = true;
     }
     for (uint16_t i = 0; i < n; i++) {
@@ -972,19 +963,20 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
           if (!readStageAt(static_cast<uint64_t>(order[i]) * STAGE_STRIDE + offsetof(StagedEntry, series), &series,
                            sizeof(series)))
             break;
-          groupSeries[i] =
-              static_cast<uint32_t>(authorGroupHash(key)) << 16 | seriesSortCode(series.present, series.value);
+          groupSeries[i] = seriesSortCode(series.present, series.value);
         }
       }
     }
     if (!ioFailed) {
       delay(1);
-      std::sort(authorSort.get(), authorSort.get() + n, [gs = groupSeries.get()](const SortKey& a, const SortKey& b) {
-        const int cmp = memcmp(a.key, b.key, sizeof(a.key));
-        if (cmp != 0) return cmp < 0;
-        if (gs && gs[a.ordinal] != gs[b.ordinal]) return gs[a.ordinal] < gs[b.ordinal];
-        return a.ordinal < b.ordinal;
-      });
+      std::sort(authorSort.get(), authorSort.get() + n,
+                [gs = groupSeries.get(), cf = canonicalFrom.get()](const SortKey& a, const SortKey& b) {
+                  const int cmp = memcmp(a.key, b.key, sizeof(a.key));
+                  if (cmp != 0) return cmp < 0;
+                  if (cf[a.ordinal] != cf[b.ordinal]) return cf[a.ordinal] < cf[b.ordinal];
+                  if (gs && gs[a.ordinal] != gs[b.ordinal]) return gs[a.ordinal] < gs[b.ordinal];
+                  return a.ordinal < b.ordinal;
+                });
       delay(1);
     }
 
@@ -1004,9 +996,9 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     uint16_t runStart = 0;
     while (!ioFailed && groupSeries && runStart < n) {
       uint16_t runEnd = runStart + 1;
-      const uint16_t authorBits = static_cast<uint16_t>(groupSeries[authorSort[runStart].ordinal] >> 16);
+      const uint16_t author = canonicalFrom[authorSort[runStart].ordinal];
       while (runEnd < n && memcmp(authorSort[runEnd].key, authorSort[runStart].key, sizeof(authorSort[0].key)) == 0 &&
-             static_cast<uint16_t>(groupSeries[authorSort[runEnd].ordinal] >> 16) == authorBits) {
+             canonicalFrom[authorSort[runEnd].ordinal] == author) {
         runEnd++;
       }
       const uint16_t runLen = static_cast<uint16_t>(runEnd - runStart);
@@ -1039,7 +1031,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
               memcpy(keys[j].name, folded.data(), std::min(folded.size(), sizeof(keys[j].name)));
               keys[j].nameHash = seriesNameHash(folded);
             }
-            keys[j].code = static_cast<uint16_t>(groupSeries[ordinal] & 0xFFFF);
+            keys[j].code = groupSeries[ordinal];
             keys[j].ordinal = ordinal;
           }
           if (!ioFailed && anySeries) {

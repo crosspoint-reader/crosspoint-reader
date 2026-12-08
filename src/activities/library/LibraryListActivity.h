@@ -186,8 +186,10 @@ class LibraryListActivity final : public UiTabListActivity {
   std::vector<std::string> winHeaders;
   // Author tab only: each row's series name (compared with the row above to
   // start a series), and the "Series: ..." line drawn above a series' first row.
+  // winSubheadPtrs is parallel to winItems: that line, or null.
   std::vector<std::string> winSeries;
   std::vector<std::string> winSubheads;
+  std::vector<const char*> winSubheadPtrs;
 
   // Pinned overlay state: per store entry its RecentAsc row (0xFFFF when the
   // book is not in the index), and the current-direction rows to skip, sorted

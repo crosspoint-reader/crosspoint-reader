@@ -883,6 +883,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   int subheads = 0;
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
+  winSubheadPtrs.clear();
+  if (seriesLines && winSubheadPtrs.capacity() < cap) winSubheadPtrs.reserve(cap);
 
   int rows = 0;
   int headers = 0;
@@ -895,6 +897,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     std::string& title = winTitles[static_cast<size_t>(rows)];
     std::string& author = winAuthors[static_cast<size_t>(rows)];
     fui::ListItem item;
+    const char* subhead = nullptr;
     if (groupsCollapsed) {
       const int bookEntry = groupStarts[entry];
       if (authorGrouped) {
@@ -936,7 +939,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         line.resize(series->size() + 64);
         const int written = snprintf(&line[0], line.size(), tr(STR_LIBRARY_SERIES), series->c_str());
         line.resize(written > 0 ? std::min(static_cast<size_t>(written), line.size() - 1) : 0);
-        item.sectionSubheading = line.c_str();
+        subhead = line.c_str();
       }
       if (!authorGrouped && !author.empty()) item.subtitle = author.c_str();
     }
@@ -946,12 +949,14 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
+    if (seriesLines) winSubheadPtrs.push_back(subhead);
     rows++;
   }
 
   props.items = winItems.data();
   props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
   props.itemsWindowCount = static_cast<uint16_t>(winItems.size());
+  props.sectionSubheadings = seriesLines ? winSubheadPtrs.data() : nullptr;
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif

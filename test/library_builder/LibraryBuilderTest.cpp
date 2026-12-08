@@ -610,24 +610,25 @@ TEST_F(LibraryBuilderTest, TitleFromTheReaderCacheAloneIsReadAgainForItsSeries) 
   EXPECT_TRUE(found);
 }
 
-TEST_F(LibraryBuilderTest, AuthorsSharingAStoredSurnamePrefixAreNotMixedByNumber) {
-  // Both surname keys start "longsurnamea", the 12 bytes the sort key holds.
+// Two authors whose surname keys share the 12 bytes the sort key holds, in one
+// series with interleaved numbers, come out as two unbroken author runs.
+void expectAuthorsKeptApart(BuildStats& stats, const char* ann, const char* bob) {
   const struct {
     const char* path;
     const char* author;
     float index;
   } books[] = {
-      {"/p/ann2.epub", "Ann Longsurnameabc", 2.0f},
-      {"/p/ann3.epub", "Ann Longsurnameabc", 3.0f},
-      {"/p/bob1.epub", "Bob Longsurnameabc", 1.0f},
-      {"/p/bob4.epub", "Bob Longsurnameabc", 4.0f},
+      {"/p/ann2.epub", ann, 2.0f},
+      {"/p/ann3.epub", ann, 3.0f},
+      {"/p/bob1.epub", bob, 1.0f},
+      {"/p/bob4.epub", bob, 4.0f},
   };
   for (const auto& b : books) {
     fake::add(b.path);
     // One series name for both, so the series grouping must not join them either.
     bookMetadata[b.path] = {b.path, b.author, true, "Shared", b.index};
   }
-  initial();
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
 
   LibraryIndexFile index;
   ASSERT_TRUE(index.open(INDEX));
@@ -637,6 +638,17 @@ TEST_F(LibraryBuilderTest, AuthorsSharingAStoredSurnamePrefixAreNotMixedByNumber
   const std::vector<std::string> bobFirst = {"/p/bob1.epub", "/p/bob4.epub", "/p/ann2.epub", "/p/ann3.epub"};
   EXPECT_TRUE(paths == annFirst || paths == bobFirst)
       << paths[0] << " " << paths[1] << " " << paths[2] << " " << paths[3];
+}
+
+TEST_F(LibraryBuilderTest, AuthorsSharingAStoredSurnamePrefixAreNotMixedByNumber) {
+  // Both surname keys start "longsurnamea".
+  expectAuthorsKeptApart(stats, "Ann Longsurnameabc", "Bob Longsurnameabc");
+}
+
+TEST_F(LibraryBuilderTest, AuthorsWhoseFullKeysHashAlikeAreNotMixedByNumber) {
+  // Same stored prefix, and full surname keys whose 16-bit FNV-1a fold is
+  // equal: only an exact author identity keeps these two apart.
+  expectAuthorsKeptApart(stats, "Adaabg Longsurnameabc", "Adaafq Longsurnameabc");
 }
 
 // Books of one author in two series whose numbers interleave come out as two

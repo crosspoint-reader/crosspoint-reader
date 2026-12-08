@@ -98,7 +98,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
 
   const bool read = sharedZip ? sharedZip->readFileToStream(lookupPath.c_str(), opfParser, 1024, metadataOnly)
                               : readItemContentsToStream(contentOpfFilePath, opfParser, 1024, metadataOnly);
-  if (!read) {
+  if (!read || opfParser.failed()) {
     LOG_ERR("EBP", "Could not read content.opf");
     return false;
   }
