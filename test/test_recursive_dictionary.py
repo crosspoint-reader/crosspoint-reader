@@ -642,6 +642,7 @@ int main() {
   // Capitals outside ASCII are retried in lowercase; an all-lowercase word is searched once.
   assert(Dictionary::lowerCased("Θαύμασε Άνθρωπος ΈΉΊΌΎΏ ΪΫ") == "θαύμασε άνθρωπος έήίόύώ ϊϋ");
   assert(Dictionary::lowerCased("Привет Ёж Їжак Über Łódź Ÿ İ ×") == "привет ёж їжак über łódź ÿ İ ×");
+  assert(Dictionary::lowerCased("Việt ĐƯỜNG Ơn Ẩn Ỹ ẞ ẖ ẛ") == "việt đường ơn ẩn ỹ ß ẖ ẛ");
   assert(Dictionary::lowerCased("café 日本語 שלום") == "café 日本語 שלום");
   for (const auto& [word, lowered] : {std::pair{"Θαύμασε", "θαύμασε"}, {"Ξεκίνησαν", "ξεκίνησαν"}, {"Über", "über"}}) {
     dictionary.searches = 0;

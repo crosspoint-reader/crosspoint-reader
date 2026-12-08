@@ -127,6 +127,13 @@ inline uint32_t utf8ToLower(const uint32_t cp) {
     const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E);
     return (cp % 2 == (oddAligned ? 1u : 0u)) ? cp + 1 : cp;
   }
+  if (cp == 0x1A0 || cp == 0x1AF) return cp + 1;  // Vietnamese horn letters
+  if (cp >= 0x1E00 && cp <= 0x1EFF) {
+    // Latin Extended Additional pairs (Vietnamese and others): uppercase on even codepoints.
+    if (cp == 0x1E9E) return 0xDF;
+    if (cp >= 0x1E96 && cp <= 0x1E9F) return cp;
+    return cp % 2 == 0 ? cp + 1 : cp;
+  }
   if (cp == 0x386) return 0x3AC;  // Greek capitals with tonos
   if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
   if (cp == 0x38C) return 0x3CC;
