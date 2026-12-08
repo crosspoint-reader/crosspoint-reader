@@ -72,7 +72,7 @@ jobs:
           ~/.platformio/penv/bin/pio --version
 
       - name: Build CrossPoint Release Candidate
-        run: CROSSPOINT_RC_HASH="${GITHUB_SHA::7}" pio run -e ${{ matrix.pio_env }} -j1
+        run: CROSSPOINT_RC_HASH="${GITHUB_SHA::7}" pio run -e ${{ matrix.pio_env }}
 
       - name: Name release asset
         env:
