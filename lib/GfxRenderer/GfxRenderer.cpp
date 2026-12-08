@@ -508,28 +508,22 @@ enum class TextRotation { None, Rotated90CW };
 // Coordinate mapping and cursor advance direction are selected at compile time via the template parameter.
 // Render a glyph scaled by scaleNum/scaleDen: 1/2 for SUP/SUB, 3/4 for small caps.
 //
-// Each destination pixel samples the source block it covers. At 1/2, any ink in
-// the block draws, preserving thin strokes that nearest-neighbor sampling can skip;
-// milder reductions need majority coverage so stems don't thicken.
+// Each destination pixel takes the area-weighted mean of the source pixels it
+// covers as a 2bpp level, so the gray passes anti-alias scaled glyphs like
+// unscaled ones without thickening their strokes.
 //
 // drawText() scales the advance width by the same factor so layout reserves exactly
 // the right horizontal space for the scaled glyph.
-static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& fontFamily, const uint32_t cp,
-                             int cursorX, int cursorY, const bool pixelState, const EpdFontFamily::Style style,
-                             const int scaleNum, const int scaleDen) {
+static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
+                             const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
+                             const bool pixelState, const EpdFontFamily::Style style, const int scaleNum,
+                             const int scaleDen) {
+  if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
   EpdGlyph scratch;
   GlyphBitmapSource source;
   const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
   const auto* fontData = source.font;
   if (!glyph) return;
-  if (source.index == GlyphBitmapSource::SOLID) {
-    renderer.fillRect(cursorX + glyph->left * scaleNum / scaleDen, cursorY - glyph->top * scaleNum / scaleDen,
-                      (glyph->width * scaleNum + scaleDen - 1) / scaleDen,
-                      (glyph->height * scaleNum + scaleDen - 1) / scaleDen, pixelState);
-    return;
-  }
-  const uint8_t* bitmap = renderer.getGlyphBitmap(source, glyph);
-  if (!bitmap) return;
 
   const int srcW = glyph->width;
   const int srcH = glyph->height;
@@ -539,7 +533,15 @@ static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& f
   // pixel offset from the (already-shifted) cursor position.
   const int baseX = cursorX + glyph->left * scaleNum / scaleDen;
   const int baseY = cursorY - glyph->top * scaleNum / scaleDen;
-  const bool halving = scaleNum * 2 == scaleDen;
+  if (!renderer.glyphIntersectsStrip(baseX, baseY, baseX + dstW - 1, baseY + dstH - 1)) return;
+
+  if (source.index == GlyphBitmapSource::SOLID) {
+    renderer.fillRect(baseX, baseY, dstW, dstH, pixelState);
+    return;
+  }
+  const uint8_t* bitmap = renderer.getGlyphBitmap(source, glyph);
+  if (!bitmap) return;
+
   const bool is2Bit = fontData->is2Bit;
 
   // Raw sample value: 1-bit fonts read 0 or 3, 2-bit fonts 0 (white) .. 3 (black).
@@ -548,27 +550,35 @@ static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& f
     return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
   };
 
+  const int area = scaleDen * scaleDen;  // full weight of one destination pixel
+  // One destination row at 2bpp. glyph->width is uint8_t and scale <= 1, so dstW <= 255.
+  uint8_t row[64];
   for (int dstY = 0; dstY < dstH; dstY++) {
     const int srcY0 = dstY * scaleDen / scaleNum;
     const int srcY1 = std::min(srcH, std::max(srcY0 + 1, ((dstY + 1) * scaleDen + scaleNum - 1) / scaleNum));
+    memset(row, 0, (dstW + 3) / 4);
+    bool anyInk = false;
     for (int dstX = 0; dstX < dstW; dstX++) {
       const int srcX0 = dstX * scaleDen / scaleNum;
       const int srcX1 = std::min(srcW, std::max(srcX0 + 1, ((dstX + 1) * scaleDen + scaleNum - 1) / scaleNum));
+      // Area-weighted: each source pixel counts by the part of it this destination
+      // pixel covers, in 1/scaleNum units, so strokes keep their weight.
       int coverage = 0;
-      uint8_t maxRaw = 0;
-      int samples = 0;
       for (int y = srcY0; y < srcY1; y++) {
+        const int wy = std::min((y + 1) * scaleNum, (dstY + 1) * scaleDen) - std::max(y * scaleNum, dstY * scaleDen);
         for (int x = srcX0; x < srcX1; x++) {
-          const uint8_t raw = sample(y * srcW + x);
-          coverage += raw;
-          maxRaw = std::max(maxRaw, raw);
-          samples++;
+          const int wx = std::min((x + 1) * scaleNum, (dstX + 1) * scaleDen) - std::max(x * scaleNum, dstX * scaleDen);
+          coverage += sample(y * srcW + x) * wx * wy;
         }
       }
-      const bool ink = halving ? (is2Bit ? (maxRaw >= 2 || coverage >= 2) : maxRaw != 0)
-                               : samples > 0 && coverage * 2 >= samples * 3;
-      if (ink) renderer.drawPixel(baseX + dstX, baseY + dstY, pixelState);
+      const int level = (2 * coverage + area) / (2 * area);  // rounded mean, 0..3
+      if (level == 0) continue;
+      row[dstX >> 2] |= static_cast<uint8_t>(level << (6 - (dstX & 3) * 2));
+      anyInk = true;
     }
+    if (!anyInk) continue;
+    const glyphBitmap::Frame frame{baseX, baseY + dstY, 1, 0, 0, 1};
+    renderer.drawGlyphBitmap(row, dstW, 1, frame, /*twoBit=*/true, renderMode, pixelState);
   }
 }
 
@@ -889,9 +899,10 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
 
     if (isSupSub) {
       // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, font, cp, lastBaseX + dx, yPos + dy, black, style, 1, 2);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, 1, 2);
     } else if (isSmallCap) {
-      renderCharScaled(*this, font, cp, lastBaseX, yPos, black, style, SMALL_CAPS_SCALE_NUM, SMALL_CAPS_SCALE_DEN);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, SMALL_CAPS_SCALE_NUM,
+                       SMALL_CAPS_SCALE_DEN);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
     }
@@ -2505,20 +2516,36 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
   const int left = x + glyph->left * scale256 / 256;
   const int top = baselineY - glyph->top * scale256 / 256;
   // Source position of each destination pixel centre, 16.16 fixed point.
+  if (!glyphIntersectsStrip(left, top, left + dstW - 1, top + dstH - 1)) return advance;
+  const RenderMode mode = absoluteGrayPlanes ? BW : renderMode;
   const int32_t step = (256 << 16) / scale256;
   const int32_t origin = step / 2 - (1 << 15);
+  // Rows are drawn as 2bpp runs of up to 256 pixels (drop caps can scale up).
+  constexpr int RUN = 256;
+  uint8_t run[RUN / 4];
   for (int dy = 0; dy < dstH; ++dy) {
     const int32_t sy = origin + dy * step;
     const int y0 = sy >> 16;
     const int fy = (sy >> 8) & 0xFF;
-    for (int dx = 0; dx < dstW; ++dx) {
-      const int32_t sx = origin + dx * step;
-      const int x0 = sx >> 16;
-      const int fx = (sx >> 8) & 0xFF;
-      const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
-      const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
-      // Ink where interpolated coverage reaches half of full black (3).
-      if ((upper * (256 - fy) + lower * fy) * 2 >= 3 * 256 * 256) drawPixel(left + dx, top + dy, true);
+    for (int runX = 0; runX < dstW; runX += RUN) {
+      const int runW = std::min(RUN, dstW - runX);
+      memset(run, 0, (runW + 3) / 4);
+      bool anyInk = false;
+      for (int i = 0; i < runW; ++i) {
+        const int32_t sx = origin + (runX + i) * step;
+        const int x0 = sx >> 16;
+        const int fx = (sx >> 8) & 0xFF;
+        const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
+        const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
+        // Interpolated coverage 0..3 in 16.16, rounded to a 2bpp level.
+        const int level = ((upper * (256 - fy) + lower * fy) + (1 << 15)) >> 16;
+        if (level == 0) continue;
+        run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
+        anyInk = true;
+      }
+      if (!anyInk) continue;
+      const glyphBitmap::Frame frame{left + runX, top + dy, 1, 0, 0, 1};
+      drawGlyphBitmap(run, runW, 1, frame, /*twoBit=*/true, mode, true);
     }
   }
   return advance;
