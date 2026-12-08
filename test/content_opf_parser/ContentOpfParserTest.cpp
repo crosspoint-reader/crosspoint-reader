@@ -71,6 +71,31 @@ TEST(ContentOpfParserMetadata, ExtractsIsbnAsinAndCalibreSeries) {
   EXPECT_FLOAT_EQ(*parser.seriesIndex, 3.5f);
 }
 
+TEST(ContentOpfParserMetadata, AcceptsSurroundingWhitespaceInSeriesIndex) {
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+    <meta name="calibre:series" content="The Expanse"/>
+    <meta name="calibre:series_index" content=" 3.5 "/>
+  </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  ASSERT_TRUE(parser.seriesIndex.has_value());
+  EXPECT_FLOAT_EQ(*parser.seriesIndex, 3.5f);
+}
+
+TEST(ContentOpfParserMetadata, RejectsTrailingGarbageInSeriesIndex) {
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+    <meta name="calibre:series" content="The Expanse"/>
+    <meta name="calibre:series_index" content="3.5x"/>
+  </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  EXPECT_FALSE(parser.seriesIndex.has_value());
+}
+
 TEST(ContentOpfParserMetadata, ExtractsAmazonSchemeAsin) {
   const std::string xml = R"(<package xmlns:dc="urn:dc" xmlns:opf="urn:opf"><metadata>
     <dc:identifier opf:scheme="AMAZON">B0BF8Y54MS</dc:identifier>

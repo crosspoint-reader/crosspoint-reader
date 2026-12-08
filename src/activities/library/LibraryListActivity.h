@@ -12,7 +12,7 @@
 #include "components/OptionPopup.h"
 
 // One Library screen: every indexed book on the card shown by recency, title,
-// or author. The Recent shelf orders by file modification time (when a book
+// author, or series. The Recent shelf orders by file modification time (when a book
 // landed on the card) and pins the recently OPENED books from RecentBooksStore
 // on top, so active reads and fresh arrivals share one list.
 //
@@ -23,7 +23,8 @@
 // Rows render through fui::list on the UiTabListActivity ring (0 = the sort
 // strip, 1..N = the books), which is what brings touch to rows and tabs. Titles
 // wrap to two lines and are ellipsized beyond that; only rows with a long
-// title grow taller.
+// title grow taller. Title, Author, and Series collapse to their group
+// headings; Series rows keep the volume number under a series-name heading.
 //
 // Only the visible window of rows is materialized per render (strings and
 // ListItems for at most one page). The ordinary shelf therefore keeps one page
@@ -109,7 +110,10 @@ class LibraryListActivity final : public UiTabListActivity {
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
   // (the display title may come from metadata and carry no extension).
-  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr);
+  // seriesName/seriesIndex, when asked for, are read only for index rows and
+  // only when both pointers are supplied.
+  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr,
+                  std::string* seriesName = nullptr, std::string* seriesIndex = nullptr);
   uint32_t titleInitialFor(int entry);
   bool buildGroupStarts();
   int groupForBook(int bookEntry) const;
