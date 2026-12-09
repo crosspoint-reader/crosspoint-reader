@@ -112,9 +112,10 @@ class Bitmap {
   // read serves many rows, so a per-row read's ~0.1ms FS-call overhead
   // stops dominating cover-tile draws. Rule: any code that moves the file
   // must drop the window first — parseHeaders(), rewindToData() and
-  // readRowGray() invalidate at entry. rowWindowFailed latches for this
-  // bitmap's lifetime after an allocation failure and falls back to
-  // per-row reads (exact pre-window behavior).
+  // readRowGray() invalidate at entry. The window grows when a reused bitmap
+  // parses wider rows. rowWindowFailed latches until the next parseHeaders()
+  // after an allocation failure and falls back to per-row reads (exact
+  // pre-window behavior).
   mutable RowWindow rowWindow_;
   mutable bool rowWindowFailed = false;
 };

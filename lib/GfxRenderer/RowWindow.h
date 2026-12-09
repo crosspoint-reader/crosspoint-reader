@@ -19,15 +19,20 @@ class RowWindow {
   RowWindow(const RowWindow&) = delete;
   RowWindow& operator=(const RowWindow&) = delete;
 
-  // Idempotent; false retains nothing so the caller can fall back.
+  // Grows the window to at least cap bytes, dropping buffered bytes; a window
+  // already that large is kept. False leaves the window unchanged, too small
+  // for cap, so the caller can fall back.
   bool allocate(const size_t cap) {
-    if (buffer_) return true;
-    buffer_ = new (std::nothrow) uint8_t[cap];
-    if (!buffer_) return false;
+    if (cap <= cap_) return true;
+    auto* const grown = new (std::nothrow) uint8_t[cap];
+    if (!grown) return false;
+    delete[] buffer_;
+    buffer_ = grown;
     cap_ = cap;
+    invalidate();
     return true;
   }
-  bool allocated() const { return buffer_ != nullptr; }
+  size_t capacity() const { return cap_; }
 
   // The file moved (seek, reopen); the buffered bytes no longer match it.
   void invalidate() { len_ = pos_ = 0; }

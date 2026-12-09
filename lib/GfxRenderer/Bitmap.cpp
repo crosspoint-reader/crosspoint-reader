@@ -95,6 +95,7 @@ BmpReaderError Bitmap::parseHeaders() {
   delete fsDitherer;
   fsDitherer = nullptr;
   rowWindow_.invalidate();  // this parse seeks the file; the window no longer matches it
+  rowWindowFailed = false;
   if (!file) return BmpReaderError::FileInvalid;
   if (!file.seek(0)) return BmpReaderError::SeekStartFailed;
 
@@ -207,14 +208,16 @@ BmpReaderError Bitmap::parseHeaders() {
 BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
   // Note: rowBuffer should be pre-allocated by the caller to size 'rowBytes'
   const size_t rowBytesSz = static_cast<size_t>(rowBytes);
-  if (!rowWindowFailed && !rowWindow_.allocated()) {
-    // ~128 rows per refill, clamped so tiny rows stay cheap and huge rows
-    // (wider than the clamp) get one row per read, no worse than unbuffered.
-    const size_t window = rowBytesSz * 128 < 8192 ? rowBytesSz * 128 : 8192;
-    const size_t cap = rowBytesSz > window ? rowBytesSz : window;
+  // ~128 rows per refill, clamped so tiny rows stay cheap and huge rows
+  // (wider than the clamp) get one row per read, no worse than unbuffered.
+  const size_t window = rowBytesSz * 128 < 8192 ? rowBytesSz * 128 : 8192;
+  const size_t cap = rowBytesSz > window ? rowBytesSz : window;
+  if (!rowWindowFailed && rowWindow_.capacity() < cap) {
+    // A reused Bitmap (Home's cover cache) can parse a wider image than the
+    // one that sized the window, so grow it here.
     if (!rowWindow_.allocate(cap)) {
       LOG_ERR("BMP", "OOM: row window (%u bytes), falling back to per-row reads", static_cast<unsigned>(cap));
-      rowWindowFailed = true;  // sticky per-bitmap: don't retry the allocation
+      rowWindowFailed = true;  // per image: parseHeaders() allows a retry
     }
   }
   if (rowWindowFailed) {
