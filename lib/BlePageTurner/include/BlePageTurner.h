@@ -238,6 +238,12 @@ struct Event {
   bool wasRest;  // a release showing the press was the remote's rest frame
 };
 bool pollEvent(Event& event);
+// Text input uses only the keyboard explicitly chosen in Bluetooth settings.
+bool textPeerSelected();
+bool beginTextInput();
+bool textPeerLinked();
+bool readTextPress(uint8_t& usage, uint8_t& modifiers);
+uint32_t pairingPasskey();
 
 // Measurement builds only. The host defines BLE_PAGE_TURNER_PROBE for the injection hook and the
 // radio's heap log lines, BLE_PAGE_TURNER_STACK_PROBE for the start task's stack figure.

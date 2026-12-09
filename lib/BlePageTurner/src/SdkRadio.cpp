@@ -91,7 +91,15 @@ void scan(const uint32_t durationMs) {
 bool connect(const char* addr) { return hid().connect(addr); }
 void disconnect() { hid().disconnect(); }
 void forget(const char* addr) { hid().forget(addr); }
+uint32_t cachedPasskey = 0;
+
 bool takeConnectFailure(char* out, const size_t outLen) { return hid().takeConnectFailure(out, outLen); }
+uint32_t pairingPasskey() {
+  uint32_t next = 0;
+  if (hid().takePairingPasskey(next)) cachedPasskey = next;
+  if (!hid().isConnecting() || hid().isConnected()) cachedPasskey = 0;
+  return cachedPasskey;
+}
 uint8_t bondCount() { return hid().pairedCount(); }
 Peer bond(const uint8_t index) { return peerOf(hid().paired(index).addr, hid().paired(index).name); }
 uint8_t foundCount() { return hid().deviceCount(); }

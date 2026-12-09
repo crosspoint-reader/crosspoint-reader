@@ -27,6 +27,7 @@ bool connect(const char*) { return false; }
 void disconnect() {}
 void forget(const char*) {}
 bool takeConnectFailure(char*, size_t) { return false; }
+uint32_t pairingPasskey() { return 0; }
 uint8_t bondCount() { return 0; }
 Peer bond(uint8_t) { return {"", ""}; }
 uint8_t foundCount() { return 0; }
