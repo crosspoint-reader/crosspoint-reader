@@ -467,6 +467,10 @@ bool EpubReaderActivity::backgroundBuildTick() {
   if (!lock.ownsLock() || overlay != Overlay::None || !backgroundBuildWanted()) return false;
   // A button is down or a page turn is queued: the next loop frames act on it first.
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || !buildTickHeapGate()) return false;
+  // Hold full CPU clock while laying out pages (matching idlePrewarmTick): once
+  // IDLE_POWER_SAVING_MS elapses on ESP32-C3, 10 MHz throttling slows XHTML
+  // parsing by 16x while RenderLock is held.
+  HalPowerManager::Lock powerLock;
   // A build step can lend the framebuffer (image probes), which hands it back white while the
   // panel still shows the page; redraw so nothing is later painted over the blank buffer.
   const uint32_t loansBefore = renderer.frameBufferLoanCount();
