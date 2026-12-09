@@ -36,14 +36,17 @@ uint32_t toLowerLatinImpl(const uint32_t cp) {
 }
 
 // Convert Cyrillic uppercase letters to lowercase
-// Cyrillic uppercase range 0x0410-0x042F maps to lowercase by adding 0x20
-// Special case: Cyrillic capital IO (0x0401) maps to lowercase io (0x0451)
+// Cyrillic uppercase range 0x0410-0x042F maps to lowercase by adding 0x20,
+// extended uppercase 0x0400-0x040F maps by adding 0x50, and Ukrainian Ghe (0x0490 -> 0x0491).
 uint32_t toLowerCyrillicImpl(const uint32_t cp) {
   if (cp >= 0x0410 && cp <= 0x042F) {
     return cp + 0x20;
   }
-  if (cp == 0x0401) {
-    return 0x0451;
+  if (cp >= 0x0400 && cp <= 0x040F) {
+    return cp + 0x50;
+  }
+  if (cp == 0x0490) {
+    return 0x0491;
   }
   return cp;
 }

@@ -367,8 +367,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return board == BoardConfig::Board::XteinkX4 || board == BoardConfig::Board::XteinkX3 ||
            board == BoardConfig::Board::XteinkX3Uc8279;
   }
-  // Power button return from footnotes (1 = enabled, 0 = disabled)
-  uint8_t pwrBtnFootnoteBack = 1;
   // Use book's embedded CSS styles for EPUB rendering (1 = enabled, 0 = disabled)
   uint8_t embeddedStyle = 1;
   // Book-embedded @font-face fonts (PublisherFonts); PSRAM boards only.
@@ -481,6 +479,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
   }
   int getReaderFontId() const;
+  // The reader font nearest pointSize (an SD family has one size).
+  int getReaderFontId(uint8_t pointSize) const;
 
   // Drop the SD font selection and fall back to the built-in family. The reader
   // point size comes back into BUILTIN_READER_POINT_SIZES with it, since that is

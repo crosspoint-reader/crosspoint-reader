@@ -22,21 +22,16 @@ const EpdFont* EpdFontFamily::getFont(const Style style) const {
 void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const Style style) const {
   const auto* font = getFont(style);
   const auto* fallback = fallbackFont(style);
-  font->getTextDimensions(string, w, h, fallback);
-  if (font != fallback && useFallbackOnly()) fallback->getTextDimensions(string, w, h, fallback);
+  font->getTextDimensions(string, w, h, fallback, omitMissingGlyphs);
+  if (font != fallback && useFallbackOnly()) fallback->getTextDimensions(string, w, h, fallback, omitMissingGlyphs);
 }
 
 const EpdFontData* EpdFontFamily::getData(const Style style) const { return getFont(style)->data; }
 
-const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, const Style style) const {
-  const auto* font = glyphFont(cp, style);
-  if (!font) return nullptr;
-  const auto* glyph = font->getGlyph(cp);
-  if (useFallbackOnly() && font != fallbackFont(style)) {
-    font = glyphFont(cp, style);
-    return font ? font->getGlyph(cp) : nullptr;
-  }
-  return glyph;
+std::optional<EpdGlyph> EpdFontFamily::getGlyph(const uint32_t cp, const Style style) const {
+  EpdGlyph scratch;
+  const auto* glyph = getGlyph(cp, scratch, style, nullptr);
+  return glyph ? std::optional<EpdGlyph>(*glyph) : std::nullopt;
 }
 
 bool EpdFontFamily::hasCodepoint(const uint32_t cp, const Style style) const {
@@ -66,18 +61,28 @@ const EpdFont* EpdFontFamily::fallbackFont(const Style style) const {
 }
 
 const EpdFont* EpdFontFamily::glyphFont(const uint32_t cp, const Style style) const {
-  return getFont(style)->fontForCodepoint(cp, fallbackFont(style));
+  return getFont(style)->fontForCodepoint(cp, fallbackFont(style), omitMissingGlyphs);
 }
 
-const EpdGlyph* EpdFontFamily::getGlyphMetrics(const uint32_t cp, EpdGlyph& solidFallback, const Style style,
-                                               const EpdFontData** glyphData) const {
+const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, EpdGlyph& scratch, const Style style,
+                                        GlyphBitmapSource* source) const {
+  return lookup(cp, scratch, style, source, false);
+}
+
+const EpdGlyph* EpdFontFamily::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, const Style style,
+                                               GlyphBitmapSource* source) const {
+  return lookup(cp, scratch, style, source, true);
+}
+
+const EpdGlyph* EpdFontFamily::lookup(const uint32_t cp, EpdGlyph& scratch, const Style style,
+                                      GlyphBitmapSource* source, bool allowSolid) const {
+  const auto read = [&](const EpdFont* font) -> const EpdGlyph* {
+    if (source) source->font = font ? font->data : nullptr;
+    if (!font) return nullptr;
+    auto* index = source ? &source->index : nullptr;
+    return allowSolid ? font->getGlyphMetrics(cp, scratch, index) : font->getGlyph(cp, scratch, index);
+  };
   const auto* font = glyphFont(cp, style);
-  if (!font) return nullptr;
-  const auto* glyph = font->getGlyphMetrics(cp, solidFallback);
-  if (useFallbackOnly() && font != fallbackFont(style)) {
-    font = glyphFont(cp, style);
-    glyph = font ? font->getGlyphMetrics(cp, solidFallback) : nullptr;
-  }
-  if (glyphData && font) *glyphData = font->data;
-  return glyph;
+  const auto* glyph = read(font);
+  return useFallbackOnly() && font != fallbackFont(style) ? read(glyphFont(cp, style)) : glyph;
 }

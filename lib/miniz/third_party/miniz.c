@@ -2895,7 +2895,10 @@ extern "C"
         r->m_dist_from_out_buf_start = dist_from_out_buf_start;
         *pIn_buf_size = pIn_buf_cur - pIn_buf_next;
         *pOut_buf_size = pOut_buf_cur - pOut_buf_next;
-        if ((decomp_flags & (TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32)) && (status >= 0))
+        const mz_uint32 adler32_flags = (decomp_flags & TINFL_FLAG_SKIP_ADLER32)
+                                            ? TINFL_FLAG_COMPUTE_ADLER32
+                                            : (TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32);
+        if ((decomp_flags & adler32_flags) && (status >= 0))
         {
             const mz_uint8 *ptr = pOut_buf_next;
             size_t buf_len = *pOut_buf_size;

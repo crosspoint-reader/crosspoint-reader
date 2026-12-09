@@ -58,7 +58,12 @@ INTERVAL_PRESETS = {
     "ipa-chars":   [(0x0250, 0x02AF), (0x02B0, 0x02FF)],
     "punctuation": [(0x2000, 0x206F)],
     "cjk":         [(0x3000, 0x303F), (0x3040, 0x309F), (0x30A0, 0x30FF),
-                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF)],
+                    (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF),
+                    (0x3190, 0x319F),    # Kanbun reading marks: ㆑ ㆒
+                    (0x31F0, 0x31FF),    # Small katakana for Ainu: ㇰ ㇱ
+                    (0x3300, 0x33FF),    # CJK Compatibility: ㍉ ㎡
+                    (0xFE45, 0xFE46),    # Sesame emphasis dots: ﹅ ﹆
+                    (0x20B9F, 0x20B9F)], # 𠮟, the one jōyō kanji outside the main block
     "hangul":      [(0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F)],
     "cherokee":    [(0x13A0, 0x13FF), (0xAB70, 0xABBF)],
     "tifinagh":    [(0x2D30, 0x2D7F)],
@@ -66,7 +71,10 @@ INTERVAL_PRESETS = {
     # shaping_blob.SCRIPTS) is added below.
     # Symbol blocks commonly seen in scifi/popsci/literary fiction.
 
-    "symbols":     [(0x2070, 0x209F), (0x20A0, 0x20CF), (0x2150, 0x218F),
+    "symbols":     [(0x2070, 0x209F), (0x20A0, 0x20CF),
+                    (0x2100, 0x214F),    # Letterlike Symbols: ℃ №
+                    (0x2150, 0x218F),
+                    (0x2460, 0x24FF),    # Enclosed Alphanumerics: ① ⓪ Ⓐ ⑴
                     (0x2190, 0x21FF), (0x2200, 0x22FF), (0x2500, 0x257F),
                     (0x25A0, 0x25FF), (0x2600, 0x26FF), (0x2700, 0x27BF)],
     # Composite preset for English-language literary fiction including scifi/popsci.
@@ -337,8 +345,28 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
     # Collect raw kerning values in font design units
     raw_kern = {}  # (left_glyph_name, right_glyph_name) -> design_units
 
-    # 1. Legacy kern table
-    if 'kern' in font:
+    # Fonts often ship the same pairs in both the legacy kern table and the
+    # GPOS 'kern' feature (DejaVu Sans does). Shapers use one or the other,
+    # never both, so summing them doubles every pair. Like HarfBuzz, prefer
+    # GPOS; fall back to the legacy table when the GPOS 'kern' feature has no
+    # PairPos lookups (the only kind read below), so fonts whose GPOS kerning
+    # is contextual-only keep their legacy kerning.
+    kern_lookup_indices = set()
+    gpos_has_pairpos = False
+    if 'GPOS' in font:
+        gpos = font['GPOS'].table
+        if gpos.FeatureList:
+            for fr in gpos.FeatureList.FeatureRecord:
+                if fr.FeatureTag == 'kern':
+                    kern_lookup_indices.update(fr.Feature.LookupListIndex)
+        for li in kern_lookup_indices:
+            lookup = gpos.LookupList.Lookup[li]
+            for st in lookup.SubTable:
+                if getattr(st, 'ExtensionLookupType', lookup.LookupType) == 2:
+                    gpos_has_pairpos = True
+
+    # 1. Legacy kern table, only as a fallback
+    if 'kern' in font and not gpos_has_pairpos:
         for subtable in font['kern'].kernTables:
             if hasattr(subtable, 'kernTable'):
                 for (lg, rg), val in subtable.kernTable.items():
@@ -346,13 +374,8 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
                         raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
 
     # 2. GPOS 'kern' feature
-    if 'GPOS' in font:
+    if kern_lookup_indices:
         gpos = font['GPOS'].table
-        kern_lookup_indices = set()
-        if gpos.FeatureList:
-            for fr in gpos.FeatureList.FeatureRecord:
-                if fr.FeatureTag == 'kern':
-                    kern_lookup_indices.update(fr.Feature.LookupListIndex)
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
             for st in lookup.SubTable:
