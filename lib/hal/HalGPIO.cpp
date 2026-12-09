@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <XteinkDetect.h>
+#include <esp_attr.h>
 #include <esp_sleep.h>
 
 #include <atomic>
@@ -17,6 +18,11 @@
 HalGPIO gpio;
 
 namespace {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr uint32_t METALIO_TAP_WAKE_MAGIC = 0x4d545750;
+RTC_NOINIT_ATTR uint32_t metalioTapWakeMarker;
+#endif
+
 constexpr char HW_NAMESPACE[] = "cphw";
 constexpr char NVS_KEY_DEV_OVERRIDE[] = "dev_ovr";  // 0=auto, 1=x4, 2=x3
 constexpr char NVS_KEY_DEV_CACHED[] = "dev_det";    // 0=unknown, 1=x4, 2=x3
@@ -122,6 +128,10 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 }  // namespace
 
 void HalGPIO::begin() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  tapWakeBoot = esp_reset_reason() == ESP_RST_SW && metalioTapWakeMarker == METALIO_TAP_WAKE_MAGIC;
+  metalioTapWakeMarker = 0;
+#endif
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
   BoardConfig::selectDevice(deviceIsX3() ? BoardConfig::Board::XteinkX3 : BoardConfig::Board::XteinkX4);
@@ -397,7 +407,17 @@ bool HalGPIO::coldBootImpliesPowerButton() const {
   return isXteinkDevice() || BoardConfig::isPaperMono() || BoardConfig::isSticky() || BoardConfig::isMetalioEInk4();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+[[noreturn]] void HalGPIO::restartFromTapWake() const {
+  metalioTapWakeMarker = METALIO_TAP_WAKE_MAGIC;
+  esp_restart();
+}
+#endif
+
 HalGPIO::WakeupReason HalGPIO::getWakeupReason() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (tapWakeBoot) return WakeupReason::PowerButton;
+#endif
   const auto wakeupCause = esp_sleep_get_wakeup_cause();
   const auto resetReason = esp_reset_reason();
 

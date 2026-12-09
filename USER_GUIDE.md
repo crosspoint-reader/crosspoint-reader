@@ -92,7 +92,7 @@ If the frontlight doesn't come back on after the device wakes from sleep, check 
 ### Power On / Off
 
 To turn the device on or off, **press and hold the Power button for approximately half a second**.
-In the **[Controls Settings](#363-controls)** you can configure the power button to turn the device off with a short press instead of a long one.
+In the **[Controls Settings](#363-controls)** you can configure a short Power press to put the device to sleep.
 
 To reboot the device (for example after a firmware update or if it's frozen), press and release the Reset button, and then quickly press and hold the Power button for a few seconds.
 
@@ -352,6 +352,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
   - "Page Turn" - A short press in reading mode turns to the next page; a long press turns the device off
   - "Links and Footnotes" - A short press in reading mode opens link selection. If the page has only one link, it opens directly. After following a link, a short press returns to the previous location.
   - "Refresh" - A short press triggers a manual full-screen refresh, useful for clearing ghosting
+
+  On the Metalio E-Ink4 Plus, **Sleep** puts the reader in standby when you tap Power. Tap Power again to wake it. Standby uses battery until you wake it. Hold Power while the reader is awake to turn it off. **Time to Sleep** also turns it off when the timeout expires while the reader is awake.
 
 #### 3.6.4 System
 

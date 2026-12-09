@@ -87,6 +87,42 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 }
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+namespace {
+bool sleepUntilMetalioPowerTap() {
+  using namespace freeink::metalioplus;
+  constexpr uint64_t wakeMask = 1ULL << EXPANDER_INT_GPIO;
+  constexpr uint16_t powerKeyMask = 1u << PIN_POWER_KEY;
+  constexpr unsigned MAX_REJECTED_SLEEPS = 3;
+
+  pinMode(EXPANDER_INT_GPIO, INPUT_PULLUP);
+  if (esp_sleep_enable_ext1_wakeup_io(wakeMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) return false;
+
+  bool powerPressed = false;
+  unsigned rejectedSleeps = 0;
+  for (;;) {
+    uint16_t inputs = 0;
+    if (!readInputs(inputs)) break;
+    powerPressed = (inputs & powerKeyMask) == 0;
+    if (powerPressed || rejectedSleeps == MAX_REJECTED_SLEEPS) break;
+
+    // A new key edge can assert GPIO2 after readInputs(). Resample before
+    // giving up on a busy line, which is also shared with the accelerometer.
+    const auto result = digitalRead(EXPANDER_INT_GPIO) == LOW ? ESP_ERR_SLEEP_REJECT : esp_light_sleep_start();
+    if (result == ESP_OK) {
+      rejectedSleeps = 0;
+    } else if (result == ESP_ERR_SLEEP_REJECT) {
+      ++rejectedSleeps;
+      delay(10);
+    } else {
+      break;
+    }
+  }
+
+  esp_sleep_disable_ext1_wakeup_io(wakeMask);
+  return powerPressed;
+}
+}  // namespace
+
 void HalPowerManager::sleepOnExpanderKey() const {
   // A sleep with no valid wake source could only end with a reset.
   if (esp_sleep_is_valid_wakeup_gpio(freeink::metalioplus::EXPANDER_INT_GPIO) &&
@@ -101,7 +137,8 @@ void HalPowerManager::sleepOnExpanderKey() const {
 }
 #endif
 
-void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton) const {
+void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton,
+                                     [[maybe_unused]] const bool tapToWake) const {
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
   // The frontlight driver and touch share I2C; turn the light off before touch
   // releases the bus. On Picco this also puts the TMA525C to sleep.
@@ -181,6 +218,12 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   // respond: try once more, then fall back to a key-wake deep sleep. The light
   // goes off first because that fallback can end up staying awake.
   Frontlight.setOn(false);
+  if (tapToWake) {
+    using namespace freeink::metalioplus;
+    setOutputs((1u << PIN_MOTOR) | (1u << PIN_AMP_ENABLE), 0);
+    // Catch the press before boot delays, then let normal wake reopen storage.
+    if (sleepUntilMetalioPowerTap()) gpio.restartFromTapWake();
+  }
   freeink::metalioplus::powerOff();
   freeink::metalioplus::powerOff();
   sleepOnExpanderKey();
