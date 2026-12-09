@@ -472,8 +472,9 @@ bool EpubReaderActivity::backgroundBuildTick() {
   // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
   if (!lock.ownsLock() || overlay != Overlay::None || !backgroundBuildWanted()) return false;
   // A button is down or a page turn is queued: the next loop frames act on it first.
-  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || !buildTickHeapGate()) return false;
+  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return false;
   clearNeighborPages();
+  if (!buildTickHeapGate()) return false;
   // A build step can lend the framebuffer (image probes), which hands it back white while the
   // panel still shows the page; redraw so nothing is later painted over the blank buffer.
   const uint32_t loansBefore = renderer.frameBufferLoanCount();
@@ -514,11 +515,11 @@ void EpubReaderActivity::pruneNeighborPages(const int spineIndex, const int curr
   }
 }
 
-void EpubReaderActivity::evictNeighborPagesForRender(const int spineIndex, const int currentPage,
+bool EpubReaderActivity::evictNeighborPagesForRender(const int spineIndex, const int currentPage,
                                                      const uint32_t layoutSig, const bool clearAll) {
   if (clearAll) {
     clearNeighborPages();
-    return;
+    return false;
   }
   pruneNeighborPages(spineIndex, currentPage, layoutSig);
 #ifndef BOARD_HAS_PSRAM
@@ -547,6 +548,9 @@ void EpubReaderActivity::evictNeighborPagesForRender(const int spineIndex, const
     if (victim < 0) break;
     cachedNeighborPages[victim] = {};
   }
+  return ESP.getFreeHeap() >= minFree && ESP.getMaxAllocHeap() >= minMaxAlloc;
+#else
+  return true;
 #endif
 }
 
@@ -2250,20 +2254,27 @@ void EpubReaderActivity::renderBook() {
     }
     pageLoadRetryCount = 0;
 
+    const bool clearForRender = section->isBuilding() || p->hasImages();
+    const bool canCachePage =
+        evictNeighborPagesForRender(currentSpineIndex, section->currentPage, currentSectionLayoutSig, clearForRender);
+
     currentPageVisibleOffset = p->visibleTextOffset;
-    // Copy rather than move footnotes/links so a cached page retains its
-    // interactive metadata if revisited.
-    currentPageFootnotes = p->footnotes;
-    currentPageLinks = p->links;
+    if (canCachePage) {
+      // Copy rather than move footnotes/links only when the page will be cached,
+      // after neighbors have been evicted to relieve heap pressure.
+      currentPageFootnotes = p->footnotes;
+      currentPageLinks = p->links;
+    } else {
+      currentPageFootnotes = std::move(p->footnotes);
+      currentPageLinks = std::move(p->links);
+    }
     currentPageLinkMarginLeft = orientedMarginLeft;
     currentPageLinkMarginTop = orientedMarginTop;
-
-    evictNeighborPagesForRender(currentSpineIndex, section->currentPage, currentSectionLayoutSig, p->hasImages());
 
     const auto start = millis();
     renderContents(p.get(), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
-    if (!section->isBuilding() && !p->hasImages()) {
+    if (canCachePage) {
       storeCachedNeighborPage(currentSpineIndex, section->currentPage, std::move(p));
     }
     lastRenderCompleteMs = millis();
