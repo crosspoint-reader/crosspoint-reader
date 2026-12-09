@@ -101,11 +101,12 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
     levels = plane == Plane::BW ? 0x0e : plane == Plane::GrayMSB ? 0x06 : 0x04;
     if (plane != Plane::BW) clearBits = false;
   }
+  const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
+  const uint8_t activeLevels = paired ? static_cast<uint8_t>(levels | secondLevels) : levels;
 
   const auto paintPixel = [&](int destination, uint8_t ink) __attribute__((always_inline)) {
     paint(target.buffer, destination, ink, levels, clearBits);
     if constexpr (paired) {
-      const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
       paint(secondBuffer, destination, ink, secondLevels, clearBits);
     }
   };
@@ -127,6 +128,76 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
   const int stepX = frame.dxY * strideBits + frame.dxX;
   const int stepY = frame.dyY * strideBits + frame.dyX;
   int rowBit = (frame.y - target.originY) * strideBits + frame.x + clip.left * stepX + clip.top * stepY;
+
+  // Portrait fast path: when glyph X maps to physical Y (stepX == +/-strideBits,
+  // an exact multiple of 8), every pixel in a glyph row shares the exact same
+  // bit mask and advances by a constant byte stride — eliminating per-pixel
+  // shifts, divisions, and clearBits branches.
+  if ((stepX & 7) == 0) {
+    const int byteStepX = stepX / 8;
+    const auto runPortrait = [&](auto&& paintByte) __attribute__((always_inline)) {
+      for (int y = clip.top; y < clip.bottom; ++y, rowBit += stepY) {
+        int source = y * width + clip.left;
+        const uint8_t mask = static_cast<uint8_t>(0x80u >> (rowBit & 7));
+        const int baseByte = rowBit >> 3;
+        uint8_t* dst = target.buffer + baseByte;
+        [[maybe_unused]] uint8_t* msbDst = paired ? (secondBuffer + baseByte) : nullptr;
+        int remaining = clip.right - clip.left;
+        if (twoBit) {
+          while (remaining && (source & 3)) {
+            paintByte(dst, msbDst, 0, mask, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3);
+            ++source;
+            dst += byteStepX;
+            if constexpr (paired) msbDst += byteStepX;
+            --remaining;
+          }
+          while (remaining >= 4) {
+            const uint8_t packed = bitmap[source >> 2];
+            if (packed != 0 && (packed != 0xFF || (activeLevels & 0x08u) != 0)) {
+              paintByte(dst, msbDst, 0, mask, packed >> 6);
+              paintByte(dst, msbDst, byteStepX, mask, (packed >> 4) & 3);
+              paintByte(dst, msbDst, 2 * byteStepX, mask, (packed >> 2) & 3);
+              paintByte(dst, msbDst, 3 * byteStepX, mask, packed & 3);
+            }
+            source += 4;
+            dst += 4 * byteStepX;
+            if constexpr (paired) msbDst += 4 * byteStepX;
+            remaining -= 4;
+          }
+        }
+        while (remaining--) {
+          const uint8_t ink = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
+                                     : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
+          paintByte(dst, msbDst, 0, mask, ink);
+          ++source;
+          dst += byteStepX;
+          if constexpr (paired) msbDst += byteStepX;
+        }
+      }
+    };
+    if (clearBits) {
+      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask,
+                                         uint8_t ink) __attribute__((always_inline)) {
+        const uint8_t bit = static_cast<uint8_t>(1u << ink);
+        const uint8_t clearMask = static_cast<uint8_t>(~mask);
+        if (levels & bit) d[off] &= clearMask;
+        if constexpr (paired) {
+          if (secondLevels & bit) m[off] &= clearMask;
+        }
+      });
+    } else {
+      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask,
+                                         uint8_t ink) __attribute__((always_inline)) {
+        const uint8_t bit = static_cast<uint8_t>(1u << ink);
+        if (levels & bit) d[off] |= mask;
+        if constexpr (paired) {
+          if (secondLevels & bit) m[off] |= mask;
+        }
+      });
+    }
+    return;
+  }
+
   for (int y = clip.top; y < clip.bottom; ++y, rowBit += stepY) {
     int source = y * width + clip.left;
     int destination = rowBit;
@@ -141,10 +212,15 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
       }
       while (remaining >= 4) {
         const uint8_t packed = bitmap[source >> 2];
-        paintPixel(destination, packed >> 6);
-        paintPixel(destination + stepX, (packed >> 4) & 3);
-        paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
-        paintPixel(destination + 3 * stepX, packed & 3);
+        // Skip empty 4-pixel runs (bit 0 is always 0 for 2bpp glyphs), and during
+        // overlay grayscale passes skip solid-black interior runs (0xFF = four
+        // ink-3 pixels, ignored when bit 3 of activeLevels is 0).
+        if (packed != 0 && (packed != 0xFF || (activeLevels & 0x08u) != 0)) {
+          paintPixel(destination, packed >> 6);
+          paintPixel(destination + stepX, (packed >> 4) & 3);
+          paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
+          paintPixel(destination + 3 * stepX, packed & 3);
+        }
         source += 4;
         destination += 4 * stepX;
         remaining -= 4;

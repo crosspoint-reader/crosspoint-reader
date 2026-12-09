@@ -569,18 +569,11 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
 }
 
 template <TextRotation rotation = TextRotation::None>
-static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
-                           const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
-                           const bool pixelState, const EpdFontFamily::Style style) {
+static void renderCharGlyph(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode, const EpdGlyph* glyph,
+                            const GlyphBitmapSource& source, int cursorX, int cursorY, const bool pixelState) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
-  EpdGlyph scratch;
-  GlyphBitmapSource source;
-  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
   const auto* fontData = source.font;
-  if (!glyph) {
-    if (!fontFamily.hasGlyphFallback()) LOG_ERR("GFX", "No glyph for codepoint %d", cp);
-    return;
-  }
+  if (!glyph || !fontData) return;
 
   const bool is2Bit = fontData->is2Bit;
   const uint8_t width = glyph->width;
@@ -626,6 +619,20 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
     frame = {cursorX + left, cursorY - top, 1, 0, 0, 1};
   }
   renderer.drawGlyphBitmap(bitmap, width, height, frame, is2Bit, renderMode, pixelState);
+}
+
+template <TextRotation rotation = TextRotation::None>
+static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
+                           const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
+                           const bool pixelState, const EpdFontFamily::Style style) {
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
+  if (!glyph) {
+    if (!fontFamily.hasGlyphFallback()) LOG_ERR("GFX", "No glyph for codepoint %d", cp);
+    return;
+  }
+  renderCharGlyph<rotation>(renderer, renderMode, glyph, source, cursorX, cursorY, pixelState);
 }
 
 // Draw an unscaled glyph placed by a logical frame. Equivalent to calling
@@ -784,21 +791,6 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
 void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
                                  const char* renderedText, const bool shapedText, const bool black,
                                  const EpdFontFamily::Style style, const int8_t tracking) const {
-  // Baseline from the resolved font; when the string was redirected to the
-  // fallback, the caller positioned this line with the REQUESTED font's
-  // metrics (row bands, icon centering), so center the fallback's line box
-  // inside the requested font's line box instead of letting a taller/shorter
-  // fallback hang below or float above the row's visual center.
-  int yPos = y + getFontAscenderSize(resolvedFontId);
-  if (resolvedFontId != fontId) {
-    yPos += (getLineHeight(fontId) - getLineHeight(resolvedFontId)) / 2;
-  }
-  int lastBaseX = x;
-  int lastBaseLeft = 0;
-  int lastBaseWidth = 0;
-  int lastBaseTop = 0;
-  int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
-
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
@@ -814,6 +806,20 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     return;
   }
   const auto& font = fontIt->second;
+  // Baseline from the resolved font; when the string was redirected to the
+  // fallback, the caller positioned this line with the REQUESTED font's
+  // metrics (row bands, icon centering), so center the fallback's line box
+  // inside the requested font's line box instead of letting a taller/shorter
+  // fallback hang below or float above the row's visual center.
+  int yPos = y + font.getData(EpdFontFamily::REGULAR)->ascender;
+  if (resolvedFontId != fontId) {
+    yPos += (getLineHeight(fontId) - font.getData(EpdFontFamily::REGULAR)->advanceY) / 2;
+  }
+  int lastBaseX = x;
+  int lastBaseLeft = 0;
+  int lastBaseWidth = 0;
+  int lastBaseTop = 0;
+  int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   // Batch-load SD UI glyphs before the loop so a label uses one prewarm pass.
   if (resolvedFontId != fontId || font.hasGlyphFallback()) {
     ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
@@ -859,7 +865,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
     const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     EpdGlyph scratch;
-    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style);
+    GlyphBitmapSource source;
+    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style, &source);
     // Neither the UI font nor its built-in fallback covers cp.
     if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
@@ -892,6 +899,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     } else if (isSmallCap && !fromSmallFont) {
       renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, scaledGlyph::SMALL_CAPS_SCALE_NUM,
                        scaledGlyph::SMALL_CAPS_SCALE_DEN);
+    } else if (glyph && source.font && !source.font->vectorBitmapHandler) {
+      renderCharGlyph<TextRotation::None>(*this, renderMode, glyph, source, lastBaseX + dx, yPos + dy, black);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
