@@ -25,11 +25,16 @@ class Xtc {
   std::string cachePath;
   std::unique_ptr<xtc::XtcParser> parser;
   bool loaded;
+  xtc::XtcError lastError = xtc::XtcError::OK;
 
  public:
+  static std::string cachePathFor(const std::string& filepath, const std::string& cacheDir) {
+    return cacheDir + "/xtc_" + std::to_string(std::hash<std::string>{}(filepath));
+  }
+
   explicit Xtc(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)), loaded(false) {
     // Create cache key based on filepath (same as Epub)
-    cachePath = cacheDir + "/xtc_" + std::to_string(std::hash<std::string>{}(this->filepath));
+    cachePath = cachePathFor(this->filepath, cacheDir);
   }
   ~Xtc() = default;
 
@@ -63,6 +68,9 @@ class Xtc {
   std::string getCoverBmpPath() const;
   bool generateCoverBmp() const;
   // Thumbnail support (for Continue Reading card)
+  // Loads the archive and verifies page 0 is drawable, writing `.nocover` only
+  // on deterministic format/header/empty-page failures.
+  bool prepareThumbCover();
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height) const;

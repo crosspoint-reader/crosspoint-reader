@@ -136,4 +136,18 @@ TEST(XtcParser, TruncatedFirstPageKeepsContainerDepth) {
   EXPECT_EQ(parser.loadPage(0, buffer, sizeof(buffer)), 0u);
 }
 
+TEST(XtcParser, DeterministicFormatErrorClassification) {
+  EXPECT_TRUE(isDeterministicFormatError(XtcError::INVALID_MAGIC));
+  EXPECT_TRUE(isDeterministicFormatError(XtcError::INVALID_VERSION));
+  EXPECT_TRUE(isDeterministicFormatError(XtcError::CORRUPTED_HEADER));
+  EXPECT_TRUE(isDeterministicFormatError(XtcError::PAGE_OUT_OF_RANGE));
+
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::OK));
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::FILE_NOT_FOUND));
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::READ_ERROR));
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::WRITE_ERROR));
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::MEMORY_ERROR));
+  EXPECT_FALSE(isDeterministicFormatError(XtcError::DECOMPRESSION_ERROR));
+}
+
 }  // namespace
