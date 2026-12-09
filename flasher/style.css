@@ -1,0 +1,59 @@
+:root {
+  --ink: #1d1d1f;
+  --muted: #6b6b70;
+  --line: #e3e1dc;
+  --paper: #faf9f6;
+  --card: #ffffff;
+  --accent: #b4442f;
+  --ok: #1f7a4d;
+  --fail: #b3261e;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+body { margin: 0; line-height: 1.5; }
+header, main, footer { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 32px; }
+h1 { font-size: 1.7rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 12px; }
+.sub, .muted, footer { color: var(--muted); }
+footer { font-size: 0.85rem; padding-bottom: 32px; }
+a { color: var(--accent); }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin: 16px 0;
+}
+.card.warn, .warn { border-color: var(--fail); color: var(--fail); }
+ol { margin: 0; padding-left: 20px; }
+
+.release { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.release:last-child { border-bottom: 0; }
+.notes { margin: 6px 0 0 24px; white-space: pre-wrap; font-family: inherit; font-size: 0.9rem; color: var(--muted); }
+
+.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.action-box p { margin: 6px 0 0; font-size: 0.9rem; color: var(--muted); }
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  width: 100%;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+progress { width: 100%; height: 14px; }
+.result { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-weight: 600; }
+.result.ok { background: #e6f4ec; color: var(--ok); }
+.result.fail { background: #fbeaea; color: var(--fail); }
+details { margin-top: 12px; }
+#log { max-height: 220px; overflow: auto; background: #f3f2ee; padding: 10px; font-size: 0.8rem; }

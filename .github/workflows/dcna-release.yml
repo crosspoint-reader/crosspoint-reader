@@ -55,7 +55,7 @@ jobs:
         run: |
           pip install -q pytest
           python3 -m pytest test/dcna -q
-          node --test flasher/
+          node --test flasher/core.test.mjs
 
       - name: Install uv
         if: steps.ver.outputs.skip == 'false'
@@ -139,6 +139,16 @@ jobs:
           name: dcna-bundle
           path: bundle
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Bundle esptool-js for the flasher
+        working-directory: flasher
+        run: |
+          npm ci --no-audit --no-fund
+          npm run vendor
+
       - name: Create tag and GitHub Release
         run: |
           set -euo pipefail
@@ -165,8 +175,9 @@ jobs:
             git -C site checkout --orphan gh-pages
             git -C site rm -rfq .
           fi
-          cp -r flasher/. site/
-          rm -f site/*.test.mjs
+          mkdir -p site/vendor
+          cp flasher/index.html flasher/style.css flasher/app.js flasher/core.js site/
+          cp flasher/vendor/esptool.js site/vendor/
           touch site/.nojekyll
           mkdir -p "site/firmware/${VERSION}"
           cp bundle/dist/* "site/firmware/${VERSION}/"

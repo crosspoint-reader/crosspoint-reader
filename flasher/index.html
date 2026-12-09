@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nạp firmware CrossPoint · Metalio E-Ink4-Plus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Nạp firmware CrossPoint</h1>
+    <p class="sub">Bản tùy biến DCNA cho máy Metalio E-Ink4-Plus (chip ESP32-S31)</p>
+  </header>
+
+  <main>
+    <section id="unsupported" class="card warn" hidden>
+      <h2>Trình duyệt này không nạp được</h2>
+      <p>Trình duyệt này không hỗ trợ nạp qua USB. Hãy mở trang bằng <strong>Chrome</strong> hoặc <strong>Edge</strong> trên máy tính.</p>
+    </section>
+
+    <div id="app">
+      <section class="card">
+        <h2>1. Chọn phiên bản</h2>
+        <div id="releases"><p class="muted">Đang tải danh sách…</p></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Cắm máy vào máy tính</h2>
+        <ol>
+          <li>Dùng cáp USB-C <strong>có truyền dữ liệu</strong> (cáp chỉ sạc sẽ không thấy máy).</li>
+          <li>Bấm một nút ở bước 3, trình duyệt sẽ hỏi chọn cổng USB: chọn cổng của máy đọc sách rồi bấm <em>Kết nối</em>.</li>
+          <li>Nếu không thấy cổng nào, hoặc báo lỗi kết nối: tắt máy (giữ nút nguồn), rồi <strong>giữ phím Xác nhận (BOOT)</strong> trong lúc bật máy hoặc cắm cáp, và thử lại.</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>3. Chọn việc cần làm</h2>
+        <div class="actions">
+          <div class="action-box">
+            <button id="btn-backup" class="secondary">Sao lưu toàn bộ</button>
+            <p>Lưu nguyên 16 MB firmware đang chạy thành một file. <strong>Làm việc này trước lần cài đầu tiên</strong> để có thể quay về CrossPink.</p>
+          </div>
+          <div class="action-box">
+            <button id="btn-full" class="action primary">Cài đầy đủ</button>
+            <p>Xóa bộ nhớ trong và cài bản đã chọn. Dùng khi chuyển từ CrossPink sang, hoặc khi máy bị lỗi. Sách trên thẻ SD giữ nguyên.</p>
+          </div>
+          <div class="action-box">
+            <button id="btn-update" class="action">Cập nhật</button>
+            <p>Chỉ thay firmware, giữ nguyên cài đặt và WiFi. Dùng khi máy đã chạy bản DCNA.</p>
+          </div>
+          <div class="action-box">
+            <button id="btn-restore" class="secondary">Khôi phục từ file sao lưu</button>
+            <p>Ghi lại file do nút <em>Sao lưu toàn bộ</em> tạo ra (đúng 16 MB).</p>
+            <input id="restore-file" type="file" accept=".bin" hidden>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Tiến trình</h2>
+        <p id="progress-label" class="muted">Chưa bắt đầu</p>
+        <progress id="progress-bar" max="100" value="0"></progress>
+        <div id="result" class="result" hidden></div>
+        <details>
+          <summary>Nhật ký chi tiết</summary>
+          <pre id="log"></pre>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <p>Mã nguồn: <a href="https://github.com/tuongsupra/crosspoint-reader/tree/m4p-custom">tuongsupra/crosspoint-reader</a> (nhánh m4p-custom), dựa trên <a href="https://github.com/crosspoint-reader/crosspoint-reader">CrossPoint Reader</a>.</p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
