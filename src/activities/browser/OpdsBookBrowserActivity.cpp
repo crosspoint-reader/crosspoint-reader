@@ -39,6 +39,10 @@
 namespace fui = freeink::ui;
 
 namespace {
+// Staging path for the "Server filename" format (one download runs at a time).
+constexpr char OPDS_STAGING_DIR[] = "/.crosspoint/tmp";
+constexpr char OPDS_STAGING_FILE[] = "/.crosspoint/tmp/opds-download.epub";
+
 constexpr unsigned long GO_HOME_MS = 1000;
 // ACTION_PAGE values: which pagination link a tab follows.
 constexpr int16_t PAGE_FIRST = 0;
@@ -552,8 +556,14 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     }
     downloadUrl = resolved;
   }
-  const std::string filename = downloadDestination(book);
-  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), filename.c_str());
+  std::string filename = downloadDestination(book);
+  // The server's file name is known only once the response arrives, so stage
+  // the book in a hidden folder and move it into place afterwards.
+  const bool serverFilename =
+      static_cast<OpdsFilenameFormat>(SETTINGS.opdsFilenameFormat) == OpdsFilenameFormat::ServerFilename &&
+      Storage.ensureDirectoryExists(OPDS_STAGING_DIR);
+  const std::string downloadPath = serverFilename ? std::string(OPDS_STAGING_FILE) : filename;
+  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), downloadPath.c_str());
 
   // The selected book data is now copied into the download URL, filename, and
   // status line. Reclaim the catalog while TLS owns its record buffers; reload
@@ -569,7 +579,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
       const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth(downloadUrl);
       std::vector<HttpDownloader::Header> headers = dlAuth.headers;
       if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
-      result = downloadFile(downloadUrl, filename, dlAuth.username, dlAuth.password, headers);
+      result = downloadFile(downloadUrl, downloadPath, dlAuth.username, dlAuth.password, headers);
     }
     if (attempt != 0 || result != HttpDownloader::UNAUTHORIZED || HttpDownloader::lastStatus() != 401 ||
         HttpDownloader::lastAnswerRedirected() ||
@@ -595,6 +605,15 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     if (!authenticated) break;
   }
 
+  if (result == HttpDownloader::OK && serverFilename) {
+    const std::string name = opdsServerFilename(HttpDownloader::lastContentDisposition(), downloadUrl);
+    if (!name.empty()) filename.replace(filename.rfind('/') + 1, std::string::npos, name);
+    if (!Storage.replaceFile(downloadPath.c_str(), filename.c_str())) {
+      LOG_ERR("OPDS", "Failed to move download to %s", filename.c_str());
+      Storage.remove(downloadPath.c_str());
+      result = HttpDownloader::FILE_ERROR;
+    }
+  }
   if (result == HttpDownloader::OK && !verifyAndRegisterEpub(filename)) return;
   finishDownload(result);
 }

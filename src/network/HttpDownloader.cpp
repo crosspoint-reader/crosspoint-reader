@@ -37,6 +37,8 @@ void applyCommonClientSetup(freeink::SecureHttpClient& http) {
 int g_lastStatus = 0;
 // Whether the last answer came from another origin than the request started at.
 bool g_lastRedirected = false;
+// Content-Disposition of the last successful GET response ("" when absent).
+std::string g_lastContentDisposition;
 
 // All HTTP(S) fetches go through wolfSSL (the firmware's only TLS stack: it
 // speaks TLS 1.3 and reads large bodies reliably). Plain-http URLs still use a
@@ -51,9 +53,25 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
   freeink::FetchOptions options;
   options.redirectToHttp = downgradeRedirectsToHttp;
   bool answeredBySameOrigin = true;
+  g_lastContentDisposition.clear();
+  // fetchResumable hides response headers, but the client it configures is
+  // alive while its 2xx body reaches the sink, so read the header there.
+  freeink::SecureHttpClient* current = nullptr;
+  bool headerRead = false;
+  freeink::FetchSink headerSink = sink;
+  headerSink.write = [&](const uint8_t* data, size_t len) {
+    if (!headerRead && current) {
+      headerRead = true;
+      std::string value = current->getHeader("content-disposition");
+      if (!value.empty()) g_lastContentDisposition = std::move(value);  // a resumed 206 may omit it
+    }
+    return sink.write(data, len);
+  };
   const freeink::FetchResult result = freeink::fetchResumable(
       url, options,
       [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
+        current = &http;
+        headerRead = false;
         answeredBySameOrigin = sameOrigin;
         applyCommonClientSetup(http);
         // Credentials and caller headers stay with the starting origin; a
@@ -65,7 +83,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
         LOG_DBG("HTTP", "wolfSSL GET: %s (heap %u, max block %u)", url.c_str(), (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
       },
-      sink, [cancelFlag] { return cancelFlag && *cancelFlag; });
+      headerSink, [cancelFlag] { return cancelFlag && *cancelFlag; });
   if (bytesOut) *bytesOut = result.bytes;
   // FetchResult::status is -1 when no response arrived (bad URL, DNS, connect, TLS).
   g_lastStatus = result.status < 0 ? 0 : result.status;
@@ -93,6 +111,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
 int HttpDownloader::lastStatus() { return g_lastStatus; }
 
 bool HttpDownloader::lastAnswerRedirected() { return g_lastRedirected; }
+
+const std::string& HttpDownloader::lastContentDisposition() { return g_lastContentDisposition; }
 
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username,
                               const std::string& password, const std::vector<Header>& headers) {

@@ -50,6 +50,72 @@ TEST(OpdsFilename, UnknownFormatValueFallsBackToAuthorTitle) {
   EXPECT_EQ(opdsBookFilename("J. Doe", "My Book", bogus), "J. Doe - My Book.epub");
 }
 
+TEST(OpdsFilename, ServerFilenameFormatFallsBackToAuthorTitle) {
+  // Used when the response does not name the file.
+  EXPECT_EQ(opdsBookFilename("J. Doe", "My Book", OpdsFilenameFormat::ServerFilename), "J. Doe - My Book.epub");
+}
+
+TEST(OpdsServerFilename, QuotedFilename) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"My Book.epub\"", ""), "My Book.epub");
+}
+
+TEST(OpdsServerFilename, TokenFilenameAndCaseInsensitiveName) {
+  EXPECT_EQ(opdsServerFilename("attachment; FileName=book_42.epub; size=1234", ""), "book_42.epub");
+}
+
+TEST(OpdsServerFilename, ExtendedFilenameWinsAndIsDecoded) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"fallback.epub\"; filename*=UTF-8''%E2%82%AC%20rates.epub", ""),
+            "\xE2\x82\xAC rates.epub");
+  EXPECT_EQ(opdsServerFilename("attachment; filename*=UTF-8'en'Caf%C3%A9.epub", ""), "Caf\xC3\xA9.epub");
+}
+
+TEST(OpdsServerFilename, PlainFilenameIsNotPercentDecoded) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"100%25 done.epub\"", ""), "100%25 done.epub");
+}
+
+TEST(OpdsServerFilename, EscapedQuoteAndSemicolonInsideQuotes) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"A \\\"B\\\"; C.epub\"", ""), "A _B_; C.epub");
+}
+
+TEST(OpdsServerFilename, AddsEpubExtension) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"Some Book\"", ""), "Some Book.epub");
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"Some Book.EPUB\"", ""), "Some Book.epub");
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"Some Book.kepub.epub\"", ""), "Some Book.kepub.epub");
+}
+
+TEST(OpdsServerFilename, DirectoryPartsAreDropped) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"../../etc/My Book.epub\"", ""), "My Book.epub");
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"C:\\\\books\\\\My Book.epub\"", ""), "My Book.epub");
+}
+
+TEST(OpdsServerFilename, IllegalCharactersAreSanitized) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"A:B*C?.epub\"", ""), "A_B_C_.epub");
+}
+
+TEST(OpdsServerFilename, UnusableNameFallsThrough) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"...\"", ""), "");
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\".epub\"", ""), "");
+  EXPECT_EQ(opdsServerFilename("attachment", ""), "");
+  EXPECT_EQ(opdsServerFilename("", ""), "");
+}
+
+TEST(OpdsServerFilename, UrlSegmentUsedOnlyWhenItIsAnEpub) {
+  EXPECT_EQ(opdsServerFilename("", "https://example.com/books/My%20Book.epub?token=abc#x"), "My Book.epub");
+  EXPECT_EQ(opdsServerFilename("", "https://example.com/download/42/epub/42"), "");
+  EXPECT_EQ(opdsServerFilename("", "https://example.com"), "");
+  EXPECT_EQ(opdsServerFilename("", "https://example.com/"), "");
+}
+
+TEST(OpdsServerFilename, HeaderWinsOverUrl) {
+  EXPECT_EQ(opdsServerFilename("inline; filename=\"Header.epub\"", "https://example.com/Url.epub"), "Header.epub");
+  EXPECT_EQ(opdsServerFilename("attachment; filename=\"...\"", "https://example.com/Url.epub"), "Url.epub");
+}
+
+TEST(OpdsServerFilename, LongNameKeepsExtension) {
+  const std::string name = opdsServerFilename("attachment; filename=\"" + std::string(200, 'a') + ".epub\"", "");
+  EXPECT_EQ(name, std::string(100, 'a') + ".epub");
+}
+
 TEST(PluginFilename, PreservesWebDavExtension) {
   const std::string name = "Shadow Divers (Robert Kurson) (z-library.sk, 1lib.sk, z-lib.sk).epub";
   EXPECT_EQ(StringUtils::sanitizeFilenamePreservingExtension(name), name);
