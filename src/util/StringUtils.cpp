@@ -32,6 +32,7 @@ std::string sanitizeFilenameRange(const std::string& name, const size_t endOffse
   while (text < rangeEnd) {
     const auto* cpStart = text;
     uint32_t cp = utf8NextCodepoint(&text);
+    if (cp == 0) break;  // the decoder does not advance past NUL
 
     if (cp == '/' || cp == '\\' || cp == ':' || cp == '*' || cp == '?' || cp == '"' || cp == '<' || cp == '>' ||
         cp == '|') {
