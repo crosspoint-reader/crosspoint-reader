@@ -692,3 +692,5 @@ STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
 STR_POWER_DOUBLE_CLICK: "Double click"
 
 STR_DCNA_UPDATE_VIA_WEB_MSG: "DCNA builds update from the web flasher: tuongsupra.github.io/crosspoint-reader"
+STR_DCNA_MARGIN_H: "Left/right margin"
+STR_DCNA_MARGIN_V: "Top/bottom margin"
