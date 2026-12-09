@@ -90,3 +90,42 @@ test("runPlan surfaces a write failure as a Vietnamese error", async () => {
   const io = fakeIo({ failWriteAt: 2 });
   await assert.rejects(runPlan(buildPlan(manifest, "full"), io), /Ghi thất bại.*0x8000/);
 });
+
+import { FlasherError, verifyReadBack, updateBlockReason, friendlyError, failOnDisconnect } from "./core.js";
+
+const md5 = (bytes) => createHash("md5").update(bytes).digest("hex");
+
+test("verifyReadBack accepts matching device MD5 and rejects a corrupt read", () => {
+  const data = new Uint8Array([1, 2, 3]);
+  assert.doesNotThrow(() => verifyReadBack(data, md5(data), md5));
+  assert.throws(() => verifyReadBack(data, md5(new Uint8Array([1, 2, 4])), md5), /MD5/);
+});
+
+test("updateBlockReason blocks a different partition table or bootloader", () => {
+  const pt = new Uint8Array(3072).fill(1);
+  const boot = new Uint8Array([9, 9, 9]);
+  const same = { devicePartitions: pt, releasePartitions: new Uint8Array(pt), deviceBootloader: boot, releaseBootloader: new Uint8Array(boot) };
+  assert.equal(updateBlockReason(same), null);
+  assert.match(updateBlockReason({ ...same, releasePartitions: new Uint8Array(3072) }), /Cài đầy đủ/);
+  assert.match(updateBlockReason({ ...same, releaseBootloader: new Uint8Array([9, 9, 8]) }), /bootloader.*Cài đầy đủ/);
+});
+
+test("friendlyError keeps flasher messages and wraps transport errors in Vietnamese", () => {
+  assert.equal(friendlyError(new FlasherError("Thông báo riêng")), "Thông báo riêng");
+  assert.match(friendlyError(new Error("Serial data stream stopped")), /^Mất kết nối.*Kiểm tra cáp.*\(Serial data stream stopped\)/);
+});
+
+test("failOnDisconnect rejects fast when the device is unplugged", async () => {
+  let fire;
+  const never = new Promise(() => {});
+  const p = failOnDisconnect(never, (cb) => { fire = cb; return () => {}; });
+  fire();
+  await assert.rejects(p, (err) => err instanceof FlasherError && /rút cáp|mất kết nối/i.test(err.message));
+});
+
+test("failOnDisconnect passes the result through and unsubscribes", async () => {
+  let unsubscribed = false;
+  const v = await failOnDisconnect(Promise.resolve(7), () => () => { unsubscribed = true; });
+  assert.equal(v, 7);
+  assert.equal(unsubscribed, true);
+});

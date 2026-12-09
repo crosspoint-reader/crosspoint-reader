@@ -4,9 +4,39 @@
 export const CHIP = "ESP32-S31";
 const PARTITION_TABLE_BYTES = 3072;
 
+// Errors whose message is already written for the user (Vietnamese, with what to do next).
+export class FlasherError extends Error {}
+
+const RETRY = "Kiểm tra cáp USB, bật lại máy rồi bấm lại.";
+
+export function friendlyError(err) {
+  if (err instanceof FlasherError) return err.message;
+  return `Mất kết nối hoặc lỗi giao tiếp với máy. ${RETRY} (${err?.message ?? err})`;
+}
+
+// Rejects as soon as subscribe() reports a disconnect; subscribe(cb) returns an unsubscribe function.
+export async function failOnDisconnect(promise, subscribe) {
+  let unsubscribe = () => {};
+  const unplugged = new Promise((_, reject) => {
+    unsubscribe = subscribe(() => reject(new FlasherError(`Máy đã bị rút cáp hoặc mất kết nối giữa chừng. ${RETRY}`)));
+  });
+  try {
+    return await Promise.race([promise, unplugged]);
+  } finally {
+    unsubscribe();
+  }
+}
+
+// Compares what was read over serial with the MD5 the device computes over the same flash range.
+export function verifyReadBack(data, deviceMd5, md5) {
+  if (md5(data) !== deviceMd5) {
+    throw new FlasherError(`Dữ liệu đọc về bị lỗi (MD5 không khớp với máy). File sao lưu này không dùng được. ${RETRY}`);
+  }
+}
+
 export function assertChip(chipName) {
   if (chipName !== CHIP) {
-    throw new Error(`Thiết bị không phải ${CHIP} (đọc được: ${chipName || "không rõ"}). Không ghi gì.`);
+    throw new FlasherError(`Thiết bị không phải ${CHIP} (đọc được: ${chipName || "không rõ"}). Không ghi gì.`);
   }
 }
 
@@ -22,13 +52,13 @@ function toHex(buffer) {
 export async function verifyBytes(bytes, expectedSha256) {
   const actual = toHex(await globalThis.crypto.subtle.digest("SHA-256", bytes));
   if (actual !== expectedSha256) {
-    throw new Error("File tải về bị hỏng (SHA-256 không khớp). Tải lại trang và thử lại.");
+    throw new FlasherError("File tải về bị hỏng (SHA-256 không khớp). Tải lại trang và thử lại.");
   }
 }
 
 export function checkRestoreFile(size, flashSize) {
   if (size !== flashSize) {
-    throw new Error(
+    throw new FlasherError(
       `File sao lưu phải đúng 16 MB (${flashSize} byte), file này có ${size} byte. Hãy chọn file do nút "Sao lưu toàn bộ" tạo ra.`,
     );
   }
@@ -42,6 +72,20 @@ export function canUpdate(devicePartitionTable, releasePartitionTable) {
     if (devicePartitionTable[i] !== releasePartitionTable[i]) return false;
   }
   return true;
+}
+
+const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+// Update keeps the bootloader on the device, so it is only safe when the device already runs
+// this layout and this bootloader (it must match the app's ESP-IDF). Returns null when allowed.
+export function updateBlockReason({ devicePartitions, releasePartitions, deviceBootloader, releaseBootloader }) {
+  if (!canUpdate(devicePartitions, releasePartitions)) {
+    return "Máy đang chạy firmware khác (ví dụ CrossPink) nên không cập nhật được. Hãy dùng Cài đầy đủ.";
+  }
+  if (!sameBytes(deviceBootloader, releaseBootloader)) {
+    return "Bản này cần bootloader mới, chế độ Cập nhật không thay bootloader. Hãy dùng Cài đầy đủ (nhớ Sao lưu trước).";
+  }
+  return null;
 }
 
 const hex = (n) => `0x${n.toString(16)}`;
@@ -61,14 +105,14 @@ export async function runPlan(plan, io, onStep = () => {}) {
     try {
       await io.erase();
     } catch (err) {
-      throw new Error(`Xóa bộ nhớ thất bại: ${err.message}. Kiểm tra cáp rồi bấm Cài đầy đủ lại.`);
+      throw new FlasherError(`Xóa bộ nhớ thất bại: ${err.message}. Kiểm tra cáp rồi bấm Cài đầy đủ lại.`);
     }
   }
   for (const p of payloads) {
     try {
       await io.write(p.bytes, p.offset, (f) => onStep(`Ghi ${p.file}`, f));
     } catch (err) {
-      throw new Error(`Ghi thất bại ở ${p.file} (${hex(p.offset)}): ${err.message}. Kiểm tra cáp rồi bấm Cài đầy đủ lại.`);
+      throw new FlasherError(`Ghi thất bại ở ${p.file} (${hex(p.offset)}): ${err.message}. Kiểm tra cáp rồi bấm Cài đầy đủ lại.`);
     }
   }
   return "done";

@@ -18,6 +18,14 @@ def update_index(index: dict, entry: dict, keep: int = KEEP) -> tuple:
     return {"releases": releases[:keep]}, dropped
 
 
+def already_published(tag_exists: bool, site_index_text: str, version: str) -> bool:
+    """True only when both the release tag and the flasher site have this version."""
+    if not tag_exists or not site_index_text.strip():
+        return False
+    releases = json.loads(site_index_text).get("releases", [])
+    return any(r.get("version") == version for r in releases)
+
+
 def changelog_top(text: str) -> tuple:
     """Version and notes of the first '## X.Y.Z' section."""
     match = re.search(r"^## (\d+\.\d+\.\d+)[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -33,13 +41,17 @@ def main(argv=None) -> None:
     sub.add_argument("--changelog", type=Path, help="print 'version<TAB>notes-file' for the top entry")
     parser.add_argument("--entry-json", help="release entry to add (with --site-dir)")
     parser.add_argument("--notes-out", type=Path, help="where to write notes (with --changelog)")
+    parser.add_argument("--tag-exists", action="store_true", help="with --changelog: the release tag exists")
+    parser.add_argument("--site-index", type=Path, help="with --changelog: gh-pages firmware/index.json, if any")
     args = parser.parse_args(argv)
 
     if args.changelog:
         version, notes = changelog_top(args.changelog.read_text(encoding="utf-8"))
         if args.notes_out:
             args.notes_out.write_text(notes + "\n", encoding="utf-8")
-        print(version)
+        site_text = args.site_index.read_text(encoding="utf-8") if args.site_index and args.site_index.is_file() else ""
+        skip = already_published(args.tag_exists, site_text, version)
+        print(f"version={version}\nskip={'true' if skip else 'false'}")
         return
 
     fw_dir = args.site_dir / "firmware"

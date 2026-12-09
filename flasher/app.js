@@ -1,10 +1,15 @@
 // UI and Web Serial for the DCNA web flasher. Flashing logic lives in core.js.
-import { ESPLoader, Transport } from "./vendor/esptool.js";
-import { assertChip, buildPlan, runPlan, checkRestoreFile, canUpdate } from "./core.js";
+import { ESPLoader, Transport, SparkMD5 } from "./vendor/esptool.js";
+import {
+  FlasherError, assertChip, buildPlan, runPlan, checkRestoreFile, updateBlockReason,
+  verifyReadBack, friendlyError, failOnDisconnect,
+} from "./core.js";
 
 const BAUD = 921600;
 const PARTITION_OFFSET = 0x8000;
 const PARTITION_BYTES = 3072;
+
+const md5hex = (bytes) => SparkMD5.ArrayBuffer.hash(bytes.slice().buffer);
 
 const $ = (id) => document.getElementById(id);
 const state = { releases: [], manifest: null, manifestBase: "", busy: false };
@@ -72,7 +77,7 @@ async function selectRelease(i) {
 
 async function fetchFile(name) {
   const res = await fetch(state.manifestBase + name, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Không tải được ${name} (HTTP ${res.status})`);
+  if (!res.ok) throw new FlasherError(`Không tải được ${name} (HTTP ${res.status}). Tải lại trang rồi thử lại.`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -94,7 +99,12 @@ async function withDevice(job) {
     await loader.main();
     assertChip(loader.chip.CHIP_NAME);
     log(`Đã kết nối: ${loader.chip.CHIP_NAME}`);
-    const message = await job(loader);
+    const onDisconnect = (cb) => {
+      const handler = (e) => { if (e.target === port) cb(); };
+      navigator.serial.addEventListener("disconnect", handler);
+      return () => navigator.serial.removeEventListener("disconnect", handler);
+    };
+    const message = await failOnDisconnect(job(loader), onDisconnect);
     await loader.after("hard_reset");
     progress("Xong", 1);
     showResult(true, message);
@@ -102,8 +112,8 @@ async function withDevice(job) {
     if (err?.name === "NotFoundError") {
       progress("Chưa chọn cổng USB", 0);
     } else {
-      log(`LỖI: ${err.message}`);
-      showResult(false, `Thất bại: ${err.message}`);
+      log(`LỖI: ${err?.message ?? err}`);
+      showResult(false, `Thất bại: ${friendlyError(err)}`);
     }
   } finally {
     try {
@@ -126,6 +136,7 @@ function ioFor(loader) {
         eraseAll: false,
         compress: true,
         reportProgress: (_i, written, total) => onProgress(written / total),
+        calculateMD5Hash: md5hex,
       }),
   };
 }
@@ -140,11 +151,14 @@ async function flash(mode) {
   await withDevice(async (loader) => {
     if (mode === "update") {
       progress("Kiểm tra firmware đang chạy…", 0);
-      const device = await loader.readFlash(PARTITION_OFFSET, PARTITION_BYTES);
-      const release = await fetchFile("partitions.bin");
-      if (!canUpdate(device, release)) {
-        throw new Error("Máy đang chạy firmware khác (ví dụ CrossPink) nên không cập nhật được. Hãy dùng Cài đầy đủ.");
-      }
+      const boot = m.full.find((e) => e.file === "bootloader.bin");
+      const reason = updateBlockReason({
+        devicePartitions: await loader.readFlash(PARTITION_OFFSET, PARTITION_BYTES),
+        releasePartitions: await fetchFile("partitions.bin"),
+        deviceBootloader: await loader.readFlash(boot.offset, boot.size),
+        releaseBootloader: await fetchFile("bootloader.bin"),
+      });
+      if (reason) throw new FlasherError(reason);
     }
     await runPlan(buildPlan(m, mode), ioFor(loader), progress);
     return mode === "full"
@@ -158,6 +172,8 @@ async function backup() {
     const size = 16 * 1024 * 1024;
     progress("Đang đọc toàn bộ 16 MB (khoảng 3–6 phút, đừng rút cáp)…", 0);
     const data = await loader.readFlash(0, size, (_p, done, total) => progress("Đang sao lưu…", done / total));
+    progress("Đang kiểm tra bản sao lưu…", 1);
+    verifyReadBack(data, await loader.flashMd5sum(0, size), md5hex);
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "").replace(/^(\d{8})/, "$1-");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));

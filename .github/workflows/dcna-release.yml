@@ -41,14 +41,15 @@ jobs:
         id: ver
         run: |
           set -euo pipefail
-          version="$(python3 scripts/dcna/update_site_index.py --changelog docs/dcna/CHANGELOG.md --notes-out notes.md)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git rev-parse -q --verify "refs/tags/dcna-v$version" >/dev/null; then
-            echo "Tag dcna-v$version already exists; nothing to release."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+          version="$(sed -n 's/^## \([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' docs/dcna/CHANGELOG.md | head -n1)"
+          tag_flag=""
+          if git rev-parse -q --verify "refs/tags/dcna-v$version" >/dev/null; then tag_flag="--tag-exists"; fi
+          git show origin/gh-pages:firmware/index.json > site-index.json 2>/dev/null || : > site-index.json
+          # Skips only when both the release and the flasher site have this version,
+          # so a run that failed half way can be re-run.
+          python3 scripts/dcna/update_site_index.py --changelog docs/dcna/CHANGELOG.md \
+            --notes-out notes.md $tag_flag --site-index site-index.json >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
       - name: Host tests
         if: steps.ver.outputs.skip == 'false'
@@ -149,18 +150,6 @@ jobs:
           npm ci --no-audit --no-fund
           npm run vendor
 
-      - name: Create tag and GitHub Release
-        run: |
-          set -euo pipefail
-          cd bundle/dist
-          zip -q "../crosspoint-dcna-${VERSION}-m4p-full.zip" ./*
-          cp firmware.bin "../crosspoint-dcna-${VERSION}-m4p-firmware.bin"
-          cd ..
-          gh release create "dcna-v${VERSION}" \
-            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "DCNA ${VERSION} (Metalio E-Ink4-Plus)" --notes-file dist-notes.md \
-            "crosspoint-dcna-${VERSION}-m4p-full.zip" "crosspoint-dcna-${VERSION}-m4p-firmware.bin"
-
       - name: Update gh-pages flasher site
         run: |
           set -euo pipefail
@@ -192,5 +181,25 @@ jobs:
           )"
           python3 scripts/dcna/update_site_index.py --site-dir site --entry-json "$entry"
           git -C site add -A
-          git -C site commit -qm "site: dcna-v${VERSION}"
-          git -C site push origin gh-pages
+          if git -C site diff --cached --quiet; then
+            echo "gh-pages already has dcna-v${VERSION}."
+          else
+            git -C site commit -qm "site: dcna-v${VERSION}"
+            git -C site push origin gh-pages
+          fi
+
+      - name: Create tag and GitHub Release
+        run: |
+          set -euo pipefail
+          cd bundle/dist
+          zip -q "../crosspoint-dcna-${VERSION}-m4p-full.zip" ./*
+          cp firmware.bin "../crosspoint-dcna-${VERSION}-m4p-firmware.bin"
+          cd ..
+          if gh release view "dcna-v${VERSION}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release dcna-v${VERSION} already exists."
+            exit 0
+          fi
+          gh release create "dcna-v${VERSION}" \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "DCNA ${VERSION} (Metalio E-Ink4-Plus)" --notes-file dist-notes.md \
+            "crosspoint-dcna-${VERSION}-m4p-full.zip" "crosspoint-dcna-${VERSION}-m4p-firmware.bin"

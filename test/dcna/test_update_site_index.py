@@ -43,3 +43,11 @@ def test_cli_removes_dropped_firmware_dirs(tmp_path):
     assert (site / "firmware" / "0.0.2").exists()
     saved = json.loads((site / "firmware" / "index.json").read_text())
     assert saved["releases"][0]["version"] == "0.1.0"
+
+
+def test_skip_only_when_tag_exists_and_site_lists_version():
+    listed = json.dumps({"releases": [{"version": "0.1.0"}]})
+    assert usi.already_published(True, listed, "0.1.0") is True
+    assert usi.already_published(True, json.dumps({"releases": []}), "0.1.0") is False  # site update failed last time
+    assert usi.already_published(True, "", "0.1.0") is False  # no gh-pages yet
+    assert usi.already_published(False, listed, "0.1.0") is False  # release step failed last time

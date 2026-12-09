@@ -2,13 +2,17 @@
 
 Trang nạp firmware: **https://tuongsupra.github.io/crosspoint-reader/**. Mở bằng Chrome hoặc Edge trên máy tính.
 
-## 0. Bật GitHub Pages (làm một lần)
+## 0. Bật GitHub Actions và GitHub Pages (làm một lần)
+
+Repo fork tắt GitHub Actions cho đến khi chủ repo bật lên:
+
+1. Vào repo `tuongsupra/crosspoint-reader` → tab **Actions** → bấm **I understand my workflows, go ahead and enable them**.
 
 Sau lần phát hành đầu tiên (nhánh `gh-pages` đã có):
 
-1. Vào repo `tuongsupra/crosspoint-reader` → **Settings** → **Pages**.
-2. Mục **Source** chọn **Deploy from a branch**, nhánh **gh-pages**, thư mục **/ (root)** → **Save**.
-3. Chờ 1–2 phút rồi mở địa chỉ trang nạp ở trên.
+2. Vào **Settings** → **Pages**.
+3. Mục **Source** chọn **Deploy from a branch**, nhánh **gh-pages**, thư mục **/ (root)** → **Save**.
+4. Chờ 1–2 phút rồi mở địa chỉ trang nạp ở trên.
 
 ## 1. Lần đầu chuyển từ CrossPink sang
 
