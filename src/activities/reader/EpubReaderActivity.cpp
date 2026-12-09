@@ -2422,7 +2422,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
               tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tGrayRender - tDisplay, tWait - tGrayRender,
               tGrayWrite - tWait, tGrayDisplay - tGrayWrite, tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1);
     } else {
-      auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
+      const size_t stripBytes = static_cast<size_t>(gwBytes) * STRIP_ROWS;
+      auto scratch = makeUniqueNoThrow<uint8_t[]>(stripBytes);
+      constexpr size_t PAIR_STRIP_FREE_RESERVE = 24 * 1024;
+      constexpr size_t PAIR_STRIP_MAX_ALLOC_RESERVE = 4 * 1024;
+      const bool pairStripAllowed =
+          scratch && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4()) &&
+          ESP.getFreeHeap() >= stripBytes + PAIR_STRIP_FREE_RESERVE &&
+          ESP.getMaxAllocHeap() >= stripBytes + PAIR_STRIP_MAX_ALLOC_RESERVE;
+      auto scratchMsb = pairStripAllowed ? makeUniqueNoThrow<uint8_t[]>(stripBytes) : nullptr;
       renderer.waitRefreshComplete();
       if (!scratch) {
         LOG_ERR("ERS", "OOM: grayscale strip scratch (%d bytes); skipping AA this page", gwBytes * STRIP_ROWS);
@@ -2441,27 +2449,44 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
           ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
         }
       } else {
-        renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-        for (int y = 0; y < gh; y += STRIP_ROWS) {
-          const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
-          renderer.beginStripTarget(scratch.get(), y, rows);
-          renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
-          renderGrayscalePass();
-          renderer.endStripTarget();
-          renderer.writeGrayscalePlaneStrip(true, scratch.get(), y, rows);
-        }
-        const auto tGrayLsb = millis();
+        unsigned long tGrayLsb = tDisplay;
+        unsigned long tGrayMsb = tDisplay;
+        if (scratchMsb) {
+          renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+          for (int y = 0; y < gh; y += STRIP_ROWS) {
+            const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
+            renderer.beginGrayPairTarget(scratch.get(), scratchMsb.get(), rows, y);
+            renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
+            renderGrayscalePass();
+            renderer.endStripTarget();
+            renderer.writeGrayscalePlaneStrip(true, scratch.get(), y, rows);
+            renderer.writeGrayscalePlaneStrip(false, scratchMsb.get(), y, rows);
+          }
+          tGrayLsb = millis();
+          tGrayMsb = tGrayLsb;
+        } else {
+          renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+          for (int y = 0; y < gh; y += STRIP_ROWS) {
+            const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
+            renderer.beginStripTarget(scratch.get(), y, rows);
+            renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
+            renderGrayscalePass();
+            renderer.endStripTarget();
+            renderer.writeGrayscalePlaneStrip(true, scratch.get(), y, rows);
+          }
+          tGrayLsb = millis();
 
-        renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-        for (int y = 0; y < gh; y += STRIP_ROWS) {
-          const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
-          renderer.beginStripTarget(scratch.get(), y, rows);
-          renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
-          renderGrayscalePass();
-          renderer.endStripTarget();
-          renderer.writeGrayscalePlaneStrip(false, scratch.get(), y, rows);
+          renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+          for (int y = 0; y < gh; y += STRIP_ROWS) {
+            const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
+            renderer.beginStripTarget(scratch.get(), y, rows);
+            renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
+            renderGrayscalePass();
+            renderer.endStripTarget();
+            renderer.writeGrayscalePlaneStrip(false, scratch.get(), y, rows);
+          }
+          tGrayMsb = millis();
         }
-        const auto tGrayMsb = millis();
 
         renderer.displayGrayBuffer();
         renderer.setRenderMode(GfxRenderer::BW);
