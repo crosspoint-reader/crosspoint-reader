@@ -23,3 +23,7 @@ inline Utf8TextScan utf8ScanText(const char* text) {
   }
   return scan;
 }
+
+inline bool utf8NeedsVisualTransform(const Utf8TextScan& scan, const bool rtlBaseDirection) {
+  return scan.rtl || rtlBaseDirection || scan.tokenPlanes || scan.complexScript;
+}

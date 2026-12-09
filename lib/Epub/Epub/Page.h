@@ -125,9 +125,31 @@ class PageBorderBox final : public PageElement {
   void renderBackground(GfxRenderer& renderer, int xOffset, int yOffset) const;
 };
 
-struct PageLineInkBounds {
-  int32_t top = 0;
-  int32_t bottom = 0;
+// Geometry for one page render, shared by the base and all grayscale passes.
+class PageGuidelines {
+  friend class Page;
+  struct Row {
+    int16_t top;
+    int16_t bottom;
+    int16_t y;
+    bool eligible;
+  };
+  struct Obstacle {
+    int16_t left;
+    int16_t right;
+    int16_t top;
+    int16_t bottom;
+    bool splitGuide;
+  };
+  std::unique_ptr<Row[]> rows;
+  std::unique_ptr<Obstacle[]> obstacles;
+  size_t rowCount = 0;
+  size_t obstacleCount = 0;
+  int left = 0;
+  int right = 0;
+
+ public:
+  void render(const GfxRenderer& renderer) const;
 };
 
 class Page {
@@ -174,12 +196,9 @@ class Page {
   }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
-  void renderWithGuidelines(GfxRenderer& renderer, int fontId, int xOffset, int yOffset,
-                            const PageLineInkBounds* lineInkBounds, size_t lineInkBoundsCount, int bodyX, int bodyY,
-                            int bodyWidth, int bodyHeight) const;
-  size_t lineCount() const;
-  void fillLineInkBounds(const GfxRenderer& renderer, int fontId, int yOffset, PageLineInkBounds* bounds,
-                         size_t capacity) const;
+  // Use the same origin and orientation as the subsequent render passes.
+  PageGuidelines prepareGuidelines(const GfxRenderer& renderer, int fontId, int bodyX, int bodyY, int bodyWidth,
+                                   int bodyHeight) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   void renderWithImagePlaceholders(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) const;

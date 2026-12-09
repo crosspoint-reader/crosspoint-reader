@@ -919,12 +919,14 @@ extern "C"
     /* TINFL_FLAG_HAS_MORE_INPUT: If set, there are more input bytes available beyond the end of the supplied input buffer. If clear, the input buffer contains all remaining input. */
     /* TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF: If set, the output buffer is large enough to hold the entire decompressed stream. If clear, the output buffer is at least the size of the dictionary (typically 32KB). */
     /* TINFL_FLAG_COMPUTE_ADLER32: Force adler-32 checksum computation of the decompressed bytes. */
+    /* TINFL_FLAG_SKIP_ADLER32: Skip implicit zlib checksum verification unless TINFL_FLAG_COMPUTE_ADLER32 is set. */
     enum
     {
         TINFL_FLAG_PARSE_ZLIB_HEADER = 1,
         TINFL_FLAG_HAS_MORE_INPUT = 2,
         TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF = 4,
-        TINFL_FLAG_COMPUTE_ADLER32 = 8
+        TINFL_FLAG_COMPUTE_ADLER32 = 8,
+        TINFL_FLAG_SKIP_ADLER32 = 16
     };
 
     /* High level decompression functions: */

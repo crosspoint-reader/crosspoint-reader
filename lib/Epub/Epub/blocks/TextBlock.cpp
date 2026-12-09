@@ -1,6 +1,7 @@
 #include "TextBlock.h"
 
 #include <BidiUtils.h>
+#include <EpdFontData.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -245,6 +246,21 @@ bool TextBlock::hasVisibleText() const {
   return false;
 }
 
+namespace {
+struct FocusPrefix {
+  // ParsedText caps the bold prefix at nine UTF-8 codepoints.
+  char text[40];
+  static_assert(sizeof(text) >= 9 * 4 + 1);
+  size_t length;
+
+  FocusPrefix(const char* word, const size_t wordLength, const uint8_t boundary)
+      : length(std::min({static_cast<size_t>(boundary), wordLength, sizeof(text) - 1})) {
+    memcpy(text, word, length);
+    text[length] = '\0';
+  }
+};
+}  // namespace
+
 void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
                           int& bottom) const {
   if (!isValid || numWords == 0) {
@@ -271,66 +287,27 @@ void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, 
       wordY += ascender / 4;
     }
 
-    const uint8_t focusBytes = focusBoundary(i);
-    const bool hasFocusSplit = focusBytes > 0;
-    const char* renderedWord = hasFocusSplit ? wordText(i) : displayForm(i);
-    if (!renderedWord) renderedWord = wordText(i);
-    const auto* wordStart = reinterpret_cast<const unsigned char*>(renderedWord);
-    const auto* cursor = wordStart;
-    bool wordMeasured = false;
-    while (const uint32_t sourceCp = utf8NextCodepoint(&cursor)) {
-      const bool boldFocusPrefix = hasFocusSplit && cursor - wordStart <= focusBytes;
-      const uint32_t cp = (style & EpdFontFamily::SMALL_CAPS) != 0 ? utf8SmallCapsUpper(sourceCp) : sourceCp;
-      const int scale256 = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0
-                               ? 128
-                               : ((style & EpdFontFamily::SMALL_CAPS) != 0 && cp != sourceCp ? 192 : 256);
-      const auto glyphStyle = boldFocusPrefix ? static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD) : style;
-      int32_t advanceFP = 0;
-      int glyphTop = 0;
-      int glyphHeight = 0;
-      int glyphLeft = 0;
-      int glyphWidth = 0;
-      if (!renderer.getCodepointMetrics(wordFont, cp, glyphStyle, advanceFP, glyphTop, glyphHeight, glyphLeft,
-                                        glyphWidth)) {
-        hasUnmeasuredGlyph = true;
-        continue;
-      }
-
-      const int baseline = wordY + renderer.getFontAscenderSize(wordFont);
-      const int scaledTop = glyphTop * scale256 / 256;
-      const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
-      top = std::min(top, baseline - scaledTop - 1);
-      bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
-      wordMeasured = true;
+    const char* word = wordText(i);
+    const auto baseDir =
+        static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
+    const auto measure = [&](const int id, const int textY, const GfxRenderer::LaidOutText& text,
+                             const EpdFontFamily::Style textStyle, const BidiUtils::BidiBaseDir dir) {
+      if (!renderer.extendTextInkBounds(id, textY, text, textStyle, dir, top, bottom)) hasUnmeasuredGlyph = true;
+    };
+    if (const uint8_t boundary = focusBoundary(i); boundary > 0) {
+      const FocusPrefix prefix(word, wordTextLen(i), boundary);
+      measure(wordFont, wordY, {prefix.text, nullptr}, static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD),
+              baseDir);
+      measure(wordFont, wordY, {word + prefix.length, nullptr}, style, baseDir);
+    } else {
+      measure(wordFont, wordY, laidOutWord(i), style, baseDir);
     }
-    if (!wordMeasured) hasUnmeasuredGlyph = true;
 
     if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
 
     if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
         (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
-      const int rubyY = wordY - ascender;
-      const int rubyBaseline = rubyY + renderer.getFontAscenderSize(fontId);
-      const auto* rubyCursor = reinterpret_cast<const unsigned char*>(rubyTexts[i].c_str());
-      bool rubyMeasured = false;
-      while (const uint32_t cp = utf8NextCodepoint(&rubyCursor)) {
-        int32_t advanceFP = 0;
-        int glyphTop = 0;
-        int glyphHeight = 0;
-        int glyphLeft = 0;
-        int glyphWidth = 0;
-        if (!renderer.getCodepointMetrics(fontId, cp, EpdFontFamily::SUP, advanceFP, glyphTop, glyphHeight, glyphLeft,
-                                          glyphWidth)) {
-          hasUnmeasuredGlyph = true;
-          continue;
-        }
-        const int scaledTop = glyphTop / 2;
-        const int scaledHeight = (glyphHeight + 1) / 2;
-        top = std::min(top, rubyBaseline - scaledTop - 1);
-        bottom = std::max(bottom, rubyBaseline - scaledTop + scaledHeight + 1);
-        rubyMeasured = true;
-      }
-      if (!rubyMeasured) hasUnmeasuredGlyph = true;
+      measure(fontId, wordY - ascender, {rubyTexts[i].c_str(), nullptr}, EpdFontFamily::SUP, baseDir);
     }
   }
 
@@ -353,6 +330,25 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
+  // not once per word.
+  const int rubyShift = getRubyShift(ascender);
+
+  // Grayscale strip passes render the whole page once per strip band, and each
+  // out-of-band word would still run shaping and measurement before the
+  // per-glyph cull drops it. Skip the entire line when its ink cannot reach the
+  // active band; the query is always true outside strip mode, so full-page
+  // passes are unaffected. Ruby hangs above the line top by its shift, and the
+  // band below covers a full descent margin, so it over-approximates the ink.
+  // A CenterRaised combining mark is lifted until its bottom clears the base
+  // glyph's top by MIN_GAP_PX (raiseAboveBase), and a mark's ink can reach the
+  // ascender, so line ink can rise that far above the line top too. The box
+  // spans the full width: a negative text-indent puts ink left of x, and in
+  // portrait the strip bands run along logical X.
+  const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
+    return;
+  }
 
   // Resolve ruby positions. Layout (extractLine) has already reserved extraStartOffset on the
   // left and extraEndOffset on the right, so the centered rubyX is always within the page margins.
@@ -468,10 +464,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     }
   };
 
-  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
-
   for (uint16_t i = 0; i < numWords; i++) {
     const char* word = wordText(i);
     const uint8_t boundary = focusBoundary(i);
@@ -498,24 +490,14 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
     if (boundary > 0) {
       // Place the logical prefix on the right for RTL words. Each run is reordered by drawText.
-      // The bold prefix is bounded to 9 codepoints by the clamp on targetBoldChars in
-      // ParsedText::addWord; 9 UTF-8 codepoints occupy at most 9 * 4 = 36 bytes, +1 for null = 37.
-      // The split offset is computed at cache-creation time to avoid font metric lookups at render time.
-      static constexpr size_t MAX_FOCUS_PREFIX_BYTES = 9 * 4 + 1;
-      char boldBuf[40];
-      static_assert(sizeof(boldBuf) >= MAX_FOCUS_PREFIX_BYTES,
-                    "boldBuf too small for max focus prefix (9 codepoints * 4 UTF-8 bytes + null)");
+      const FocusPrefix prefix(word, wordTextLen(i), boundary);
       const auto boldStyle = static_cast<EpdFontFamily::Style>(currentStyle | EpdFontFamily::BOLD);
-      const size_t boldLen =
-          std::min<size_t>({static_cast<size_t>(boundary), static_cast<size_t>(wordTextLen(i)), sizeof(boldBuf) - 1});
-      memcpy(boldBuf, word, boldLen);
-      boldBuf[boldLen] = '\0';
       // Numeric runs keep LTR order even inside an RTL paragraph. Match layout.
       const bool rtl = BidiUtils::startsWithRtl(word);
       const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
       const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
-      renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, prefixX, wordY, prefix.text, true, boldStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, word + prefix.length, true, currentStyle, baseDir, tracking);
     } else {
       renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking);
     }

@@ -861,16 +861,25 @@ void Dictionary::stemVariants(const std::string& word, std::vector<std::string>&
   }
 }
 
+std::string Dictionary::lowerCased(const std::string& word) {
+  std::string out;
+  out.reserve(word.size());
+  const auto* p = reinterpret_cast<const unsigned char*>(word.c_str());
+  while (*p) utf8AppendCodepoint(utf8ToLower(utf8NextCodepoint(&p)), out);
+  return out;
+}
+
 bool Dictionary::lookup(const char* word, std::string& definitionOut, std::string& matchedHeadwordOut,
                         LookupResult* outResult) {
   const auto setResult = [outResult](LookupResult r) {
     if (outResult) *outResult = r;
   };
   setResult(LookupResult::NotFound);
-  // cleanWord plus three stem variants can retain five input-sized buffers,
-  // including growth of a concatenated variant. Keep the viewer intact on OOM.
+  // cleanWord, its lowercase copy and three stem variants can retain six
+  // input-sized buffers, including growth of a concatenated variant. Keep the
+  // viewer intact on OOM.
   const size_t wordBytes = word ? strlen(word) + 1 : 1;
-  const size_t workingBytes = 5 * wordBytes + 6 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
+  const size_t workingBytes = 6 * wordBytes + 7 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
   const auto heap = HalMemory::getDefaultHeap();
   if (heap.freeBytes < workingBytes || heap.largestBlockBytes < 2 * wordBytes) {
     LOG_ERR("DICT", "Low heap for lookup (%u byte working set)", static_cast<unsigned>(workingBytes));
@@ -921,6 +930,28 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       if (!group.empty() && !group.lowMemory()) {
         groupFromSynonyms = true;
         matchedHeadwordOut = cleaned;
+      }
+    }
+
+    // The index compare folds ASCII only, so a capitalized Greek, Cyrillic or
+    // accented Latin word (the first word of a sentence) is retried in lowercase.
+    if (group.empty() && !group.lowMemory()) {
+      const std::string lowered = lowerCased(cleaned);
+      if (lowered != cleaned) {
+        bool loweredReadError = false;
+        locateAll(session, lowered.c_str(), group, &loweredReadError);
+        searchFailed = searchFailed || loweredReadError;
+        if (!group.empty() && !group.lowMemory()) {
+          matchedHeadwordOut = group.front().headword.get();
+        } else if (group.empty() && !group.lowMemory() && hasSyn) {
+          bool synonymReadError = false;
+          locateSynonyms(session, lowered.c_str(), group, &synonymReadError);
+          searchFailed = searchFailed || synonymReadError;
+          if (!group.empty() && !group.lowMemory()) {
+            groupFromSynonyms = true;
+            matchedHeadwordOut = lowered;
+          }
+        }
       }
     }
 
