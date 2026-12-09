@@ -1,6 +1,7 @@
 #include "TextBlock.h"
 
 #include <BidiUtils.h>
+#include <EpdFontData.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -253,8 +254,11 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // active band; the query is always true outside strip mode, so full-page
   // passes are unaffected. Ruby hangs above the line top by its shift, and the
   // band below covers a full descent margin, so it over-approximates the ink.
-  if (!renderer.glyphIntersectsStrip(x, y - rubyShift, x + renderer.getScreenWidth(),
-                                     y + rubyShift + 2 * ascender)) {
+  // A CenterRaised combining mark is lifted until its bottom clears the base
+  // glyph's top by MIN_GAP_PX (raiseAboveBase), and a mark's ink can reach the
+  // ascender, so line ink can rise that far above the line top too.
+  const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
+  if (!renderer.glyphIntersectsStrip(x, y - topOverhang, x + renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
     return;
   }
 
