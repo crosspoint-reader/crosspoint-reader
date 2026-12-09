@@ -49,7 +49,6 @@ target_compile_definitions(image_scalar_converters PRIVATE CROSSPOINT_ACCELERATE
   JpegToFramebufferConverter=ScalarJpegToFramebufferConverter)
 target_link_libraries(image_scalar_converters PRIVATE crosspoint_test_common PUBLIC image_decoders_host)
 
-find_package(ZLIB REQUIRED)
 add_executable(ImageCacheReplayTest ImageCacheReplayTest.cpp ImageScalingTest.cpp ImagePackedWriterTest.cpp
   ${REPO_ROOT}/test/gif_support/GifFramebufferTest.cpp
   ${converters}/ImageDecoderFactory.cpp
@@ -70,5 +69,5 @@ add_executable(ImageCacheReplayTest ImageCacheReplayTest.cpp ImageScalingTest.cp
 target_include_directories(ImageCacheReplayTest PRIVATE ${image_test_includes})
 target_compile_definitions(ImageCacheReplayTest PRIVATE CROSSPOINT_ACCELERATED_IMAGES=1)
 target_link_libraries(ImageCacheReplayTest PRIVATE
-  crosspoint_test_common GTest::gtest_main animatedgif_host image_scalar_converters ZLIB::ZLIB)
+  crosspoint_test_common GTest::gtest_main animatedgif_host image_scalar_converters)
 gtest_discover_tests(ImageCacheReplayTest)

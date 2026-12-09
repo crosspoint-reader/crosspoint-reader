@@ -1,6 +1,7 @@
 #include <zlib.h>
 
 #include <array>
+#include <cstdint>
 #include <iterator>
 
 #include "Epub/converters/JpegToFramebufferConverter.h"
@@ -44,13 +45,22 @@ Bytes makeRgbPng(int width, int height) {
       raw.insert(raw.end(), pixel.begin(), pixel.end());
     }
   }
-  uLongf size = compressBound(raw.size());
-  Bytes compressed(size);
-  if (compress(compressed.data(), &size, raw.data(), raw.size()) != Z_OK) {
-    ADD_FAILURE() << "Failed to compress PNG fixture";
+  if (raw.size() > UINT16_MAX) {
+    ADD_FAILURE() << "PNG fixture exceeds one stored DEFLATE block";
     return {};
   }
-  compressed.resize(size);
+  const auto size = static_cast<uint16_t>(raw.size());
+  const auto inverseSize = static_cast<uint16_t>(~size);
+  // zlib header and final stored block; LEN and NLEN are little-endian.
+  Bytes compressed{0x78,
+                   0x01,
+                   0x01,
+                   static_cast<uint8_t>(size),
+                   static_cast<uint8_t>(size >> 8),
+                   static_cast<uint8_t>(inverseSize),
+                   static_cast<uint8_t>(inverseSize >> 8)};
+  compressed.insert(compressed.end(), raw.begin(), raw.end());
+  appendBe32(compressed, adler32(1, raw.data(), size));
   appendChunk(png, "IDAT", compressed);
   appendChunk(png, "IEND", {});
   return png;
