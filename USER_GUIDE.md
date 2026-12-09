@@ -276,7 +276,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Noto Sans" (default) - Google's sans-serif font
   - Installed SD card families
 
-- **Reader Font Size**: Choose a point size. Built-in and direct TTF/OTF/TTC fonts offer 12, 14, 16, and 18 pt. A `.cpfont` family offers the sizes installed for that family.
+- **Reader Font Size**: Choose a point size. The built-in font offers 12, 14, 16, and 18 pt. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -684,6 +684,10 @@ This feature can be disabled in the **[Controls Settings](#363-controls)** to he
 ### Auto Page Turn
 
 Auto Page Turn automatically advances pages at a set interval, useful for hands-free reading. This feature can be enabled and configured from the **[Reader Menu](#5-reader-menu)** while reading an EPUB.
+
+### Pinch to Change Font Size (Metalio E-Ink4-Plus only)
+
+With touch reader controls on, spread two fingers apart on an EPUB page to step up to the next installed font size, or pinch them together to step down. The size is saved like the **Reader Font Size** setting.
 
 ### Tilt Page Turn (X3 only)
 

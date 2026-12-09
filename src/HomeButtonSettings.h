@@ -29,3 +29,17 @@ inline bool isSetting(uint8_t CrossPointSettings::* field) {
   return field == FIELDS[0] || field == FIELDS[1] || field == FIELDS[2];
 }
 }  // namespace home_button
+
+// The Metalio E-Ink4-Plus side shortcut key takes the same actions.
+namespace shortcut_button {
+inline constexpr StrId GESTURE_LABELS[] = {StrId::STR_SHORTCUT_BUTTON_TAP, StrId::STR_SHORTCUT_BUTTON_DOUBLE_TAP,
+                                           StrId::STR_SHORTCUT_BUTTON_LONG_PRESS};
+inline constexpr uint8_t CrossPointSettings::* FIELDS[] = {&CrossPointSettings::shortcutButtonTapAction,
+                                                           &CrossPointSettings::shortcutButtonDoubleTapAction,
+                                                           &CrossPointSettings::shortcutButtonLongPressAction};
+inline constexpr const char* KEYS[] = {"shortcutButtonTapAction", "shortcutButtonDoubleTapAction",
+                                       "shortcutButtonLongPressAction"};
+inline bool isSetting(uint8_t CrossPointSettings::* field) {
+  return field == FIELDS[0] || field == FIELDS[1] || field == FIELDS[2];
+}
+}  // namespace shortcut_button

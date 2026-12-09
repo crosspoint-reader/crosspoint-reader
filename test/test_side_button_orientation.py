@@ -31,6 +31,7 @@ struct HalGPIO {
   bool wasPressed(uint8_t b) const { return pressed == b; }
   bool wasReleased(uint8_t b) const { return pressed == b; }
   bool isPressed(uint8_t b) const { return pressed == b; }
+  bool wasPinch(float&) const { return false; }
   bool isPowerButtonPhysicallyPressed() const { return isPressed(BTN_POWER); }
 };
 """
@@ -43,6 +44,7 @@ namespace fui = freeink::ui;
 namespace BoardConfig {
   bool onePage = false;
   bool isOnePage() { return onePage; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 #define private public
 #include "MappedInputManager.h"

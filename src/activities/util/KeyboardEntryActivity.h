@@ -62,6 +62,31 @@ class KeyboardEntryActivity : public Activity {
   // the headroom. Two generations of 16-byte entries: 256 bytes for the eight
   // extra slots, no heap.
   freeink::ui::InteractionBuffer<56> interactions;
+  // Tap flash on a wall clock (not FreeInkApp's frame countdown: a second
+  // fast tap would arm after the countdown cleared, so its key never paints;
+  // and a burst re-arms before the clear frame runs, leaving the previous
+  // key flashed). loop() arms it on key activation and clears it when the
+  // hold expires; every repaint in between paints the armed key in its
+  // flash style.
+  bool flashArmed = false;
+  unsigned long flashArmedAt = 0;
+  bool flashRectValid = false;  // the armed flash's key rect is known
+  freeink::ui::Rect flashRect{};
+  // Repaint accounting across loop() (main task) and render() (render
+  // task): a tap owes the screen a full pass (the typed character must
+  // reach the glass), and render() takes the window path only when no full
+  // pass is owed — a tap and its expiry can coalesce into one render while
+  // the render task was blocked in a long pass, and that render must not
+  // submit only the key window with the character still unpainted. The
+  // windowed key clear itself is dormant on this panel: the row-windowed
+  // scan under-drives its window, so loop() clears expired flashes through
+  // a full pass and nothing arms clearKeyPending until the scan is
+  // calibrated. The flags are atomic; the rect is stored before its flag,
+  // and the render request's task notify orders the pair for the render
+  // task.
+  std::atomic<bool> fullPassPending{false};
+  std::atomic<bool> clearKeyPending{false};
+  freeink::ui::Rect clearKeyRect{};
 
   // GPIO selection over the current layout grid (row/col in layout terms;
   // the bottom action row is just the last row).
@@ -119,6 +144,13 @@ class KeyboardEntryActivity : public Activity {
 
   const freeink::ui::KeyboardLayout& currentLayout() const;
   const freeink::ui::KeyboardKey* selectedKey() const;
+  // Identity of everything the key grid paints: a tap that leaves this
+  // unchanged keeps the armed flash's rect valid for its clear.
+  uint32_t gridSignature() const;
+  bool findPublishedRect(freeink::ui::ActionId action, int16_t value, freeink::ui::Rect& out) const;
+  // A full-screen repaint request: cancels a pending windowed key clear,
+  // since the full pass repaints that key as well.
+  void requestFullUpdate();
   int selectedLogicalIndex() const;
   void clampSelection();
   void moveSelectionRow(int delta);
@@ -138,8 +170,12 @@ class KeyboardEntryActivity : public Activity {
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
-  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
-  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 900;
+  // Contact time; the router counts from the touch-down report, which arrives
+  // MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS into the contact.
+  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 440;
+  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 990;
+  // How long a tap's key flash stays armed (wall clock, not frames).
+  static constexpr uint16_t FLASH_HOLD_MS = 400;
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;
