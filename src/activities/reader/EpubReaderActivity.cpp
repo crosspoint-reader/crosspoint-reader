@@ -2261,7 +2261,7 @@ void EpubReaderActivity::renderBook() {
     evictNeighborPagesForRender(currentSpineIndex, section->currentPage, currentSectionLayoutSig, p->hasImages());
 
     const auto start = millis();
-    renderContents(*p, orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
+    renderContents(p.get(), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     if (!section->isBuilding() && !p->hasImages()) {
       storeCachedNeighborPage(currentSpineIndex, section->currentPage, std::move(p));
@@ -2389,8 +2389,9 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
   }
 }
 
-void EpubReaderActivity::renderContents(const Page& page, const int orientedMarginTop, const int orientedMarginRight,
+void EpubReaderActivity::renderContents(const Page* page, const int orientedMarginTop, const int orientedMarginRight,
                                         const int orientedMarginBottom, const int orientedMarginLeft) {
+  if (!page) return;
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
@@ -2402,7 +2403,7 @@ void EpubReaderActivity::renderContents(const Page& page, const int orientedMarg
 
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  page.render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
@@ -2418,14 +2419,14 @@ void EpubReaderActivity::renderContents(const Page& page, const int orientedMarg
     ~DitherScope() { renderer.setDitherImagesInBw(false); }
   } ditherScope{renderer};
   renderer.setDitherImagesInBw(!imageGrayscale);
-  const bool pageHasImages = imageGrayscale && page.hasImages();
+  const bool pageHasImages = imageGrayscale && page->hasImages();
   // Images keep every gray level on panels that otherwise render the text
   // overlay with fewer.
   struct FullToneScope {
     ~FullToneScope() { display.setOverlayFullTone(false); }
   } fullToneScope;
   display.setOverlayFullTone(pageHasImages);
-  const bool pageHasImagesNeedingDecode = pageHasImages && page.hasImagesNeedingDecode();
+  const bool pageHasImagesNeedingDecode = pageHasImages && page->hasImagesNeedingDecode();
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
@@ -2448,26 +2449,26 @@ void EpubReaderActivity::renderContents(const Page& page, const int orientedMarg
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
   auto renderGrayscalePass = [&]() {
     // A4 gray planes replace the full page, including its clipping highlights.
-    if (BoardConfig::isEegoA4()) drawClippingHighlights(page, fontId, orientedMarginTop, orientedMarginLeft);
+    if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      page.render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     } else {
-      page.renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
     // A4 replaces the whole frame with its gray planes, including the status bar.
     if (absoluteImageGrayscale || BoardConfig::isEegoA4()) renderStatusBar();
   };
 
   if (pageHasImagesNeedingDecode) {
-    page.renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     renderer.clearScreen();
   }
 
   [[maybe_unused]] const bool drewClippingHighlights =
-      drawClippingHighlights(page, fontId, orientedMarginTop, orientedMarginLeft);
-  page.render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   renderStatusBar();
   const auto tBwRender = millis();
 
@@ -2564,7 +2565,7 @@ void EpubReaderActivity::renderContents(const Page& page, const int orientedMarg
     if (lsbPlaneBuf) {
 #ifdef BOARD_HAS_PSRAM
       // Images and EEGO A4 clipping highlights need separate plane passes.
-      if (grayPlanes && !page.hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
+      if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
         renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
         renderer.beginGrayPairTarget(lsbPlaneBuf, msbPlaneBuf, gh);
         renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
