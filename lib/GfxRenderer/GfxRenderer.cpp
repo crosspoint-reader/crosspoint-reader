@@ -76,7 +76,6 @@ const char* replaceTokenPlanes(const char* text, std::string& visualBuffer);
 VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string& visualBuffer,
                               BidiUtils::BidiBaseDir baseDir, const std::map<int, EpdFontFamily>& fonts, int fontId,
                               EpdFontFamily::Style style);
-VisualText resolveLaidOutTextForInk(const GfxRenderer::LaidOutText& text, BidiUtils::BidiBaseDir baseDir);
 
 // The shaper already applied the font's kerning; letter spacing inside a
 // shaped run would pull marks off their bases. Only a `shaped` string
@@ -795,9 +794,9 @@ bool GfxRenderer::extendTextInkBounds(const int fontId, const int y, const LaidO
                                       const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir, int& top,
                                       int& bottom) const {
   if (!text.text || *text.text == '\0') return true;
-  const VisualText visualText = resolveLaidOutTextForInk(text, baseDir);
-  if (!visualText.text) return false;
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
+  std::string visual;
+  const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
   return visitVisualGlyphs<true>(fontId, resolvedFontId, 0, y, visualText.text, visualText.shaped, true, style, 0, top,
                                  bottom);
 }
@@ -1026,13 +1025,6 @@ VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string&
                               const int fontId, const EpdFontFamily::Style style) {
   if (text.display != nullptr) return {text.display, true};
   return resolveVisualText(text.text, visualBuffer, baseDir, fonts, fontId, style);
-}
-
-VisualText resolveLaidOutTextForInk(const GfxRenderer::LaidOutText& text, const BidiUtils::BidiBaseDir baseDir) {
-  if (text.display != nullptr) return {text.display, true};
-  const Utf8TextScan scan = utf8ScanText(text.text);
-  if (utf8NeedsVisualTransform(scan, baseDir == BidiUtils::BidiBaseDir::RTL)) return {nullptr, false};
-  return {text.text, false};
 }
 }  // namespace
 

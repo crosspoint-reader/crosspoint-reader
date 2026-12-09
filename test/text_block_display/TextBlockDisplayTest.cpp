@@ -1,5 +1,4 @@
 #include <GfxRenderer.h>
-#include <TextScan.h>
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -150,14 +149,6 @@ TEST(TextBlockDisplay, ComplexScriptLineWithNothingToRedrawRoundTrips) {
   ASSERT_NE(restored, nullptr) << "a line with no display forms must not store an empty display region";
   EXPECT_EQ(restored->displayForm(0), nullptr);
   EXPECT_EQ(restored->displayForm(1), nullptr);
-}
-
-TEST(TextBlockDisplay, DetectsWhenInkMeasurementNeedsVisualScratch) {
-  EXPECT_FALSE(utf8NeedsVisualTransform(utf8ScanText("plain text"), false));
-  EXPECT_TRUE(utf8NeedsVisualTransform(utf8ScanText("\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D"), false));
-  EXPECT_TRUE(utf8NeedsVisualTransform(utf8ScanText("\xE0\xA6\x95"), false));
-  EXPECT_TRUE(utf8NeedsVisualTransform(utf8ScanText(kShaped.c_str()), false));
-  EXPECT_TRUE(utf8NeedsVisualTransform(utf8ScanText("plain text"), true));
 }
 
 TEST(TextBlockDisplay, FocusSplitWordsDrawTheirLogicalText) {
