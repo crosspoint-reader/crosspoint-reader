@@ -2426,10 +2426,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       auto scratch = makeUniqueNoThrow<uint8_t[]>(stripBytes);
       constexpr size_t PAIR_STRIP_FREE_RESERVE = 24 * 1024;
       constexpr size_t PAIR_STRIP_MAX_ALLOC_RESERVE = 4 * 1024;
-      const bool pairStripAllowed =
-          scratch && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4()) &&
-          ESP.getFreeHeap() >= stripBytes + PAIR_STRIP_FREE_RESERVE &&
-          ESP.getMaxAllocHeap() >= stripBytes + PAIR_STRIP_MAX_ALLOC_RESERVE;
+      const bool pairStripAllowed = scratch && !page->hasImages() &&
+                                    (!drewClippingHighlights || !BoardConfig::isEegoA4()) &&
+                                    ESP.getFreeHeap() >= stripBytes + PAIR_STRIP_FREE_RESERVE &&
+                                    ESP.getMaxAllocHeap() >= stripBytes + PAIR_STRIP_MAX_ALLOC_RESERVE;
       auto scratchMsb = pairStripAllowed ? makeUniqueNoThrow<uint8_t[]>(stripBytes) : nullptr;
       renderer.waitRefreshComplete();
       if (!scratch) {
