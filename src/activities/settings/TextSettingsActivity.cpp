@@ -17,6 +17,9 @@
 #include "SdCardFontSystem.h"
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/TextSettingsDcna.h"
+#endif
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -26,12 +29,25 @@ namespace {
 constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE};
 
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
-    StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
-constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
-                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW,
+    StrId::STR_LINE_SPACING,  StrId::STR_WORD_SPACING,          StrId::STR_CHARACTER_SPACING,
+    StrId::STR_EXTRA_SPACING, StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,
+#if CUSTOM_DCNA_FEATURES
+    StrId::STR_DCNA_MARGIN_H, StrId::STR_DCNA_MARGIN_V
+#else
+    StrId::STR_SCREEN_MARGIN
+#endif
+};
+constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING,
+                                        StrId::STR_HYPHENATION_NO_PREVIEW,
+                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW,
+                                        StrId::STR_TEXT_AA_NO_PREVIEW,
 #if CROSSPOINT_VECTOR_FONTS
-                                        StrId::STR_PUBLISHER_FONTS
+                                        StrId::STR_PUBLISHER_FONTS,
+#endif
+#if CUSTOM_DCNA_FEATURES
+                                        StrId::STR_DCNA_LINE_GUIDE,
+                                        StrId::STR_DCNA_LINE_GUIDE_OFFSET,
+                                        StrId::STR_DCNA_LINE_GUIDE_TONE
 #endif
 };
 #if CROSSPOINT_VECTOR_FONTS
@@ -62,9 +78,11 @@ constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::ST
                                            StrId::STR_SPACING_PLUS_2};
 constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                                    StrId::STR_BOOK_S_STYLE};
+#if !CUSTOM_DCNA_FEATURES
 constexpr int MARGIN_MIN = CrossPointSettings::SCREEN_MARGIN_MIN;
 constexpr int MARGIN_MAX = CrossPointSettings::SCREEN_MARGIN_MAX;
 constexpr int MARGIN_STEP = CrossPointSettings::SCREEN_MARGIN_STEP;
+#endif
 constexpr int WORD_SPACING_MIN = CrossPointSettings::WORD_SPACING_MIN;
 constexpr int WORD_SPACING_MAX = CrossPointSettings::WORD_SPACING_MAX;
 constexpr int WORD_SPACING_STEP = CrossPointSettings::WORD_SPACING_STEP;
@@ -238,12 +256,19 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       case Tab::Layout:
         rowValues_[i] = layoutValueText(i);
         break;
-#if CROSSPOINT_VECTOR_FONTS
+#if CROSSPOINT_VECTOR_FONTS || CUSTOM_DCNA_FEATURES
       case Tab::Style:
+#if CROSSPOINT_VECTOR_FONTS
         if (i == static_cast<int>(StyleRow::PublisherFonts)) {
           const uint8_t v = SETTINGS.publisherFonts;
           rowValues_[i] = I18N.get(v < std::size(PUBLISHER_FONTS_IDS) ? PUBLISHER_FONTS_IDS[v] : StrId::STR_STATE_OFF);
         }
+#endif
+#if CUSTOM_DCNA_FEATURES
+        if (i >= static_cast<int>(StyleRow::LineGuide)) {
+          rowValues_[i] = dcna::lineGuideRowValue(i - static_cast<int>(StyleRow::LineGuide));
+        }
+#endif
         break;
 #endif
       default:
@@ -283,6 +308,9 @@ const char* TextSettingsActivity::confirmLabelText() const {
     case Tab::Style:
 #if CROSSPOINT_VECTOR_FONTS
       if (ringPos() - 1 == static_cast<int>(StyleRow::PublisherFonts)) return tr(STR_SELECT);
+#endif
+#if CUSTOM_DCNA_FEATURES
+      if (ringPos() - 1 >= static_cast<int>(StyleRow::LineGuide)) return tr(STR_SELECT);
 #endif
       return tr(STR_TOGGLE);
     default:
@@ -400,6 +428,13 @@ void TextSettingsActivity::applySize(int listIndex) {
 }
 
 void TextSettingsActivity::confirmLayoutRow(int row) {
+#if CUSTOM_DCNA_FEATURES
+  if (dcna::handleLayoutRowConfirm(row, static_cast<int>(LayoutRow::LineSpacing), static_cast<int>(LayoutRow::MarginH),
+                                   static_cast<int>(LayoutRow::MarginV), optionPopup_)) {
+    requestUpdate();
+    return;
+  }
+#endif
   switch (static_cast<LayoutRow>(row)) {
     case LayoutRow::ParaSpacing:
       SETTINGS.extraParagraphSpacing = !SETTINGS.extraParagraphSpacing;
@@ -453,6 +488,7 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
                         });
       requestUpdate();
       break;
+#if !CUSTOM_DCNA_FEATURES
     case LayoutRow::ScreenMargin: {
       std::vector<std::string> options;
       options.reserve((MARGIN_MAX - MARGIN_MIN) / MARGIN_STEP + 1);
@@ -465,6 +501,7 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       requestUpdate();
       break;
     }
+#endif
 
     default:
       break;
@@ -472,6 +509,13 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
 }
 
 std::string TextSettingsActivity::layoutValueText(int row) const {
+#if CUSTOM_DCNA_FEATURES
+  if (std::string v;
+      dcna::formatLayoutRowValue(row, static_cast<int>(LayoutRow::LineSpacing), static_cast<int>(LayoutRow::MarginH),
+                                 static_cast<int>(LayoutRow::MarginV), v)) {
+    return v;
+  }
+#endif
   switch (static_cast<LayoutRow>(row)) {
     case LayoutRow::LineSpacing: {
       const uint8_t v = SETTINGS.lineSpacing;
@@ -492,8 +536,10 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return v < std::size(CHARACTER_SPACING_IDS) ? I18N.get(CHARACTER_SPACING_IDS[v])
                                                   : I18N.get(StrId::STR_SPACING_ZERO);
     }
+#if !CUSTOM_DCNA_FEATURES
     case LayoutRow::ScreenMargin:
       return std::to_string(SETTINGS.screenMargin);
+#endif
 
     default:
       return "";
@@ -501,6 +547,12 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
 }
 
 void TextSettingsActivity::confirmStyleRow(int row) {
+#if CUSTOM_DCNA_FEATURES
+  if (dcna::handleStyleRowConfirm(row, static_cast<int>(StyleRow::LineGuide), optionPopup_)) {
+    requestUpdate();
+    return;
+  }
+#endif
   switch (static_cast<StyleRow>(row)) {
     case StyleRow::FocusReading:
       SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;

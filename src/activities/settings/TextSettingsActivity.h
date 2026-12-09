@@ -37,7 +37,12 @@ class TextSettingsActivity final : public UiTabListActivity {
     ParaSpacing,
     ParaIndentation,
     Alignment,
+#if CUSTOM_DCNA_FEATURES
+    MarginH,
+    MarginV,
+#else
     ScreenMargin,
+#endif
     Count
   };
   enum class StyleRow {
@@ -47,6 +52,11 @@ class TextSettingsActivity final : public UiTabListActivity {
     AntiAliasing,
 #if CROSSPOINT_VECTOR_FONTS
     PublisherFonts,  // option popup, not a checkbox
+#endif
+#if CUSTOM_DCNA_FEATURES
+    LineGuide,
+    LineGuideOffset,
+    LineGuideTone,
 #endif
     Count
   };

@@ -268,6 +268,10 @@ struct BoardConfig { static bool isEegoA4() { return false; } };
 unsigned long millis() { return 0; }
 struct Settings {
   int screenMargin = 0;
+  int screenMarginH = -1;
+  int screenMarginV = -1;
+  int marginH() const { return screenMarginH >= 0 ? screenMarginH : screenMargin; }
+  int marginV() const { return screenMarginV >= 0 ? screenMarginV : screenMargin; }
   int getReaderFontId() const { return 0; }
   ReaderRenderSpec readerRenderSpec(int width, int height) const {
     ReaderRenderSpec spec;
@@ -579,6 +583,12 @@ int main() {
     assert(activity.renderer.fills[0].width == width);
     assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == 0);
     assert(reader.clippingAtPoint(*activity.pages[0], width, 8) == -1);
+    SETTINGS.screenMarginH = 12;
+    SETTINGS.screenMarginV = 30;
+    assert(reader.clippingAtPoint(*activity.pages[0], 12 + width - 1, 30 + 8) == 0);
+    assert(reader.clippingAtPoint(*activity.pages[0], 11, 30 + 8) == -1);
+    assert(reader.clippingAtPoint(*activity.pages[0], 12 + width - 1, 29) == -1);
+    SETTINGS.screenMarginH = SETTINGS.screenMarginV = -1;
     savedClippings.clipping.startOffset = 10;
     savedClippings.clipping.endOffset = 13;
     activity.renderer.fills.clear();

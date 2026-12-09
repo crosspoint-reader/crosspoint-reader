@@ -2,6 +2,9 @@
 
 #include <array>
 #include <utility>
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/ReaderLayoutSettings.h"
+#endif
 
 void forEachBaseSetting(SettingVisitor visit, void* context) {
   // Load and save walk this list, so every condition here must be fixed before
@@ -77,10 +80,17 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // UI callers replace this entry with buildFontSizeSetting(). It only
   // fixes the setting's position in the Reader category.
   emit(SettingInfo::Enum(StrId::STR_FONT_SIZE, nullptr, {}, "fontSize", StrId::STR_CAT_READER).withTextSettings());
+#if CUSTOM_DCNA_FEATURES
+  emit(SettingInfo::Value(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacingPercent,
+                          {dcna::LINE_PCT_MIN, dcna::LINE_PCT_MAX, dcna::LINE_PCT_STEP}, "dcnaLinePercent",
+                          StrId::STR_CAT_READER)
+           .withTextSettings());
+#else
   // "lineHeight": fromJson() moves older "lineSpacing" saves up one slot for the added 1.0.
   emit(SettingInfo::StaticEnum(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacing, LINE_SPACING_IDS,
                                "lineHeight", StrId::STR_CAT_READER)
            .withTextSettings());
+#endif
   emit(SettingInfo::Value(StrId::STR_WORD_SPACING, &CrossPointSettings::wordSpacing,
                           {CrossPointSettings::WORD_SPACING_MIN, CrossPointSettings::WORD_SPACING_MAX,
                            CrossPointSettings::WORD_SPACING_STEP},
@@ -91,11 +101,20 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                           StrId::STR_SPACING_PLUS_1, StrId::STR_SPACING_PLUS_2},
                          "characterSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
+#if CUSTOM_DCNA_FEATURES
+  emit(SettingInfo::Value(StrId::STR_DCNA_MARGIN_H, &CrossPointSettings::screenMarginH,
+                          {dcna::MARGIN_MIN, dcna::MARGIN_MAX, dcna::MARGIN_STEP}, "dcnaMarginH", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Value(StrId::STR_DCNA_MARGIN_V, &CrossPointSettings::screenMarginV,
+                          {dcna::MARGIN_MIN, dcna::MARGIN_MAX, dcna::MARGIN_STEP}, "dcnaMarginV", StrId::STR_CAT_READER)
+           .withTextSettings());
+#else
   emit(SettingInfo::Value(StrId::STR_SCREEN_MARGIN, &CrossPointSettings::screenMargin,
                           {CrossPointSettings::SCREEN_MARGIN_MIN, CrossPointSettings::SCREEN_MARGIN_MAX,
                            CrossPointSettings::SCREEN_MARGIN_STEP},
                           "screenMargin", StrId::STR_CAT_READER)
            .withTextSettings());
+#endif
   emit(SettingInfo::Enum(StrId::STR_PARA_ALIGNMENT, &CrossPointSettings::paragraphAlignment,
                          {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                           StrId::STR_BOOK_S_STYLE},
@@ -129,6 +148,16 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_TEXT_AA, &CrossPointSettings::textAntiAliasing, "textAntiAliasing",
                            StrId::STR_CAT_READER)
            .withTextSettings());
+#if CUSTOM_DCNA_FEATURES
+  emit(SettingInfo::Enum(StrId::STR_DCNA_LINE_GUIDE, &CrossPointSettings::lineGuideMode,
+                         {StrId::STR_STATE_OFF, StrId::STR_DCNA_LINE_GUIDE_DOTS, StrId::STR_DCNA_LINE_GUIDE_DASHES},
+                         "dcnaGuideMode", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Enum(StrId::STR_DCNA_LINE_GUIDE_TONE, &CrossPointSettings::lineGuideTone,
+                         {StrId::STR_DCNA_TONE_LIGHT, StrId::STR_DCNA_TONE_MEDIUM}, "dcnaGuideTone",
+                         StrId::STR_CAT_READER)
+           .withTextSettings());
+#endif
   emit(SettingInfo::Enum(StrId::STR_IMAGES, &CrossPointSettings::imageRendering,
                          {StrId::STR_IMAGES_DISPLAY, StrId::STR_IMAGES_PLACEHOLDER, StrId::STR_IMAGES_SUPPRESS,
                           StrId::STR_IMAGES_DISPLAY_BW},

@@ -19,6 +19,9 @@
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/ReaderLayoutSettings.h"
+#endif
 
 namespace {
 
@@ -126,6 +129,12 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
 
   bleturner::writeJson(ble, doc);
+#if CUSTOM_DCNA_FEATURES
+  // Keep legacy keys synced so downgrading to upstream preserves reader layout.
+  doc["lineHeight"] = dcna::legacyIndexFromLinePercent(lineSpacingPercent);
+  doc["screenMargin"] = dcna::legacyMarginFromPx(screenMarginH);
+  doc["dcnaGuideOffset"] = lineGuideOffset;
+#endif
 }
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
@@ -243,6 +252,25 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     lineSpacing = legacyValue + 1 < LINE_COMPRESSION_COUNT ? static_cast<uint8_t>(legacyValue + 1) : LINE_SPACING_120;
     needsResave = true;
   }
+#if CUSTOM_DCNA_FEATURES
+  if (doc["lineHeight"].is<uint8_t>()) {
+    lineSpacing = clamp(doc["lineHeight"].as<uint8_t>(), LINE_COMPRESSION_COUNT, LINE_SPACING_120);
+  }
+  if (doc["screenMargin"].is<uint8_t>()) {
+    screenMargin = std::clamp(doc["screenMargin"].as<uint8_t>(), SCREEN_MARGIN_MIN, SCREEN_MARGIN_MAX);
+  }
+  const auto dcnaLayout = dcna::migrateLegacyReaderLayout(
+      !doc["dcnaMarginH"].isNull(), doc["dcnaMarginH"] | static_cast<int>(screenMarginH), !doc["dcnaMarginV"].isNull(),
+      doc["dcnaMarginV"] | static_cast<int>(screenMarginV), !doc["dcnaLinePercent"].isNull(),
+      doc["dcnaLinePercent"] | static_cast<int>(lineSpacingPercent), screenMargin, lineSpacing);
+  screenMarginH = dcnaLayout.marginH;
+  screenMarginV = dcnaLayout.marginV;
+  lineSpacingPercent = dcnaLayout.linePercent;
+  if (dcnaLayout.migrated) needsResave = true;
+  if (doc["dcnaGuideOffset"].is<int>()) {
+    lineGuideOffset = static_cast<int8_t>(std::clamp(doc["dcnaGuideOffset"].as<int>(), -12, 12));
+  }
+#endif
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   frontButtonBack = clamp(doc["frontButtonBack"] | (uint8_t)FRONT_HW_BACK, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_BACK);
   frontButtonConfirm =
@@ -372,7 +400,11 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
 }
 
 float CrossPointSettings::getReaderLineCompression() const {
+#if CUSTOM_DCNA_FEATURES
+  return dcna::lineCompressionFromPercent(lineSpacingPercent);
+#else
   return LINE_SPACING_MULTIPLIERS[lineSpacing < LINE_COMPRESSION_COUNT ? lineSpacing : LINE_SPACING_120];
+#endif
 }
 
 unsigned long CrossPointSettings::getSleepTimeoutMs() const {

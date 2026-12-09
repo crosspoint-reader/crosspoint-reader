@@ -13,6 +13,9 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/TextSettingsDcna.h"
+#endif
 #include "fontIds.h"
 
 namespace textsettings {
@@ -82,8 +85,8 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   const int lineH = renderer.getTextHeight(fontId);
   if (lineH <= 0) return;
 
-  const int textLeft = left + SETTINGS.screenMargin;
-  const int textWidth = width - 2 * SETTINGS.screenMargin;
+  const int textLeft = left + SETTINGS.marginH();
+  const int textWidth = width - 2 * SETTINGS.marginH();
   if (textWidth <= 0) return;
 
   const float compression = SETTINGS.getReaderLineCompression();
@@ -98,7 +101,7 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   // FontCacheManager::PrewarmScope, used solely by the reader/dictionary activities.
   const PreviewKey key{.fontId = fontId,
                        .fontPointSize = SETTINGS.fontPointSize,
-                       .screenMargin = SETTINGS.screenMargin,
+                       .screenMargin = SETTINGS.marginH(),
                        .textWidth = textWidth,
                        .lineCompression = compression,
                        .alignment = SETTINGS.paragraphAlignment,
@@ -117,6 +120,10 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   }
 
   // Draw the sample twice so the paragraph gap is visible
+#if CUSTOM_DCNA_FEATURES
+  const lineguide::Scope lineGuideScope(
+      dcna::makeLineGuideConfig(!CROSSPOINT_GRAY_UI && SETTINGS.textAntiAliasing == 0));
+#endif
   int y = top + previewPadding;
   const int textBottomLimit = top + height - labelReserved;
   for (int paragraph = 0; paragraph < 2; paragraph++) {

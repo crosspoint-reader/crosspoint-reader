@@ -18,11 +18,17 @@
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
 
+#if !CUSTOM_DCNA_FEATURES
 namespace {
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
 }  // namespace
+#endif
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+#if CUSTOM_DCNA_FEATURES
+  LOG_INF("OTA", "On-device OTA disabled in DCNA builds");
+  return NO_UPDATE;
+#else
   LOG_DBG("OTA", "Checking for update (current: %s)", CROSSPOINT_VERSION);
 
   // Stream the ~32KB release JSON straight into the parser as it arrives.
@@ -89,6 +95,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   LOG_DBG("OTA", "Found update: tag=%s size=%zu", latestVersion.c_str(), otaSize);
   LOG_DBG("OTA", "Firmware URL: %s", otaUrl.c_str());
   return OK;
+#endif
 }
 
 bool OtaUpdater::isUpdateNewer() const {
@@ -137,6 +144,12 @@ bool OtaUpdater::isUpdateNewer() const {
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
 
 OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx) {
+#if CUSTOM_DCNA_FEATURES
+  (void)onProgress;
+  (void)ctx;
+  LOG_INF("OTA", "On-device OTA install disabled in DCNA builds");
+  return UPDATE_OLDER_ERROR;
+#else
   if (!isUpdateNewer()) {
     return UPDATE_OLDER_ERROR;
   }
@@ -240,4 +253,5 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
 
   LOG_INF("OTA", "Update completed");
   return OK;
+#endif
 }

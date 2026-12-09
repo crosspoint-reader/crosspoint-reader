@@ -38,7 +38,28 @@ Trên trang nạp, chọn bản mới nhất → **Cập nhật**. Cài đặt v
 5. Sách tải về nằm ở thư mục `/Readest/`. Muốn highlight đồng bộ 2 chiều thì bật **Sync Clippings**.
 6. Đồng bộ thủ công: khi đang đọc, mở menu → **Sync Progress**.
 
-## 4. Checklist nghiệm thu Giai đoạn 0
+## 4. Cài đặt trang đọc (từ bản 0.2.0)
+
+Mở **Cài đặt → Trình đọc → Cài đặt văn bản** (hoặc mở ngay từ thanh công cụ khi đang đọc sách):
+
+1. **Lề trái/phải và Lề trên/dưới** (thẻ **Bố cục**):
+   - Chỉnh riêng từ `0` đến `80 px`, bước `2 px`.
+   - Lề trên/dưới luôn cộng thêm ngoài thanh trạng thái, không làm thanh trạng thái đè chữ.
+   - *Kết quả mong đợi:* trang xem trước ở nửa trên thay đổi ngay; khi quay lại sách, trang tự căn lại theo lề mới.
+2. **Giãn dòng theo phần trăm** (thẻ **Bố cục**, hoặc thanh công cụ trong trình đọc):
+   - Chọn từ `100%` đến `200%`, bước `5%`.
+   - Khi cập nhật từ bản `0.1.0`, hệ số cũ (`×1.2`, `×1.45`...) tự chuyển sang mức `%` tương ứng (`120%`, `145%`...).
+   - *Kết quả mong đợi:* độ giãn dòng thay đổi rõ ràng theo tỷ lệ đã chọn.
+3. **Thước dòng** (thẻ **Kiểu**):
+   - **Thước dòng**: `TẮT` (mặc định) / `Chấm` / `Gạch đứt`.
+   - **Vị trí thước dòng**: chỉnh từ `-12` đến `+12 px` (mặc định `+2 px`): mức âm kéo sát chân chữ `a, b, c` (cắt ngang đuôi `g, p, y`), `0` nằm sát đáy `g, p, y`, mức dương hạ xuống giữa hai dòng (tự giới hạn để không chạm dòng dưới).
+   - **Độ đậm thước dòng**: `Nhạt` (mặc định) / `Vừa`.
+   - *Kết quả mong đợi:* hàng chấm/gạch xám xuất hiện dưới chân chữ (không đè dấu nặng hay đuôi chữ `g, p, y`), chỉ dài bằng phần có chữ của từng dòng, và bật/tắt không làm máy phải lập lại chỉ mục sách từ đầu ("Đang lập chỉ mục").
+4. **Cập nhật firmware**:
+   - Mục **Cài đặt → Hệ thống → Kiểm tra cập nhật** trên máy đã được tắt để tránh tải nhầm bản CrossPoint gốc. Luôn cập nhật qua **trang nạp web** `https://tuongsupra.github.io/crosspoint-reader/` ở chế độ **Cập nhật**.
+   - *Kết quả mong đợi:* nếu bấm mục kiểm tra cập nhật trên máy, màn hình hiện thông báo nhắc cập nhật qua trang nạp web.
+
+## 5. Checklist nghiệm thu Giai đoạn 0
 
 - [ ] Sao lưu ra file đúng 16 MB.
 - [ ] Cài đầy đủ từ CrossPink thành công, máy khởi động vào CrossPoint.
