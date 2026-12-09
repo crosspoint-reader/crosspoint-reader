@@ -659,17 +659,6 @@ bool isDropCapPunctuation(const uint32_t cp) {
          (cp >= 0x3008 && cp <= 0x3011);
 }
 
-// Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
-// single-codepoint uppercase form (such as ß) unchanged.
-uint32_t toLowerGreek(const uint32_t cp) {
-  if (cp == 0x386) return 0x3AC;
-  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
-  if (cp == 0x38C) return 0x3CC;
-  if (cp >= 0x38E && cp <= 0x38F) return cp + 0x3F;
-  if ((cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) || (cp >= 0x3AA && cp <= 0x3AB)) return cp + 0x20;
-  return cp;
-}
-
 bool endsCapitalizePending(const uint32_t cp) {
   return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
 }
@@ -697,7 +686,7 @@ int applyTextTransform(char* word, const CssTextTransform transform, bool& capit
     if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
       mapped = utf8SmallCapsUpper(cp);
     } else if (transform == CssTextTransform::Lowercase) {
-      mapped = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
+      mapped = utf8ToLower(cp);
     }
     if (endsCapitalizePending(cp)) capitalizePending = false;
     // Writing never overtakes reading: mapped is no longer than cp.

@@ -10,9 +10,6 @@ struct CodepointInfo {
   size_t byteOffset;
 };
 
-uint32_t toLowerLatin(uint32_t cp);
-uint32_t toLowerCyrillic(uint32_t cp);
-
 bool isLatinLetter(uint32_t cp);
 bool isCyrillicLetter(uint32_t cp);
 
