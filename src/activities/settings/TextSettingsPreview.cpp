@@ -13,6 +13,9 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/TextSettingsDcna.h"
+#endif
 #include "fontIds.h"
 
 namespace textsettings {
@@ -117,6 +120,9 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   }
 
   // Draw the sample twice so the paragraph gap is visible
+#if CUSTOM_DCNA_FEATURES
+  const lineguide::Scope lineGuideScope(dcna::makeLineGuideConfig(renderer, fontId));
+#endif
   int y = top + previewPadding;
   const int textBottomLimit = top + height - labelReserved;
   for (int paragraph = 0; paragraph < 2; paragraph++) {

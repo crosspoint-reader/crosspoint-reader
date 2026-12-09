@@ -48,14 +48,12 @@ TEST(LineGuideTest, ForEachMarkDotsSmallAndLargeFont) {
   const lineguide::Span span{0, 15, 108, true};
 
   std::vector<std::pair<int, int>> smallMarks;
-  lineguide::forEachMark(span, lineguide::Mode::Dots, 20,
-                         [&](int x, int w) { smallMarks.emplace_back(x, w); });
+  lineguide::forEachMark(span, lineguide::Mode::Dots, 20, [&](int x, int w) { smallMarks.emplace_back(x, w); });
   const std::vector<std::pair<int, int>> expectedSmall = {{0, 1}, {4, 1}, {8, 1}, {12, 1}};
   EXPECT_EQ(smallMarks, expectedSmall);
 
   std::vector<std::pair<int, int>> largeMarks;
-  lineguide::forEachMark(span, lineguide::Mode::Dots, 30,
-                         [&](int x, int w) { largeMarks.emplace_back(x, w); });
+  lineguide::forEachMark(span, lineguide::Mode::Dots, 30, [&](int x, int w) { largeMarks.emplace_back(x, w); });
   const std::vector<std::pair<int, int>> expectedLarge = {{0, 2}, {4, 2}, {8, 2}, {12, 2}};
   EXPECT_EQ(largeMarks, expectedLarge);
 }
@@ -63,15 +61,13 @@ TEST(LineGuideTest, ForEachMarkDotsSmallAndLargeFont) {
 TEST(LineGuideTest, ForEachMarkDashesAndClipTail) {
   const lineguide::Span span{0, 11, 108, true};
   std::vector<std::pair<int, int>> marks;
-  lineguide::forEachMark(span, lineguide::Mode::Dashes, 20,
-                         [&](int x, int w) { marks.emplace_back(x, w); });
+  lineguide::forEachMark(span, lineguide::Mode::Dashes, 20, [&](int x, int w) { marks.emplace_back(x, w); });
   const std::vector<std::pair<int, int>> expected = {{0, 3}, {6, 3}};
   EXPECT_EQ(marks, expected);
 
   const lineguide::Span shortSpan{0, 8, 108, true};
   std::vector<std::pair<int, int>> clipped;
-  lineguide::forEachMark(shortSpan, lineguide::Mode::Dashes, 20,
-                         [&](int x, int w) { clipped.emplace_back(x, w); });
+  lineguide::forEachMark(shortSpan, lineguide::Mode::Dashes, 20, [&](int x, int w) { clipped.emplace_back(x, w); });
   const std::vector<std::pair<int, int>> expectedClipped = {{0, 3}, {6, 2}};
   EXPECT_EQ(clipped, expectedClipped);
 }

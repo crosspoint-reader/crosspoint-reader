@@ -53,6 +53,11 @@ class TextSettingsActivity final : public UiTabListActivity {
 #if CROSSPOINT_VECTOR_FONTS
     PublisherFonts,  // option popup, not a checkbox
 #endif
+#if CUSTOM_DCNA_FEATURES
+    LineGuide,
+    LineGuideOffset,
+    LineGuideTone,
+#endif
     Count
   };
 

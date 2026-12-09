@@ -1,4 +1,7 @@
 #include "TextBlock.h"
+#if CUSTOM_DCNA_FEATURES
+#include "Epub/LineGuideRender.h"
+#endif
 
 #include <BidiUtils.h>
 #include <GfxRenderer.h>
@@ -501,6 +504,11 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     }
   }
   flushDecorations();
+#if CUSTOM_DCNA_FEATURES
+  if (!scanning) {
+    lineguide::renderLineGuide(renderer, *this, sectionFontId, x, y, ascender, rubyShift);
+  }
+#endif
 }
 
 bool TextBlock::serialize(HalFile& file) const {

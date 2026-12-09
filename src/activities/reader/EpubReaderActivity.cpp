@@ -685,9 +685,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.series = vocabularyMetadata->series;
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-          renderer, mappedInput, std::move(page), left + SETTINGS.marginH(), top + SETTINGS.marginV(),
-          clipping.text, std::move(vocabulary));
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page),
+                                                                    left + SETTINGS.marginH(), top + SETTINGS.marginV(),
+                                                                    clipping.text, std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -2198,6 +2198,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
+#if CUSTOM_DCNA_FEATURES
+  const lineguide::Scope lineGuideScope(dcna::makeLineGuideConfig(renderer, fontId));
+#endif
   ImageBlock::clearRenderFailures();
 
   struct PxcSlotGuard {

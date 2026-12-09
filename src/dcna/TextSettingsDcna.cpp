@@ -2,6 +2,10 @@
 
 #if CUSTOM_DCNA_FEATURES
 
+#include <GfxRenderer.h>
+
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -10,6 +14,14 @@
 #include "dcna/ReaderLayoutSettings.h"
 
 namespace dcna {
+
+namespace {
+
+constexpr StrId GUIDE_MODE_IDS[] = {StrId::STR_STATE_OFF, StrId::STR_DCNA_LINE_GUIDE_DOTS,
+                                    StrId::STR_DCNA_LINE_GUIDE_DASHES};
+constexpr StrId GUIDE_TONE_IDS[] = {StrId::STR_DCNA_TONE_LIGHT, StrId::STR_DCNA_TONE_MEDIUM};
+
+}  // namespace
 
 void saveSettingsCallback(void*) { SETTINGS.saveToFile(); }
 
@@ -42,6 +54,110 @@ void showMarginPopup(OptionPopup& popup, const StrId title, uint8_t& field, cons
     field = static_cast<uint8_t>(MARGIN_MIN + idx * MARGIN_STEP);
     if (onApplied) onApplied(ctx);
   });
+}
+
+bool handleLayoutRowConfirm(const int row, const int lineSpacingRow, const int marginHRow, const int marginVRow,
+                            OptionPopup& popup) {
+  if (row == lineSpacingRow) {
+    showLineSpacingPopup(popup, saveSettingsCallback);
+    return true;
+  }
+  if (row == marginHRow) {
+    showMarginPopup(popup, StrId::STR_DCNA_MARGIN_H, SETTINGS.screenMarginH, saveSettingsCallback);
+    return true;
+  }
+  if (row == marginVRow) {
+    showMarginPopup(popup, StrId::STR_DCNA_MARGIN_V, SETTINGS.screenMarginV, saveSettingsCallback);
+    return true;
+  }
+  return false;
+}
+
+bool formatLayoutRowValue(const int row, const int lineSpacingRow, const int marginHRow, const int marginVRow,
+                          std::string& out) {
+  if (row == lineSpacingRow) {
+    out = formatLineSpacingPercent();
+    return true;
+  }
+  if (row == marginHRow) {
+    out = std::to_string(SETTINGS.screenMarginH);
+    return true;
+  }
+  if (row == marginVRow) {
+    out = std::to_string(SETTINGS.screenMarginV);
+    return true;
+  }
+  return false;
+}
+
+std::string lineGuideRowValue(const int guideRowIndex) {
+  switch (guideRowIndex) {
+    case 0: {
+      const uint8_t v = SETTINGS.lineGuideMode;
+      return I18N.get(v < std::size(GUIDE_MODE_IDS) ? GUIDE_MODE_IDS[v] : StrId::STR_STATE_OFF);
+    }
+    case 1:
+      return std::to_string(std::min<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MAX));
+    case 2: {
+      const uint8_t v = SETTINGS.lineGuideTone;
+      return I18N.get(v < std::size(GUIDE_TONE_IDS) ? GUIDE_TONE_IDS[v] : StrId::STR_DCNA_TONE_LIGHT);
+    }
+    default:
+      return "";
+  }
+}
+
+bool handleStyleRowConfirm(const int row, const int lineGuideFirstRow, OptionPopup& popup) {
+  const int guideRowIndex = row - lineGuideFirstRow;
+  switch (guideRowIndex) {
+    case 0: {
+      const int cur = SETTINGS.lineGuideMode < std::size(GUIDE_MODE_IDS) ? SETTINGS.lineGuideMode : 0;
+      popup.show(StrId::STR_DCNA_LINE_GUIDE, GUIDE_MODE_IDS, static_cast<int>(std::size(GUIDE_MODE_IDS)), cur,
+                 [](const int idx) {
+                   SETTINGS.lineGuideMode = static_cast<uint8_t>(idx);
+                   SETTINGS.saveToFile();
+                 });
+      return true;
+    }
+    case 1: {
+      constexpr int count = lineguide::OFFSET_MAX - lineguide::OFFSET_MIN + 1;
+      std::vector<std::string> options;
+      options.reserve(count);
+      for (int px = lineguide::OFFSET_MIN; px <= lineguide::OFFSET_MAX; ++px) {
+        options.push_back(std::to_string(px));
+      }
+      const int cur = std::clamp<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX);
+      popup.show(StrId::STR_DCNA_LINE_GUIDE_OFFSET, options, cur, [](const int idx) {
+        SETTINGS.lineGuideOffset = static_cast<uint8_t>(lineguide::OFFSET_MIN + idx);
+        SETTINGS.saveToFile();
+      });
+      return true;
+    }
+    case 2: {
+      const int cur = SETTINGS.lineGuideTone < std::size(GUIDE_TONE_IDS) ? SETTINGS.lineGuideTone : 0;
+      popup.show(StrId::STR_DCNA_LINE_GUIDE_TONE, GUIDE_TONE_IDS, static_cast<int>(std::size(GUIDE_TONE_IDS)), cur,
+                 [](const int idx) {
+                   SETTINGS.lineGuideTone = static_cast<uint8_t>(idx);
+                   SETTINGS.saveToFile();
+                 });
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+lineguide::Config makeLineGuideConfig(const GfxRenderer& renderer, const int fontId) {
+  lineguide::Config cfg;
+  const uint8_t mode = SETTINGS.lineGuideMode;
+  cfg.mode =
+      mode <= static_cast<uint8_t>(lineguide::Mode::Dashes) ? static_cast<lineguide::Mode>(mode) : lineguide::Mode::Off;
+  cfg.offsetPx = std::min<uint8_t>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MAX);
+  cfg.tone = SETTINGS.lineGuideTone == static_cast<uint8_t>(lineguide::Tone::Medium) ? lineguide::Tone::Medium
+                                                                                     : lineguide::Tone::Light;
+  cfg.lineAdvancePx =
+      static_cast<int16_t>(std::max(0, renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression())));
+  return cfg;
 }
 
 }  // namespace dcna

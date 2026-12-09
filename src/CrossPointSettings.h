@@ -351,6 +351,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t screenMarginH = 4;
   uint8_t screenMarginV = 4;
   uint8_t lineSpacingPercent = 120;
+  uint8_t lineGuideMode = 0;
+  uint8_t lineGuideOffset = 2;
+  uint8_t lineGuideTone = 0;
 #endif
   // OPDS download destination folder ("" = SD root). Global; edited from the
   // OPDS server list. Persisted via a category-less SettingInfo::String in
