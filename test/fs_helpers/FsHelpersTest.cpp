@@ -18,6 +18,15 @@ TEST(ReflowableBookExtension, IncludesTextFormatsAndExcludesImageBooks) {
   }
 }
 
+TEST(SupportedCoverImageExtension, AcceptsJpgPngGifAndRejectsUnsupported) {
+  for (const auto path : {"cover.jpg"sv, "cover.JPEG"sv, "OPS/img.PnG"sv, "art.gif"sv}) {
+    EXPECT_TRUE(FsHelpers::hasSupportedCoverImageExtension(path));
+  }
+  for (const auto path : {"cover.svg"sv, "cover.webp"sv, "cover.bmp"sv, "cover.xhtml"sv, ""sv}) {
+    EXPECT_FALSE(FsHelpers::hasSupportedCoverImageExtension(path));
+  }
+}
+
 TEST(IsSafePathComponent, AcceptsNamesWithRepeatedDots) {
   EXPECT_TRUE(FsHelpers::isSafePathComponent("volume..2.epub"sv));
   EXPECT_TRUE(FsHelpers::isSafePathComponent("notes...txt"sv));

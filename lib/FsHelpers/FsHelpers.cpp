@@ -170,6 +170,10 @@ bool hasImageExtension(std::string_view fileName) {
 
 bool hasGifExtension(std::string_view fileName) { return checkFileExtension(fileName, ".gif"); }
 
+bool hasSupportedCoverImageExtension(std::string_view fileName) {
+  return hasJpgExtension(fileName) || hasPngExtension(fileName) || hasGifExtension(fileName);
+}
+
 bool hasEpubExtension(std::string_view fileName) { return checkFileExtension(fileName, ".epub"); }
 
 bool hasXtcExtension(std::string_view fileName) {
