@@ -757,14 +757,24 @@ void GfxRenderer::grayFill(const int phyX0, const int phyY0, const int phyX1, co
 // pixels in that last half-step, which the spans left alone, get part ink.
 void GfxRenderer::grayArcEdge(const int radius, const int innerRadius, const int cx, const int cy, const int xDir,
                               const int yDir, const int ink) const {
+  // The qualifying pixels sit in thin rings -- (radius, radius+1) and, for
+  // strokes, (innerRadius-1, innerRadius) -- so test the squared distance
+  // first and sqrtf only the few ring pixels that need a coverage value.
+  // The scan still visits every pixel of the corner box, but only ring
+  // pixels pay the sqrtf, which is what made gray-frame UI composition
+  // slow (~3ms per keypress with every key corner re-rendering).
+  const int radiusSq = radius * radius;
+  const int outerSq = (radius + 1) * (radius + 1);
   for (int dy = 0; dy <= radius; ++dy) {
     for (int dx = 0; dx <= radius; ++dx) {
-      const float d = sqrtf(static_cast<float>(dx * dx + dy * dy));
+      const int distSq = dx * dx + dy * dy;
       int coverage = 0;
-      if (d > radius) {
-        coverage = static_cast<int>((radius + 1 - d) * 256);
-      } else if (innerRadius > 0 && d < innerRadius) {
-        coverage = static_cast<int>((d - innerRadius + 1) * 256);
+      if (distSq > radiusSq) {
+        if (distSq >= outerSq) continue;
+        coverage = static_cast<int>((radius + 1 - sqrtf(static_cast<float>(distSq))) * 256);
+      } else if (innerRadius > 0 && distSq < innerRadius * innerRadius) {
+        if (distSq <= (innerRadius - 1) * (innerRadius - 1)) continue;
+        coverage = static_cast<int>((sqrtf(static_cast<float>(distSq)) - innerRadius + 1) * 256);
       }
       if (coverage > 0) grayBlend(cx + xDir * dx, cy + yDir * dy, ink, coverage);
     }
@@ -862,7 +872,8 @@ void GfxRenderer::recordBitmapGray(const Bitmap& bitmap, const int x, const int 
   }
 }
 
-bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) const {
+// Compose rows [y0, y1) of grayImage_ across the full line width.
+void GfxRenderer::composeGrayImageRows(const int y0, const int y1) const {
 #if CROSSPOINT_GRAY_UI_FULL_TONE
   const auto shown = [](const uint8_t ink) { return ink; };
 #else
@@ -907,8 +918,8 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
     }
   }
   static constexpr uint64_t kAllFollow = 0x0101010101010101ULL * GRAY_FOLLOWS_FB;
-  uint8_t* out = grayImage_;
-  for (int py = 0; py < panelHeight; ++py) {
+  uint8_t* out = grayImage_ + static_cast<size_t>(y0) * (panelWidth / 2);
+  for (int py = y0; py < y1; ++py) {
     const uint8_t* inkRow = grayInk_ + static_cast<size_t>(py) * panelWidth;
     const uint8_t* fbRow = frameBuffer + static_cast<size_t>(py) * panelWidthBytes;
     for (int px = 0; px < panelWidth; px += 8, out += 4) {
@@ -923,8 +934,48 @@ bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode) co
       }
     }
   }
+}
+
+bool GfxRenderer::displayGrayFrame(const HalDisplay::RefreshMode refreshMode, const bool asyncOk) const {
+  composeGrayImageRows(0, panelHeight);
   // FAST drives the pixels that changed; the cleanup modes drive every pixel.
-  return display.displayGray16Image(grayImage_, refreshMode == HalDisplay::FAST_REFRESH);
+  const bool fast = refreshMode == HalDisplay::FAST_REFRESH;
+  return asyncOk && display.supportsAsyncRefresh() ? display.displayGray16ImageAsync(grayImage_, fast)
+                                                   : display.displayGray16Image(grayImage_, fast);
+}
+
+// displayGrayFrame for one panel rect: compose its rows (across the full
+// line width — a windowed pass maps whole rows and its diff masks the
+// columns) and refresh just the rect. False when the panel cannot window;
+// the caller then takes the full-frame path.
+bool GfxRenderer::displayGrayFrameRect(const int x, const int y, const int w, const int h) const {
+  if (!grayImage_ || !display.supportsGray16ImageWindow()) return false;
+  // Both want the full-path mode dispatch instead: fading fix forces
+  // blocking refreshes, and a promoted refresh hands a chosen waveform to
+  // the next full repaint. Let the caller's displayBufferAsync() run it.
+  if (fadingFix || promotedRefreshPending_) return false;
+  const int x0 = std::max(0, x);
+  const int y0 = std::max(0, y);
+  const int x1 = std::min<int>(panelWidth, x + w);
+  const int y1 = std::min<int>(panelHeight, y + h);
+  if (x0 >= x1 || y0 >= y1) return false;
+  composeGrayImageRows(y0, y1);
+  const bool ok = display.displayGray16ImageWindow(grayImage_, static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
+                                                   static_cast<uint16_t>(x1 - x0), static_cast<uint16_t>(y1 - y0),
+                                                   /*fast=*/true);
+  return ok;
+}
+
+bool GfxRenderer::displayGrayFrameLogicalRect(int x, int y, int w, int h) const {
+  if (uiScaleActive_) spRect(x, y, w, h);
+  // Map both axes through the panel orientation: on a portrait UI over a
+  // landscape panel, a UI row band lands on panel columns, so only a
+  // compact rect stays a compact window.
+  int ax, ay, bx, by;
+  rotateCoordinates(orientation, x, y, &ax, &ay, panelWidth, panelHeight);
+  rotateCoordinates(orientation, x + w - 1, y + h - 1, &bx, &by, panelWidth, panelHeight);
+  const int px0 = std::min(ax, bx), py0 = std::min(ay, by);
+  return displayGrayFrameRect(px0, py0, std::max(ax, bx) + 1 - px0, std::max(ay, by) + 1 - py0);
 }
 
 bool GfxRenderer::displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
@@ -2146,10 +2197,29 @@ void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int sr
     return (((bits[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) == inkIsZero;
   };
   const bool exact = width == srcWidth && height == srcHeight;
+  if (exact) {
+    // At native size every ink pixel is full coverage, which draws as solid —
+    // exactly what fillRect writes. One fillRect per ink run keeps identical
+    // pixels (same framebuffer bits, same GRAY_FOLLOWS_FB level records) with
+    // far fewer calls.
+    for (int row = 0; row < height; ++row) {
+      int col = 0;
+      while (col < width) {
+        if (!inkAt(col, row)) {
+          ++col;
+          continue;
+        }
+        int runEnd = col;
+        while (runEnd + 1 < width && inkAt(runEnd + 1, row)) ++runEnd;
+        fillRect(x + col, y + row, runEnd - col + 1, 1, black);
+        col = runEnd + 1;
+      }
+    }
+    return;
+  }
   for (int row = 0; row < height; ++row) {
     for (int col = 0; col < width; ++col) {
-      const int coverage =
-          exact ? (inkAt(col, row) ? 256 : 0) : smoothCoverage(inkAt, srcWidth, srcHeight, col, row, width, height);
+      const int coverage = smoothCoverage(inkAt, srcWidth, srcHeight, col, row, width, height);
       if (coverage > 0) plotCoverage(x + col, y + row, black, coverage);
     }
   }
@@ -2609,7 +2679,7 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
 #if CROSSPOINT_GRAY_UI
-  if (grayFrameActive_ && displayGrayFrame(refreshMode)) return;
+  if (grayFrameActive_ && displayGrayFrame(refreshMode, /*asyncOk=*/true)) return;
 #endif
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.

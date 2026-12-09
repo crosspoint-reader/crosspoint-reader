@@ -14,6 +14,10 @@
 // scripts/convert_icon.py with a 96 px PNG of the SVG on a white background.
 // Cover and Bookmark use the filled SVGs kept in this folder (book-open-filled,
 // bookmark-filled), at both 32 and 96 px.
+// The keyboard icons are the one exception: their artwork is generated at
+// the size this board's keyboard requests (42/36 px, 1.5x the SDK icons'
+// 28/24 px size), so the panel draw is 1:1 instead of resampling. A
+// different key geometry scales the artwork smoothly, as before.
 
 #include "blocks.h"
 #include "blocks_96.h"
@@ -45,6 +49,21 @@
 #include "transfer_96.h"
 #include "wifi.h"
 #include "wifi_96.h"
+#include "keyboardIcons.h"
+#include "keyboardIcons2x.h"
+
+// The SDK's lucideGlobeIcon24 raster, verbatim: its inline array predates a
+// lucide globe.svg refresh, so the regenerated 24 px copy differs from it,
+// and the content match in GfxRenderer::hiResIcon needs the SDK's exact
+// bytes as the source.
+static const uint8_t kSdkGlobe24Bits[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0x81, 0xFF, 0xFE, 0x00, 0x7F, 0xF8, 0x00, 0x1F,
+    0xF1, 0x99, 0x8F, 0xE3, 0x18, 0xC7, 0xE7, 0x3C, 0xE7, 0xCF, 0x3C, 0xF3,
+    0xCE, 0x3C, 0x73, 0x9E, 0x7E, 0x79, 0x9E, 0x7E, 0x79, 0x80, 0x00, 0x01,
+    0x80, 0x00, 0x01, 0x9E, 0x7E, 0x79, 0x9E, 0x7E, 0x79, 0xCE, 0x3C, 0x73,
+    0xCF, 0x3C, 0xF3, 0xE7, 0x3C, 0xE7, 0xE3, 0x19, 0xC7, 0xF1, 0x99, 0x8F,
+    0xF8, 0x00, 0x1F, 0xFE, 0x00, 0x7F, 0xFF, 0x81, 0xFF, 0xFF, 0xFF, 0xFF,
+};
 
 static const GfxRenderer::HiResIcon kHiResIcons[] = {
     {BlocksIcon, Blocks_96Icon, 32, 96},
@@ -120,6 +139,9 @@ static const GfxRenderer::HiResIcon kHiResIcons[] = {
     {icon_reader_more_24_bits, icon_reader_more_72_bits, 24, 72},
     {icon_reader_back_24_bits, icon_reader_back_72_bits, 24, 72},
     {icon_reader_next_24_bits, icon_reader_next_72_bits, 24, 72},
+    {icon_keyboard_delete_28_bits, icon_keyboard_delete_42_bits, 28, 42},
+    {icon_keyboard_shift_24_bits, icon_keyboard_shift_36_bits, 24, 36},
+    {kSdkGlobe24Bits, icon_keyboard_globe_36_bits, 24, 36},
 };
 
 #endif  // CROSSPOINT_HIRES_UI_ICONS
