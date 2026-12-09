@@ -46,7 +46,7 @@ TEST_F(ImageCacheReplayTest, IndexedPngPixelsAndCacheSurvivePaletteAndRowScratch
   FileTest::files["image.png"] = {std::begin(INDEXED_PNG), std::end(INDEXED_PNG)};
   PngToFramebufferConverter png;
   const auto level = [&](int x, int y) { return dither(SHADES[(x * WIDTH / config.maxWidth + y) % 4], x, y); };
-  for (const auto [width, fail] : {std::pair{WIDTH, 0u}, {23, 0u}, {WIDTH, 1536u}, {WIDTH, 8 * 32 + 15u}}) {
+  for (const auto [width, fail] : {std::pair{WIDTH, 0u}, {23, 0u}, {WIDTH, 512u}, {WIDTH, 8 * 32 + 15u}}) {
     SCOPED_TRACE(::testing::Message() << "width=" << width << " failBytes=" << fail);
     config.maxWidth = width;
     AllocationTest::failures = 0;

@@ -31,8 +31,6 @@ enum class GrayRowLayout {
   PackedIndices,
   Indices,
 };
-
-enum class IndexedPaletteState { Empty, Ready, Disabled };
 #endif
 
 // Context struct passed through PNGdec callbacks to avoid global mutable state.
@@ -65,10 +63,7 @@ struct PngContext {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
   std::unique_ptr<uint8_t[]> indexedStorage;
-  IndexedPaletteState indexedState{IndexedPaletteState::Empty};
-  int indexedBits{0};
-  bool indexedHasAlpha{false};
-  bool indexedRetainAlpha{false};
+  bool indexedPaletteAttempted{false};
   portraitImage::LevelRows levelRows;
   int batchY{0};
   int batchRows{0};
@@ -290,51 +285,22 @@ uint8_t alphaThreshold4x4(const int x, const int y) {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 bool useIndexedPalette(PngContext& ctx, const PNGDRAW& draw) {
-  if (!isSupportedBitDepth(PNG_PIXEL_INDEXED, draw.iBpp)) {
-    ctx.indexedState = IndexedPaletteState::Disabled;
+  if (ctx.indexedPaletteAttempted) return ctx.indexedStorage != nullptr;
+  if (!draw.pPalette || !isSupportedBitDepth(PNG_PIXEL_INDEXED, draw.iBpp)) return false;
+
+  // PNGdec has read PLTE and tRNS by the first scanline of a valid indexed PNG.
+  ctx.indexedPaletteAttempted = true;
+  constexpr size_t WORKSPACE_BYTES = 2 * 256;
+  ctx.indexedStorage = makeUniqueNoThrow<uint8_t[]>(WORKSPACE_BYTES);
+  if (!ctx.indexedStorage) {
+    LOG_ERR("PNG", "Failed to allocate indexed palette (%u bytes), using scalar conversion",
+            static_cast<unsigned>(WORKSPACE_BYTES));
     return false;
   }
-  const unsigned entries = 1u << draw.iBpp;
-  const bool hasAlpha = draw.iHasAlpha != 0;
-  const bool retainAlpha = ctx.alphaLineBuffer != nullptr;
-  switch (ctx.indexedState) {
-    case IndexedPaletteState::Disabled:
-      return false;
-    case IndexedPaletteState::Ready: {
-      const auto* snapshot = ctx.indexedStorage.get() + 512;
-      if (!draw.pPalette || ctx.indexedBits != draw.iBpp || ctx.indexedHasAlpha != hasAlpha ||
-          ctx.indexedRetainAlpha != retainAlpha || memcmp(snapshot, draw.pPalette, entries * 3) != 0 ||
-          (hasAlpha && memcmp(snapshot + 768, draw.pPalette + 768, entries) != 0)) {
-        ctx.indexedState = IndexedPaletteState::Disabled;
-        return false;
-      }
-      return true;
-    }
-    case IndexedPaletteState::Empty: {
-      if (!draw.pPalette) return false;
-      // Attempt once; OOM and later palette changes keep scalar conversion.
-      ctx.indexedState = IndexedPaletteState::Disabled;
-      constexpr size_t WORKSPACE_BYTES = 512 + 1024;
-      ctx.indexedStorage = makeUniqueNoThrow<uint8_t[]>(WORKSPACE_BYTES);
-      if (!ctx.indexedStorage) {
-        LOG_ERR("PNG", "Failed to allocate indexed palette (%u bytes), using scalar conversion",
-                static_cast<unsigned>(WORKSPACE_BYTES));
-        return false;
-      }
-      auto* table = ctx.indexedStorage.get();
-      imageops::prepareIndexedPalette(draw.pPalette, static_cast<imageops::IndexDepth>(draw.iBpp), hasAlpha,
-                                      retainAlpha, table, table + 256);
-      auto* snapshot = table + 512;
-      memcpy(snapshot, draw.pPalette, entries * 3);
-      if (hasAlpha) memcpy(snapshot + 768, draw.pPalette + 768, entries);
-      ctx.indexedBits = draw.iBpp;
-      ctx.indexedHasAlpha = hasAlpha;
-      ctx.indexedRetainAlpha = retainAlpha;
-      ctx.indexedState = IndexedPaletteState::Ready;
-      return true;
-    }
-  }
-  return false;
+  auto* table = ctx.indexedStorage.get();
+  imageops::prepareIndexedPalette(draw.pPalette, static_cast<imageops::IndexDepth>(draw.iBpp), draw.iHasAlpha != 0,
+                                  ctx.alphaLineBuffer != nullptr, table, table + 256);
+  return true;
 }
 
 GrayRowLayout convertIndexedRow(PngContext& ctx, const PNGDRAW& draw, bool batch) {
