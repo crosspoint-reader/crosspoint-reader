@@ -21,17 +21,13 @@
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "ScaledGlyph.h"
 
 namespace {
 // Small caps draw lowercase letters as capitals from the reader font at this scale,
-// which puts their cap height a little above the body x-height.
+// which puts their cap height a little above the body x-height. Without a smaller
+// font size, they are synthesized from the full-size capitals (see ScaledGlyph.h).
 constexpr float SMALL_CAPS_FONT_SCALE = 0.8f;
-// Without a smaller font size, they are synthesized from the full-size capitals.
-constexpr int SMALL_CAPS_SCALE_NUM = 3;
-constexpr int SMALL_CAPS_SCALE_DEN = 4;
-constexpr int32_t scaleSmallCapAdvance(const int32_t advanceFP) {
-  return (advanceFP * SMALL_CAPS_SCALE_NUM + SMALL_CAPS_SCALE_DEN / 2) / SMALL_CAPS_SCALE_DEN;
-}
 }  // namespace
 
 namespace {
@@ -530,8 +526,8 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
 
   const int srcW = glyph->width;
   const int srcH = glyph->height;
-  const int dstW = (srcW * scaleNum + scaleDen - 1) / scaleDen;  // ceil so edge columns aren't clipped
-  const int dstH = (srcH * scaleNum + scaleDen - 1) / scaleDen;
+  const int dstW = scaledGlyph::scaledExtent(srcW, scaleNum, scaleDen);
+  const int dstH = scaledGlyph::scaledExtent(srcH, scaleNum, scaleDen);
   // Scale the glyph bearing by the same factor so the scaled glyph sits at the correct
   // pixel offset from the (already-shifted) cursor position.
   const int baseX = cursorX + glyph->left * scaleNum / scaleDen;
@@ -548,33 +544,20 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   const bool is2Bit = fontData->is2Bit;
 
   // Raw sample value: 1-bit fonts read 0 or 3, 2-bit fonts 0 (white) .. 3 (black).
-  const auto sample = [&](const int pos) -> uint8_t {
+  const auto sample = [&](const int x, const int y) -> uint8_t {
+    const int pos = y * srcW + x;
     if (is2Bit) return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
     return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
   };
 
-  const int area = scaleDen * scaleDen;  // full weight of one destination pixel
   // One destination row at 2bpp. glyph->width is uint8_t and scale <= 1, so dstW <= 255.
   uint8_t row[64];
   for (int dstY = 0; dstY < dstH; dstY++) {
-    const int srcY0 = dstY * scaleDen / scaleNum;
-    const int srcY1 = std::min(srcH, std::max(srcY0 + 1, ((dstY + 1) * scaleDen + scaleNum - 1) / scaleNum));
     memset(row, 0, (dstW + 3) / 4);
+    const scaledGlyph::SrcSpan srcRows = scaledGlyph::srcSpan(dstY, srcH, scaleNum, scaleDen);
     bool anyInk = false;
     for (int dstX = 0; dstX < dstW; dstX++) {
-      const int srcX0 = dstX * scaleDen / scaleNum;
-      const int srcX1 = std::min(srcW, std::max(srcX0 + 1, ((dstX + 1) * scaleDen + scaleNum - 1) / scaleNum));
-      // Area-weighted: each source pixel counts by the part of it this destination
-      // pixel covers, in 1/scaleNum units, so strokes keep their weight.
-      int coverage = 0;
-      for (int y = srcY0; y < srcY1; y++) {
-        const int wy = std::min((y + 1) * scaleNum, (dstY + 1) * scaleDen) - std::max(y * scaleNum, dstY * scaleDen);
-        for (int x = srcX0; x < srcX1; x++) {
-          const int wx = std::min((x + 1) * scaleNum, (dstX + 1) * scaleDen) - std::max(x * scaleNum, dstX * scaleDen);
-          coverage += sample(y * srcW + x) * wx * wy;
-        }
-      }
-      const int level = (2 * coverage + area) / (2 * area);  // rounded mean, 0..3
+      const int level = scaledGlyph::downscaledLevel(sample, srcW, srcRows, dstX, dstY, scaleNum, scaleDen);
       if (level == 0) continue;
       row[dstX >> 2] |= static_cast<uint8_t>(level << (6 - (dstX & 3) * 2));
       anyInk = true;
@@ -893,27 +876,22 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;
     lastBaseTop = glyph ? glyph->top : 0;
-    prevAdvanceFP = shaped.advanceOr(glyph ? glyph->advanceX : 0);  // 12.4 fixed-point
+    // 12.4 fixed-point, scaled with a scaled glyph so the cursor moves by the space it occupies.
+    prevAdvanceFP =
+        scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
     int dx = shaped.dx;
     int dy = shaped.dy;
     shaped.reset();
 
     if (isSupSub) {
-      // Halve the advance so the cursor advances by the same amount the scaled glyph
-      // actually occupies, keeping spacing correct without needing a separate smaller font.
-      prevAdvanceFP = (prevAdvanceFP + 1) / 2;
       dx /= 2;
       dy /= 2;
-    } else if (isSmallCap && !fromSmallFont) {
-      prevAdvanceFP = scaleSmallCapAdvance(prevAdvanceFP);
-    }
-
-    if (isSupSub) {
       // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, 1, 2);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
+                       scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
     } else if (isSmallCap && !fromSmallFont) {
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, SMALL_CAPS_SCALE_NUM,
-                       SMALL_CAPS_SCALE_DEN);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, scaledGlyph::SMALL_CAPS_SCALE_NUM,
+                       scaledGlyph::SMALL_CAPS_SCALE_DEN);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
@@ -2377,7 +2355,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
         if (prevCp != 0) {
           widthPx += fp4::toPixel(prevAdvanceFP) + trackingUnlessShaped(prevCp, cp, tracking, true);
         }
-        prevAdvanceFP = isSupSub ? (advFP + 1) / 2 : advFP;
+        prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, false, false);
         prevCp = cp;
         continue;
       }
@@ -2409,7 +2387,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       if (prevCp != 0) {
         widthPx += fp4::toPixel(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
       }
-      prevAdvanceFP = isSupSub ? (advFP + 1) / 2 : (isSmallCap && !fromSmallFont ? scaleSmallCapAdvance(advFP) : advFP);
+      prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, isSmallCap, fromSmallFont);
       prevCp = cp;
     }
     widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
@@ -2465,13 +2443,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
                               : 0;  // 4.4 fixed-point kern
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
-    prevAdvanceFP = shaped.advanceOr(glyph ? glyph->advanceX : 0);
+    prevAdvanceFP =
+        scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
     shaped.reset();
-    if (isSupSub) {
-      prevAdvanceFP = (prevAdvanceFP + 1) / 2;
-    } else if (isSmallCap && !fromSmallFont) {
-      prevAdvanceFP = scaleSmallCapAdvance(prevAdvanceFP);
-    }
     prevCp = cp;
     prevFromSmallFont = fromSmallFont;
   }
