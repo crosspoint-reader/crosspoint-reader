@@ -130,9 +130,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 
   bleturner::writeJson(ble, doc);
 #if CUSTOM_DCNA_FEATURES
-  // Keep legacy keys so downgrading to upstream preserves reader layout.
-  doc["lineHeight"] = lineSpacing;
-  doc["screenMargin"] = screenMargin;
+  // Keep legacy keys synced so downgrading to upstream preserves reader layout.
+  doc["lineHeight"] = dcna::legacyIndexFromLinePercent(lineSpacingPercent);
+  doc["screenMargin"] = dcna::legacyMarginFromPx(screenMarginH);
 #endif
 }
 

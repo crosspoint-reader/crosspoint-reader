@@ -121,7 +121,8 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
 
   // Draw the sample twice so the paragraph gap is visible
 #if CUSTOM_DCNA_FEATURES
-  const lineguide::Scope lineGuideScope(dcna::makeLineGuideConfig(renderer, fontId));
+  const lineguide::Scope lineGuideScope(
+      dcna::makeLineGuideConfig(!CROSSPOINT_GRAY_UI && SETTINGS.textAntiAliasing == 0));
 #endif
   int y = top + previewPadding;
   const int textBottomLimit = top + height - labelReserved;

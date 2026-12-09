@@ -68,4 +68,14 @@ TEST(ReaderLayoutSettingsTest, PreserveExistingDcnaSettingsAndClamp) {
   EXPECT_FALSE(preserved.migrated);
 }
 
+TEST(ReaderLayoutSettingsTest, DowngradeLegacyMapping) {
+  EXPECT_EQ(dcna::legacyIndexFromLinePercent(100), 0);
+  EXPECT_EQ(dcna::legacyIndexFromLinePercent(145), 4);
+  EXPECT_EQ(dcna::legacyIndexFromLinePercent(160), 5);
+  EXPECT_EQ(dcna::legacyIndexFromLinePercent(200), 6);
+  EXPECT_EQ(dcna::legacyMarginFromPx(0), 5);
+  EXPECT_EQ(dcna::legacyMarginFromPx(24), 25);
+  EXPECT_EQ(dcna::legacyMarginFromPx(80), 40);
+}
+
 }  // namespace

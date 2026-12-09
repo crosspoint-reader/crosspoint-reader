@@ -39,6 +39,28 @@ constexpr uint8_t linePercentFromLegacyIndex(const uint8_t idx) {
   return idx < sizeof(LEGACY_PERCENTS) ? LEGACY_PERCENTS[idx] : LINE_PCT_DEFAULT;
 }
 
+// Nearest upstream LINE_COMPRESSION index (0..6) for downgrade compatibility.
+constexpr uint8_t legacyIndexFromLinePercent(const uint8_t pct) {
+  constexpr uint8_t LEGACY_PERCENTS[] = {100, 110, 120, 130, 145, 160, 175};
+  uint8_t bestIdx = 2;
+  int bestDiff = 1000;
+  for (uint8_t i = 0; i < sizeof(LEGACY_PERCENTS); ++i) {
+    const int diff = pct >= LEGACY_PERCENTS[i] ? (pct - LEGACY_PERCENTS[i]) : (LEGACY_PERCENTS[i] - pct);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+// Clamps a DCNA margin into upstream's 5..40 px range for downgrade compatibility.
+constexpr uint8_t legacyMarginFromPx(const uint8_t px) {
+  if (px <= 5) return 5;
+  if (px >= 40) return 40;
+  return static_cast<uint8_t>(((px + 2) / 5) * 5);
+}
+
 constexpr float lineCompressionFromPercent(const uint8_t pct) {
   return static_cast<float>(clampLinePercent(pct)) / 100.0f;
 }

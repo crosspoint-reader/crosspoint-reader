@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <string>
 
-class GfxRenderer;
 class OptionPopup;
 
 namespace dcna {
@@ -27,7 +26,7 @@ bool formatLayoutRowValue(int row, int lineSpacingRow, int marginHRow, int margi
 bool handleStyleRowConfirm(int row, int lineGuideFirstRow, OptionPopup& popup);
 std::string lineGuideRowValue(int guideRowIndex);
 
-lineguide::Config makeLineGuideConfig(const GfxRenderer& renderer, int fontId);
+lineguide::Config makeLineGuideConfig(bool bwOnly);
 
 }  // namespace dcna
 

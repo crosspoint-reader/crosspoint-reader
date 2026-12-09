@@ -90,12 +90,14 @@ TEST(LineGuideTest, ScopeRestoresPreviousConfig) {
     active.mode = lineguide::Mode::Dashes;
     active.offsetPx = 6;
     active.tone = lineguide::Tone::Medium;
-    active.lineAdvancePx = 36;
+    active.lineCompression = 1.45f;
+    active.bwOnly = true;
     lineguide::Scope scope(active);
     EXPECT_EQ(lineguide::config().mode, lineguide::Mode::Dashes);
     EXPECT_EQ(lineguide::config().offsetPx, 6);
     EXPECT_EQ(lineguide::config().tone, lineguide::Tone::Medium);
-    EXPECT_EQ(lineguide::config().lineAdvancePx, 36);
+    EXPECT_FLOAT_EQ(lineguide::config().lineCompression, 1.45f);
+    EXPECT_TRUE(lineguide::config().bwOnly);
   }
   EXPECT_EQ(lineguide::config().mode, orig.mode);
   EXPECT_EQ(lineguide::config().offsetPx, orig.offsetPx);
@@ -114,6 +116,11 @@ TEST(LineGuideTest, PackMarks2bppEncodesToneBits) {
   lineguide::packMarks2bpp(span, lineguide::Mode::Dashes, 20, 2, 0, 8, buf);
   EXPECT_EQ(buf[0], 0xA8);
   EXPECT_EQ(buf[1], 0x0A);
+
+  // Sparse BW Light dots on [0, 8): x=0 and x=6 with width 1 and ink2bpp=1 -> 0x40, 0x04.
+  lineguide::packMarks2bpp(span, lineguide::Mode::Dots, 20, 1, 0, 8, buf, /*sparseLight=*/true);
+  EXPECT_EQ(buf[0], 0x40);
+  EXPECT_EQ(buf[1], 0x04);
 }
 
 }  // namespace

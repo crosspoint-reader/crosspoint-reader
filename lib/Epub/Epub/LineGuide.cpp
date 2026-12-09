@@ -44,7 +44,7 @@ Span computeSpan(const int firstX, const int lastX, const int lastW, const int b
 }
 
 void packMarks2bpp(const Span& s, const Mode m, const int fontPx, const uint8_t ink2bpp, const int chunkX0,
-                   const int chunkW, uint8_t* const out2bpp) {
+                   const int chunkW, uint8_t* const out2bpp, const bool sparseLight) {
   if (chunkW <= 0 || out2bpp == nullptr) return;
   const size_t bytes = static_cast<size_t>((chunkW + 3) / 4);
   std::memset(out2bpp, 0, bytes);
@@ -54,9 +54,9 @@ void packMarks2bpp(const Span& s, const Mode m, const int fontPx, const uint8_t 
   int step = 0;
   if (m == Mode::Dots) {
     markW = fontPx >= 28 ? 2 : 1;
-    step = 4;
+    step = sparseLight ? 6 : 4;
   } else if (m == Mode::Dashes) {
-    markW = 3;
+    markW = sparseLight ? 2 : 3;
     step = 6;
   } else {
     return;

@@ -16,7 +16,8 @@ struct Config {
   Mode mode = Mode::Off;
   uint8_t offsetPx = OFFSET_DEFAULT;
   Tone tone = Tone::Light;
-  int16_t lineAdvancePx = 0;
+  float lineCompression = 1.2f;
+  bool bwOnly = false;
 };
 
 void setConfig(const Config& c);
@@ -47,20 +48,23 @@ Span computeSpanFromBounds(int minLeftX, int maxRightX, int baselineY, int desce
 
 // Packs marks overlapping [chunkX0, chunkX0 + chunkW) into a 1-row 2bpp MSB-first
 // bitmap (zero-filled first). Buffer must hold at least (chunkW + 3) / 4 bytes.
-void packMarks2bpp(const Span& s, Mode m, int fontPx, uint8_t ink2bpp, int chunkX0, int chunkW, uint8_t* out2bpp);
+// When sparseLight is true (BW-only Light tone), widens dot/dash spacing so Light
+// stays visually lighter than Medium without grayscale planes.
+void packMarks2bpp(const Span& s, Mode m, int fontPx, uint8_t ink2bpp, int chunkX0, int chunkW, uint8_t* out2bpp,
+                   bool sparseLight = false);
 
 // Calls plot(x, w) for each dot/dash in [x0, x1):
 // Dots = 1 px every 4 px (2 px wide if fontPx >= 28), Dashes = 3 px on, 3 px off.
 template <typename F>
-void forEachMark(const Span& s, const Mode m, const int fontPx, F plot) {
+void forEachMark(const Span& s, const Mode m, const int fontPx, F plot, const bool sparseLight = false) {
   if (!s.valid || m == Mode::Off || s.x1 <= s.x0) return;
   int markW = 0;
   int step = 0;
   if (m == Mode::Dots) {
     markW = fontPx >= 28 ? 2 : 1;
-    step = 4;
+    step = sparseLight ? 6 : 4;
   } else if (m == Mode::Dashes) {
-    markW = 3;
+    markW = sparseLight ? 2 : 3;
     step = 6;
   } else {
     return;

@@ -2199,7 +2199,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
 #if CUSTOM_DCNA_FEATURES
-  const lineguide::Scope lineGuideScope(dcna::makeLineGuideConfig(renderer, fontId));
+  const lineguide::Scope lineGuideScope(dcna::makeLineGuideConfig(SETTINGS.textAntiAliasing == 0));
 #endif
   ImageBlock::clearRenderFailures();
 

@@ -2,8 +2,6 @@
 
 #if CUSTOM_DCNA_FEATURES
 
-#include <GfxRenderer.h>
-
 #include <algorithm>
 #include <iterator>
 #include <string>
@@ -126,7 +124,8 @@ bool handleStyleRowConfirm(const int row, const int lineGuideFirstRow, OptionPop
       for (int px = lineguide::OFFSET_MIN; px <= lineguide::OFFSET_MAX; ++px) {
         options.push_back(std::to_string(px));
       }
-      const int cur = std::clamp<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX);
+      const int cur = std::clamp<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX) -
+                      lineguide::OFFSET_MIN;
       popup.show(StrId::STR_DCNA_LINE_GUIDE_OFFSET, options, cur, [](const int idx) {
         SETTINGS.lineGuideOffset = static_cast<uint8_t>(lineguide::OFFSET_MIN + idx);
         SETTINGS.saveToFile();
@@ -147,7 +146,7 @@ bool handleStyleRowConfirm(const int row, const int lineGuideFirstRow, OptionPop
   }
 }
 
-lineguide::Config makeLineGuideConfig(const GfxRenderer& renderer, const int fontId) {
+lineguide::Config makeLineGuideConfig(const bool bwOnly) {
   lineguide::Config cfg;
   const uint8_t mode = SETTINGS.lineGuideMode;
   cfg.mode =
@@ -155,8 +154,8 @@ lineguide::Config makeLineGuideConfig(const GfxRenderer& renderer, const int fon
   cfg.offsetPx = std::min<uint8_t>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MAX);
   cfg.tone = SETTINGS.lineGuideTone == static_cast<uint8_t>(lineguide::Tone::Medium) ? lineguide::Tone::Medium
                                                                                      : lineguide::Tone::Light;
-  cfg.lineAdvancePx =
-      static_cast<int16_t>(std::max(0, renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression())));
+  cfg.lineCompression = SETTINGS.getReaderLineCompression();
+  cfg.bwOnly = bwOnly;
   return cfg;
 }
 

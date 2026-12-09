@@ -7,7 +7,7 @@ Mục `## X.Y.Z` trên cùng là bản sẽ được phát hành khi file này �
 - Lề trái/phải và lề trên/dưới chỉnh riêng (0–80 px).
 - Giãn dòng theo phần trăm (100–200%).
 - Thước dòng: chấm/gạch dưới chân chữ, chỉnh được vị trí và độ đậm.
-- Tắt cập nhật OTA trên máy; cập nhật qua trang nạp web.
+- Tắt kiểm tra cập nhật trên máy; cập nhật qua trang nạp web.
 
 ## 0.1.0
 

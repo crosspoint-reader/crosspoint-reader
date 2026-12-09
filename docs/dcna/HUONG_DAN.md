@@ -40,23 +40,24 @@ Trên trang nạp, chọn bản mới nhất → **Cập nhật**. Cài đặt v
 
 ## 4. Cài đặt trang đọc (từ bản 0.2.0)
 
-Mở **Cài đặt → Đọc → Cài đặt chữ** (hoặc mở ngay từ thanh công cụ khi đang đọc sách):
+Mở **Cài đặt → Trình đọc → Cài đặt văn bản** (hoặc mở ngay từ thanh công cụ khi đang đọc sách):
 
 1. **Lề trái/phải và Lề trên/dưới** (thẻ **Bố cục**):
    - Chỉnh riêng từ `0` đến `80 px`, bước `2 px`.
    - Lề trên/dưới luôn cộng thêm ngoài thanh trạng thái, không làm thanh trạng thái đè chữ.
-   - *Kết quả mong đợi:* trang xem trước ở nửa trên thay đổi ngay; khi quay lại sách, trang tự dựng lại theo lề mới.
+   - *Kết quả mong đợi:* trang xem trước ở nửa trên thay đổi ngay; khi quay lại sách, trang tự căn lại theo lề mới.
 2. **Giãn dòng theo phần trăm** (thẻ **Bố cục**, hoặc thanh công cụ trong trình đọc):
    - Chọn từ `100%` đến `200%`, bước `5%`.
-   - Khi nâng cấp từ bản `0.1.0`, hệ số cũ (`×1.2`, `×1.45`…) tự chuyển sang mức `%` tương ứng (`120%`, `145%`…).
-   - *Kết quả mong đợi:* khoảng cách dòng thay đổi rõ ràng theo tỷ lệ đã chọn.
-3. **Thước dòng** (thẻ **Kiểu chữ**):
+   - Khi cập nhật từ bản `0.1.0`, hệ số cũ (`×1.2`, `×1.45`...) tự chuyển sang mức `%` tương ứng (`120%`, `145%`...).
+   - *Kết quả mong đợi:* độ giãn dòng thay đổi rõ ràng theo tỷ lệ đã chọn.
+3. **Thước dòng** (thẻ **Kiểu**):
    - **Thước dòng**: `TẮT` (mặc định) / `Chấm` / `Gạch đứt`.
-   - **Vị trí thước dòng**: dịch xuống `0`–`12 px` (mặc định `2 px`), tự kẹp để không chạm dòng dưới.
+   - **Vị trí thước dòng**: dịch xuống `0`–`12 px` (mặc định `2 px`), tự giới hạn để không chạm dòng dưới.
    - **Độ đậm thước dòng**: `Nhạt` (mặc định) / `Vừa`.
-   - *Kết quả mong đợi:* hàng chấm/gạch xám xuất hiện dưới chân chữ (không đè dấu nặng hay đuôi chữ `g, p, y`), chỉ dài bằng phần có chữ của từng dòng, và bật/tắt không làm máy dựng lại cache ("Indexing...").
+   - *Kết quả mong đợi:* hàng chấm/gạch xám xuất hiện dưới chân chữ (không đè dấu nặng hay đuôi chữ `g, p, y`), chỉ dài bằng phần có chữ của từng dòng, và bật/tắt không làm máy phải lập lại chỉ mục sách từ đầu ("Đang lập chỉ mục").
 4. **Cập nhật firmware**:
-   - Mục **Cài đặt → Cập nhật hệ thống** trên máy đã được tắt để tránh tải nhầm bản CrossPoint gốc. Luôn cập nhật qua **trang nạp web** `https://tuongsupra.github.io/crosspoint-reader/` ở chế độ **Cập nhật**.
+   - Mục **Cài đặt → Hệ thống → Kiểm tra cập nhật** trên máy đã được tắt để tránh tải nhầm bản CrossPoint gốc. Luôn cập nhật qua **trang nạp web** `https://tuongsupra.github.io/crosspoint-reader/` ở chế độ **Cập nhật**.
+   - *Kết quả mong đợi:* nếu bấm mục kiểm tra cập nhật trên máy, màn hình hiện thông báo nhắc cập nhật qua trang nạp web.
 
 ## 5. Checklist nghiệm thu Giai đoạn 0
 
