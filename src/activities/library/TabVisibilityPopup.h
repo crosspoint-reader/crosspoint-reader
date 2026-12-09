@@ -18,9 +18,9 @@
 // work. Closing (Done, Back, or a tap outside) returns the working mask.
 class TabVisibilityPopup {
  public:
-  void show(uint8_t mask, const StrId* labels, int count, std::function<void(uint8_t)> onClose) {
+  void show(uint8_t initialMask, const StrId* labels, int count, std::function<void(uint8_t)> onClose) {
     if (count < 1 || count > library_tabs::COUNT) return;
-    mask_.store(mask);
+    mask_.store(initialMask);
     labels_ = labels;
     count_ = count;
     onClose_ = std::move(onClose);
@@ -118,9 +118,9 @@ class TabVisibilityPopup {
   void toggle(const int row) {
     if (row < 0 || row >= count_) return;
     const uint8_t bit = static_cast<uint8_t>(1u << row);
-    const uint8_t mask = mask_.load();
-    if ((mask & bit) != 0 && (mask & static_cast<uint8_t>(~bit)) == 0) return;
-    mask_.store(static_cast<uint8_t>(mask ^ bit));
+    const uint8_t currentMask = mask_.load();
+    if ((currentMask & bit) != 0 && (currentMask & static_cast<uint8_t>(~bit)) == 0) return;
+    mask_.store(static_cast<uint8_t>(currentMask ^ bit));
   }
 
   void close() {
@@ -144,8 +144,7 @@ class TabVisibilityPopup {
     const int16_t lineH = target.lineHeight(theme.bodyText.font);
     const int16_t rowH = static_cast<int16_t>(std::max<int>(lineH + 12, 44));
     const int16_t rowGap = 6;
-    const int16_t contentHeight =
-        static_cast<int16_t>(count_ * rowH + (count_ - 1) * rowGap);
+    const int16_t contentHeight = static_cast<int16_t>(count_ * rowH + (count_ - 1) * rowGap);
 
     fui::DialogOption done{};
     done.label = tr(STR_DONE);
@@ -191,12 +190,12 @@ class TabVisibilityPopup {
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     const fui::Rect content = fui::optionDialog(frame, dialogRect, props);
 
-    const uint8_t mask = mask_.load();
+    const uint8_t currentMask = mask_.load();
     for (int i = 0; i < count_; i++) {
       const fui::Rect row{content.x, static_cast<int16_t>(content.y + i * (rowH + rowGap)), content.width, rowH};
       const uint8_t bit = static_cast<uint8_t>(1u << i);
-      const bool checked = (mask & bit) != 0;
-      const bool enabled = !checked || (mask & static_cast<uint8_t>(~bit)) != 0;
+      const bool checked = (currentMask & bit) != 0;
+      const bool enabled = !checked || (currentMask & static_cast<uint8_t>(~bit)) != 0;
       const bool focused = selected_.load() == i;
       if (!enabled) {
         // The last checked row cannot be unchecked. Its grey box marks it
