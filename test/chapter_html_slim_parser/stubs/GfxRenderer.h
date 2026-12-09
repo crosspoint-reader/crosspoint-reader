@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -40,9 +41,15 @@ class GfxRenderer {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
   }
   bool isFontCacheScanning() const { return false; }
-  // True unless a gray strip pass limits drawing to one band; no test runs
-  // strips, so nothing is culled (the real one is always true outside strip mode).
-  bool glyphIntersectsStrip(int, int, int, int) const { return true; }
+  // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it
+  // matches everything, as the real renderer does outside strip mode.
+  struct StripBand {
+    int x0, y0, x1, y1;
+  };
+  std::optional<StripBand> strip;
+  bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
+    return !strip || !(x1 < strip->x0 || x0 >= strip->x1 || y1 < strip->y0 || y0 >= strip->y1);
+  }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
   void drawLine(int, int y, int, int, int, bool) const {

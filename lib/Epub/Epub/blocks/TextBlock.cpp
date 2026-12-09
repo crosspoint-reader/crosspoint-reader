@@ -256,9 +256,11 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // band below covers a full descent margin, so it over-approximates the ink.
   // A CenterRaised combining mark is lifted until its bottom clears the base
   // glyph's top by MIN_GAP_PX (raiseAboveBase), and a mark's ink can reach the
-  // ascender, so line ink can rise that far above the line top too.
+  // ascender, so line ink can rise that far above the line top too. The box
+  // spans the full width: a negative text-indent puts ink left of x, and in
+  // portrait the strip bands run along logical X.
   const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
-  if (!renderer.glyphIntersectsStrip(x, y - topOverhang, x + renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
     return;
   }
 
