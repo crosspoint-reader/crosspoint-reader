@@ -319,4 +319,6 @@ To list all presets with codepoint counts:
 
 `--force-autohint` — force FreeType's auto-hinter instead of the font's native hinting (useful when a font's built-in hints produce poor results at small sizes).
 
+`--fallback-regular`, `--fallback-bold`, `--fallback-italic`, `--fallback-bolditalic` — a second font that fills the code points the style's font lacks. In `sd-fonts.yaml`, set this per family with `fallback:`. The device loads at most 4096 intervals per style, and each gap of missing code points between two supported code points adds one interval. A CJK font that covers only part of the kanji block can exceed that limit; a fuller fallback such as Noto Sans/Serif CJK closes the gaps. The converted font includes the fallback's glyphs, so for a catalog font the fallback's license notice must also be in `licenses/fonts.txt`.
+
 Install custom fonts via the web interface or manual SD card copy.

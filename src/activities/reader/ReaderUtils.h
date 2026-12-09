@@ -162,8 +162,11 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 // so it stays free in tap mode. The Off/Swipe Up
 // alternatives are only surfaced on home-key boards (SettingsList), where the
 // menu stays reachable through the key's long-press function.
+// Touch off disables the tap like other page taps. The menu then needs Confirm
+// or a power-button shortcut; the control center can turn touch back on.
 inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
   if (!input.hasTouch()) return false;
+  if (!SETTINGS.touchReaderControls) return false;
   if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_TAP) return false;
   int x = 0;
   int y = 0;
@@ -173,8 +176,8 @@ inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager
 
 // Reader menu opens on the menu edge-swipe or a center tap. Home-key
 // actions are configured separately from screen gestures.
-// Menu gestures honor showReaderMenu independently of touchReaderControls,
-// which only gates page-turn touch zones in detectTouchPageTurn().
+// ActivityManager takes the top-edge swipe for the control center first.
+// Swipe Up still opens the menu with touch off; the center tap does not.
 inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputManager& input) {
   if (!input.hasTouch()) return false;
   if (input.wasMenuGesture()) return true;
