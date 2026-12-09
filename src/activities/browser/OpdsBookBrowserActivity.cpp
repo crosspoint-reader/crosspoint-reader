@@ -39,7 +39,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Staging path for the "Server filename" format (one download runs at a time).
+// Staging path for the "Server Filename" format (one download runs at a time).
 constexpr char OPDS_STAGING_DIR[] = "/.crosspoint/tmp";
 constexpr char OPDS_STAGING_FILE[] = "/.crosspoint/tmp/opds-download.epub";
 
