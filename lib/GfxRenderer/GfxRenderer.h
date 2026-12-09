@@ -360,7 +360,11 @@ class GfxRenderer {
   // the panel orientation, then refreshes just that window. False when the
   // panel cannot window — see displayGrayFrameRect for when that happens;
   // the caller falls back to the full-frame path.
+#if CROSSPOINT_GRAY_UI
   bool displayGrayFrameLogicalRect(int x, int y, int w, int h) const;
+#else
+  bool displayGrayFrameLogicalRect(int, int, int, int) const { return false; }
+#endif
 
   void waitRefreshComplete() const;
   // True when displayBufferAsync() genuinely overlaps: panel defers and

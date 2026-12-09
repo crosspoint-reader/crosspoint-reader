@@ -66,10 +66,12 @@ namespace BoardConfig {
   bool isX4Pro() { return x4Pro; }
   bool paperMono = false;
   bool isPaperMono() { return paperMono; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
 struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
@@ -80,6 +82,7 @@ struct CrossPointSettings {
   uint16_t getPowerButtonDuration() const { return shortPwrBtn == SLEEP ? 10 : 400; }
   int vibration = VIBRATION_OFF, hapticIntensity = 0;
   int homeButtonTapAction = 0, homeButtonDoubleTapAction = 0, homeButtonLongPressAction = 0;
+  int shortcutButtonTapAction = 0, shortcutButtonDoubleTapAction = 0, shortcutButtonLongPressAction = 0;
 } SETTINGS;
 struct HalHaptics {
   static void feedback(bool, bool, int) {}

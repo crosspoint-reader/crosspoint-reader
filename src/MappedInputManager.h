@@ -1,6 +1,5 @@
 #pragma once
 
-#include <HalDisplay.h>
 #include <HalGPIO.h>
 
 #include <array>
@@ -23,7 +22,7 @@ class MappedInputManager {
   // this long. A gray UI frame takes about 0.4 s and a highlight drawn first
   // delays what the tap opens or types, so there a quick tap is not reported
   // as pressed at all and draws only its result.
-  static constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = CROSSPOINT_GRAY_UI ? 240 : 90;
+  static const unsigned long TOUCH_DOWN_SELECT_DELAY_MS;
 
   enum class Button {
     Back,

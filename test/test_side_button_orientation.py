@@ -44,6 +44,7 @@ namespace fui = freeink::ui;
 namespace BoardConfig {
   bool onePage = false;
   bool isOnePage() { return onePage; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 #define private public
 #include "MappedInputManager.h"
