@@ -63,7 +63,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
     if (!headerRead && current) {
       headerRead = true;
       std::string value = current->getHeader("content-disposition");
-      if (!value.empty()) g_lastContentDisposition = std::move(value);  // a resumed 206 may omit it
+      // A resumed 206 may omit it; a 200 restart replaces the discarded response.
+      if (!value.empty() || current->getStatus() != 206) g_lastContentDisposition = std::move(value);
     }
     return sink.write(data, len);
   };

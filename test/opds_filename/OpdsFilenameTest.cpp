@@ -111,6 +111,11 @@ TEST(OpdsServerFilename, HeaderWinsOverUrl) {
   EXPECT_EQ(opdsServerFilename("attachment; filename=\"...\"", "https://example.com/Url.epub"), "Url.epub");
 }
 
+TEST(OpdsServerFilename, DecodedNulEndsName) {
+  EXPECT_EQ(opdsServerFilename("attachment; filename*=UTF-8''Bad%00Name.epub", ""), "Bad.epub");
+  EXPECT_EQ(opdsServerFilename("", "https://example.com/Bad%00Name.epub"), "Bad.epub");
+}
+
 TEST(OpdsServerFilename, LongNameKeepsExtension) {
   const std::string name = opdsServerFilename("attachment; filename=\"" + std::string(200, 'a') + ".epub\"", "");
   EXPECT_EQ(name, std::string(100, 'a') + ".epub");
