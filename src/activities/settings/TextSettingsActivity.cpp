@@ -17,6 +17,9 @@
 #include "SdCardFontSystem.h"
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
+#if CUSTOM_DCNA_FEATURES
+#include "dcna/TextSettingsDcna.h"
+#endif
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -27,7 +30,13 @@ constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_L
 
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
+    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,
+#if CUSTOM_DCNA_FEATURES
+    StrId::STR_DCNA_MARGIN_H,         StrId::STR_DCNA_MARGIN_V
+#else
+    StrId::STR_SCREEN_MARGIN
+#endif
+};
 constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
                                         StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW,
 #if CROSSPOINT_VECTOR_FONTS
@@ -62,9 +71,11 @@ constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::ST
                                            StrId::STR_SPACING_PLUS_2};
 constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                                    StrId::STR_BOOK_S_STYLE};
+#if !CUSTOM_DCNA_FEATURES
 constexpr int MARGIN_MIN = CrossPointSettings::SCREEN_MARGIN_MIN;
 constexpr int MARGIN_MAX = CrossPointSettings::SCREEN_MARGIN_MAX;
 constexpr int MARGIN_STEP = CrossPointSettings::SCREEN_MARGIN_STEP;
+#endif
 constexpr int WORD_SPACING_MIN = CrossPointSettings::WORD_SPACING_MIN;
 constexpr int WORD_SPACING_MAX = CrossPointSettings::WORD_SPACING_MAX;
 constexpr int WORD_SPACING_STEP = CrossPointSettings::WORD_SPACING_STEP;
@@ -419,11 +430,15 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       break;
     }
     case LayoutRow::LineSpacing:
+#if CUSTOM_DCNA_FEATURES
+      dcna::showLineSpacingPopup(optionPopup_, dcna::saveSettingsCallback);
+#else
       optionPopup_.show(StrId::STR_LINE_SPACING, LINE_SPACING_IDS, static_cast<int>(std::size(LINE_SPACING_IDS)),
                         SETTINGS.lineSpacing, [](int idx) {
                           SETTINGS.lineSpacing = static_cast<uint8_t>(idx);
                           SETTINGS.saveToFile();
                         });
+#endif
       requestUpdate();
       break;
     case LayoutRow::Alignment:
@@ -453,6 +468,16 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
                         });
       requestUpdate();
       break;
+#if CUSTOM_DCNA_FEATURES
+    case LayoutRow::MarginH:
+      dcna::showMarginPopup(optionPopup_, StrId::STR_DCNA_MARGIN_H, SETTINGS.screenMarginH, dcna::saveSettingsCallback);
+      requestUpdate();
+      break;
+    case LayoutRow::MarginV:
+      dcna::showMarginPopup(optionPopup_, StrId::STR_DCNA_MARGIN_V, SETTINGS.screenMarginV, dcna::saveSettingsCallback);
+      requestUpdate();
+      break;
+#else
     case LayoutRow::ScreenMargin: {
       std::vector<std::string> options;
       options.reserve((MARGIN_MAX - MARGIN_MIN) / MARGIN_STEP + 1);
@@ -465,6 +490,7 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       requestUpdate();
       break;
     }
+#endif
 
     default:
       break;
@@ -474,8 +500,12 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
 std::string TextSettingsActivity::layoutValueText(int row) const {
   switch (static_cast<LayoutRow>(row)) {
     case LayoutRow::LineSpacing: {
+#if CUSTOM_DCNA_FEATURES
+      return dcna::formatLineSpacingPercent();
+#else
       const uint8_t v = SETTINGS.lineSpacing;
       return I18N.get(LINE_SPACING_IDS[v < std::size(LINE_SPACING_IDS) ? v : CrossPointSettings::LINE_SPACING_120]);
+#endif
     }
     case LayoutRow::ParaIndentation: {
       const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5);
@@ -492,8 +522,15 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return v < std::size(CHARACTER_SPACING_IDS) ? I18N.get(CHARACTER_SPACING_IDS[v])
                                                   : I18N.get(StrId::STR_SPACING_ZERO);
     }
+#if CUSTOM_DCNA_FEATURES
+    case LayoutRow::MarginH:
+      return std::to_string(SETTINGS.screenMarginH);
+    case LayoutRow::MarginV:
+      return std::to_string(SETTINGS.screenMarginV);
+#else
     case LayoutRow::ScreenMargin:
       return std::to_string(SETTINGS.screenMargin);
+#endif
 
     default:
       return "";
