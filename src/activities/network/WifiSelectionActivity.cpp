@@ -820,7 +820,8 @@ void WifiSelectionActivity::loop() {
       // navigation pulls the view back to it.
       const auto swipe = mappedInput.wasSwipe();
       if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
-        const int delta = swipe == MappedInputManager::SwipeDir::Up ? listNav.visibleRows : -listNav.visibleRows;
+        const int delta =
+            swipe == MappedInputManager::SwipeDir::Up ? listNav.inputPageRows() : -listNav.inputPageRows();
         if (listNav.scrollBy(delta, static_cast<int>(networks.size()))) requestUpdate();
         return;
       }
@@ -973,7 +974,6 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
   props.labelText.maxLines = 2;
   props.balanceWrappedLabelWithValue = false;
   listNav.selected = static_cast<int>(selectedNetworkIndex);
-  props.partialTrailingRow = true;
   screen.syncListViewport(listNav, props, static_cast<int>(networks.size()));
   screen.list(props);
 }
