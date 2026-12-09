@@ -153,9 +153,6 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_STATE_OFF, StrId::STR_DCNA_LINE_GUIDE_DOTS, StrId::STR_DCNA_LINE_GUIDE_DASHES},
                          "dcnaGuideMode", StrId::STR_CAT_READER)
            .withTextSettings());
-  emit(SettingInfo::Value(StrId::STR_DCNA_LINE_GUIDE_OFFSET, &CrossPointSettings::lineGuideOffset, {0, 12, 1},
-                          "dcnaGuideOffset", StrId::STR_CAT_READER)
-           .withTextSettings());
   emit(SettingInfo::Enum(StrId::STR_DCNA_LINE_GUIDE_TONE, &CrossPointSettings::lineGuideTone,
                          {StrId::STR_DCNA_TONE_LIGHT, StrId::STR_DCNA_TONE_MEDIUM}, "dcnaGuideTone",
                          StrId::STR_CAT_READER)

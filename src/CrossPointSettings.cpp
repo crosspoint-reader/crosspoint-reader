@@ -133,6 +133,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // Keep legacy keys synced so downgrading to upstream preserves reader layout.
   doc["lineHeight"] = dcna::legacyIndexFromLinePercent(lineSpacingPercent);
   doc["screenMargin"] = dcna::legacyMarginFromPx(screenMarginH);
+  doc["dcnaGuideOffset"] = lineGuideOffset;
 #endif
 }
 
@@ -266,6 +267,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   screenMarginV = dcnaLayout.marginV;
   lineSpacingPercent = dcnaLayout.linePercent;
   if (dcnaLayout.migrated) needsResave = true;
+  if (doc["dcnaGuideOffset"].is<int>()) {
+    lineGuideOffset = static_cast<int8_t>(std::clamp(doc["dcnaGuideOffset"].as<int>(), -12, 12));
+  }
 #endif
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   frontButtonBack = clamp(doc["frontButtonBack"] | (uint8_t)FRONT_HW_BACK, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_BACK);

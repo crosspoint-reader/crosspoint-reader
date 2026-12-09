@@ -52,7 +52,7 @@ Mở **Cài đặt → Trình đọc → Cài đặt văn bản** (hoặc mở n
    - *Kết quả mong đợi:* độ giãn dòng thay đổi rõ ràng theo tỷ lệ đã chọn.
 3. **Thước dòng** (thẻ **Kiểu**):
    - **Thước dòng**: `TẮT` (mặc định) / `Chấm` / `Gạch đứt`.
-   - **Vị trí thước dòng**: dịch xuống `0`–`12 px` (mặc định `2 px`), tự giới hạn để không chạm dòng dưới.
+   - **Vị trí thước dòng**: chỉnh từ `-12` đến `+12 px` (mặc định `+2 px`): mức âm kéo sát chân chữ `a, b, c` (cắt ngang đuôi `g, p, y`), `0` nằm sát đáy `g, p, y`, mức dương hạ xuống giữa hai dòng (tự giới hạn để không chạm dòng dưới).
    - **Độ đậm thước dòng**: `Nhạt` (mặc định) / `Vừa`.
    - *Kết quả mong đợi:* hàng chấm/gạch xám xuất hiện dưới chân chữ (không đè dấu nặng hay đuôi chữ `g, p, y`), chỉ dài bằng phần có chữ của từng dòng, và bật/tắt không làm máy phải lập lại chỉ mục sách từ đầu ("Đang lập chỉ mục").
 4. **Cập nhật firmware**:

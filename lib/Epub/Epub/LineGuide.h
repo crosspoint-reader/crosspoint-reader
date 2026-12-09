@@ -8,13 +8,13 @@ namespace lineguide {
 enum class Mode : uint8_t { Off = 0, Dots = 1, Dashes = 2 };
 enum class Tone : uint8_t { Light = 0, Medium = 1 };
 
-constexpr uint8_t OFFSET_MIN = 0;
-constexpr uint8_t OFFSET_MAX = 12;
-constexpr uint8_t OFFSET_DEFAULT = 2;
+constexpr int8_t OFFSET_MIN = -12;
+constexpr int8_t OFFSET_MAX = 12;
+constexpr int8_t OFFSET_DEFAULT = 2;
 
 struct Config {
   Mode mode = Mode::Off;
-  uint8_t offsetPx = OFFSET_DEFAULT;
+  int8_t offsetPx = OFFSET_DEFAULT;
   Tone tone = Tone::Light;
   float lineCompression = 1.2f;
   bool bwOnly = false;
@@ -41,10 +41,10 @@ struct Span {
 // firstX/lastX/lastW: absolute x of first word, last word, width of last word.
 // baselineY: absolute baseline; descent: font descent (abs taken if negative);
 // gapBelow: free px between descender bottom and next line top.
-Span computeSpan(int firstX, int lastX, int lastW, int baselineY, int descent, int gapBelow, uint8_t offsetPx);
+Span computeSpan(int firstX, int lastX, int lastW, int baselineY, int descent, int gapBelow, int8_t offsetPx);
 
 // General bounds form (supports RTL where first word is on the right).
-Span computeSpanFromBounds(int minLeftX, int maxRightX, int baselineY, int descent, int gapBelow, uint8_t offsetPx);
+Span computeSpanFromBounds(int minLeftX, int maxRightX, int baselineY, int descent, int gapBelow, int8_t offsetPx);
 
 // Packs marks overlapping [chunkX0, chunkX0 + chunkW) into a 1-row 2bpp MSB-first
 // bitmap (zero-filled first). Buffer must hold at least (chunkW + 3) / 4 bytes.

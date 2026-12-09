@@ -24,21 +24,24 @@ void setConfig(const Config& c) { g_config = c; }
 const Config& config() { return g_config; }
 
 Span computeSpanFromBounds(const int minLeftX, const int maxRightX, const int baselineY, const int descent,
-                           const int gapBelow, const uint8_t offsetPx) {
+                           const int gapBelow, const int8_t offsetPx) {
   if (maxRightX <= minLeftX) return {};
   const int absDescent = descent < 0 ? -descent : descent;
-  const int maxOffset = gapBelow > 0 ? gapBelow / 2 : 0;
-  const int effectiveOffset = std::min<int>(std::min<int>(offsetPx, OFFSET_MAX), maxOffset);
+  const int clampedOffset = std::clamp<int>(offsetPx, OFFSET_MIN, OFFSET_MAX);
+  const int maxBelow = gapBelow > 0 ? std::max(gapBelow / 2, gapBelow - 3) : 0;
+  // Relative to baseline: 0 sits right under a/b/c (cutting g/p/y), absDescent sits
+  // right under g/p/y, and positive values move into the interline gap safely above the next line.
+  const int relY = std::clamp(absDescent + clampedOffset, 0, absDescent + maxBelow);
   Span span;
   span.x0 = clampToI16(minLeftX);
   span.x1 = clampToI16(maxRightX);
-  span.y = clampToI16(baselineY + absDescent + effectiveOffset);
+  span.y = clampToI16(baselineY + relY);
   span.valid = true;
   return span;
 }
 
 Span computeSpan(const int firstX, const int lastX, const int lastW, const int baselineY, const int descent,
-                 const int gapBelow, const uint8_t offsetPx) {
+                 const int gapBelow, const int8_t offsetPx) {
   if (lastW <= 0) return {};
   return computeSpanFromBounds(firstX, lastX + lastW, baselineY, descent, gapBelow, offsetPx);
 }

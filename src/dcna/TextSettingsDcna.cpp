@@ -94,8 +94,10 @@ std::string lineGuideRowValue(const int guideRowIndex) {
       const uint8_t v = SETTINGS.lineGuideMode;
       return I18N.get(v < std::size(GUIDE_MODE_IDS) ? GUIDE_MODE_IDS[v] : StrId::STR_STATE_OFF);
     }
-    case 1:
-      return std::to_string(std::min<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MAX));
+    case 1: {
+      const int v = std::clamp<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX);
+      return v > 0 ? ("+" + std::to_string(v)) : std::to_string(v);
+    }
     case 2: {
       const uint8_t v = SETTINGS.lineGuideTone;
       return I18N.get(v < std::size(GUIDE_TONE_IDS) ? GUIDE_TONE_IDS[v] : StrId::STR_DCNA_TONE_LIGHT);
@@ -122,12 +124,12 @@ bool handleStyleRowConfirm(const int row, const int lineGuideFirstRow, OptionPop
       std::vector<std::string> options;
       options.reserve(count);
       for (int px = lineguide::OFFSET_MIN; px <= lineguide::OFFSET_MAX; ++px) {
-        options.push_back(std::to_string(px));
+        options.push_back(px > 0 ? ("+" + std::to_string(px)) : std::to_string(px));
       }
       const int cur = std::clamp<int>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX) -
                       lineguide::OFFSET_MIN;
       popup.show(StrId::STR_DCNA_LINE_GUIDE_OFFSET, options, cur, [](const int idx) {
-        SETTINGS.lineGuideOffset = static_cast<uint8_t>(lineguide::OFFSET_MIN + idx);
+        SETTINGS.lineGuideOffset = static_cast<int8_t>(lineguide::OFFSET_MIN + idx);
         SETTINGS.saveToFile();
       });
       return true;
@@ -151,7 +153,7 @@ lineguide::Config makeLineGuideConfig(const bool bwOnly) {
   const uint8_t mode = SETTINGS.lineGuideMode;
   cfg.mode =
       mode <= static_cast<uint8_t>(lineguide::Mode::Dashes) ? static_cast<lineguide::Mode>(mode) : lineguide::Mode::Off;
-  cfg.offsetPx = std::min<uint8_t>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MAX);
+  cfg.offsetPx = std::clamp<int8_t>(SETTINGS.lineGuideOffset, lineguide::OFFSET_MIN, lineguide::OFFSET_MAX);
   cfg.tone = SETTINGS.lineGuideTone == static_cast<uint8_t>(lineguide::Tone::Medium) ? lineguide::Tone::Medium
                                                                                      : lineguide::Tone::Light;
   cfg.lineCompression = SETTINGS.getReaderLineCompression();

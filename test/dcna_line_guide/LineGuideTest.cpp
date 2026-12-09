@@ -15,11 +15,29 @@ TEST(LineGuideTest, ComputeSpanNormalLine) {
   EXPECT_EQ(span.y, 108);
 }
 
-TEST(LineGuideTest, ComputeSpanClampsLargeOffsetToHalfGap) {
+TEST(LineGuideTest, ComputeSpanClampsLargeOffsetToInterlineGap) {
+  // gapBelow=10: maxBelow = max(10/2, 10-3) = 7 -> y = 100 + 6 + 7 = 113 (leaves 3 px above next line).
   const auto span = lineguide::computeSpan(10, 200, 30, 100, 6, 10, 12);
   EXPECT_TRUE(span.valid);
-  EXPECT_EQ(span.y, 111);  // 100 + 6 + min(12, 10 / 2)
-  EXPECT_LE(span.y, 100 + 6 + 10 / 2);
+  EXPECT_EQ(span.y, 113);
+  EXPECT_LE(span.y, 100 + 6 + 10 - 3);
+
+  // Tight gapBelow=4: maxBelow = 4/2 = 2 -> y = 100 + 6 + 2 = 108.
+  const auto tight = lineguide::computeSpan(10, 200, 30, 100, 6, 4, 12);
+  EXPECT_TRUE(tight.valid);
+  EXPECT_EQ(tight.y, 108);
+}
+
+TEST(LineGuideTest, ComputeSpanNegativeOffsetMovesUpToBaseline) {
+  // Partial negative offset: cuts through descenders (baseline + 6 - 3 = 103).
+  const auto mid = lineguide::computeSpan(10, 200, 30, 100, 6, 16, -3);
+  EXPECT_TRUE(mid.valid);
+  EXPECT_EQ(mid.y, 103);
+
+  // Large negative offset clamps at baseline (sits right under a/b/c, never climbs into letter body).
+  const auto atBaseline = lineguide::computeSpan(10, 200, 30, 100, 6, 16, -12);
+  EXPECT_TRUE(atBaseline.valid);
+  EXPECT_EQ(atBaseline.y, 100);
 }
 
 TEST(LineGuideTest, ComputeSpanHandlesNegativeDescentAndZeroGap) {
