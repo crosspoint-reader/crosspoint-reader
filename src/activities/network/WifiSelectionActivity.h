@@ -103,6 +103,13 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   static constexpr unsigned long AUTO_CONNECTION_TIMEOUT_MS = 7000;
   unsigned long connectionStartTime = 0;
 
+  // A scan that fails is asked for again this many times before the list is shown without it.
+  static constexpr uint8_t SCAN_RETRIES = 3;
+  static constexpr unsigned long SCAN_RETRY_DELAY_MS = 500;
+  static constexpr unsigned long SCAN_REFUSED_WITHIN_MS = 5000;
+  uint8_t scanRetriesLeft = 0;
+  unsigned long scanRequestedAt = 0;
+
   // The UiAppHost app hosts the network list and the save/forget prompts
   // (themed rows and dialogs, touch routing); every other state keeps its
   // legacy centered-text rendering.
@@ -124,6 +131,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   void renderConnectionFailed(const Rect* screen, const ThemeMetrics* metrics) const;
 
   void startWifiScan(bool autoScan = false);
+  void requestScan();
   void processWifiScanResults();
   void appendHiddenNetworkEntry();
   void selectNetwork(int index);
