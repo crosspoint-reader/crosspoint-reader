@@ -16,6 +16,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/EnterpriseWifi.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -24,6 +25,14 @@ namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
 constexpr fui::ActionId ACTION_PROMPT = 3;
+
+bool isEnterpriseAuthMode(const wifi_auth_mode_t mode) {
+  if (mode == WIFI_AUTH_WPA2_ENTERPRISE) return true;
+#ifdef WIFI_AUTH_WPA3_ENT_192
+  if (mode == WIFI_AUTH_WPA3_ENT_192) return true;
+#endif
+  return false;
+}
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -66,7 +75,7 @@ void WifiSelectionActivity::onPromptEvent(const fui::ActionEvent& event, void* u
     self->app.clearTapFlash();  // the action leaves this screen
     if (self->savePromptSelection == 0) {
       RenderLock lock(*self);
-      WIFI_STORE.addCredential(self->selectedSSID, self->enteredPassword);
+      self->saveSelectedLogin();
     }
     self->onComplete(true);
     return;
@@ -105,9 +114,11 @@ void WifiSelectionActivity::onEnter() {
   realNetworkCount = 0;
   state = WifiSelectionState::SCANNING;
   selectedSSID.clear();
+  selectedIsEnterprise = false;
   connectedIP.clear();
   connectionError.clear();
   enteredPassword.clear();
+  enterpriseUsername.clear();
   usedSavedPassword = false;
   savePromptSelection = 0;
   forgetPromptSelection = 0;
@@ -235,16 +246,19 @@ void WifiSelectionActivity::processWifiScanResults() {
 
     auto it =
         std::find_if(networks.begin(), networks.end(), [&ssid](const WifiNetworkInfo& n) { return n.ssid == ssid; });
+    const wifi_auth_mode_t authMode = WiFi.encryptionType(i);
     if (it == networks.end()) {
       WifiNetworkInfo network;
       network.ssid = ssid;
       network.rssi = rssi;
-      network.isEncrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+      network.isEncrypted = (authMode != WIFI_AUTH_OPEN);
+      network.isEnterprise = isEnterpriseAuthMode(authMode);
       network.hasSavedPassword = WIFI_STORE.hasSavedCredential(network.ssid);
       networks.push_back(std::move(network));
     } else if (rssi > it->rssi) {
       it->rssi = rssi;
-      it->isEncrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+      it->isEncrypted = (authMode != WIFI_AUTH_OPEN);
+      it->isEnterprise = isEnterpriseAuthMode(authMode);
     }
   }
 
@@ -294,7 +308,8 @@ void WifiSelectionActivity::rebuildNetworkRowItems() {
   for (size_t i = 0; i < networks.size(); i++) {
     const auto& network = networks[i];
     if (!network.isHiddenPlaceholder) {
-      networkStatuses[i] = std::string(network.hasSavedPassword ? "+ " : "") + (network.isEncrypted ? "* " : "") +
+      networkStatuses[i] = std::string(network.hasSavedPassword ? "+ " : "") +
+                           (network.isEnterprise ? "EAP " : (network.isEncrypted ? "* " : "")) +
                            getSignalStrengthIndicator(network.rssi);
     }
     fui::ListItem item;
@@ -320,12 +335,21 @@ void WifiSelectionActivity::selectNetwork(const int index) {
 
   selectedSSID = network.ssid;
   selectedRequiresPassword = network.isEncrypted;
+  selectedIsEnterprise = network.isEnterprise;
   usedSavedPassword = false;
   enteredPassword.clear();
+  enterpriseUsername.clear();
   autoConnecting = false;
 
   // Check if we have saved credentials for this network
   const auto savedCred = WIFI_STORE.findCredential(selectedSSID);
+  if (selectedIsEnterprise || (savedCred && enterprise::isMarkerPassword(savedCred->password)) ||
+      enterprise::hasProfile(selectedSSID)) {
+    selectedIsEnterprise = true;
+    startEnterpriseLogin();
+    return;
+  }
+
   if (savedCred && !savedCred->password.empty()) {
     // Use saved password - connect directly
     enteredPassword = savedCred->password;
@@ -343,22 +367,63 @@ void WifiSelectionActivity::selectNetwork(const int index) {
   }
 }
 
+void WifiSelectionActivity::startEnterpriseLogin() {
+  selectedRequiresPassword = true;
+  selectedIsEnterprise = true;
+  enterprise::Login saved;
+  if (WIFI_STORE.findCredential(selectedSSID) && enterprise::recall(selectedSSID, saved)) {
+    enterpriseUsername = saved.user;
+    enteredPassword = saved.password;
+    usedSavedPassword = true;
+    attemptConnection();
+    return;
+  }
+  enterpriseUsername.clear();
+  enteredPassword.clear();
+  usedSavedPassword = false;
+  state = WifiSelectionState::ENTERPRISE_USERNAME;
+  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, "Enterprise username", "",
+                                                                 enterprise::kMaxLoginFieldLength, InputType::Text),
+                         [this](const ActivityResult& result) {
+                           if (!result.isCancelled) {
+                             enterpriseUsername = std::get<KeyboardResult>(result.data).text;
+                           }
+                           if (enterpriseUsername.empty()) {
+                             state = WifiSelectionState::NETWORK_LIST;
+                           }
+                         });
+}
+
+void WifiSelectionActivity::saveSelectedLogin() {
+  if (!selectedIsEnterprise) {
+    WIFI_STORE.addCredential(selectedSSID, enteredPassword);
+    return;
+  }
+  if (enterprise::remember(selectedSSID, {enterpriseUsername, enteredPassword})) {
+    // Store only a marker on SD so enterprise credentials remain in NVS.
+    if (!WIFI_STORE.addCredential(selectedSSID, enterprise::kMarkerPassword)) {
+      enterprise::forget(selectedSSID);
+    }
+  }
+}
+
 void WifiSelectionActivity::promptPasswordEntry() {
   // Show password entry
   state = WifiSelectionState::PASSWORD_ENTRY;
   // Don't allow screen updates while changing activity
-  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_PASSWORD),
-                                                                 "",  // No initial text
-                                                                 64,  // Max password length
-                                                                 InputType::Text),
-                         [this](const ActivityResult& result) {
-                           if (result.isCancelled) {
-                             state = WifiSelectionState::NETWORK_LIST;
-                           } else {
-                             enteredPassword = std::get<KeyboardResult>(result.data).text;
-                             // state will be updated in next loop iteration
-                           }
-                         });
+  startActivityForResult(
+      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_PASSWORD),
+                                              "",  // No initial text
+                                              selectedIsEnterprise ? enterprise::kMaxLoginFieldLength : 64,
+                                              selectedIsEnterprise ? InputType::Password : InputType::Text),
+      [this](const ActivityResult& result) {
+        if (result.isCancelled) {
+          state = WifiSelectionState::NETWORK_LIST;
+        } else {
+          enteredPassword = std::get<KeyboardResult>(result.data).text;
+          // state will be updated in next loop iteration
+        }
+      });
 }
 
 void WifiSelectionActivity::promptHiddenSsid() {
@@ -399,7 +464,19 @@ bool WifiSelectionActivity::tryAutoConnectCredential(const WifiCredential& cred)
   LOG_DBG("WIFI", "Attempting saved network: %s", cred.ssid.c_str());
   autoAttemptedSsids.push_back(cred.ssid);
   selectedSSID = cred.ssid;
-  enteredPassword = cred.password;
+  if (enterprise::isMarkerPassword(cred.password)) {
+    enterprise::Login saved;
+    if (!enterprise::recall(cred.ssid, saved)) {
+      return false;
+    }
+    selectedIsEnterprise = true;
+    enterpriseUsername = saved.user;
+    enteredPassword = saved.password;
+  } else {
+    selectedIsEnterprise = false;
+    enterpriseUsername.clear();
+    enteredPassword = cred.password;
+  }
   selectedRequiresPassword = !cred.password.empty();
   usedSavedPassword = true;
   autoConnecting = true;
@@ -485,6 +562,29 @@ void WifiSelectionActivity::attemptConnection() {
     WiFi.setHostname(hostname);
   } else {
     LOG_ERR("WIFI", "Failed to read station MAC for hostname (err=%d)", static_cast<int>(macResult));
+  }
+
+  if (selectedIsEnterprise) {
+    connectionError = enterprise::connect(selectedSSID, {enterpriseUsername, enteredPassword});
+    if (!connectionError.empty()) {
+      if (autoConnecting) {
+        handleAutoConnectFailure();
+        return;
+      }
+      state = WifiSelectionState::CONNECTION_FAILED;
+      requestUpdate();
+    }
+    return;
+  }
+  if (!enterprise::leave()) {
+    connectionError = tr(STR_ERROR_GENERAL_FAILURE);
+    if (autoConnecting) {
+      handleAutoConnectFailure();
+      return;
+    }
+    state = WifiSelectionState::CONNECTION_FAILED;
+    requestUpdate();
+    return;
   }
 
   if (selectedRequiresPassword && !enteredPassword.empty()) {
@@ -576,7 +676,9 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   // Check for timeout
-  const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+  const unsigned long timeoutMs = selectedIsEnterprise
+                                      ? ENTERPRISE_CONNECTION_TIMEOUT_MS
+                                      : (autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS);
   if (millis() - connectionStartTime > timeoutMs) {
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
@@ -624,9 +726,19 @@ void WifiSelectionActivity::loop() {
     return;
   }
 
+  if (state == WifiSelectionState::ENTERPRISE_USERNAME) {
+    promptPasswordEntry();
+    return;
+  }
+
   // Reached once the hidden-network SSID has been entered (and was non-empty).
   if (state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
     const auto savedCred = WIFI_STORE.findCredential(selectedSSID);
+    if ((savedCred && enterprise::isMarkerPassword(savedCred->password)) || enterprise::hasProfile(selectedSSID)) {
+      startEnterpriseLogin();
+      return;
+    }
+    selectedIsEnterprise = false;
     if (savedCred && !savedCred->password.empty()) {
       // We already know this hidden network - connect with the saved password
       enteredPassword = savedCred->password;
@@ -670,7 +782,7 @@ void WifiSelectionActivity::loop() {
       if (savePromptSelection == 0) {
         // User chose "Yes" - save the password
         RenderLock lock(*this);
-        WIFI_STORE.addCredential(selectedSSID, enteredPassword);
+        saveSelectedLogin();
       }
       // Complete - parent will start web server
       onComplete(true);
@@ -840,7 +952,8 @@ std::string WifiSelectionActivity::getSignalStrengthIndicator(const int32_t rssi
 void WifiSelectionActivity::render(RenderLock&&) {
   // Don't render if we're in a keyboard-entry state - we're just transitioning
   // from the keyboard subactivity back to the main activity
-  if (state == WifiSelectionState::PASSWORD_ENTRY || state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
+  if (state == WifiSelectionState::ENTERPRISE_USERNAME || state == WifiSelectionState::PASSWORD_ENTRY ||
+      state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
     return;
   }
 
@@ -875,7 +988,9 @@ void WifiSelectionActivity::render(RenderLock&&) {
       renderNetworkList(&screen, &metrics);
       break;
     case WifiSelectionState::HIDDEN_SSID_ENTRY:
-      // Transitioning to/from the SSID keyboard subactivity - nothing to draw
+    case WifiSelectionState::ENTERPRISE_USERNAME:
+    case WifiSelectionState::PASSWORD_ENTRY:
+      // Transitioning to/from a keyboard subactivity - nothing to draw
       break;
     case WifiSelectionState::CONNECTING:
       renderConnecting(&screen, &metrics);
