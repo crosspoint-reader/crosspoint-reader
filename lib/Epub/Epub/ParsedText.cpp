@@ -809,7 +809,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   // that calculateWordWidths() can measure text without on-demand SD I/O.
   // Every size in the paragraph measures through its own font: the block font plus any
   // inline-size slots resolved by the parser.
-  int32_t paragraphFonts[MAX_SIZE_SLOTS] = {fontId};
+  int32_t paragraphFonts[MAX_SIZE_SLOTS * 2] = {fontId};
   size_t paragraphFontCount = 1;
   for (uint8_t slot = 1; slot < sizeSlotCount; ++slot) {
     const int32_t slotFont = sizeSlotFontIds[slot];
@@ -829,9 +829,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(s) & 0x03));
     }
     if (styleMask == 0) styleMask = 0x01;  // defensive: regular only
-    const bool includeSmallCaps = std::any_of(wordSizeSlots.begin(), wordSizeSlots.end(), [](const uint8_t slot) {
-      return (slot & TextBlock::SMALL_CAPS_SLOT_FLAG) != 0;
-    });
+    const bool includeSmallCaps = std::any_of(wordSizeSlots.begin(), wordSizeSlots.end(),
+                                              [](const uint8_t slot) { return (slot & SLOT_FLAGS) != 0; }) ||
+                                  (firstLineSmallCaps && !paragraphStartEmitted);
     // Hand the arena chunks over as packed NUL-separated word runs. Two small
     // pointer tables (~8 B per live chunk) instead of per-word iteration.
     std::vector<const char*> segments;
@@ -844,6 +844,14 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       segments.push_back(data);
       segmentLens.push_back(wordStore.chunkUsed(i));
     }
+    // Small caps measure their lowercase letters in a smaller companion font.
+    for (size_t i = 0, count = paragraphFontCount; includeSmallCaps && i < count; ++i) {
+      const int32_t smallFont = renderer.smallCapsFontId(paragraphFonts[i]);
+      if (smallFont != 0 && std::find(paragraphFonts, paragraphFonts + paragraphFontCount, smallFont) ==
+                                paragraphFonts + paragraphFontCount) {
+        paragraphFonts[paragraphFontCount++] = smallFont;
+      }
+    }
     for (size_t i = 0; i < paragraphFontCount; ++i) {
       if (!renderer.isSdCardFont(paragraphFonts[i])) continue;
       renderer.ensureSdCardFontReady(paragraphFonts[i], segments.data(), segmentLens.data(), segments.size(),
@@ -852,10 +860,18 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   }
 
   const int pageWidth = viewportWidth;
+  const bool styleFirstLine = firstLineSmallCaps && !paragraphStartEmitted;
+  if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
   std::vector<size_t> lineBreakIndices;
-  if (hyphenationEnabled || maxLines != SIZE_MAX) {
+  if (styleFirstLine) {
+    // ::first-line styling changes the first line's widths: break that line alone with them,
+    // then lay out the rest unstyled below.
+    lineBreakIndices =
+        computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore, 1);
+    clearFirstLineMarksFrom(lineBreakIndices.front());
+  } else if (hyphenationEnabled || maxLines != SIZE_MAX) {
     // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
     lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
                                                    wordNoSpaceBefore, maxLines);
@@ -894,6 +910,10 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     if (!rubyTexts.empty()) {
       const size_t rtConsumed = std::min(consumed, rubyTexts.size());
       rubyTexts.erase(rubyTexts.begin(), rubyTexts.begin() + rtConsumed);
+    }
+    if (styleFirstLine && maxLines > 1) {
+      layoutAndExtractLines(renderer, fontId, viewportWidth, processLine, includeLastLine, characterSpacing,
+                            wordSpacingPercent, maxLines == SIZE_MAX ? SIZE_MAX : maxLines - 1, stopRequested);
     }
   }
 }
@@ -969,8 +989,27 @@ int ParsedText::calculateRubyExtraEndOffset(const size_t lineStartIdx, const siz
   return delta - (delta * (2 * m - 1)) / (2 * m);
 }
 
+// Marks the leading words that could fit on the first line in small caps, plus one,
+// so the marks reach past wherever the line breaker ends the line.
+void ParsedText::markFirstLineCandidates(const GfxRenderer& renderer, const int fontId, const int pageWidth) {
+  int width = 0;
+  for (size_t i = 0; i < words.size(); ++i) {
+    wordSizeSlots[i] |= FIRST_LINE_SMALL_CAPS_FLAG;
+    if (width > pageWidth) break;
+    width += measureFocusWordWidth(renderer, wordFontId(i, fontId), wordAt(i), getWordStyleAt(i), wordFocusBoundary[i],
+                                   blockStyle.characterSpacing, wordSpacingPercent);
+  }
+}
+
+// Drops the ::first-line mark from the words that did not fit on the first line.
+void ParsedText::clearFirstLineMarksFrom(const size_t firstLineEnd) {
+  for (size_t i = firstLineEnd; i < wordSizeSlots.size(); ++i) {
+    wordSizeSlots[i] &= static_cast<uint8_t>(~FIRST_LINE_SMALL_CAPS_FLAG);
+  }
+}
+
 int ParsedText::wordFontId(const size_t wordIndex, const int blockFontId) const {
-  const uint8_t slot = wordSizeSlots[wordIndex] & ~TextBlock::SMALL_CAPS_SLOT_FLAG;
+  const uint8_t slot = wordSizeSlots[wordIndex] & ~SLOT_FLAGS;
   return slot == 0 || sizeSlotFontIds[slot] == 0 ? blockFontId : sizeSlotFontIds[slot];
 }
 
@@ -1883,7 +1922,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         if (slot > TextBlock::MAX_WORD_FONTS) slot = 0;
         if (slot > 0) fonts[slot - 1] = wordFont;
       }
-      slots[i] = static_cast<uint8_t>(slot | (wordSizeSlots[logical] & TextBlock::SMALL_CAPS_SLOT_FLAG));
+      slots[i] =
+          static_cast<uint8_t>(slot | ((wordSizeSlots[logical] & SLOT_FLAGS) ? TextBlock::SMALL_CAPS_SLOT_FLAG : 0));
       mixed = mixed || slots[i] != 0;
     }
     return !mixed || block.setWordFonts(slots, fonts);
