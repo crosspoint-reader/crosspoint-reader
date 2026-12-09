@@ -90,6 +90,10 @@ static unsigned long allowSleepAt = 0;
 // exercising the web server (e.g. reproducing network-related bugs) without
 // physical access to the device.
 static bool debugWifiConnecting = false;
+static unsigned long debugWifiStartedAt = 0;
+// A join that has not finished by then is a bad network or credentials; the
+// hook gives up so the device can return to its normal sleep behavior.
+static constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
 static std::unique_ptr<CrossPointWebServer> debugWebServer;
 
 // Fonts
@@ -1154,6 +1158,7 @@ void loop() {
           WiFi.mode(WIFI_STA);
           WiFi.begin(ssid.c_str(), password.c_str());
           debugWifiConnecting = true;
+          debugWifiStartedAt = millis();
         }
 #endif
       }
@@ -1169,6 +1174,11 @@ void loop() {
       debugWebServer.reset(new CrossPointWebServer());
       debugWebServer->begin(renderer);
       LOG_INF("DEBUGHOOK", "Web server running: %d", debugWebServer->isRunning());
+    } else if (millis() - debugWifiStartedAt > kWifiDebugConnectTimeoutMs) {
+      // Invalid credentials must not hold the device awake indefinitely.
+      debugWifiConnecting = false;
+      WiFi.mode(WIFI_OFF);
+      LOG_ERR("DEBUGHOOK", "WiFi connect timed out after %lu ms", kWifiDebugConnectTimeoutMs);
     } else {
       static unsigned long lastWifiLog = 0;
       if (millis() - lastWifiLog > 2000) {
@@ -1194,7 +1204,8 @@ void loop() {
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep() || (debugWebServer && debugWebServer->isRunning())) {
+  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
+      (debugWebServer && debugWebServer->isRunning())) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
