@@ -64,3 +64,19 @@ Cách nạp chuẩn là **trang web** (GitHub Pages). Chỉ khi trang web không
 ## 7. Log serial khi cần chẩn đoán
 
 Bản `metalio_eink4_plus` bật `ENABLE_SERIAL_LOG` và `CROSSPOINT_WAIT_FOR_USB_SERIAL`. Trên Windows có thể xem log bằng trang https://espressif.github.io/esptool-js/ (tab Console, 115200) hoặc PuTTY. Chủ dự án chép log gửi agent khi được yêu cầu.
+
+## 8. Sửa lỗi: Antigravity không kết nối được WSL
+
+Triệu chứng: hộp lỗi *Could not establish connection to WSL distro "Ubuntu-24.04"*; Output → *Remote - WSL* có `Error resolving authority` / `Failed parsing install script output` và nhiều ký tự `NUL`.
+
+1. Đóng Antigravity. Trong PowerShell chạy:
+   ```powershell
+   wsl --update
+   wsl --shutdown
+   wsl -l -v                          # Ubuntu-24.04, VERSION 2
+   wsl -d Ubuntu-24.04 -- echo OK     # phải in OK
+   ```
+   Mở lại Antigravity và chọn workspace `crosspoint-reader [WSL: Ubuntu-24.04]`. Cách này đã sửa được lỗi trên máy chủ dự án (09/12/2026).
+2. Nếu vẫn lỗi: `wsl --set-default Ubuntu-24.04` và `setx WSL_UTF8 1`, đóng hẳn PowerShell và Antigravity rồi mở lại.
+3. Nếu vẫn lỗi: mở thư mục `\\wsl.localhost\Ubuntu-24.04\home\<user>\crosspoint-reader` không qua Remote-WSL. Mọi lệnh build/test/git chạy trong Ubuntu bằng
+   `wsl -d Ubuntu-24.04 --cd ~/crosspoint-reader -- bash -lc "source ~/.venv-pio/bin/activate 2>/dev/null; <lệnh>"`.
