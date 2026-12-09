@@ -1,14 +1,14 @@
-# Kiểm tra Phase 4 (hồi quy toàn bộ cho bản 1.0.0)
+# Kiểm tra Phase 5 (hồi quy toàn bộ cho bản 1.0.0)
 
 ## A. Agent tự kiểm tra
 
 | # | Kiểm tra | Kỳ vọng |
 |---|---|---|
-| A1 | Build 2 env sau merge | SUCCESS; ghi kích thước 0.4.0 → 1.0.0 |
+| A1 | Build 2 env sau merge | SUCCESS; ghi kích thước 0.5.0 → 1.0.0 |
 | A2 | `ctest`, `pytest test/dcna`, `node --test flasher/core.test.mjs` | 100% |
 | A3 | 8 lỗi nhỏ | mỗi lỗi có commit + test FAIL→PASS (hoặc kiểm Playwright) |
 | A4 | `git diff upstream/<nguồn>...HEAD --stat` | chỉ file DCNA và các móc trong bảng ở `GHI-CHU-KY-THUAT.md` |
-| A5 | Chuyển đổi cài đặt 0.4.0 → 1.0.0 | test với JSON mẫu, giữ nguyên lề, giãn dòng, thước dòng, auto sync, nút |
+| A5 | Chuyển đổi cài đặt 0.5.0 → 1.0.0 | test với JSON mẫu, giữ nguyên lề, giãn dòng, thước dòng, auto sync, nút, kéo viền chỉnh đèn |
 | A6 | Trang nạp (Playwright) | danh sách phiên bản; manifest 404 → báo lỗi; nút chọn phiên bản bị khóa khi bận |
 
 ## B. Bạn tự kiểm tra trên máy (bản 1.0.0)

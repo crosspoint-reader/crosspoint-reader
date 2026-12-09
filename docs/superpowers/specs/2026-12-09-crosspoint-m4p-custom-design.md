@@ -29,11 +29,13 @@ Thành công nghĩa là: người dùng đọc hằng ngày trên bản mới m�
 - G4. Lề trái/phải tách riêng với lề trên/dưới; giãn dòng theo %.
 - G5. Tự đồng bộ khi ngủ, khi thức dậy và khi mở sách.
 - G6. Màn hình đèn Tuya, gọi thẳng Tuya Cloud, không cần server trung gian.
+- G7. Kéo lên/xuống ở viền trái/phải màn hình để chỉnh độ sáng/độ ấm đèn nền khi đọc (bổ sung 09/12/2026).
+- G8. Cập nhật OTA ngay trên máy, chỉ lấy bản DCNA từ fork (bổ sung 09/12/2026).
 
 **Ngoài phạm vi bản 1.0** (có thể làm sau)
 - Dashboard lịch âm, màn hình thống kê và streak của CrossPink.
 - Dùng máy làm remote lật trang (nghiêng máy).
-- Hiệu ứng lật trang, preset ấm/lạnh cho đèn nền.
+- Hiệu ứng lật trang, preset ấm/lạnh cho đèn nền (chỉnh đèn bằng kéo viền đã được đưa vào phạm vi: F7).
 - Đẩy sách từ máy lên Readest Cloud.
 - Điều khiển Tuya ngoài bật/tắt: độ sáng, màu, cảnh.
 - Biểu tượng đèn nền trên thanh trạng thái.
@@ -243,6 +245,39 @@ Dùng **plugin Readest chính thức** (Plugin Hub, bản 0.12.26 trở lên). C
 - [ ] Đồng bộ thủ công 2 chiều chạy đúng.
 - [ ] Highlight tạo trên máy hiện trong Readest, và ngược lại.
 
+### 6.7 F7 — Kéo viền chỉnh đèn nền (bổ sung 09/12/2026)
+
+**Hành vi**
+- Trong trình đọc, kéo lên/xuống ở **viền trái** để chỉnh **độ sáng**, ở **viền phải** để chỉnh **độ ấm**.
+- Vùng viền rộng `max(40 px, 12% chiều rộng)`; bỏ 15% trên và 15% dưới (dành cho cử chỉ menu/Home).
+- Chỉ nhận là kéo khi đi dọc ≥ 16 px và dọc ≥ 2 lần ngang. Chạm nhẹ vào viền vẫn lật trang. Vuốt ngang không bị ảnh hưởng.
+- Đèn đổi ngay khi kéo. Ô nhỏ "Sáng 65%" / "Ấm 40%" vẽ bằng làm mới một phần, tối đa 4 lần/giây, biến mất 1,5 s sau khi nhả.
+- Kéo hết 70% chiều cao màn hình = 100 điểm %. Độ sáng 0 = tắt đèn.
+- Lưu `SETTINGS.frontlight*` một lần khi nhả tay. Đồng bộ với bảng đèn có sẵn.
+
+**Cài đặt** — "Kéo viền chỉnh đèn": Tắt / Trái sáng – Phải ấm (mặc định) / Trái ấm – Phải sáng. Ẩn trên máy không có đèn nền.
+
+**Nghiệm thu**
+- [ ] Kéo dọc chỉnh đúng đại lượng, đèn đổi ngay; chạm nhẹ vẫn lật trang; không bao giờ lật trang hay mở menu sau một lần kéo.
+- [ ] Ghi phần cứng ≤ 1 lần/40 ms; lưu cài đặt 1 lần mỗi lần kéo.
+
+### 6.8 F8 — Cập nhật OTA từ fork (bổ sung 09/12/2026)
+
+**Hành vi**
+- Cài đặt → Cập nhật: máy tải `https://tuongsupra.github.io/crosspoint-reader/firmware/ota.json`, gồm version, url, size, sha256 của firmware, bootloader và bảng phân vùng.
+- So phiên bản DCNA (`…-dcna.X.Y.Z`):
+  - mới hơn **và** bootloader + bảng phân vùng trên máy trùng với bản mới → cho cập nhật;
+  - mới hơn nhưng khác bootloader/bảng phân vùng → từ chối, hướng sang **Cài đầy đủ** trên trang web.
+- Tải vào phân vùng OTA không đang chạy, băm SHA-256 trên luồng, giữ kiểm tra board tag. Sai → `esp_ota_abort`, máy vẫn chạy bản cũ.
+- Cần pin ≥ 30% hoặc đang sạc.
+- Thay phần "tắt OTA" của giai đoạn 1. Env gốc vẫn OTA theo upstream.
+- Workflow phát hành sinh `firmware/ota.json` (chỉ bản mới nhất; không ghi đè bằng bản cũ hơn).
+
+**Nghiệm thu**
+- [ ] Từ 0.5.0 cập nhật OTA lên 0.5.1, giữ nguyên cài đặt.
+- [ ] Mất mạng giữa chừng → máy vẫn chạy bản cũ.
+- [ ] Bản cần bootloader mới → bị từ chối kèm hướng dẫn.
+
 ## 7. Lộ trình và bàn giao
 
 | Giai đoạn | Nội dung | Bàn giao | Cổng nghiệm thu (người dùng thử trên máy) |
@@ -251,7 +286,8 @@ Dùng **plugin Readest chính thức** (Plugin Hub, bản 0.12.26 trở lên). C
 | **1** | F2 lề/giãn dòng + F1 thước dòng | `firmware.bin` (từ đây cập nhật qua thẻ SD được) | Tiêu chí 6.1 + 6.2; ảnh chụp so với ảnh tham chiếu |
 | **2** | F4 tự đồng bộ | `firmware.bin` | Tiêu chí 6.4 |
 | **3** | F3 Tuya; song song hướng dẫn người dùng tạo project Tuya IoT (phụ lục A) | `firmware.bin` + `tuya.json` mẫu | Tiêu chí 6.3 |
-| **4** | Merge upstream mới nhất, rà soát toàn bộ, bản 1.0 | `firmware.bin` 1.0 + ghi chú phát hành | Dùng thực tế 3 ngày không lỗi chặn |
+| **4** | F7 kéo viền chỉnh đèn nền + F8 OTA từ fork (`0.5.0`, thử OTA bằng `0.5.1`) | `firmware.bin` + `ota.json` | Tiêu chí 6.7, 6.8 |
+| **5** | Merge upstream mới nhất, sửa lỗi nhỏ còn nợ, rà soát toàn bộ, bản 1.0 | `firmware.bin` 1.0 + ghi chú phát hành | Dùng thực tế 3 ngày không lỗi chặn |
 
 **Thứ tự** ưu tiên những gì người dùng dùng hằng ngày (đọc) trước. Tuya để cuối vì phụ thuộc vào việc người dùng tạo tài khoản Tuya IoT, và việc đó làm song song được.
 

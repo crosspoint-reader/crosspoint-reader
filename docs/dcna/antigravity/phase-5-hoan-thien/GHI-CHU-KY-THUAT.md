@@ -1,4 +1,4 @@
-# Ghi chú kỹ thuật Phase 4
+# Ghi chú kỹ thuật Phase 5
 
 ## 1. Danh sách móc DCNA trong file gốc (để giải quyết xung đột)
 
@@ -16,6 +16,8 @@ Agent cập nhật bảng này sau mỗi phase. Bảng dưới là dự kiến t
 | `lib/KOReaderSync/KOReaderCredentialStore.h` | mặc định `syncOnSleep` | 2 |
 | `src/util/HomeButtonInput.h`, `src/HomeButtonSettings.h`, `HomeActivity.cpp` | thao tác/mục "Đèn" | 3 |
 | `src/network/ProtectedPaths.h` | thêm `tuya.json` | 3 |
+| `src/network/OtaUpdater.cpp`, `OtaUpdateActivity.cpp` | OTA từ fork qua `ota.json` (thay chỗ tắt OTA của Phase 1) | 4 |
+| `src/activities/reader/ReaderUtils.h`, `EpubReaderActivity.cpp` | kéo viền chỉnh đèn, nhường cử chỉ cho lật trang | 4 |
 | `lib/I18n/translations/{english,vietnamese}.yaml` | khóa `STR_DCNA_*` | 1–3 |
 
 Nguyên tắc khi xung đột:

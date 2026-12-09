@@ -16,7 +16,8 @@ antigravity/
 ├── phase-1-trang-doc/      ← lề + giãn dòng, thước dòng, tắt OTA gốc → dcna-v0.2.0
 ├── phase-2-tu-dong-dong-bo/← tự đồng bộ khi mở sách / thức dậy / ngủ → dcna-v0.3.0
 ├── phase-3-den-tuya/       ← màn hình bật/tắt đèn Tuya → dcna-v0.4.0
-└── phase-4-hoan-thien/     ← merge upstream, sửa lỗi nhỏ còn nợ, bản 1.0.0
+├── phase-4-den-nen-ota/    ← kéo viền chỉnh sáng/ấm + cập nhật OTA từ fork → dcna-v0.5.0
+└── phase-5-hoan-thien/     ← merge upstream, sửa lỗi nhỏ còn nợ, bản 1.0.0
 ```
 
 Mỗi thư mục phase có 4 file:
@@ -51,7 +52,8 @@ Rules, skills, agents phụ và hook đã có sẵn trong thư mục `.agents/` 
 | 1 | Phase 0 đạt trên máy thật | `dcna-v0.2.0`: thước dòng, lề, giãn dòng |
 | 2 | Phase 1 đạt | `dcna-v0.3.0`: tự đồng bộ |
 | 3 | Phase 2 đạt + đã có Access ID/Secret Tuya (phụ lục A trong thiết kế) | `dcna-v0.4.0`: đèn Tuya |
-| 4 | Phase 3 đạt | `dcna-v1.0.0` |
+| 4 | Phase 3 đạt | `dcna-v0.5.0`: kéo viền chỉnh đèn nền, OTA từ fork |
+| 5 | Phase 4 đạt | `dcna-v1.0.0` |
 
 ## Mẹo khi làm với Antigravity
 

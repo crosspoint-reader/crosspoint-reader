@@ -1,6 +1,6 @@
-# Kế hoạch Phase 4 — Hoàn thiện → dcna-v1.0.0
+# Kế hoạch Phase 5 — Hoàn thiện → dcna-v1.0.0
 
-**Nhánh:** `dcna/phase-4` từ `origin/m4p-custom`.
+**Nhánh:** `dcna/phase-5` từ `origin/m4p-custom`.
 
 ---
 
@@ -15,9 +15,9 @@
 
 ### Task 4.2 — Merge upstream
 
-- [ ] `git merge upstream/<nguồn>` trên `dcna/phase-4`. Giải quyết xung đột theo `GHI-CHU-KY-THUAT.md` mục 1.
+- [ ] `git merge upstream/<nguồn>` trên `dcna/phase-5`. Giải quyết xung đột theo `GHI-CHU-KY-THUAT.md` mục 1.
 - [ ] Build 2 env + toàn bộ test. Sửa lỗi phát sinh, mỗi sửa một commit.
-- [ ] Kiểm tra lại cài đặt của bản 0.4.0 nạp vào bản mới không mất. Lấy `settings.json` mẫu từ máy chủ dự án, hoặc viết test chuyển đổi với JSON mẫu.
+- [ ] Kiểm tra lại cài đặt của bản 0.5.0 nạp vào bản mới không mất. Lấy `settings.json` mẫu từ máy chủ dự án, hoặc viết test chuyển đổi với JSON mẫu.
 
 ### Task 4.3 — Sửa 8 lỗi nhỏ còn nợ (mỗi lỗi: test trước → sửa → commit)
 
@@ -30,11 +30,12 @@
 | 5 | Workflow thiếu `permissions: contents: read` cấp workflow | `yaml.safe_load` + kiểm tra khóa; job publish vẫn `contents: write` |
 | 6 | Danh sách phiên bản dựng bằng `innerHTML` | dùng `createElement`/`textContent`; Playwright: ghi chú có `<b>` hiển thị như văn bản |
 | 7 | Báo sao lưu xong ngay khi `a.click()`; chưa revoke URL | đổi thông báo thành "Đã tạo file sao lưu, kiểm tra thư mục Tải về (đúng 16 384 KB)"; `URL.revokeObjectURL` sau khi tải |
-| 8 | CHANGELOG version không kiểm tra mới hơn | pytest: `is_newer("0.3.9", ["0.4.0"]) is False`; workflow dừng với lỗi rõ nếu version không mới hơn bản mới nhất trên gh-pages |
+| 8 | CHANGELOG version không kiểm tra mới hơn | pytest: `is_newer("0.4.9", ["0.5.0"]) is False`; workflow dừng với lỗi rõ nếu version không mới hơn bản mới nhất trên gh-pages |
 
 ### Task 4.4 — Hồi quy và tài liệu
 
-- [ ] Chạy toàn bộ `QUY-TAC-CHUNG.md` mục 5. Ghi kích thước firmware 0.4.0 → 1.0.0.
+- [ ] Chạy toàn bộ `QUY-TAC-CHUNG.md` mục 5. Ghi kích thước firmware 0.5.0 → 1.0.0.
+- [ ] Thử OTA trên máy: từ 0.5.0, Cài đặt → Kiểm tra cập nhật → lên 1.0.0, giữ nguyên cài đặt.
 - [ ] Viết lại `docs/dcna/HUONG_DAN.md` thành bản hoàn chỉnh. Mỗi tính năng: dùng thế nào, cài đặt nằm đâu, lỗi thường gặp.
 - [ ] `docs/dcna/README.md`: cách merge upstream lần sau (các file có móc DCNA, lệnh kiểm tra).
 - [ ] CHANGELOG `## 1.0.0`: tóm tắt toàn bộ tính năng, và ghi rõ cần **Cài đầy đủ** hay **Cập nhật**.

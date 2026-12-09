@@ -12,6 +12,8 @@ Thay firmware CrossPink (fork đóng, không có mã nguồn) trên máy **Metal
 | F1 | Thước dòng: hàng chấm xám dưới chân chữ mỗi dòng | 1 |
 | F4 | Tự đồng bộ tiến độ khi mở sách / thức dậy; Sync on Sleep mặc định bật | 2 |
 | F3 | Màn hình bật/tắt tối đa 8 đèn Tuya qua Tuya Cloud API | 3 |
+| F7 | Kéo lên/xuống ở viền trái/phải màn hình để chỉnh độ sáng / độ ấm đèn nền | 4 |
+| F8 | Cập nhật OTA trên máy, lấy bản mới từ fork (trang nạp `ota.json`) | 4 |
 
 Thiết kế đầy đủ: `docs/superpowers/specs/2026-12-09-crosspoint-m4p-custom-design.md`.
 
@@ -48,7 +50,9 @@ Thiết kế đầy đủ: `docs/superpowers/specs/2026-12-09-crosspoint-m4p-cus
 | Renderer | `GfxRenderer.h`: `Color::LightGray/DarkGray`, `fillRectDither`, `drawPixel`, `RenderMode {BW, GRAYSCALE_LSB, GRAYSCALE_MSB}` |
 | Đồng bộ | `src/sync/SyncEngine.h` (`pull`, `push`, `localProgress`); `src/sync/SyncOnSleep.cpp`; `src/activities/reader/KOReaderSyncActivity.cpp` (smart sync 257–280); `ProgressComparison.h`; `EpubReaderActivity::prepareForSleep` (~3559); `main.cpp` `joinWifiForSleep` (428) |
 | Cài đặt sync | `lib/KOReaderSync/KOReaderCredentialStore.h` (`syncOnSleep`, dòng 49/108/109) |
-| OTA trên máy | `src/network/OtaUpdater.cpp:22` (đang trỏ về repo CrossPoint gốc) |
+| OTA trên máy | `src/network/OtaUpdater.{h,cpp}` (`latestReleaseUrl` dòng 22, `installUpdate` ghi bằng `esp_ota_*`, kiểm tra board tag); `src/activities/settings/OtaUpdateActivity.cpp`; `src/network/FirmwareFlasher.cpp` |
+| Đèn nền | `lib/hal/HalFrontlight.h` (`Frontlight.setBrightness/setWarmth/setOn`, `hasColorTemperature`); `src/activities/util/FrontlightPanelActivity.cpp`; cài đặt `frontlightBrightness/Warmth/On` (`SettingsList.cpp:238–245`) |
+| Cảm ứng | `src/MappedInputManager.h` (`isScreenTouchHeld`, `wasScreenTouchDown`, `wasSwipe`, `wasBackGesture`, `wasReaderMenuSwipeUp`); `src/activities/reader/ReaderUtils.h` (`detectTouchPageTurn`, `isInMenuTapZone`) |
 | Nút tắt | `src/util/HomeButtonInput.h` (`enum class HomeButtonAction`); `src/HomeButtonSettings.h` |
 | File bảo vệ khỏi web | `src/network/ProtectedPaths.h` (`SENSITIVE_FILES`); test `test/protected_paths/` |
 | Plugin / HTTPS | `src/util/PluginHttp.h`, `freeink::SecureHttpClient`, `src/activities/plugins/PluginCatalogActivity.cpp` (giữ một phiên TLS) |
@@ -62,9 +66,9 @@ Thiết kế đầy đủ: `docs/superpowers/specs/2026-12-09-crosspoint-m4p-cus
 3. Tuya: tối đa 8 đèn, chỉ bật/tắt, WiFi tự tắt sau 3 phút không thao tác. File `/.crosspoint/tuya.json` được bảo vệ khỏi trang web của máy.
 4. Tự đồng bộ: mặc định **Bật** cả khi ngủ lẫn khi mở sách; pin < 15% thì bỏ qua; tối đa 10 giây; lỗi thì im lặng; **không bao giờ tự lùi**.
 5. Fork riêng, env build riêng, mọi tính năng có cờ để tắt.
-6. OTA trên máy bị **tắt** trong bản DCNA. Cập nhật chỉ qua trang nạp web (Phase 1).
+6. OTA trên máy bị **tắt** từ Phase 1 đến Phase 3 (để không tải nhầm bản gốc). Phase 4 **bật lại OTA nhưng chỉ lấy bản DCNA** từ `https://tuongsupra.github.io/crosspoint-reader/firmware/ota.json`, kiểm tra SHA-256, và từ chối OTA khi bản mới cần bootloader/bảng phân vùng khác (phải Cài đầy đủ qua trang web).
 
-## Lỗi nhỏ còn nợ từ review Giai đoạn 0 (xử lý ở Phase 4)
+## Lỗi nhỏ còn nợ từ review Giai đoạn 0 (xử lý ở Phase 5)
 
 1. Chế độ Cập nhật ghi otadata trước firmware → đổi thứ tự thành firmware trước, otadata sau.
 2. Khôi phục chỉ kiểm tra kích thước 16 MB → kiểm tra thêm byte `0x2000 == 0xE9` và chip id ở `0x200C–0x200D == 32`.

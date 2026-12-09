@@ -5,7 +5,9 @@
 
 ---
 
-### Task 1.1 — Tắt OTA trên máy
+### Task 1.1 — Tắt OTA trên máy (tạm thời, Phase 4 bật lại và trỏ về fork)
+
+Viết phần tắt sao cho Phase 4 dễ thay: một hàm duy nhất quyết định nguồn cập nhật, bọc trong `#if CUSTOM_DCNA_FEATURES`.
 
 **Files:** sửa `src/network/OtaUpdater.cpp` (móc ngắn), sửa màn hình cập nhật (`src/activities/settings/OtaUpdateActivity.cpp`), thêm chuỗi `STR_DCNA_UPDATE_VIA_WEB` vào `english.yaml` + `vietnamese.yaml`.
 
