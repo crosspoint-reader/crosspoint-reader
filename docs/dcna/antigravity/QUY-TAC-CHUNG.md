@@ -55,7 +55,7 @@ Chạy trong WSL2 Ubuntu (xem `MOI-TRUONG.md`). Cách nhanh nhất là skill `dc
 python3 scripts/dcna/check_i18n.py            # 0 lỗi
 pio run -e metalio_eink4_plus_custom          # phải SUCCESS, app < 6 553 600 byte
 pio run -e metalio_eink4_plus                 # môi trường gốc vẫn SUCCESS
-cmake -S test -B build/test && cmake --build build/test -j && ctest --test-dir build/test --output-on-failure -j
+cmake -S test -B build/test && cmake --build build/test -j2 && ctest --test-dir build/test --output-on-failure -j2
 python3 -m pytest test/dcna -q
 node --test flasher/core.test.mjs
 ./bin/clang-format-fix                        # rồi git diff để chắc không còn thay đổi định dạng

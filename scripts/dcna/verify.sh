@@ -25,9 +25,9 @@ if command -v clang-format >/dev/null; then
   run "clang-format" bash -c 'git diff --name-only origin/m4p-custom -- "*.cpp" "*.h" | xargs -r clang-format --dry-run --Werror'
 fi
 if [ "$QUICK" = 0 ]; then
-  run "ctest" bash -c 'cmake -S test -B build/test >/dev/null && cmake --build build/test -j >/dev/null && ctest --test-dir build/test -j --output-on-failure | tail -n 3'
-  run "pio custom" bash -c 'DCNA_VERSION=${DCNA_VERSION:-0.0.0-dev} pio run -e metalio_eink4_plus_custom | grep -E "DCNA build version|Flash:|SUCCESS|FAILED|Error"'
-  run "pio upstream" bash -c 'pio run -e metalio_eink4_plus | grep -E "Flash:|SUCCESS|FAILED|Error"'
+  run "ctest" bash -c 'cmake -S test -B build/test >/dev/null && cmake --build build/test -j2 >/dev/null && ctest --test-dir build/test -j2 --output-on-failure | tail -n 3'
+  run "pio custom" bash -c 'DCNA_VERSION=${DCNA_VERSION:-0.0.0-dev} pio run -e metalio_eink4_plus_custom -j2 | grep -E "DCNA build version|Flash:|SUCCESS|FAILED|Error"'
+  run "pio upstream" bash -c 'pio run -e metalio_eink4_plus -j2 | grep -E "Flash:|SUCCESS|FAILED|Error"'
   if [ -f .pio/build/metalio_eink4_plus_custom/firmware.bin ]; then
     size=$(stat -c %s .pio/build/metalio_eink4_plus_custom/firmware.bin)
     echo "firmware.bin: $size / 6553600 byte"

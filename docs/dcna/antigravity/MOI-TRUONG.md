@@ -52,7 +52,7 @@ Mỗi lần mở terminal mới: `source ~/.venv-pio/bin/activate`.
 ```bash
 DCNA_VERSION=0.0.1 pio run -e metalio_eink4_plus_custom 2>&1 | tail -20
 # Kỳ vọng: "DCNA build version: 2.1.0-dcna.0.0.1", "[SUCCESS]", dòng "Flash: [...]"
-cmake -S test -B build/test && cmake --build build/test -j && ctest --test-dir build/test -j | tail -3
+cmake -S test -B build/test && cmake --build build/test -j2 && ctest --test-dir build/test -j2 | tail -3
 python3 -m pytest test/dcna -q
 (cd flasher && npm ci && npm test)
 ```
@@ -80,3 +80,25 @@ Triệu chứng: hộp lỗi *Could not establish connection to WSL distro "Ubun
 2. Nếu vẫn lỗi: `wsl --set-default Ubuntu-24.04` và `setx WSL_UTF8 1`, đóng hẳn PowerShell và Antigravity rồi mở lại.
 3. Nếu vẫn lỗi: mở thư mục `\\wsl.localhost\Ubuntu-24.04\home\<user>\crosspoint-reader` không qua Remote-WSL. Mọi lệnh build/test/git chạy trong Ubuntu bằng
    `wsl -d Ubuntu-24.04 --cd ~/crosspoint-reader -- bash -lc "source ~/.venv-pio/bin/activate 2>/dev/null; <lệnh>"`.
+
+## 9. Sửa lỗi: "Lost connection to the language server" khi đang build
+
+Nguyên nhân thường gặp: WSL hết RAM vì chạy nhiều lệnh nặng cùng lúc (`ctest`, `npm ci`, `pio`), Linux tắt bớt tiến trình, kéo theo server của Antigravity trong WSL.
+
+1. **Xác nhận** (trong terminal Ubuntu):
+   ```bash
+   free -h
+   sudo dmesg | grep -iE "out of memory|oom-kill" | tail -5
+   ```
+   Có dòng `Out of memory` / `oom-kill` thì đúng là hết RAM.
+2. **Cấp thêm RAM và swap cho WSL.** Tạo file `C:\Users\<tên>\.wslconfig` (mở Notepad, lưu với "All files" để không thành `.txt`):
+   ```ini
+   [wsl2]
+   memory=8GB
+   swap=8GB
+   processors=4
+   ```
+   Máy 8 GB RAM thì đặt `memory=5GB`; máy 16 GB đặt `8GB`; máy 32 GB đặt `12GB`.
+   Rồi PowerShell: `wsl --shutdown`, mở lại Antigravity.
+3. **Chạy lệnh nặng tuần tự, giới hạn `-j2`** (rule `dcna-00-core` đã yêu cầu agent làm vậy).
+4. Mở lại hội thoại cũ và bảo agent: "Kết nối vừa bị ngắt. Kiểm tra bước nào đã xong (`git status`, thư mục `build/`, `.pio/`), chạy tiếp từ bước dở dang, mỗi lần một lệnh nặng."

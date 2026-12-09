@@ -29,6 +29,11 @@ This repository is the DCNA fork of CrossPoint (`tuongsupra/crosspoint-reader`, 
 - Before saying "done": run skill `dcna-verify` (`scripts/dcna/verify.sh`) and paste its table. Then ask subagent `dcna-reviewer` to review the diff, and `dcna-vi-editor` if Vietnamese text changed.
 - Finish every phase with skill `dcna-report`.
 
+## Machine limits (WSL on the owner's PC)
+- Run heavy commands **one at a time**, never in parallel: `pio run`, `pio pkg install`, `cmake --build`, `ctest`, `npm ci`. Wait for one to finish before starting the next.
+- Always cap parallel jobs: `pio run ... -j2`, `cmake --build build/test -j2`, `ctest -j2`. Unbounded `-j` runs WSL out of memory and kills the Antigravity server ("Lost connection to the language server").
+- If the connection drops: stop, ask the owner to check `docs/dcna/antigravity/MOI-TRUONG.md` section 9, then resume from the last finished step.
+
 ## Owner approval (never on your own)
 - `git push`, tags, GitHub releases, PRs, repo settings, flashing the device. A hook (`.agents/hooks.json`) asks the owner on push/tag/release and blocks force push, hard reset to remote and branch deletion.
 - Stop and ask when the next step cannot be undone, or when every option is a guess.
