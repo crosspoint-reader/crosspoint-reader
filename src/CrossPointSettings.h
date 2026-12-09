@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "util/HomeButtonInput.h"
+#include "util/LibraryTabMask.h"
 #include "util/PowerButtonInput.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
@@ -401,6 +402,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t libraryUseMetadata = 1;
   // Library Recent tab lists only opened books, without the by-arrival list below them (0 = off, 1 = on)
   uint8_t libraryRecentOpenedOnly = 0;
+  // Visible Library tabs: bits Recent, Title, Author, Series. Series is hidden
+  // by default; at least one bit is always set.
+  uint8_t libraryVisibleTabs = library_tabs::DEFAULT_MASK;
   // Remove a book from the Recent Books list when its End-of-Book screen is reached (0 = off, 1 = on)
   uint8_t removeReadBooksFromRecents = 0;
   // Move epub to /Read/ folder on SD card when finished (0 = disabled, 1 = enabled)
