@@ -16,6 +16,7 @@ class HomeActivity final : public Activity {
   int selectorIndex = 0;
   bool recentsLoading = false;
   bool recentsLoaded = false;
+  int loadedThumbHeight = 0;
   bool firstRenderDone = false;
   bool hasOpdsServers = false;
   bool hasPlugins = false;
@@ -85,11 +86,10 @@ class HomeActivity final : public Activity {
   bool restoreCoverBuffer();  // Restore frame buffer from stored cover
   void freeCoverBuffer();     // Free the stored cover buffer
   void loadRecentBooks(int maxBooks);
-  // Returns whether a cover-grid book's cover changed (made, or found missing).
-  bool loadRecentCovers(int coverHeight);
+  // Resolves each visible recent book's coverBmpPath to a verified thumb BMP or "".
+  // Returns true if any cover path changed or the loading popup was drawn.
+  bool loadRecentCovers(int coverHeight, void (*preparePopupBackdrop)(void*) = nullptr, void* backdropCtx = nullptr);
   void fillCoverGridFromLibrary();
-  void resolveGridCoverPaths();
-  void loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect);
 
  public:
   explicit HomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

@@ -9,6 +9,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
+#include <ThumbCache.h>
 #include <Txt.h>
 #include <Utf8.h>
 #include <ZipFile.h>
@@ -82,7 +83,7 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
 
 bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const bool writeSpineEntries,
                            const bool metadataOnly, ZipFile* sharedZip, const bool normalizeLookup,
-                           bool* noCoverPathFound) {
+                           bool* coverDefinitivelyAbsent) {
   std::string contentOpfFilePath;
   if (!findContentOpfFile(&contentOpfFilePath, sharedZip)) {
     LOG_ERR("EBP", "Could not find content.opf in zip");
@@ -130,15 +131,16 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   }
 
   bookMetadata.coverItemHref = opfParser.coverItemHref;
-  if (noCoverPathFound) *noCoverPathFound = opfParser.coverItemHref.empty() && opfParser.guideCoverPageHref.empty();
 
   // Guide-based cover fallback: if no cover found via metadata/properties,
   // try extracting the image reference from the guide's cover page XHTML
+  bool guideCoverChecked = false;
   if (bookMetadata.coverItemHref.empty() && !opfParser.guideCoverPageHref.empty()) {
     LOG_DBG("EBP", "No cover from metadata, trying guide cover page: %s", opfParser.guideCoverPageHref.c_str());
     size_t coverPageSize;
     uint8_t* coverPageData = readItemContentsToBytes(opfParser.guideCoverPageHref, &coverPageSize, true);
     if (coverPageData) {
+      guideCoverChecked = true;
       const std::string coverPageHtml(reinterpret_cast<char*>(coverPageData), coverPageSize);
       free(coverPageData);
 
@@ -160,7 +162,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
             const auto ref = std::string_view{coverPageHtml}.substr(pos, endPos - pos);
             // Cover BMP generation supports JPG/PNG/GIF. Skip unsupported wrappers so a later
             // supported raster image can still be selected.
-            if (FsHelpers::hasPngExtension(ref) || FsHelpers::hasJpgExtension(ref) || FsHelpers::hasGifExtension(ref)) {
+            if (FsHelpers::hasSupportedCoverImageExtension(ref)) {
               imageRef = ref;
               break;
             }
@@ -174,7 +176,18 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
         bookMetadata.coverItemHref = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(coverPageBase + imageRef));
         LOG_DBG("EBP", "Found cover image from guide: %s", bookMetadata.coverItemHref.c_str());
       }
+    } else if (sharedZip) {
+      size_t guideSize = 0;
+      const std::string normGuide = FsHelpers::normalisePath(opfParser.guideCoverPageHref);
+      if (sharedZip->getInflatedFileSize(normGuide.c_str(), &guideSize) && guideSize == 0) {
+        guideCoverChecked = true;
+      }
     }
+  }
+
+  if (coverDefinitivelyAbsent) {
+    *coverDefinitivelyAbsent =
+        bookMetadata.coverItemHref.empty() && (opfParser.guideCoverPageHref.empty() || guideCoverChecked);
   }
 
   bookMetadata.textReferenceHref = opfParser.textReferenceHref;
@@ -610,11 +623,13 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // OPF Pass
   const uint32_t opfStart = millis();
   BookMetadataCache::BookMetadata bookMetadata;
+  bool coverDefinitivelyAbsent = false;
   if (!bookMetadataCache->beginContentOpfPass()) {
     LOG_ERR("EBP", "Could not begin writing content.opf pass");
     return false;
   }
-  if (!parseContentOpf(bookMetadata, true, false, sharedZip, /*normalizeLookup=*/sharedZip != nullptr)) {
+  if (!parseContentOpf(bookMetadata, true, false, sharedZip, /*normalizeLookup=*/sharedZip != nullptr,
+                       &coverDefinitivelyAbsent)) {
     LOG_ERR("EBP", "Could not parse content.opf");
     return false;
   }
@@ -669,6 +684,12 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   if (!bookMetadataCache->buildBookBin(filepath, bookMetadata)) {
     LOG_ERR("EBP", "Could not update mappings and sizes");
     return false;
+  }
+  if (coverDefinitivelyAbsent || (!bookMetadata.coverItemHref.empty() &&
+                                  !FsHelpers::hasSupportedCoverImageExtension(bookMetadata.coverItemHref))) {
+    ThumbCache::writeNoCoverMarker(cachePath);
+  } else if (!bookMetadata.coverItemHref.empty()) {
+    ThumbCache::removeNoCoverMarker(cachePath);
   }
   LOG_DBG("EBP", "buildBookBin completed in %lu ms", millis() - buildStart);
   LOG_DBG("EBP", "Total indexing completed in %lu ms", millis() - indexingStart);
@@ -905,15 +926,23 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
     return false;
   }
 
-  const auto coverImageHref = bookMetadataCache->coreMetadata.coverItemHref;
+  if (Txt::isTxtOrMd(filepath)) {
+    std::string coverPath = bookMetadataCache->coreMetadata.coverItemHref;
+    if (coverPath.empty() || !Storage.exists(coverPath.c_str())) {
+      coverPath = Txt::findCompanionCoverImage(filepath);
+    }
+    if (coverPath.empty()) {
+      LOG_ERR("EBP", "No known cover image");
+      return false;
+    }
+    return Txt::convertCoverImageToBmp(coverPath, getCoverBmpPath(cropped, originalThresholds), 0, cropped,
+                                       originalThresholds);
+  }
+
+  const auto& coverImageHref = bookMetadataCache->coreMetadata.coverItemHref;
   if (coverImageHref.empty()) {
     LOG_ERR("EBP", "No known cover image");
     return false;
-  }
-
-  if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped,
-                                       originalThresholds);
   }
 
   if (FsHelpers::hasJpgExtension(coverImageHref)) {
@@ -986,68 +1015,119 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
 }
 
 std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
-std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
+std::string Epub::getThumbBmpPath(int height) const { return ThumbCache::thumbBmpPath(cachePath, height); }
 
-bool Epub::generateThumbBmp(int height) const {
-  // Already generated, return true
-  if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    return true;
-  }
-
-  if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
-    LOG_ERR("EBP", "Cannot generate thumb BMP, cache not loaded");
-    return false;
+std::string Epub::prepareThumbCover() {
+  if (Txt::isTxtOrMd(filepath) || ThumbCache::hasNoCoverMarker(cachePath)) {
+    return "";
   }
 
-  return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref);
-}
+  // Open protection before parsing OPF/guide pages so encrypted guide covers decrypt
+  // and protection errors (e.g. unverified loan date or OOM) bail without marking .nocover.
+  if (!decryptor && !openProtection()) {
+    return "";
+  }
 
-bool Epub::generateThumbBmpFromSource(int height) {
-  if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
-  if (Txt::isTxtOrMd(filepath)) {
-    std::string companionCover = Txt::findCompanionCoverImage(filepath);
-    if (companionCover.empty()) return false;
-    setupCacheDir();
-    return generateThumbBmpForCover(height, companionCover);
+  std::string coverHref;
+  std::unique_ptr<ZipFile> zip;
+
+  if (Storage.exists((cachePath + "/book.bin").c_str())) {
+    auto metadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+    if (!metadataCache) {
+      LOG_ERR("EBP", "OOM: cover metadata cache");
+      return "";
+    }
+    // Only use cached coverItemHref when non-empty; an empty href without `.nocover`
+    // can come from a legacy cache or a transient guide-page OOM during book.bin build,
+    // so fall through to source OPF parsing to decide definitively.
+    if (metadataCache->load() && !metadataCache->coreMetadata.coverItemHref.empty()) {
+      coverHref = metadataCache->coreMetadata.coverItemHref;
+    }
   }
-  // Parser input and metadata outlive parsing but exceed the small task stack budget.
-  auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
-  auto zip = makeUniqueNoThrow<ZipFile>(filepath);
-  if (!metadata || !zip) {
-    LOG_ERR("EBP", "OOM: cover metadata");
-    return false;
+
+  if (!coverHref.empty()) {
+    if (!FsHelpers::hasSupportedCoverImageExtension(coverHref)) {
+      LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
+      ThumbCache::writeNoCoverMarker(cachePath);
+      return "";
+    }
+    zip = makeUniqueNoThrow<ZipFile>(filepath);
+    if (!zip) {
+      LOG_ERR("EBP", "OOM: cover zip probe");
+      return "";
+    }
+    if (!zip->open()) {
+      LOG_ERR("EBP", "Could not open EPUB for cover probe");
+      return "";
+    }
+  } else {
+    // Parser input and metadata outlive parsing but exceed the small task stack budget.
+    auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
+    zip = makeUniqueNoThrow<ZipFile>(filepath);
+    if (!metadata || !zip) {
+      LOG_ERR("EBP", "OOM: cover metadata");
+      return "";
+    }
+    if (!zip->open()) {
+      LOG_ERR("EBP", "Could not open EPUB for cover metadata");
+      return "";
+    }
+    bool coverDefinitivelyAbsent = false;
+    if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, zip.get(),
+                         /*normalizeLookup=*/false, &coverDefinitivelyAbsent)) {
+      return "";
+    }
+    if (coverDefinitivelyAbsent) {
+      zip.reset();
+      ThumbCache::writeNoCoverMarker(cachePath);
+      return "";
+    }
+    if (metadata->coverItemHref.empty()) {
+      return "";
+    }
+    if (!FsHelpers::hasSupportedCoverImageExtension(metadata->coverItemHref)) {
+      LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
+      zip.reset();
+      ThumbCache::writeNoCoverMarker(cachePath);
+      return "";
+    }
+    coverHref = std::move(metadata->coverItemHref);
   }
-  if (!zip->open()) {
-    LOG_ERR("EBP", "Could not open EPUB for cover metadata");
-    return false;
+
+  size_t itemSize = 0;
+  const std::string normHref = FsHelpers::normalisePath(coverHref);
+  if (!zip->getInflatedFileSize(normHref.c_str(), &itemSize)) {
+    // Do not write `.nocover` here: ZipFile cannot distinguish a missing entry from a transient SD read error.
+    LOG_ERR("EBP", "Could not size cover image in archive: %s", coverHref.c_str());
+    return "";
   }
-  bool noCoverPathFound = false;
-  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, zip.get(),
-                       /*normalizeLookup=*/false, &noCoverPathFound)) {
-    return false;
+  if (itemSize == 0) {
+    LOG_ERR("EBP", "Cover image is empty in archive: %s", coverHref.c_str());
+    zip.reset();
+    ThumbCache::writeNoCoverMarker(cachePath);
+    return "";
   }
   zip.reset();
-  // The cover of a protected book is encrypted like everything else.
-  if (!decryptor && !openProtection()) return false;
-  setupCacheDir();
-  // A guide path can exist even if its image could not be resolved.
-  if (noCoverPathFound) {
-    auto marker = Storage.open(getThumbBmpPath(height).c_str(), O_WRONLY | O_CREAT);
-    if (!marker) LOG_ERR("EBP", "Could not cache missing thumbnail");
-    return false;
-  }
-  return generateThumbBmpForCover(height, metadata->coverItemHref);
+  return coverHref;
 }
 
-bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref) const {
+bool Epub::generateThumbBmpForCover(const int height, const std::string& coverImageHref) const {
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
     return false;
   }
 
   if (Txt::isTxtOrMd(filepath)) {
+    setupCacheDir();
     return Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
   }
+
+  if (!FsHelpers::hasSupportedCoverImageExtension(coverImageHref)) {
+    LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
+    return false;
+  }
+
+  setupCacheDir();
 
   if (FsHelpers::hasJpgExtension(coverImageHref)) {
     LOG_DBG("EBP", "Generating thumb BMP from JPG cover image");
@@ -1113,13 +1193,8 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     return generateGifBmp(*this, coverImageHref, getThumbBmpPath(height), [height](HalFile& gif, Print& bmp) {
       return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, height * 0.6, height);
     });
-  } else {
-    LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
   }
 
-  // Write an empty bmp file to avoid generation attempts in the future
-  HalFile thumbBmp;
-  Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp);
   return false;
 }
 

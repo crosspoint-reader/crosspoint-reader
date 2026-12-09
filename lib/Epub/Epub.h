@@ -49,8 +49,7 @@ class Epub {
   bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false,
-                       bool* noCoverPathFound = nullptr);
-  bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
+                       bool* coverDefinitivelyAbsent = nullptr);
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
@@ -79,9 +78,10 @@ class Epub {
   bool generateCoverBmp(bool cropped = false, bool originalThresholds = false) const;
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
-  bool generateThumbBmp(int height) const;
-  // Locate the cover without building spine, TOC, or reading caches.
-  bool generateThumbBmpFromSource(int height);
+  // Verifies and returns a drawable embedded cover href for a non-TXT EPUB, or "".
+  // Writes `.nocover` only on deterministic absence, unsupported format, or 0-byte archive entry.
+  std::string prepareThumbCover();
+  bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize,
