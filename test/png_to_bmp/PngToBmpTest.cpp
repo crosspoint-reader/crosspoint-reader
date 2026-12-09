@@ -18,7 +18,10 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 constexpr int WIDTH = 129;
 constexpr int HEIGHT = 2;
-constexpr uint8_t GRAY = 0, RGB = 2, INDEXED = 3;
+constexpr uint8_t GRAY = 0, RGB = 2, INDEXED = 3, RGBA = 6;
+constexpr uint8_t RED_LUMINANCE = CROSSPOINT_ACCELERATED_IMAGES ? 76 : 63;
+constexpr uint8_t GREEN_LUMINANCE = CROSSPOINT_ACCELERATED_IMAGES ? 149 : 127;
+constexpr uint8_t BLUE_LUMINANCE = CROSSPOINT_ACCELERATED_IMAGES ? 28 : 63;
 
 class Output final : public Print {
  public:
@@ -132,16 +135,27 @@ class PngToBmpTest : public ::testing::Test {
   }
 };
 
-TEST_F(PngToBmpTest, RgbMatchesKnownGrayscaleLuminance) {
+TEST_F(PngToBmpTest, TruecolorMatchesKnownGrayscaleLuminance) {
   constexpr uint8_t colors[][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {0, 0, 0}, {255, 255, 255}};
-  constexpr std::array<uint8_t, 5> luminance{76, 149, 28, 0, 255};
-  Bytes rgb, gray;
-  for (int i = 0; i < WIDTH * HEIGHT; ++i) {
-    const size_t color = i % luminance.size();
-    rgb.insert(rgb.end(), std::begin(colors[color]), std::end(colors[color]));
-    gray.push_back(luminance[color]);
+  constexpr std::array<uint8_t, 5> luminance{RED_LUMINANCE, GREEN_LUMINANCE, BLUE_LUMINANCE, 0, 255};
+  for (const auto colorType : {RGB, RGBA}) {
+    const int channels = colorType == RGB ? 3 : 4;
+    for (const int depth : {8, 16}) {
+      SCOPED_TRACE(::testing::Message() << "colorType=" << +colorType << " depth=" << depth);
+      Bytes samples, gray;
+      for (int i = 0; i < WIDTH * HEIGHT; ++i) {
+        const size_t color = i % luminance.size();
+        for (int channel = 0; channel < channels; ++channel) {
+          samples.push_back(channel == 3 ? 255 : colors[color][channel]);
+          if (depth == 16) samples.push_back(0);
+        }
+        gray.push_back(luminance[color]);
+      }
+      const auto png = makePng(depth, colorType, scanlines(samples, 8, WIDTH * channels * (depth / 8)));
+      expectSameBmp(png, gray);
+      if (colorType == RGB && depth == 8) expectSameBmp(png, gray, true);
+    }
   }
-  expectSameBmp(makePng(8, RGB, scanlines(rgb, 8, WIDTH * 3)), gray);
 }
 
 TEST_F(PngToBmpTest, ExpandsPackedGrayscaleForCoversAndThumbnails) {
@@ -162,7 +176,7 @@ TEST_F(PngToBmpTest, ExpandsPackedGrayscaleForCoversAndThumbnails) {
 
 TEST_F(PngToBmpTest, ResolvesShortPaletteAndFallsBackToFirstEntry) {
   constexpr std::array<uint8_t, 9> palette{255, 255, 255, 0, 0, 255, 255, 0, 0};
-  constexpr std::array<uint8_t, 4> indices{0, 1, 2, 15}, luminance{255, 28, 76, 255};
+  constexpr std::array<uint8_t, 4> indices{0, 1, 2, 15}, luminance{255, BLUE_LUMINANCE, RED_LUMINANCE, 255};
   Bytes samples, gray;
   for (int i = 0; i < WIDTH * HEIGHT; ++i) {
     samples.push_back(indices[i % indices.size()]);

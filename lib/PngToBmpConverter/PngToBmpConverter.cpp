@@ -89,7 +89,13 @@ struct PngDecodeContext {
   int paletteSize;
 };
 
-static uint8_t rgbToGray(const uint8_t* rgb) { return (rgb[0] * 77u + rgb[1] * 150u + rgb[2] * 29u) >> 8; }
+static uint8_t rgbToGray(const uint8_t* rgb, unsigned stride = 1) {
+#if CROSSPOINT_ACCELERATED_IMAGES
+  return (rgb[0] * 77u + rgb[stride] * 150u + rgb[2 * stride] * 29u) >> 8;
+#else
+  return (rgb[0] * 25u + rgb[stride] * 50u + rgb[2 * stride] * 25u) / 100;
+#endif
+}
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 static void prepareGrayPalette(PngDecodeContext& ctx) {
@@ -252,7 +258,7 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
 #endif
       } else {
         for (uint32_t x = 0; x < w; x++) {
-          grayRow[x] = (src[x * 6] * 77u + src[x * 6 + 2] * 150u + src[x * 6 + 4] * 29u) >> 8;
+          grayRow[x] = rgbToGray(src + x * 6, 2);
         }
       }
       break;
@@ -294,7 +300,7 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
         }
       } else {
         for (uint32_t x = 0; x < w; x++) {
-          grayRow[x] = (src[x * 8] * 77u + src[x * 8 + 2] * 150u + src[x * 8 + 4] * 29u) >> 8;
+          grayRow[x] = rgbToGray(src + x * 8, 2);
         }
       }
       break;
