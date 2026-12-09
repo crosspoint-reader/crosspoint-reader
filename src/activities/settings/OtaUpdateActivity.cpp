@@ -75,6 +75,16 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
 
+#if CUSTOM_DCNA_FEATURES
+  // DCNA builds update through the web flasher instead of upstream GitHub OTA.
+  {
+    RenderLock lock(*this);
+    state = NO_UPDATE;
+  }
+  requestUpdate();
+  return;
+#endif
+
   // Turn on WiFi immediately
   LOG_DBG("OTA", "Turning on WiFi...");
   WiFi.mode(WIFI_STA);
@@ -150,7 +160,15 @@ void OtaUpdateActivity::render(RenderLock&&) {
         UI_10_FONT_ID, y,
         (std::to_string(updater.getProcessedSize()) + " / " + std::to_string(updater.getTotalSize())).c_str());
   } else if (state == NO_UPDATE) {
+#if CUSTOM_DCNA_FEATURES
+    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+    const Rect msgBounds{metrics.contentSidePadding, contentTop, pageWidth - metrics.contentSidePadding * 2,
+                         pageHeight - contentTop - metrics.verticalSpacing};
+    UITheme::drawCenteredWrappedText(renderer, msgBounds, UI_10_FONT_ID, tr(STR_DCNA_UPDATE_VIA_WEB_MSG), 4, true,
+                                     EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::CENTER);
+#else
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NO_UPDATE), true, EpdFontFamily::BOLD);
+#endif
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state == FAILED) {

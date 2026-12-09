@@ -690,3 +690,5 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
 STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
 
 STR_POWER_DOUBLE_CLICK: "Double click"
+
+STR_DCNA_UPDATE_VIA_WEB_MSG: "DCNA builds update from the web flasher: tuongsupra.github.io/crosspoint-reader"
