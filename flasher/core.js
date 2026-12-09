@@ -117,3 +117,8 @@ export async function runPlan(plan, io, onStep = () => {}) {
   }
   return "done";
 }
+
+// Release notes come from CHANGELOG markdown; the page shows them as plain text.
+export function plainNotes(text) {
+  return String(text ?? "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]*)`/g, "$1");
+}

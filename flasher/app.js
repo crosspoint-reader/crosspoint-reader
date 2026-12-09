@@ -2,7 +2,7 @@
 import { ESPLoader, Transport, SparkMD5 } from "./vendor/esptool.js";
 import {
   FlasherError, assertChip, buildPlan, runPlan, checkRestoreFile, updateBlockReason,
-  verifyReadBack, friendlyError, failOnDisconnect,
+  verifyReadBack, friendlyError, failOnDisconnect, plainNotes,
 } from "./core.js";
 
 const BAUD = 921600;
@@ -57,7 +57,7 @@ async function loadReleases() {
       <span><strong>${r.version}</strong>${i === 0 ? " · mới nhất" : ""} · ${new Date(r.builtAt).toLocaleString("vi-VN")}</span>`;
     const notes = document.createElement("pre");
     notes.className = "notes";
-    notes.textContent = r.notes || "";
+    notes.textContent = plainNotes(r.notes);
     label.appendChild(notes);
     list.appendChild(label);
   });

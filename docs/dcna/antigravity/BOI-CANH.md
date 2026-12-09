@@ -32,6 +32,8 @@ Thiết kế đầy đủ: `docs/superpowers/specs/2026-12-09-crosspoint-m4p-cus
 
 - ESP32-S31, chip id 32, flash 16 MB. Offset: bootloader `0x2000`, partitions `0x8000`, otadata `0xe000`, app0 `0x10000`.
 - Mỗi slot app tối đa `0x640000` byte (6 553 600). Nếu firmware vượt, workflow sẽ dừng.
+- **Dung lượng còn trống rất ít:** bản 0.1.0 (CrossPoint M4P gốc) đã dùng **6 334 632 / 6 553 600 byte = 96,7%**, chỉ còn khoảng **214 KB**. Mỗi phase phải ghi kích thước trước/sau vào báo cáo. Nếu một phase làm vượt hoặc còn dưới 32 KB trống, **dừng lại báo chủ dự án** kèm hai phương án: (a) tắt tính năng không dùng trong env custom (ví dụ BLE page turner), (b) đổi `partitions.csv` cho env custom để nới slot app (flash 16 MB, `spiffs` đang chiếm 3,4 MB). Phương án (b) bắt buộc **Cài đầy đủ**.
+- RAM tĩnh bản 0.1.0: 122 608 / 327 680 byte (37,4%).
 - Bootloader phải build cùng ESP-IDF với app (`freeink-sdk/docs/metalio-eink4-plus-support.md`).
 - Phím: BOOT (GPIO61) là phím Xác nhận. Ngoài ra có phím tắt cạnh máy (shortcut, xem `src/HomeButtonSettings.h`) và màn hình cảm ứng.
 

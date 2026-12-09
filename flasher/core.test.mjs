@@ -129,3 +129,10 @@ test("failOnDisconnect passes the result through and unsubscribes", async () => 
   assert.equal(v, 7);
   assert.equal(unsubscribed, true);
 });
+
+import { plainNotes } from "./core.js";
+
+test("plainNotes removes markdown emphasis and code marks", () => {
+  assert.equal(plainNotes("- Dùng **Sao lưu toàn bộ** rồi `82b59e2`"), "- Dùng Sao lưu toàn bộ rồi 82b59e2");
+  assert.equal(plainNotes("a*b"), "a*b");
+});
