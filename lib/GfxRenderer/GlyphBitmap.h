@@ -176,24 +176,24 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
       }
     };
     if (clearBits) {
-      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask,
-                                         uint8_t ink) __attribute__((always_inline)) {
-        const uint8_t bit = static_cast<uint8_t>(1u << ink);
-        const uint8_t clearMask = static_cast<uint8_t>(~mask);
-        if (levels & bit) d[off] &= clearMask;
-        if constexpr (paired) {
-          if (secondLevels & bit) m[off] &= clearMask;
-        }
-      });
+      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask, uint8_t ink)
+                      __attribute__((always_inline)) {
+                        const uint8_t bit = static_cast<uint8_t>(1u << ink);
+                        const uint8_t clearMask = static_cast<uint8_t>(~mask);
+                        if (levels & bit) d[off] &= clearMask;
+                        if constexpr (paired) {
+                          if (secondLevels & bit) m[off] &= clearMask;
+                        }
+                      });
     } else {
-      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask,
-                                         uint8_t ink) __attribute__((always_inline)) {
-        const uint8_t bit = static_cast<uint8_t>(1u << ink);
-        if (levels & bit) d[off] |= mask;
-        if constexpr (paired) {
-          if (secondLevels & bit) m[off] |= mask;
-        }
-      });
+      runPortrait([levels, secondLevels](uint8_t* d, [[maybe_unused]] uint8_t* m, int off, uint8_t mask, uint8_t ink)
+                      __attribute__((always_inline)) {
+                        const uint8_t bit = static_cast<uint8_t>(1u << ink);
+                        if (levels & bit) d[off] |= mask;
+                        if constexpr (paired) {
+                          if (secondLevels & bit) m[off] |= mask;
+                        }
+                      });
     }
     return;
   }
