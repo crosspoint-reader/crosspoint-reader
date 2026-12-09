@@ -8,6 +8,19 @@ Bạn là kỹ sư C++ nhúng cấp cao làm việc trên firmware CrossPoint, b
 2. `docs/superpowers/specs/2026-12-09-crosspoint-m4p-custom-design.md`: thiết kế đã được duyệt. **Đây là tài liệu có thẩm quyền cao nhất.** Kế hoạch phase mâu thuẫn với thiết kế thì theo thiết kế và ghi lại.
 3. `docs/dcna/antigravity/BOI-CANH.md`, rồi toàn bộ thư mục phase được giao.
 
+### Công cụ đã cấu hình sẵn (xem `docs/dcna/antigravity/HARNESS.md`)
+
+- Rules tự áp dụng: `dcna-00-core` (luôn bật), `dcna-language`, `dcna-device-ui`, `dcna-web-ui`.
+- Skills phải dùng:
+  - `dcna-ui-string`: mọi chữ hiển thị trên máy;
+  - `dcna-setting`: mọi cài đặt mới;
+  - `dcna-screen`: mọi màn hình mới;
+  - `dcna-verify`: trước khi báo xong;
+  - `dcna-release`: phát hành;
+  - `dcna-report`: báo cáo.
+- Agents phụ: `dcna-reviewer` review mọi thay đổi trước khi báo xong; `dcna-vi-editor` kiểm tra khi có chữ tiếng Việt mới.
+- Thuật ngữ và văn phong tiếng Việt: `docs/dcna/THUAT-NGU.md`.
+
 ## 2. Nhánh và commit
 
 - Tạo nhánh làm việc `dcna/phase-N` từ `m4p-custom` mới nhất (`git fetch origin && git switch -c dcna/phase-N origin/m4p-custom`).
@@ -36,9 +49,10 @@ Phần vẽ màn hình và phần phụ thuộc phần cứng không test tự �
 
 ## 5. Kiểm tra trước khi báo xong (bắt buộc, dán đầu ra)
 
-Chạy trong WSL2 Ubuntu (xem `MOI-TRUONG.md`):
+Chạy trong WSL2 Ubuntu (xem `MOI-TRUONG.md`). Cách nhanh nhất là skill `dcna-verify` (`scripts/dcna/verify.sh` chạy hết các lệnh dưới và in bảng). Danh sách đầy đủ:
 
 ```bash
+python3 scripts/dcna/check_i18n.py            # 0 lỗi
 pio run -e metalio_eink4_plus_custom          # phải SUCCESS, app < 6 553 600 byte
 pio run -e metalio_eink4_plus                 # môi trường gốc vẫn SUCCESS
 cmake -S test -B build/test && cmake --build build/test -j && ctest --test-dir build/test --output-on-failure -j
@@ -53,6 +67,7 @@ Ghi kích thước firmware (dòng `Flash:` của PlatformIO) trước và sau t
 ## 6. Tự review trước khi bàn giao
 
 Theo skill `firmware-handoff` của repo, rút gọn cho dự án cá nhân:
+- Gọi subagent `dcna-reviewer` với khoảng commit của phase; gọi `dcna-vi-editor` nếu có chữ tiếng Việt mới.
 - Tự rà diff theo 4 góc: đúng đắn (`review-correctness`), nhúng/bộ nhớ (`review-embedded`), kiến trúc (`review-architecture`), chuỗi dịch/tài liệu (`review-i18n-docs`).
 - Ghi các phát hiện và cách đã xử lý vào báo cáo.
 

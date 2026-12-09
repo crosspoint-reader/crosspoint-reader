@@ -55,6 +55,7 @@ jobs:
         if: steps.ver.outputs.skip == 'false'
         run: |
           pip install -q pytest
+          python3 scripts/dcna/check_i18n.py
           python3 -m pytest test/dcna -q
           node --test flasher/core.test.mjs
 

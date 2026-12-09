@@ -11,6 +11,7 @@ antigravity/
 ├── MOI-TRUONG.md           ← cài môi trường build/test trên máy Windows (WSL2)
 ├── BOI-CANH.md             ← bối cảnh dự án, bản đồ mã nguồn, quyết định đã chốt
 ├── MAU-BAO-CAO.md          ← mẫu báo cáo agent phải nộp cuối mỗi phase
+├── HARNESS.md              ← rules / skills / agents / hook / extension đã cấu hình sẵn trong repo
 ├── phase-0-phat-hanh/      ← đẩy code Giai đoạn 0, phát hành dcna-v0.1.0, nạp lần đầu
 ├── phase-1-trang-doc/      ← lề + giãn dòng, thước dòng, tắt OTA gốc → dcna-v0.2.0
 ├── phase-2-tu-dong-dong-bo/← tự đồng bộ khi mở sách / thức dậy / ngủ → dcna-v0.3.0
@@ -26,6 +27,10 @@ Mỗi thư mục phase có 4 file:
 | `KE-HOACH.md` | Các bước chi tiết: file nào, hàm nào, test nào, lệnh nào |
 | `KIEM-TRA.md` | Kiểm tra tự động (agent chạy) + kịch bản thử trên máy thật (bạn làm) |
 | `GHI-CHU-KY-THUAT.md` | Chi tiết kỹ thuật riêng của phase (công thức, API, chỗ móc vào code) |
+
+## Cấu hình Antigravity (làm một lần)
+
+Rules, skills, agents phụ và hook đã có sẵn trong thư mục `.agents/` của repo. Chúng giữ cho mọi phase thống nhất ngôn ngữ (bảng thuật ngữ `docs/dcna/THUAT-NGU.md`) và giao diện (component của CrossPoint, kiểu trang nạp). Đọc `HARNESS.md` mục 3 để kiểm tra Antigravity đã nạp đủ, và mục 4 để cài extension.
 
 ## Cách giao việc (mỗi phase)
 
