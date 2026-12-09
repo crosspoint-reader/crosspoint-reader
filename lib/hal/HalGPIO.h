@@ -149,8 +149,17 @@ class HalGPIO {
     tapHoldMs = holdMs;
     return true;
   }
+  // True from injectTap() until the loop pass that reports the tap's lift has ended.
+  bool injectedTapPending() const { return tapPhase != 0; }
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
+
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Buttons the serial test API holds down (1 << BTN_*), until the next call. They enter through
+  // the SDK's board-button hook, so they pass the same debounce, hold timing and remapping as a
+  // key. False when the board's own hook occupies it: no held buttons there.
+  bool holdSyntheticButtons(uint8_t mask);
+#endif
 
   // Verify that the physical power button remains held through input debounce.
   // Returns true if verification succeeded, false if device should return to sleep.
