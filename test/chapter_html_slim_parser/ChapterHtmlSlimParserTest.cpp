@@ -697,6 +697,18 @@ TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
   EXPECT_EQ(text, "One Two");
 }
 
+TEST_F(ChapterHtmlSlimParserTest, SmallCapsCompanionFontMetricsArePrepared) {
+  renderer.sdFont = true;
+  renderer.smallCapsCompanion = 77;
+  ParsedText text;
+  for (int i = 0; i < 3; ++i) text.addWord("abcdefghi", EpdFontFamily::SMALL_CAPS);
+  size_t lines = 0;
+  text.layoutAndExtractLines(renderer, 0, 480, [&](std::unique_ptr<TextBlock>, auto) { ++lines; });
+  EXPECT_EQ(lines, 1u);
+  // The companion's capitals were measured from its prepared advances, not from SD.
+  EXPECT_EQ(renderer.coldMeasurements, 0u);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) {
   renderer.sdFont = true;
   ParsedText text;
@@ -769,6 +781,7 @@ TEST_F(ChapterPageBreakTest, ContainerBreaksOnceBeforeItsFirstChild) {
 class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
  protected:
   std::vector<std::unique_ptr<Page>> pages;
+  ScopedTempDir cssDir;
   void SetUp() override {
     ChapterHtmlSlimParserTest::SetUp();
     parser.completePageFn = [this](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t) {
@@ -784,6 +797,17 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
     ChapterHtmlSlimParser::characterData(&parser, value.c_str(), static_cast<int>(value.size()));
   }
   void close(const char* tag) { ChapterHtmlSlimParser::endElement(&parser, tag); }
+  void loadFirstLineCss(const std::string& css) {
+    const auto cssPath = cssDir.path() / "first-line.css";
+    {
+      HalFile output;
+      ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+      output.write(css.data(), css.size());
+    }
+    HalFile input;
+    ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+    ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+  }
   static std::string words(int count) {
     std::string result;
     for (int i = 0; i < count; ++i) result += "word ";
@@ -1390,6 +1414,52 @@ TEST_F(ChapterBlockDecorationTest, EmptyFirstLineElementDoesNotStyleTheNextParag
   ASSERT_FALSE(lines.empty());
   const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
   EXPECT_EQ(first.wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+}
+
+TEST_F(ChapterBlockDecorationTest, FirstLineBreaksWithCompanionFontWidths) {
+  renderer.smallCapsCompanion = 77;
+  renderer.smallCapsAdvance = 12;
+  loadFirstLineCss("p.lead:first-line { font-variant: small-caps; }");
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GE(lines.size(), 3u);
+  // 480 px: "word" is 48 px in small caps (9 fit with 4 px spaces) and 32 px unstyled (13 fit).
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  const auto& second = *static_cast<const PageLine*>(lines[1])->getBlock();
+  EXPECT_EQ(first.wordCount(), 9);
+  for (size_t i = 0; i < first.wordCount(); ++i) EXPECT_NE(first.wordStyle(i) & EpdFontFamily::SMALL_CAPS, 0) << i;
+  EXPECT_EQ(second.wordCount(), 13);
+  for (size_t i = 0; i < second.wordCount(); ++i) EXPECT_EQ(second.wordStyle(i) & EpdFontFamily::SMALL_CAPS, 0) << i;
+}
+
+TEST_F(ChapterBlockDecorationTest, FirstLineVariantNormalOverridesContainer) {
+  loadFirstLineCss(
+      "div.lead:first-line { font-variant: small-caps; }\n"
+      "p.plain:first-line { font-variant: normal; }");
+
+  const XML_Char* lead[] = {"class", "lead", nullptr};
+  const XML_Char* plain[] = {"class", "plain", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "div", lead);
+  ChapterHtmlSlimParser::startElement(&parser, "p", plain);
+  text(words(4));
+  close("p");
+  close("div");
+  ChapterHtmlSlimParser::startElement(&parser, "div", lead);
+  open("p", nullptr);
+  text(words(4));
+  close("p");
+  close("div");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  // An explicit normal clears the container's small caps; without one they carry through.
+  EXPECT_EQ(static_cast<const PageLine*>(lines[0])->getBlock()->wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+  EXPECT_NE(static_cast<const PageLine*>(lines[1])->getBlock()->wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
 }
 
 // A drop cap draws codepoints one by one; Indic text must shape as a whole word.

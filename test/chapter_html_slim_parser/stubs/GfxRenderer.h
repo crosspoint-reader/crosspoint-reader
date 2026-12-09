@@ -99,7 +99,11 @@ class GfxRenderer {
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   void setFontVariantProvider(const FontVariantProvider& provider) { fontVariantProvider_ = provider; }
   int resolveFontVariant(int fontId, float scale) const { return fontVariantProvider_.resolveFont(fontId, scale); }
-  int smallCapsFontId(int) const { return 0; }
+  // Fixture small caps companion font (0 = none): small caps lowercase letters measure
+  // smallCapsAdvance px from it, so layout widths change when it is used.
+  int smallCapsCompanion = 0;
+  int smallCapsAdvance = 8;
+  int smallCapsFontId(int) const { return smallCapsCompanion; }
   bool ensureFontLoaded(int fontId) const {
     if (fontMap.count(fontId) != 0 || fontId == 0) return true;
     return fontVariantProvider_.load && fontVariantProvider_.load(fontVariantProvider_.ctx, fontId) &&
@@ -131,8 +135,13 @@ class GfxRenderer {
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       if (utf8IsCombiningMark(cp)) continue;
       const uint32_t measured = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
-      if (sdFont && !preparedAdvances.count({fontId, static_cast<uint8_t>(style) & 3, measured})) ++coldMeasurements;
-      width += ((style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8) + trackingBetween(previous, cp, tracking);
+      const bool fromCompanion = measured != cp && smallCapsCompanion != 0;
+      const int measuredFont = fromCompanion ? smallCapsCompanion : fontId;
+      if (sdFont && !preparedAdvances.count({measuredFont, static_cast<uint8_t>(style) & 3, measured})) {
+        ++coldMeasurements;
+      }
+      const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
+      width += advance + trackingBetween(previous, cp, tracking);
       previous = cp;
     }
     return width;

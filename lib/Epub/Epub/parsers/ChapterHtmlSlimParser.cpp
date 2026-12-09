@@ -633,7 +633,8 @@ void ChapterHtmlSlimParser::applyFirstLineStyle(const char* tagName, const std::
   const CssStyle firstLine =
       cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
                               elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLine);
-  if (firstLine.hasSmallCaps() && firstLine.smallCaps) currentTextBlock->setFirstLineSmallCaps(true);
+  // An explicit font-variant (normal included) overrides the one an open container set.
+  if (firstLine.hasSmallCaps()) currentTextBlock->setFirstLineSmallCaps(firstLine.smallCaps);
 }
 
 void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std::string& classAttr,
