@@ -1,0 +1,185 @@
+name: DCNA release (M4P custom)
+
+# Builds metalio_eink4_plus_custom when docs/dcna/CHANGELOG.md changes on m4p-custom,
+# creates tag dcna-vX.Y.Z + a GitHub Release, and updates the web flasher on gh-pages.
+# Releases made with GITHUB_TOKEN do not trigger the upstream release workflows.
+
+on:
+  push:
+    branches: [m4p-custom]
+    paths: ['docs/dcna/CHANGELOG.md']
+  workflow_dispatch:
+
+concurrency:
+  group: dcna-release
+  cancel-in-progress: false
+
+env:
+  PIO_ENV: metalio_eink4_plus_custom
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.ver.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Read version from CHANGELOG
+        id: ver
+        run: |
+          set -euo pipefail
+          version="$(python3 scripts/dcna/update_site_index.py --changelog docs/dcna/CHANGELOG.md --notes-out notes.md)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/dcna-v$version" >/dev/null; then
+            echo "Tag dcna-v$version already exists; nothing to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Host tests
+        if: steps.ver.outputs.skip == 'false'
+        run: |
+          pip install -q pytest
+          python3 -m pytest test/dcna -q
+          node --test flasher/
+
+      - name: Install uv
+        if: steps.ver.outputs.skip == 'false'
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      # Same as ci.yml "Install PlatformIO Core".
+      - name: Install PlatformIO Core
+        if: steps.ver.outputs.skip == 'false'
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Cache PlatformIO packages
+        if: steps.ver.outputs.skip == 'false'
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-dcna-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-dcna-${{ runner.os }}-
+
+      # Same as ci.yml "Pin pioarduino core inside the platform penv".
+      - name: Pin pioarduino core inside the platform penv
+        if: steps.ver.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          pio pkg install -e "$PIO_ENV"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.2.0"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Build firmware
+        if: steps.ver.outputs.skip == 'false'
+        env:
+          DCNA_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          pio run -e "$PIO_ENV" -j1 | tee pio.log
+          grep -q "DCNA build version: .*-dcna.$DCNA_VERSION" pio.log
+
+      - name: Make flash bundle
+        if: steps.ver.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          boot_app0="$(find ~/.platformio/packages -path '*tools/partitions/boot_app0.bin' | head -n1)"
+          test -n "$boot_app0"
+          python3 scripts/dcna/make_flash_bundle.py --build-dir ".pio/build/$PIO_ENV" \
+            --boot-app0 "$boot_app0" --version "${{ steps.ver.outputs.version }}" --out dist
+          cp notes.md dist-notes.md
+
+      - uses: actions/upload-artifact@v6
+        if: steps.ver.outputs.skip == 'false'
+        with:
+          name: dcna-bundle
+          path: |
+            dist/
+            dist-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: dcna-bundle
+          path: bundle
+
+      - name: Create tag and GitHub Release
+        run: |
+          set -euo pipefail
+          cd bundle/dist
+          zip -q "../crosspoint-dcna-${VERSION}-m4p-full.zip" ./*
+          cp firmware.bin "../crosspoint-dcna-${VERSION}-m4p-firmware.bin"
+          cd ..
+          gh release create "dcna-v${VERSION}" \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "DCNA ${VERSION} (Metalio E-Ink4-Plus)" --notes-file dist-notes.md \
+            "crosspoint-dcna-${VERSION}-m4p-full.zip" "crosspoint-dcna-${VERSION}-m4p-firmware.bin"
+
+      - name: Update gh-pages flasher site
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            git fetch --depth 1 origin gh-pages
+            git worktree add site origin/gh-pages
+            git -C site checkout -B gh-pages
+          else
+            git worktree add --detach site
+            git -C site checkout --orphan gh-pages
+            git -C site rm -rfq .
+          fi
+          cp -r flasher/. site/
+          rm -f site/*.test.mjs
+          touch site/.nojekyll
+          mkdir -p "site/firmware/${VERSION}"
+          cp bundle/dist/* "site/firmware/${VERSION}/"
+          entry="$(python3 - <<'PY'
+          import json, os
+          notes = open("bundle/dist-notes.md", encoding="utf-8").read().strip()
+          manifest = json.load(open("bundle/dist/manifest.json", encoding="utf-8"))
+          v = os.environ["VERSION"]
+          print(json.dumps({"version": v, "tag": f"dcna-v{v}", "builtAt": manifest["builtAt"],
+                            "notes": notes, "manifest": f"firmware/{v}/manifest.json"}, ensure_ascii=False))
+          PY
+          )"
+          python3 scripts/dcna/update_site_index.py --site-dir site --entry-json "$entry"
+          git -C site add -A
+          git -C site commit -qm "site: dcna-v${VERSION}"
+          git -C site push origin gh-pages
