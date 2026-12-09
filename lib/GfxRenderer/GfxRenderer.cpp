@@ -1681,8 +1681,12 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
   auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
-                                      false, whiteAsTransparent, !isScaled);
+                                      false, whiteAsTransparent, canPack);
 #endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
@@ -1781,7 +1785,11 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
-  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, !isScaled);
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, canPack);
 #endif
   for (int bmpY = 0; bmpY < bitmap.getHeight(); bmpY++) {
     // Read rows sequentially using readNextRow
