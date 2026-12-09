@@ -40,6 +40,9 @@ class GfxRenderer {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
   }
   bool isFontCacheScanning() const { return false; }
+  // True unless a gray strip pass limits drawing to one band; no test runs
+  // strips, so nothing is culled (the real one is always true outside strip mode).
+  bool glyphIntersectsStrip(int, int, int, int) const { return true; }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
   void drawLine(int, int y, int, int, int, bool) const {
