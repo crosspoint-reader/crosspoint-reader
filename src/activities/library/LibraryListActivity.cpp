@@ -1053,9 +1053,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     props.subtitleText.maxLines = 2;
   }
   syncTabListViewport(screen, props);
+  // Set after the viewport sync, which enables the SDK's clipped preview.
+  // The shelf ends on a full row; the next page repeats a split group heading.
+  props.partialTrailingRow = false;
 
-  // Keep one extra entry in the reusable window for a clipped trailing row.
-  const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1) + 1;
+  // Only complete rows are drawn, so the window holds no preview entry.
+  const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1);
   if (winTitles.size() < cap) winTitles.resize(cap);
   if (winAuthors.size() < cap) winAuthors.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
