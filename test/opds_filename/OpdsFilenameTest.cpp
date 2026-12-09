@@ -104,6 +104,7 @@ TEST(OpdsServerFilename, UrlSegmentUsedOnlyWhenItIsAnEpub) {
   EXPECT_EQ(opdsServerFilename("", "https://example.com/download/42/epub/42"), "");
   EXPECT_EQ(opdsServerFilename("", "https://example.com"), "");
   EXPECT_EQ(opdsServerFilename("", "https://example.com/"), "");
+  EXPECT_EQ(opdsServerFilename("", "https://example.com/books/Novel%2Eepub"), "Novel.epub");
 }
 
 TEST(OpdsServerFilename, HeaderWinsOverUrl) {

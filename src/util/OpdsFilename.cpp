@@ -27,8 +27,9 @@ bool isBlank(const char c) { return c == ' ' || c == '\t'; }
 enum class Decode : uint8_t { None, Quoted, Percent };
 
 // Decodes [b, e) and keeps only its last path part; "" when nothing but
-// spaces and dots remains, so the caller can fall back.
-std::string finishName(const char* b, const char* e, const Decode decode) {
+// spaces and dots remains, or when `requireEpub` and the decoded name is not
+// an EPUB, so the caller can fall back.
+std::string finishName(const char* b, const char* e, const Decode decode, const bool requireEpub = false) {
   std::string name;
   for (const char* p = b; p < e; ++p) {
     char c = *p;
@@ -49,7 +50,11 @@ std::string finishName(const char* b, const char* e, const Decode decode) {
       name += c;
     }
   }
-  if (hasEpubExt(name.data(), name.data() + name.size())) name.resize(name.size() - EPUB_EXT_LEN);
+  if (hasEpubExt(name.data(), name.data() + name.size())) {
+    name.resize(name.size() - EPUB_EXT_LEN);
+  } else if (requireEpub) {
+    return "";
+  }
   if (strspn(name.c_str(), " .") == name.size()) return "";
   return StringUtils::sanitizeFilename(name) + EPUB_EXT;
 }
@@ -134,5 +139,5 @@ std::string opdsServerFilename(const std::string& contentDisposition, const std:
   if (!path || path >= uEnd) return "";
   const char* seg = uEnd;
   while (seg > u && seg[-1] != '/') --seg;
-  return hasEpubExt(seg, uEnd) ? finishName(seg, uEnd, Decode::Percent) : std::string();
+  return finishName(seg, uEnd, Decode::Percent, true);
 }
