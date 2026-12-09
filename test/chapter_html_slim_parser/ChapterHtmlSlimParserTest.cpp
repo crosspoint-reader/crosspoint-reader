@@ -1366,6 +1366,32 @@ TEST_F(ChapterBlockDecorationTest, FirstLineRuleSetsOnlyTheFirstLineInSmallCaps)
   for (size_t line = 1; line < lines.size(); ++line) EXPECT_FALSE(smallCaps(lines[line], 0)) << line;
 }
 
+TEST_F(ChapterBlockDecorationTest, EmptyFirstLineElementDoesNotStyleTheNextParagraph) {
+  const ScopedTempDir tempDir;
+  const auto cssPath = tempDir.path() / "first-line.css";
+  {
+    HalFile output;
+    ASSERT_TRUE(output.open(cssPath.c_str(), "wb"));
+    const std::string css = "p.lead:first-line { font-variant: small-caps; }";
+    output.write(css.data(), css.size());
+  }
+  HalFile input;
+  ASSERT_TRUE(input.open(cssPath.c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(input), CssParser::ParseResult::Complete);
+
+  const XML_Char* attributes[] = {"class", "lead", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+  close("p");
+  open("p", nullptr);
+  text(words(40));
+  close("p");
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_FALSE(lines.empty());
+  const auto& first = *static_cast<const PageLine*>(lines[0])->getBlock();
+  EXPECT_EQ(first.wordStyle(0) & EpdFontFamily::SMALL_CAPS, 0);
+}
+
 // A drop cap draws codepoints one by one; Indic text must shape as a whole word.
 TEST_F(ChapterBlockDecorationTest, IndicFloatedSpanStaysText) {
   open("p", nullptr);

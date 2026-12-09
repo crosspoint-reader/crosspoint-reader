@@ -809,7 +809,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   // that calculateWordWidths() can measure text without on-demand SD I/O.
   // Every size in the paragraph measures through its own font: the block font plus any
   // inline-size slots resolved by the parser.
-  int32_t paragraphFonts[MAX_SIZE_SLOTS] = {fontId};
+  int32_t paragraphFonts[MAX_SIZE_SLOTS * 2] = {fontId};
   size_t paragraphFontCount = 1;
   for (uint8_t slot = 1; slot < sizeSlotCount; ++slot) {
     const int32_t slotFont = sizeSlotFontIds[slot];
@@ -844,6 +844,14 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       segments.push_back(data);
       segmentLens.push_back(wordStore.chunkUsed(i));
     }
+    // Small caps measure their lowercase letters in a smaller companion font.
+    for (size_t i = 0, count = paragraphFontCount; includeSmallCaps && i < count; ++i) {
+      const int32_t smallFont = renderer.smallCapsFontId(paragraphFonts[i]);
+      if (smallFont != 0 && std::find(paragraphFonts, paragraphFonts + paragraphFontCount, smallFont) ==
+                                paragraphFonts + paragraphFontCount) {
+        paragraphFonts[paragraphFontCount++] = smallFont;
+      }
+    }
     for (size_t i = 0; i < paragraphFontCount; ++i) {
       if (!renderer.isSdCardFont(paragraphFonts[i])) continue;
       renderer.ensureSdCardFontReady(paragraphFonts[i], segments.data(), segmentLens.data(), segments.size(),
@@ -857,21 +865,18 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
   std::vector<size_t> lineBreakIndices;
-  const auto computeBreaks = [&] {
-    if (hyphenationEnabled || maxLines != SIZE_MAX) {
-      // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
-      lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
-                                                     wordNoSpaceBefore, maxLines);
-    } else {
-      lineBreakIndices = computeLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore);
-    }
-  };
-  computeBreaks();
-  // ::first-line restyles whichever words land on the first line, which changes their
-  // widths. Re-break until the marks match the first line, for at most a few passes.
-  for (int pass = 0; styleFirstLine && pass < 3 && settleFirstLineMarks(lineBreakIndices.front()); ++pass) {
-    wordWidths = calculateWordWidths(renderer, fontId);
-    computeBreaks();
+  if (styleFirstLine) {
+    // ::first-line styling changes the first line's widths: break that line alone with them,
+    // then lay out the rest unstyled below.
+    lineBreakIndices =
+        computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore, 1);
+    clearFirstLineMarksFrom(lineBreakIndices.front());
+  } else if (hyphenationEnabled || maxLines != SIZE_MAX) {
+    // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
+    lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
+                                                   wordNoSpaceBefore, maxLines);
+  } else {
+    lineBreakIndices = computeLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore);
   }
   const bool allLinesComputed = lineBreakIndices.back() == words.size();
   const size_t lineCount = lineBreakIndices.size() - (!includeLastLine && allLinesComputed ? 1 : 0);
@@ -905,6 +910,10 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     if (!rubyTexts.empty()) {
       const size_t rtConsumed = std::min(consumed, rubyTexts.size());
       rubyTexts.erase(rubyTexts.begin(), rubyTexts.begin() + rtConsumed);
+    }
+    if (styleFirstLine && maxLines > 1) {
+      layoutAndExtractLines(renderer, fontId, viewportWidth, processLine, includeLastLine, characterSpacing,
+                            wordSpacingPercent, maxLines == SIZE_MAX ? SIZE_MAX : maxLines - 1, stopRequested);
     }
   }
 }
@@ -992,17 +1001,11 @@ void ParsedText::markFirstLineCandidates(const GfxRenderer& renderer, const int 
   }
 }
 
-// Gives exactly the words before firstLineEnd ::first-line small caps. True when any changed.
-bool ParsedText::settleFirstLineMarks(const size_t firstLineEnd) {
-  bool changed = false;
-  for (size_t i = 0; i < wordSizeSlots.size(); ++i) {
-    const uint8_t wanted = i < firstLineEnd ? FIRST_LINE_SMALL_CAPS_FLAG : 0;
-    if ((wordSizeSlots[i] & FIRST_LINE_SMALL_CAPS_FLAG) != wanted) {
-      wordSizeSlots[i] = static_cast<uint8_t>((wordSizeSlots[i] & ~FIRST_LINE_SMALL_CAPS_FLAG) | wanted);
-      changed = true;
-    }
+// Drops the ::first-line mark from the words that did not fit on the first line.
+void ParsedText::clearFirstLineMarksFrom(const size_t firstLineEnd) {
+  for (size_t i = firstLineEnd; i < wordSizeSlots.size(); ++i) {
+    wordSizeSlots[i] &= static_cast<uint8_t>(~FIRST_LINE_SMALL_CAPS_FLAG);
   }
-  return changed;
 }
 
 int ParsedText::wordFontId(const size_t wordIndex, const int blockFontId) const {

@@ -633,7 +633,7 @@ void ChapterHtmlSlimParser::applyFirstLineStyle(const char* tagName, const std::
   const CssStyle firstLine =
       cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
                               elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLine);
-  if (firstLine.hasSmallCaps() && firstLine.smallCaps) currentTextBlock->setFirstLineSmallCaps();
+  if (firstLine.hasSmallCaps() && firstLine.smallCaps) currentTextBlock->setFirstLineSmallCaps(true);
 }
 
 void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std::string& classAttr,
@@ -3045,6 +3045,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       // Start a new text block with the parent style to prevent subsequent bare text
       // from inheriting the closed block style (e.g. alignment or margins).
       // Vertical margins and paddings are stripped
+      // An element that closed empty must not pass its ::first-line style to the next one.
+      if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+        self->currentTextBlock->setFirstLineSmallCaps(false);
+      }
       self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom());
       self->updateEffectiveInlineStyle();
       if (!self->boxScopes.empty() && self->boxScopes.back().depth == self->depth) self->closeBoxScope();

@@ -57,7 +57,7 @@ class ParsedText {
   static constexpr uint8_t SLOT_FLAGS = TextBlock::SMALL_CAPS_SLOT_FLAG | FIRST_LINE_SMALL_CAPS_FLAG;
   bool firstLineSmallCaps = false;
   void markFirstLineCandidates(const GfxRenderer& renderer, int fontId, int pageWidth);
-  bool settleFirstLineMarks(size_t firstLineEnd);
+  void clearFirstLineMarksFrom(size_t firstLineEnd);
   static constexpr uint8_t MAX_SIZE_SLOTS = TextBlock::MAX_WORD_FONTS + 1;
   float sizeSlotScales[MAX_SIZE_SLOTS] = {1.0f};
   uint32_t sizeSlotFamilies[MAX_SIZE_SLOTS] = {};
@@ -174,7 +174,7 @@ class ParsedText {
   void ensureRubyCapacity();
   void suppressFirstLineIndent() { firstLineConsumed = true; }
   // CSS ::first-line font-variant: small-caps for this paragraph.
-  void setFirstLineSmallCaps() { firstLineSmallCaps = true; }
+  void setFirstLineSmallCaps(const bool on) { firstLineSmallCaps = on; }
   void resetFirstLineIndent() { firstLineConsumed = paragraphStartEmitted = false; }
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }
