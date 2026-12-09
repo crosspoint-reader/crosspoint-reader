@@ -136,7 +136,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v4
         with:
           name: dcna-bundle
           path: bundle
