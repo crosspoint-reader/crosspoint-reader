@@ -270,6 +270,8 @@ class ChapterHtmlSlimParser {
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
   void armFirstLetterDropCap(const char* tagName, const std::string& classAttr, const char* idAttr);
+  // Applies the element's ::first-line small caps to the block it starts.
+  void applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr);
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   void layoutCurrentBlock(bool includeLastLine);

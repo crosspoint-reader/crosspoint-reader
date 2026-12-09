@@ -627,12 +627,23 @@ uint8_t ChapterHtmlSlimParser::dropCapLines(const CssStyle& style) {
   return large ? static_cast<uint8_t>(std::clamp(static_cast<int>(style.fontSize.value + 0.5f), 2, 4)) : 3;
 }
 
+void ChapterHtmlSlimParser::applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr) {
+  if (!cssParser || !cssParser->hasPseudoElementRules() || !currentTextBlock) return;
+  const auto elementDepth = static_cast<size_t>(depth);
+  const CssStyle firstLine =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLine);
+  // An explicit font-variant (normal included) overrides the one an open container set.
+  if (firstLine.hasSmallCaps()) currentTextBlock->setFirstLineSmallCaps(firstLine.smallCaps);
+}
+
 void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std::string& classAttr,
                                                   const char* idAttr) {
-  if (!cssParser || !cssParser->hasFirstLetterRules() || tableDepth > 0 || dropCap.length > 0) return;
+  if (!cssParser || !cssParser->hasPseudoElementRules() || tableDepth > 0 || dropCap.length > 0) return;
   const auto elementDepth = static_cast<size_t>(depth);
-  const CssStyle firstLetter = cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
-                                                       elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, true);
+  const CssStyle firstLetter =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLetter);
   const uint8_t lines = dropCapLines(firstLetter);
   if (lines == 0) return;
   dropCap.firstLetterPending = true;
@@ -646,17 +657,6 @@ bool isDropCapPunctuation(const uint32_t cp) {
   if (cp < 0x80) return std::ispunct(static_cast<int>(cp)) != 0;
   return cp == 0xA1 || cp == 0xAB || cp == 0xBB || cp == 0xBF || (cp >= 0x2010 && cp <= 0x205E) ||
          (cp >= 0x3008 && cp <= 0x3011);
-}
-
-// Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
-// single-codepoint uppercase form (such as ß) unchanged.
-uint32_t toLowerGreek(const uint32_t cp) {
-  if (cp == 0x386) return 0x3AC;
-  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
-  if (cp == 0x38C) return 0x3CC;
-  if (cp >= 0x38E && cp <= 0x38F) return cp + 0x3F;
-  if ((cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) || (cp >= 0x3AA && cp <= 0x3AB)) return cp + 0x20;
-  return cp;
 }
 
 bool endsCapitalizePending(const uint32_t cp) {
@@ -686,7 +686,7 @@ int applyTextTransform(char* word, const CssTextTransform transform, bool& capit
     if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
       mapped = utf8SmallCapsUpper(cp);
     } else if (transform == CssTextTransform::Lowercase) {
-      mapped = toLowerGreek(toLowerCyrillic(toLowerLatin(cp)));
+      mapped = utf8ToLower(cp);
     }
     if (endsCapitalizePending(cp)) capitalizePending = false;
     // Writing never overtakes reading: mapped is no longer than cp.
@@ -2320,6 +2320,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->startNewTextBlock(accumulated.withoutBottom());
     self->pushBlockTextStyleEntry(cssStyle);
     self->armFirstLetterDropCap(name, classAttr, idAttr);
+    self->applyFirstLineStyle(name, classAttr, idAttr);
     self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
     self->updateEffectiveInlineStyle();
   } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
@@ -2350,6 +2351,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->pushBlockTextStyleEntry(cssStyle);
       self->updateEffectiveInlineStyle();
       if (strcmp(name, "li") != 0) self->armFirstLetterDropCap(name, classAttr, idAttr);
+      self->applyFirstLineStyle(name, classAttr, idAttr);
 
       if (strcmp(name, "li") == 0) {
         // Innermost open <ul>/<ol> (if any) decides whether this item gets a bullet,
@@ -3033,6 +3035,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       // Start a new text block with the parent style to prevent subsequent bare text
       // from inheriting the closed block style (e.g. alignment or margins).
       // Vertical margins and paddings are stripped
+      // An element that closed empty must not pass its ::first-line style to the next one.
+      if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+        self->currentTextBlock->setFirstLineSmallCaps(false);
+      }
       self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom());
       self->updateEffectiveInlineStyle();
       if (!self->boxScopes.empty() && self->boxScopes.back().depth == self->depth) self->closeBoxScope();
