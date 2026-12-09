@@ -45,7 +45,7 @@ constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
 constexpr int SERIES_TAB = 3;
-constexpr int TAB_SLOTS = SERIES_TAB + 1;
+constexpr int TAB_SLOTS = library_tabs::COUNT;
 
 constexpr bool isDescending(const library::SortOrder order) {
   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
@@ -72,11 +72,11 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
 }
 
+constexpr StrId TAB_LABEL_IDS[TAB_SLOTS] = {StrId::STR_LIBRARY_TAB_RECENT, StrId::STR_LIBRARY_TAB_TITLE,
+                                            StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_LIBRARY_TAB_SERIES};
+
 const char* tabLabelFor(const int tab) {
-  if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
-  if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
-  if (tab == SERIES_TAB) return tr(STR_LIBRARY_TAB_SERIES);
-  return tr(STR_LIBRARY_TAB_RECENT);
+  return tab >= 0 && tab < TAB_SLOTS ? I18N.get(TAB_LABEL_IDS[tab]) : tr(STR_LIBRARY_TAB_RECENT);
 }
 
 // The group heading names the series; books without one share a final group
@@ -105,6 +105,12 @@ void LibraryListActivity::onEnter() {
   // render task's SD-loaded fonts read glyph data at draw time, and the walk
   // needs the card to itself.
   RenderLock lock(*this);
+  // Normalize visibility before the base sizes tabNavs and binds activeNav.
+  rebuildVisibleTabs();
+  if (!isTabVisible(activeTabIndex)) activeTabIndex = visibleTabIds[0];
+  sortOrder = orderForTab(activeTabIndex, descendingTabs);
+  tabBarGearFocused = false;
+  tabVisibilityPopup.dismiss();
   UiTabListActivity::onEnter();
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
@@ -139,6 +145,14 @@ void LibraryListActivity::onEnter() {
 
 void LibraryListActivity::onExit() {
   index.close();
+  if (tabVisibilityPopup.isActive()) {
+    const uint8_t mask = library_tabs::sanitize(tabVisibilityPopup.mask());
+    if (mask != SETTINGS.libraryVisibleTabs) {
+      SETTINGS.libraryVisibleTabs = mask;
+      if (!SETTINGS.saveToFile()) LOG_ERR("LIB", "cannot save visible tabs");
+    }
+    tabVisibilityPopup.dismiss();
+  }
   Activity::onExit();
 }
 
@@ -375,6 +389,7 @@ void LibraryListActivity::resetAfterRebuild() {
   // A manual rebuild can change whether the sort allocations succeeded; keep
   // the tab bar and header in step with the index just installed.
   degraded = index.isOpen() && index.ranksDegraded();
+  if (degraded) tabBarGearFocused = false;
   // Sort positions, group starts, and pinned rows all point into the old order.
   applyFilter();
   resolvePinned();
@@ -473,6 +488,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
 
 void LibraryListActivity::openSearch() {
   app.clearTapFlash();
+  tabBarGearFocused = false;
   // No key filtering here on purpose. Greying out the letters that lead nowhere
   // was built, tested on device and removed: a letter you can see but cannot
   // reach reads as a broken keyboard, and the eye keeps returning to it.
@@ -502,20 +518,44 @@ void LibraryListActivity::openSearch() {
 }
 
 void LibraryListActivity::stepTab(const int direction) {
-  const int next = (activeTab() + (direction > 0 ? 1 : TAB_SLOTS - 1)) % TAB_SLOTS;
-  selectTab(next, false);
+  if (degraded) return;
+  const int slot = slotForTab(activeTabIndex);
+  if (direction > 0) {
+    if (tabBarGearFocused) {
+      tabBarGearFocused = false;
+      selectTab(visibleTabIds[0], false);
+    } else if (slot + 1 >= visibleTabCount) {
+      tabBarGearFocused = true;
+      requestUpdate();
+    } else {
+      selectTab(visibleTabIds[slot + 1], false);
+    }
+  } else {
+    if (tabBarGearFocused) {
+      tabBarGearFocused = false;
+      selectTab(visibleTabIds[visibleTabCount - 1], false);
+    } else if (slot == 0) {
+      tabBarGearFocused = true;
+      requestUpdate();
+    } else {
+      selectTab(visibleTabIds[slot - 1], false);
+    }
+  }
 }
 
 void LibraryListActivity::onTabAction(const int index) {
   app.clearTapFlash();
-  selectTab(index, true);
+  selectTab(tabIdAt(index), true);
 }
+
+void LibraryListActivity::onTabBarTrailingAction() { openTabPicker(false); }
 
 void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) {
 #if FREEINK_CAP_TOUCH
   closeSwipeDelete();
 #endif
-  if (index < 0 || index >= TAB_SLOTS) return;
+  if (index < 0 || index >= TAB_SLOTS || !isTabVisible(index)) return;
+  tabBarGearFocused = false;
   if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
   sortOrder = orderForTab(index, descendingTabs);
   // The filter and the overlap rows hold positions in the old order, so they
@@ -531,17 +571,96 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   requestUpdate();
 }
 
-void LibraryListActivity::toggleSortDirection() { selectTab(activeTab(), true); }
+void LibraryListActivity::toggleSortDirection() { selectTab(activeTabIndex, true); }
 
-int LibraryListActivity::tabCount() const { return TAB_SLOTS; }
+int LibraryListActivity::tabCount() const { return visibleTabCount; }
+
+int LibraryListActivity::tabIdAt(const int slot) const {
+  if (slot < 0 || slot >= visibleTabCount) return RECENT_TAB;
+  return visibleTabIds[slot];
+}
 
 int LibraryListActivity::activeTab() const { return activeTabIndex; }
 
-const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(index); }
+const char* LibraryListActivity::tabLabel(const int index) const { return tabLabelFor(tabIdAt(index)); }
 
 fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
-  if (index != activeTab()) return fui::TabIndicator::None;
+  if (tabIdAt(index) != activeTabIndex) return fui::TabIndicator::None;
   return isDescending(sortOrder) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
+}
+
+fui::BitmapRef LibraryListActivity::tabBarTrailingIcon() const { return fui::bitmapFromIcon(icon_settings_32); }
+
+bool LibraryListActivity::tabBarTrailingFocused() const { return tabsFocused() && tabBarGearFocused; }
+
+bool LibraryListActivity::tabBarCompactText() const {
+  // Four tabs plus the 44 px gear leave ~99 px per slot in 480 px portrait;
+  // the full-slot body font ellipsizes there. Landscape has room for body text.
+  return visibleTabCount >= 4 && renderer.getScreenWidth() < 600;
+}
+
+void LibraryListActivity::rebuildVisibleTabs() {
+  const uint8_t mask = library_tabs::sanitize(SETTINGS.libraryVisibleTabs);
+  visibleTabCount = static_cast<uint8_t>(library_tabs::visibleIds(mask, visibleTabIds));
+}
+
+bool LibraryListActivity::isTabVisible(const int tabId) const {
+  for (int i = 0; i < visibleTabCount; i++) {
+    if (visibleTabIds[i] == tabId) return true;
+  }
+  return false;
+}
+
+int LibraryListActivity::slotForTab(const int tabId) const {
+  for (int i = 0; i < visibleTabCount; i++) {
+    if (visibleTabIds[i] == tabId) return i;
+  }
+  return 0;
+}
+
+void LibraryListActivity::openTabPicker(const bool fromGearButton) {
+  if (degraded || tabVisibilityPopup.isActive()) return;
+  tabBarGearFocused = false;
+  tabVisibilityPopup.show(SETTINGS.libraryVisibleTabs, TAB_LABEL_IDS, TAB_SLOTS,
+                          [this, fromGearButton](const uint8_t mask) {
+                            applyVisibleTabs(mask);
+                            // Gear-opened pickers return the cursor to the
+                            // gear, including after the hidden-active
+                            // fallback; touch-opened pickers leave it on the
+                            // list.
+                            if (fromGearButton && !degraded && tabsFocused()) {
+                              tabBarGearFocused = true;
+                            }
+                            requestUpdate();
+                          });
+  requestUpdate();
+}
+
+void LibraryListActivity::applyVisibleTabs(const uint8_t mask) {
+  RenderLock lock(*this);
+  const uint8_t sanitized = library_tabs::sanitize(mask);
+  if (sanitized != SETTINGS.libraryVisibleTabs) {
+    SETTINGS.libraryVisibleTabs = sanitized;
+    // The index handle owns the card's reader; close it around the settings
+    // write so the two never compete for the one open-file slot.
+    const bool reopen = index.isOpen();
+    if (reopen) index.close();
+    if (!SETTINGS.saveToFile()) LOG_ERR("LIB", "cannot save visible tabs");
+    if (reopen && !index.open(library::libraryIndexPath())) {
+      LOG_ERR("LIB", "cannot reopen library index after saving visible tabs");
+      degraded = true;
+      tabBarGearFocused = false;
+      requestUpdate();
+      return;
+    }
+  }
+  const int previousActive = activeTabIndex;
+  rebuildVisibleTabs();
+  if (!isTabVisible(previousActive)) {
+    selectTab(visibleTabIds[0], false);
+  } else {
+    requestUpdate();
+  }
 }
 
 int LibraryListActivity::bookRowCount() const {
@@ -806,6 +925,7 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 }
 
 bool LibraryListActivity::handleCustomInput() {
+  if (tabVisibilityPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
   if (lockNextConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -822,6 +942,7 @@ bool LibraryListActivity::handleCustomInput() {
 
 bool LibraryListActivity::handleButtons() {
   const int count = listCount();
+  if (!tabsFocused() || degraded) tabBarGearFocused = false;
 
   // Every hold action fires at the threshold, mid-hold, including the ones
   // that open a dialog (remove-recent, delete). The release that follows is
@@ -830,7 +951,7 @@ bool LibraryListActivity::handleButtons() {
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
     if (tabsFocused()) {
-      if (!degraded) toggleSortDirection();
+      if (!degraded && !tabBarGearFocused) toggleSortDirection();
     } else if (isRecentSort(sortOrder)) {
       showRecentBookOptions(selectedEntry());
     } else if (deleteEligible()) {
@@ -850,7 +971,11 @@ bool LibraryListActivity::handleButtons() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (tabsFocused()) {
-      stepTab(1);
+      if (tabBarGearFocused) {
+        openTabPicker(true);
+      } else {
+        stepTab(1);
+      }
       return true;
     }
     if (count > 0) activateIndex(selectedEntry());
@@ -1169,7 +1294,7 @@ const char* LibraryListActivity::headerTitle() const {
 void LibraryListActivity::drawHoldHelp() const {
   if (mappedInput.hasTouch() || groupsCollapsed) return;
   const char* help = nullptr;
-  if (tabsFocused() && !degraded)
+  if (tabsFocused() && !degraded && !tabBarGearFocused)
     help = tr(STR_LIBRARY_HOLD_SORT);
   else if (!tabsFocused() && isRecentSort(sortOrder) && listCount() > 0)
     help = tr(STR_LIBRARY_HOLD_OPTIONS);  // recent rows: hold opens the row menu
@@ -1191,6 +1316,7 @@ void LibraryListActivity::drawHoldHelp() const {
 // OptionPopup is a self-contained modal: it owns the whole frame (hints
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
+  if (tabVisibilityPopup.processRender(renderer, mappedInput)) return;
   if (optionPopup.processRender(renderer, mappedInput)) return;
   UiTabListActivity::render(std::move(lock));
 }
@@ -1203,7 +1329,8 @@ void LibraryListActivity::drawFooter() {
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
   const bool canSearch = tabsFocused() && !degraded;
-  const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tr(STR_TOGGLE) : confirmLabel,
+  const char* tabConfirm = tabBarGearFocused ? tr(STR_SELECT) : tr(STR_TOGGLE);
+  const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tabConfirm : confirmLabel,
                                             canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

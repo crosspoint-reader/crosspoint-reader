@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#include "TabVisibilityPopup.h"
 #include "activities/UiTabListActivity.h"
 #include "components/OptionPopup.h"
+#include "util/LibraryTabMask.h"
 
 // One Library screen: every indexed book on the card shown by recency, title,
 // author, or series. The Recent shelf orders by file modification time (when a book
@@ -48,11 +50,17 @@ class LibraryListActivity final : public UiTabListActivity {
   void swipeDelete(int index) override;
 #endif
   int tabCount() const override;
+  int tabNavCount() const override { return library_tabs::COUNT; }
+  int tabIdAt(int slot) const override;
   int activeTab() const override;
   const char* tabLabel(int index) const override;
   freeink::ui::TabIndicator tabIndicator(int index) const override;
   void onTabAction(int index) override;
+  void onTabBarTrailingAction() override;
   void stepTab(int direction) override;
+  freeink::ui::BitmapRef tabBarTrailingIcon() const override;
+  bool tabBarTrailingFocused() const override;
+  bool tabBarCompactText() const override;
   bool handleCustomInput() override;
   bool handleButtons() override;
   void navigateButtons() override;
@@ -95,6 +103,12 @@ class LibraryListActivity final : public UiTabListActivity {
   void restoreExpandedList();
   void selectTab(int index, bool toggleIfActive);
   void toggleSortDirection();
+  // Visible tab slots, in the fixed Recent/Title/Author/Series order.
+  void rebuildVisibleTabs();
+  bool isTabVisible(int tabId) const;
+  int slotForTab(int tabId) const;
+  void openTabPicker(bool fromGearButton = false);
+  void applyVisibleTabs(uint8_t mask);
   // Sub-screens act on button press, so a button still held when we resume must
   // not also act here. Records what to swallow on the next release.
   void swallowHeldReleases();
@@ -150,6 +164,12 @@ class LibraryListActivity final : public UiTabListActivity {
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;
+  // Visible tab IDs in display order; tabCount() is their count while
+  // activeTabIndex stays the stable tab ID.
+  uint8_t visibleTabIds[library_tabs::COUNT] = {0, 1, 2, 3};  // Recent, Title, Author, Series
+  uint8_t visibleTabCount = library_tabs::COUNT;
+  // The gear is the last stop in the tab-bar focus cycle on button devices.
+  bool tabBarGearFocused = false;
   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
   // One bit per tab; Recent starts descending (newest first).
   uint8_t descendingTabs = 1u << 0;
@@ -200,4 +220,5 @@ class LibraryListActivity final : public UiTabListActivity {
   // Row options modal (Recent long-press menu); owned here so it outlives the
   // touch event that opened it.
   OptionPopup optionPopup;
+  TabVisibilityPopup tabVisibilityPopup;
 };
