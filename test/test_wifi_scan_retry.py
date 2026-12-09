@@ -21,8 +21,10 @@ unsigned long millis() { return now; }
 void delay(unsigned long ms) { now += ms; }
 struct FakeWiFi {
   int startsRefused = 0;  // scans the radio turns down before it accepts one
+  bool stalls = false;    // the scan starts but never finishes
   int scanStarts = 0;
   bool running = false;
+  unsigned long startedAt = 0;
   void mode(int) {}
   void disconnect() {}
   int16_t scanNetworks(bool) {
@@ -32,9 +34,15 @@ struct FakeWiFi {
       return WIFI_SCAN_FAILED;
     }
     running = true;
+    startedAt = now;
     return WIFI_SCAN_RUNNING;
   }
-  int16_t scanComplete() const { return running ? 2 : WIFI_SCAN_FAILED; }
+  // Like the Arduino core: a scan still running after its timeout reports a failure.
+  int16_t scanComplete() const {
+    if (!running) return WIFI_SCAN_FAILED;
+    if (!stalls) return 2;
+    return now - startedAt > 60000 ? WIFI_SCAN_FAILED : WIFI_SCAN_RUNNING;
+  }
 } WiFi;
 enum class WifiSelectionState { SCANNING, NETWORK_LIST };
 struct WifiNetworkInfo {};
@@ -99,12 +107,15 @@ int main() {
 
   // A scan that ran and timed out is not started again.
   WiFi = FakeWiFi{};
-  WiFi.startsRefused = 100;
+  WiFi.stalls = true;
   WifiSelectionActivity timedOut;
   timedOut.startWifiScan(true);
-  now += 60000;
+  timedOut.processWifiScanResults();
+  assert(WiFi.running && timedOut.state == WifiSelectionState::SCANNING);
+  now += 60001;
   timedOut.processWifiScanResults();
   assert(WiFi.scanStarts == 1 && timedOut.state == WifiSelectionState::NETWORK_LIST);
+  assert(timedOut.resultsProcessed == 0 && timedOut.networks.size() == 1);
 }
 """
 
