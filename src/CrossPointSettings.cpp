@@ -137,6 +137,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (keyboardLayouts != 0) {
     doc["keyboardLayouts"] = keyboardLayouts;
   }
+  doc["libraryVisibleTabs"] = libraryVisibleTabs;
 
 #if FREEINK_CAP_TOUCH
   // Not in SettingsList: edited by TapZonesSettingsActivity. Omitted while default.
@@ -381,6 +382,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (doc["keyboardLayouts"].is<uint16_t>()) {
     keyboardLayouts = doc["keyboardLayouts"].as<uint16_t>();
   }
+  const uint8_t storedVisibleTabs = doc["libraryVisibleTabs"] | library_tabs::DEFAULT_MASK;
+  libraryVisibleTabs = library_tabs::sanitize(storedVisibleTabs);
+  if (libraryVisibleTabs != storedVisibleTabs) needsResave = true;
 
 #if FREEINK_CAP_TOUCH
   tap_zones::reset(tapZones.data());
