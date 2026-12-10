@@ -1213,7 +1213,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   }
   if (n > 1 && st.anySeries && rankable && !seriesOrder) {
     LOG_ERR("LIBIDX", "series sort alloc failed; series view degraded to record order");
-    stats.ranksDegraded = true;
+    stats.seriesDegraded = true;
   }
 
   if (seriesOrder) {
@@ -1304,7 +1304,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     seriesDescOrder = makeUniqueNoThrow<uint16_t[]>(n);
     if (!seriesDescOrder) {
       LOG_ERR("LIBIDX", "series descending alloc failed; series view degraded");
-      stats.ranksDegraded = true;
+      stats.seriesDegraded = true;
     } else {
       uint16_t descCursor = n;
       uint16_t groupStart = 0;
@@ -1393,8 +1393,9 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     writePermutation(seriesDescOrderOffset(header, 0), true);
   }
 
-  header.flags =
-      (stats.ranksDegraded ? CLIX_FLAG_RANKS_DEGRADED : 0) | (stats.dedupDegraded ? CLIX_FLAG_DEDUP_DEGRADED : 0);
+  header.flags = (stats.ranksDegraded ? CLIX_FLAG_RANKS_DEGRADED : 0) |
+                 (stats.seriesDegraded ? CLIX_FLAG_SERIES_DEGRADED : 0) |
+                 (stats.dedupDegraded ? CLIX_FLAG_DEDUP_DEGRADED : 0);
 
   if (!out.seekSet(0)) {
     ioFailed = true;

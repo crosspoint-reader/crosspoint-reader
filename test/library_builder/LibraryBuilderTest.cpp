@@ -387,11 +387,13 @@ TEST_F(LibraryBuilderTest, SeriesAllocationFailureFallsBackToTitleOrder) {
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, true));
   EXPECT_TRUE(fake::failureTriggered);
-  EXPECT_TRUE(stats.ranksDegraded);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.seriesDegraded);
   EXPECT_TRUE(stats.indexReplaced);
 
   LibraryIndexFile index;
   ASSERT_TRUE(index.open(INDEX));
+  EXPECT_TRUE(index.seriesDegraded());
   ASSERT_EQ(index.bookCount(), 32u);
   for (uint16_t row = 0; row < index.bookCount(); row++) {
     EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), pathAt(index, SortOrder::TitleAsc, row)) << row;
@@ -413,11 +415,13 @@ TEST_F(LibraryBuilderTest, SeriesDescendingAllocationFailureFallsBackToRecordOrd
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, true));
   EXPECT_TRUE(fake::failureTriggered);
-  EXPECT_TRUE(stats.ranksDegraded);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.seriesDegraded);
   EXPECT_TRUE(stats.indexReplaced);
 
   LibraryIndexFile index;
   ASSERT_TRUE(index.open(INDEX));
+  EXPECT_TRUE(index.seriesDegraded());
   ASSERT_EQ(index.bookCount(), 32u);
   for (uint16_t row = 0; row < index.bookCount(); row++) {
     EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), pathAt(index, SortOrder::TitleAsc, row)) << row;
@@ -477,9 +481,11 @@ TEST_F(LibraryBuilderTest, SeriesOrderIsNumericWithNoIndexAndNoSeriesRules) {
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, true));
   EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_FALSE(stats.seriesDegraded);
 
   LibraryIndexFile index;
   ASSERT_TRUE(index.open(INDEX));
+  EXPECT_FALSE(index.seriesDegraded());
   const char* ascending[] = {"/b.epub", "/f.epub", "/e.epub", "/d.epub", "/a.epub", "/c.epub"};
   // Descending reverses series groups and numbered volumes, but an unnumbered
   // volume stays after its numbered volumes; the no-series group comes first.

@@ -18,9 +18,11 @@
 // work. Closing (Done, Back, or a tap outside) returns the working mask.
 class TabVisibilityPopup {
  public:
-  void show(uint8_t initialMask, const StrId* labels, int count, std::function<void(uint8_t)> onClose) {
+  void show(uint8_t initialMask, const StrId* labels, int count, uint8_t disabledMask,
+            std::function<void(uint8_t)> onClose) {
     if (count < 1 || count > library_tabs::COUNT) return;
     mask_.store(initialMask);
+    disabledMask_.store(static_cast<uint8_t>(disabledMask & library_tabs::ALL_MASK));
     labels_ = labels;
     count_ = count;
     onClose_ = std::move(onClose);
@@ -118,8 +120,12 @@ class TabVisibilityPopup {
   void toggle(const int row) {
     if (row < 0 || row >= count_) return;
     const uint8_t bit = static_cast<uint8_t>(1u << row);
+    const uint8_t disabled = disabledMask_.load();
+    if ((disabled & bit) != 0) return;
     const uint8_t currentMask = mask_.load();
-    if ((currentMask & bit) != 0 && (currentMask & static_cast<uint8_t>(~bit)) == 0) return;
+    // A disabled row does not keep a checked row visible on the tab bar.
+    if ((currentMask & bit) != 0 && (currentMask & static_cast<uint8_t>(~disabled) & static_cast<uint8_t>(~bit)) == 0)
+      return;
     mask_.store(static_cast<uint8_t>(currentMask ^ bit));
   }
 
@@ -151,7 +157,7 @@ class TabVisibilityPopup {
     done.action = ACTION_DONE;
 
     fui::OptionDialogProps props;
-    props.title = tr(STR_LIBRARY);
+    props.title = tr(STR_LIBRARY_VISIBLE_TABS);
     props.options = &done;
     props.optionCount = 1;
     props.contentHeight = contentHeight;
@@ -195,7 +201,10 @@ class TabVisibilityPopup {
       const fui::Rect row{content.x, static_cast<int16_t>(content.y + i * (rowH + rowGap)), content.width, rowH};
       const uint8_t bit = static_cast<uint8_t>(1u << i);
       const bool checked = (currentMask & bit) != 0;
-      const bool enabled = !checked || (currentMask & static_cast<uint8_t>(~bit)) != 0;
+      const uint8_t disabled = disabledMask_.load();
+      const bool enabled =
+          (disabled & bit) == 0 &&
+          (!checked || (currentMask & static_cast<uint8_t>(~disabled) & static_cast<uint8_t>(~bit)) != 0);
       const bool focused = selected_.load() == i;
       if (!enabled) {
         // The last checked row cannot be unchecked. Its grey box marks it
@@ -228,6 +237,7 @@ class TabVisibilityPopup {
   }
 
   std::atomic<uint8_t> mask_{0};
+  std::atomic<uint8_t> disabledMask_{0};
   std::atomic<int> selected_{0};
   const StrId* labels_ = nullptr;
   int count_ = 0;

@@ -106,6 +106,7 @@ void LibraryListActivity::onEnter() {
   // needs the card to itself.
   RenderLock lock(*this);
   // Normalize visibility before the base sizes tabNavs and binds activeNav.
+  seriesUnavailable = false;
   rebuildVisibleTabs();
   if (!isTabVisible(activeTabIndex)) activeTabIndex = visibleTabIds[0];
   sortOrder = orderForTab(activeTabIndex, descendingTabs);
@@ -135,6 +136,9 @@ void LibraryListActivity::onEnter() {
   if (index.isOpen() && index.dedupDegraded()) {
     LOG_ERR("LIB", "index was built without duplicate detection");
   }
+  seriesUnavailable = index.isOpen() && index.seriesDegraded();
+  rebuildVisibleTabs();
+  if (!isTabVisible(activeTabIndex)) selectTab(visibleTabIds[0], false);
   resolvePinned();
 
   // Entered while Confirm was still held (typical when launched from the home
@@ -390,6 +394,12 @@ void LibraryListActivity::resetAfterRebuild() {
   // the tab bar and header in step with the index just installed.
   degraded = index.isOpen() && index.ranksDegraded();
   if (degraded) tabBarGearFocused = false;
+  seriesUnavailable = index.isOpen() && index.seriesDegraded();
+  rebuildVisibleTabs();
+  if (!isTabVisible(activeTabIndex)) {
+    activeTabIndex = visibleTabIds[0];
+    sortOrder = orderForTab(activeTabIndex, descendingTabs);
+  }
   // Sort positions, group starts, and pinned rows all point into the old order.
   applyFilter();
   resolvePinned();
@@ -600,7 +610,12 @@ bool LibraryListActivity::tabBarCompactText() const {
 }
 
 void LibraryListActivity::rebuildVisibleTabs() {
-  const uint8_t mask = library_tabs::sanitize(SETTINGS.libraryVisibleTabs);
+  uint8_t mask = library_tabs::sanitize(SETTINGS.libraryVisibleTabs);
+  if (seriesUnavailable) {
+    mask = static_cast<uint8_t>(mask & ~(1u << SERIES_TAB));
+    // A Series-only layout would otherwise leave no tab at all.
+    if (mask == 0) mask = static_cast<uint8_t>(1u << RECENT_TAB);
+  }
   visibleTabCount = static_cast<uint8_t>(library_tabs::visibleIds(mask, visibleTabIds));
 }
 
@@ -621,7 +636,8 @@ int LibraryListActivity::slotForTab(const int tabId) const {
 void LibraryListActivity::openTabPicker(const bool fromGearButton) {
   if (degraded || tabVisibilityPopup.isActive()) return;
   tabBarGearFocused = false;
-  tabVisibilityPopup.show(SETTINGS.libraryVisibleTabs, TAB_LABEL_IDS, TAB_SLOTS,
+  const uint8_t disabled = seriesUnavailable ? static_cast<uint8_t>(1u << SERIES_TAB) : 0;
+  tabVisibilityPopup.show(SETTINGS.libraryVisibleTabs, TAB_LABEL_IDS, TAB_SLOTS, disabled,
                           [this, fromGearButton](const uint8_t mask) {
                             applyVisibleTabs(mask);
                             // Gear-opened pickers return the cursor to the
@@ -725,20 +741,22 @@ bool LibraryListActivity::buildGroupStarts() {
   std::string title;
   std::string author;
   std::string seriesName;
-  std::string seriesIndex;
   previousAuthor.reserve(128);
   previousSeriesKey.reserve(128);
   title.reserve(128);
   author.reserve(128);
   seriesName.reserve(128);
   for (int entry = 0; entry < count; entry++) {
+    if ((entry & 0x1F) == 0) delay(1);
     bool startsGroup = entry == 0;
     if (isAuthorSort(sortOrder)) {
       rowTextFor(entry, title, author);
       startsGroup = startsGroup || author != previousAuthor;
       previousAuthor = author;
     } else if (isSeriesSort(sortOrder)) {
-      rowTextFor(entry, title, author, nullptr, &seriesName, &seriesIndex);
+      // Grouping only needs the series name; the volume field is a second blob
+      // walk per book and is not used here.
+      rowTextFor(entry, title, author, nullptr, &seriesName, nullptr);
       std::string seriesKey = library::seriesGroupKey(seriesName);
       startsGroup = startsGroup || seriesKey != previousSeriesKey;
       previousSeriesKey = std::move(seriesKey);
@@ -918,6 +936,9 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
         seriesName->clear();
         seriesIndex->clear();
       }
+    } else if (seriesName != nullptr) {
+      // Grouping asks for the name alone; skip the second field's blob walk.
+      if (!index.readSeriesName(record, *seriesName)) seriesName->clear();
     }
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);

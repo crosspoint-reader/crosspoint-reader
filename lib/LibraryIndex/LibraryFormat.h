@@ -58,11 +58,17 @@ inline uint64_t clixPathHash(const char* data, const size_t len) {
 enum ClixFlags : uint8_t {
   CLIX_FLAG_RANKS_DEGRADED = 1 << 0,
   CLIX_FLAG_DEDUP_DEGRADED = 1 << 1,
+  // The series key array could not be allocated, so both series permutations
+  // were written in record (title) order. Readers hide the Series tab rather
+  // than show groups that are not contiguous. Older readers ignore unknown
+  // header flags, so this does not need a format-version bump.
+  CLIX_FLAG_SERIES_DEGRADED = 1 << 2,
 };
 
-// The reader rejects undefined bits (see LibraryIndexFile::readRecord). Adding
-// one is therefore an on-disk format change and must bump CLIX_FORMAT_VERSION;
-// otherwise older firmware rejects every record while the header still passes.
+// Header flags are advisory: a reader ignores bits it does not know, so adding
+// one stays compatible with older firmware. Do not repurpose an existing bit.
+// Record metadataStatus is the field that rejects undefined bits (see
+// LibraryIndexFile::readRecord).
 enum ClixMetadataStatus : uint8_t {
   CLIX_METADATA_NOT_ATTEMPTED = 0,
   CLIX_METADATA_EXTRACTED = 1,
