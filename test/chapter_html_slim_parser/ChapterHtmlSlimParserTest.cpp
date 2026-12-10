@@ -2291,9 +2291,11 @@ TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
     parser.extraParagraphSpacing = extraSpacing;
     parser.currentTextBlock.reset();
     parser.setParagraphIndentSpaces(5);
+    parser.setCjkIndentCells(3);
     parser.startNewTextBlock(BlockStyle());
     ASSERT_NE(parser.currentTextBlock, nullptr);
     EXPECT_EQ(parser.currentTextBlock->paragraphIndentSpaces, 5);
+    EXPECT_EQ(parser.currentTextBlock->cjkIndentCells, 3);
   }
 }
 
@@ -2628,6 +2630,9 @@ TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 2;
   EXPECT_NE(off, on);
+  auto cjk = off;
+  cjk.cjkIndentCells = 1;
+  EXPECT_NE(off, cjk);
 }
 
 TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
@@ -2646,7 +2651,7 @@ TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
     BlockStyle style;
     style.alignment = CssTextAlign::Left;
     style.textIndentDefined = true;
-    ParsedText text(hyphenation, false, style, 0);
+    ParsedText text(hyphenation, false, style, 0, 0);
     text.addWord("一二三", EpdFontFamily::REGULAR);
     text.addWord("四五", EpdFontFamily::REGULAR);
     unsigned lines = 0;
