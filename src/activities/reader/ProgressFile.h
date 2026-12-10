@@ -9,6 +9,17 @@
 
 namespace ProgressFile {
 
+// A surviving backup is the last committed file under the SDK replacement policy.
+inline bool openForRead(const char* module, const std::string& cachePath, HalFile& file) {
+  std::string path = cachePath + "/progress.bin.bak";
+  if (Storage.exists(path.c_str())) {
+    if (Storage.openFileForRead(module, path, file)) return true;
+    if (Storage.exists(path.c_str())) return false;
+  }
+  path.resize(path.size() - 4);
+  return Storage.openFileForRead(module, path, file);
+}
+
 // Writes `len` bytes of reader progress to `<cachePath>/progress.bin` without
 // ever leaving the canonical file half-written.
 //
@@ -19,10 +30,8 @@ namespace ProgressFile {
 // a broken FAT cluster chain that the firmware could neither rewrite nor clear,
 // stranding the book on an old page (issue #2275).
 //
-// This is crash-safe, not metadata-atomic: on FAT the replace is remove + rename,
-// two separate directory operations, so a crash between them can leave neither
-// file -- which simply reads as "no saved progress" on next launch, never a
-// corrupt or unclearable file. The point is that progress.bin is never torn.
+// Replacement keeps the previous file as a backup while the new one is installed.
+// The filesystem cannot guarantee recovery from physical card failure.
 //
 // Note: this prevents corruption on a healthy card going forward. It cannot
 // repair an already-corrupted progress.bin -- removing the stale file may itself
@@ -45,17 +54,15 @@ inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_
               (unsigned)len);
       return false;
     }
-    f.flush();
-    // f (the temp file) is closed at scope exit (DESTRUCTOR_CLOSES_FILE=1) before
-    // the rename below -- SdFat must not rename a path that still has an open FsFile.
+    // close() syncs the file and reports failure; flush() cannot report it.
+    if (!f.close()) {
+      LOG_ERR("PRG", "Could not close temp progress file: %s", tmpPath.c_str());
+      return false;
+    }
   }
 
-  // SdFat's rename does not overwrite an existing destination, so drop the old
-  // canonical file first. The brief window where neither file exists reads as
-  // "no saved progress" on next launch -- never a corrupt, unclearable file.
-  Storage.remove(finalPath.c_str());
-  if (!Storage.rename(tmpPath.c_str(), finalPath.c_str())) {
-    LOG_ERR("PRG", "Failed to rename temp progress into place: %s", finalPath.c_str());
+  if (!Storage.replaceFile(tmpPath.c_str(), finalPath.c_str())) {
+    LOG_ERR("PRG", "Failed to replace progress file: %s", finalPath.c_str());
     return false;
   }
   return true;

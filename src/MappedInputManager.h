@@ -4,6 +4,7 @@
 
 #include <array>
 
+#include "XtcZoomBuild.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonClickInput.h"
 #include "util/PowerButtonInput.h"
@@ -86,7 +87,18 @@ class MappedInputManager {
   bool wasPressed(Button button) const;
   bool wasReleased(Button button) const;
   // One-shot threshold event while the button is down; consumes its release.
+  // Uses the SDK's shared group age, preserving the existing contract for
+  // screens that already rely on it.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
+#if XTC_ZOOM_SUPPORTED
+  // XTC zoom owns physical releases without changing legacy activity input.
+  bool wasReleasedForZoom(Button button) const;
+  bool hasZoomOwnedInput() const;
+  // Same one-shot event, but measured from this logical button's own press.
+  // Page-turn detection uses this so a brief second key cannot inherit a key
+  // that was already down.
+  bool wasLongPressedByButtonAge(Button button, unsigned long thresholdMs) const;
+#endif
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
   bool hasTouch() const;
@@ -143,6 +155,12 @@ class MappedInputManager {
   // ActivityManager consumes it before activity input.
   bool wasLightPanelGesture() const;
   unsigned long getHeldTime() const;
+#if XTC_ZOOM_SUPPORTED
+  // Hold age of one logical button, measured from the physical input(s) that
+  // own it now. Unlike getHeldTime(), this never borrows another key's age.
+  unsigned long getButtonHeldTime(Button button) const;
+  unsigned long getButtonReleasedTime(Button button) const;
+#endif
   Labels mapLabels(const char* back, const char* confirm, const char* previous, const char* next) const;
   // Maps four screen-direction labels onto the two physical front-button roles
   // using the same live-orientation transform as ScreenLeft/Right/Up/Down.
@@ -169,6 +187,8 @@ class MappedInputManager {
   Button mapScreenDirection(Button button) const;
   bool areSidePageButtonsSwapped() const;
   Labels mapFrontLabels(const char* back, const char* confirm, const char* left, const char* right) const;
+  // Raw physical buttons currently bound to a logical button.
+  uint8_t mapButtonMask(Button button) const;
   bool mapButton(Button button, bool (HalGPIO::*fn)(uint8_t) const) const;
   // SDK edge classification (fui::edgeSwipe) + the shared decode/held-time
   // bookkeeping; the wrappers below give each edge its board meaning.
@@ -182,6 +202,10 @@ class MappedInputManager {
 #endif
   void rememberTouchHeldTime() const;
   void suppressNextRelease(Button button) const;
+#if XTC_ZOOM_SUPPORTED
+  bool wasLongPressedFromAge(Button button, unsigned long thresholdMs, bool useButtonAge) const;
+  void suppressNextZoomRelease(Button button) const;
+#endif
 
   mutable RemoteButtonInput remoteInput;
   mutable HomeButtonInput homeButtonInput;
@@ -196,5 +220,15 @@ class MappedInputManager {
   mutable unsigned long touchHeldOverrideMs = 0;
   mutable unsigned long touchHeldOverrideAt = 0;
   mutable uint16_t longPressFiredButtons = 0;
+#if XTC_ZOOM_SUPPORTED
+  // Per-physical-button hold ages. Fixed-size arrays, no allocation.
+  mutable uint32_t rawPressStartMs[8] = {};
+  mutable uint32_t rawPressDurationMs[8] = {};
+  mutable uint8_t rawPressed = 0;
+  // Raw inputs whose next release was consumed by an owned long press, and the
+  // release frame where that mask is visible to wasReleased().
+  mutable uint8_t suppressedRawRelease = 0;
+  mutable uint8_t hiddenRawRelease = 0;
+#endif
   mutable uint16_t suppressedReleaseButtons = 0;
 };

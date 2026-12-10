@@ -121,6 +121,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
   doc["doublePwrBtn"] = doublePwrBtn;
+#if XTC_ZOOM_SUPPORTED
+  doc["xtcLongConfirmAction"] = xtcLongConfirmAction;
+#endif
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
@@ -202,6 +205,20 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   };
   forEachBaseSetting(visit);
+
+#if XTC_ZOOM_SUPPORTED
+  const auto savedXtcLongConfirmAction = doc["xtcLongConfirmAction"];
+  const int savedXtcLongConfirmActionValue =
+      savedXtcLongConfirmAction.is<int>() ? savedXtcLongConfirmAction.as<int>() : -1;
+  s.xtcLongConfirmAction = 0;
+  if (!savedXtcLongConfirmAction.isNull()) {
+    if (savedXtcLongConfirmActionValue == 0 || savedXtcLongConfirmActionValue == 1) {
+      s.xtcLongConfirmAction = static_cast<uint8_t>(savedXtcLongConfirmActionValue);
+    } else {
+      needsResave = true;
+    }
+  }
+#endif
 
   // Keep landscape swapping opt-in when loading older settings.
   if (doc["sideButtonFollowOrientation"].isNull()) {

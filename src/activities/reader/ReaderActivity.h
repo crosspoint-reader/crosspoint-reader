@@ -1,12 +1,14 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "EndOfBookOptions.h"
 #include "ReaderSession.h"
+#include "XtcZoomBuild.h"
 #include "activities/Activity.h"
 
 class ReaderActivity : public Activity {
@@ -22,6 +24,9 @@ class ReaderActivity : public Activity {
   ReaderSession readerSession;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
+#if XTC_ZOOM_SUPPORTED
+  bool sessionTurnRecorded = false;
+#endif
   void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
   void rememberBookOnceRendered();
 
@@ -50,6 +55,24 @@ class ReaderActivity : public Activity {
   virtual bool handleFormatInput() { return false; }
   virtual bool pageTurn(bool isForward) = 0;
   virtual bool skipPages(int amount) { return pageTurn(amount > 0); }
+  // Radio-task callers must not wait for rendering; formats may refuse a busy turn.
+  virtual bool remotePageTurn(bool forward, bool chapter) {
+    return chapter ? skipPages(forward ? 1 : -1) : pageTurn(forward);
+  }
+  // True while a format-specific view owns front Left/Right and they must not
+  // also become page turns.
+#if XTC_ZOOM_SUPPORTED
+  virtual bool suppressesFrontPageTurn() const { return false; }
+  virtual bool suppressesBackNavigation() const { return false; }
+  virtual bool usesZoomButtonInput() const { return false; }
+#endif
+#if XTC_ZOOM_SUPPORTED
+  // A same-page redraw must not restart reading dwell. EPUB keeps per-render accounting.
+  virtual bool getSessionPageIdentity(uint32_t& identity) const {
+    (void)identity;
+    return false;
+  }
+#endif
   // A Bluetooth remote asks for the reader menu (true) or a new clipping (false).
   virtual bool remoteShortcut(bool /*readerMenu*/) { return false; }
   virtual bool isAtEndOfBook() const = 0;
@@ -69,6 +92,11 @@ class ReaderActivity : public Activity {
   void clearEndOfBookOptionsIfNeeded();
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);
+#if XTC_ZOOM_SUPPORTED
+  // Pair a page mutation and session note under one lock; the base loop then skips its note.
+  void recordPageTurnLocked(bool forward, bool succeeded);
+#endif
+  void completeSessionRender();
   void flushReaderSession();
 
  public:

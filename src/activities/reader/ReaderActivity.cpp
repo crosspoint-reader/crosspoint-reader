@@ -53,8 +53,34 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
 void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
 
 void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+#if XTC_ZOOM_SUPPORTED
+  if (sessionTurnRecorded) {
+    sessionTurnRecorded = false;
+    return;
+  }
+#endif
+
+  // Publish the turn note before its render can complete.
   RenderLock lock(*this);
   readerSession.noteTurn(forward, succeeded);
+}
+
+#if XTC_ZOOM_SUPPORTED
+void ReaderActivity::recordPageTurnLocked(const bool forward, const bool succeeded) {
+  readerSession.noteTurn(forward, succeeded);
+  sessionTurnRecorded = true;
+}
+#endif
+
+void ReaderActivity::completeSessionRender() {
+#if XTC_ZOOM_SUPPORTED
+  uint32_t pageIdentity = 0;
+  if (getSessionPageIdentity(pageIdentity)) {
+    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints(), pageIdentity);
+    return;
+  }
+#endif
+  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
 }
 
 void ReaderActivity::onEnter() {
@@ -238,18 +264,30 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 void ReaderActivity::loop() {
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
+#if XTC_ZOOM_SUPPORTED
+  // End zoom-owned front gestures before the end menu can claim their releases.
+  if (handleFormatInput()) return;
+  if (handleEndOfBookMenu()) return;
+  if (!suppressesBackNavigation() && handleBackNavigation()) return;
+#else
   if (handleEndOfBookMenu()) return;
   if (handleFormatInput()) return;
   if (handleBackNavigation()) return;
+#endif
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+#if XTC_ZOOM_SUPPORTED
+  auto [prevTriggered, nextTriggered, fromTilt, pageHeldMs] =
+      ReaderUtils::detectPageTurn(mappedInput, !suppressesFrontPageTurn(), usesZoomButtonInput());
+#else
+  auto [prevTriggered, nextTriggered, fromTilt, pageHeldMs] = ReaderUtils::detectPageTurn(mappedInput);
+#endif
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) return;
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
-  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : pageHeldMs;
   const bool skip =
       !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
 
@@ -277,12 +315,12 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    completeSessionRender();
     return;
   }
 
   renderBook();
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  completeSessionRender();
 }
 
 bool ReaderActivity::handleForcedRefresh() {

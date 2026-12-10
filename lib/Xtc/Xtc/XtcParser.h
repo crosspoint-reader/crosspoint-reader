@@ -93,6 +93,12 @@ class XtcParser {
   bool m_chaptersLoaded;
   XtcError m_lastError;
 
+  // One-shot cache for getPageInfo() followed by loadPage()/loadPageStreaming().
+  // Cleared on close, reopen, or any non-matching page access so it cannot go stale.
+  uint32_t m_cachedPageIndex;
+  PageInfo m_cachedPageInfo;
+  bool m_cachedPageInfoValid;
+
   // Internal helper functions
   XtcError readHeader();
   XtcError readFirstPageInfo();
@@ -100,6 +106,8 @@ class XtcParser {
   XtcError readAuthor();
   XtcError readChapters();
   bool readPageTableEntry(uint32_t pageIndex, PageInfo& info);
+  XtcError readValidatedPageInfo(uint32_t pageIndex, PageInfo& info);
+  XtcError readOrTakeValidatedPageInfo(uint32_t pageIndex, PageInfo& info);
 
   // File handle management — reopen on demand, close after use
   bool ensureFileOpen();

@@ -137,7 +137,7 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   // reader, and its release must not double-fire into this menu.
   const bool usePress = SETTINGS.longPressButtonBehavior == CrossPointSettings::OFF;
   const auto triggered = [&](const MappedInputManager::Button button) {
-    return usePress ? input.wasPressed(button) : input.wasReleased(button);
+    return ReaderUtils::endMenuNavigationTriggered(input, button, usePress);
   };
   const int itemCount = static_cast<int>(names.size()) + 1;  // + "Home" entry
   if (triggered(MappedInputManager::Button::NavPrevious)) {
