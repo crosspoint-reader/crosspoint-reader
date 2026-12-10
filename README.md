@@ -7,7 +7,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 ### Now running on:
 
 - **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
+- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4, Boox Picco and the Waveshare ESP32-S3-ePaper-3.97 dev board.
 - **ESP32C61-based** OnePage Reader
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
