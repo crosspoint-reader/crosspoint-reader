@@ -2292,10 +2292,12 @@ TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
     parser.currentTextBlock.reset();
     parser.setParagraphIndentSpaces(5);
     parser.setCjkIndentCells(3);
+    parser.setCjkGrid(true);
     parser.startNewTextBlock(BlockStyle());
     ASSERT_NE(parser.currentTextBlock, nullptr);
     EXPECT_EQ(parser.currentTextBlock->paragraphIndentSpaces, 5);
     EXPECT_EQ(parser.currentTextBlock->cjkIndentCells, 3);
+    EXPECT_TRUE(parser.currentTextBlock->cjkGridEnabled);
   }
 }
 
@@ -2633,6 +2635,9 @@ TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   auto cjk = off;
   cjk.cjkIndentCells = 1;
   EXPECT_NE(off, cjk);
+  auto grid = off;
+  grid.cjkGrid = true;
+  EXPECT_NE(off, grid);
 }
 
 TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {

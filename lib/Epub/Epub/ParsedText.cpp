@@ -846,6 +846,20 @@ uint16_t ParsedText::probeCjkCell(const GfxRenderer& renderer, const int fontId)
   return ideographCell > 0 ? ideographCell : kanaCell;
 }
 
+// True when every word on the line is a whole number of grid cells and no word space separates
+// them, so leaving the line unstretched keeps every character in its column.
+bool ParsedText::lineFillsCjkGridCells(const size_t lineStart, const size_t lineEnd,
+                                       const std::vector<uint16_t>& wordWidths, const std::vector<bool>& continuesVec,
+                                       const std::vector<bool>& noSpaceBeforeVec) const {
+  if (cjkGridCell == 0) return false;
+  const int pitch = cjkGridPitch();
+  for (size_t i = lineStart; i < lineEnd; ++i) {
+    if ((wordWidths[i] + blockStyle.characterSpacing) % pitch != 0) return false;
+    if (i > lineStart && !continuesVec[i] && !noSpaceBeforeVec[i]) return false;
+  }
+  return true;
+}
+
 // Consumes data to minimize memory usage
 void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fontId, const uint16_t viewportWidth,
                                        const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,
@@ -936,14 +950,30 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     }
   }
 
-  const int pageWidth = viewportWidth;
   const bool styleFirstLine = firstLineSmallCaps && !paragraphStartEmitted;
-  if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
+  // Marking up to the viewport width also covers a narrower CJK grid; unused marks are cleared.
+  if (styleFirstLine) markFirstLineCandidates(renderer, fontId, viewportWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
-  // Only natural alignment has a first-line indent, so only it needs the CJK cell.
+  // Only natural alignment uses CJK layout: centered and right-aligned lines never land on
+  // columns and have no first-line indent.
   if (!paragraphStartEmitted) {
     cjkProbedCell = cjkLayoutAllowed && isNaturalAlign ? probeCjkCell(renderer, fontId) : 0;
+  }
+  // Once CJK layout is disallowed, cjkCell() returns 0, even for a cell probed before a soft flush.
+  cjkGridCell = cjkGridEnabled ? cjkCell() : 0;
+  int pageWidth = viewportWidth;
+  cjkGridInset = 0;
+  if (cjkGridCell > 0) {
+    // A whole number of columns, centered in the viewport.
+    const int pitch = cjkGridPitch();
+    const int columns = pitch > 0 ? (viewportWidth + blockStyle.characterSpacing) / pitch : 0;
+    if (columns >= 2) {
+      pageWidth = columns * pitch - blockStyle.characterSpacing;
+      cjkGridInset = static_cast<int16_t>((viewportWidth - pageWidth) / 2);
+    } else {
+      cjkGridCell = 0;
+    }
   }
 
   std::vector<size_t> lineBreakIndices;
@@ -1687,9 +1717,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   // For justified text, compute per-gap extra to distribute remaining space evenly.
   // extraEndOffset reserves space for any ruby group at the right edge of the line.
   const int spareSpace = effectivePageWidth - extraStartOffset - extraEndOffset - lineWordWidthSum - totalNaturalGaps;
-  const int justifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                               ? computeJustifyExtra(spareSpace, actualGapCount)
-                               : 0;
+  // A line of whole grid cells stays unstretched: one that is a cell short keeps its columns.
+  const bool stretchLine = effectiveAlignment == CssTextAlign::Justify && !isLastLine &&
+                           !lineFillsCjkGridCells(lastBreakAt, lineBreak, wordWidths, continuesVec, noSpaceBeforeVec);
+  const int justifyExtra = stretchLine ? computeJustifyExtra(spareSpace, actualGapCount) : 0;
 
   // BiDi processing: reorder words with UAX#9 in full-line context.
   visualOrderScratch.clear();
@@ -1773,9 +1804,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
     const int reorderedSpare =
         effectivePageWidth - extraStartOffset - extraEndOffset - reorderedWordWidthSum - reorderedNaturalGaps;
-    const int reorderedJustifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                                          ? computeJustifyExtra(reorderedSpare, reorderedGapCount)
-                                          : 0;
+    const int reorderedJustifyExtra = stretchLine ? computeJustifyExtra(reorderedSpare, reorderedGapCount) : 0;
 
     const int justifyContribution = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
                                         ? reorderedJustifyExtra * static_cast<int>(reorderedGapCount)
@@ -1923,6 +1952,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         }
       }
     }
+  }
+
+  if (cjkGridInset != 0) {
+    for (auto& x : lineXPos) x = static_cast<int16_t>(x + cjkGridInset);
   }
 
   const auto focusBoundaryAt = [&](const size_t idx) {

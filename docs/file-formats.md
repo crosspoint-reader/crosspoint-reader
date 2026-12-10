@@ -90,6 +90,23 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+The header gains a `cjkGrid` bool after `cjkIndentCells`. Completed and partial
+sections are rebuilt.
+
+When `cjkGrid` is set, a CJK paragraph (see Version 81) is laid out on a grid of
+its cells. The line width becomes a whole number of cells, centered in the
+viewport. A line whose words are all whole cells, with no word space between
+them, is not stretched for justification. With a proportional font, narrower
+punctuation and kana make a line fall short of whole cells, so it is stretched.
+Line-end punctuation stays inside the last column. A viewport too narrow for two
+columns skips the grid for that layout only.
+
+The clipping layout signature includes `cjkGrid` only when it is set, because
+layout with the grid off is unchanged from version 81. Book metadata and reading
+progress are kept.
+
 ### Version 81
 
 The header gains a `cjkIndentCells` byte after `publisherFonts`. Completed and

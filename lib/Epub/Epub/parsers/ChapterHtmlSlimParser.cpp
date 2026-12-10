@@ -1023,12 +1023,12 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, cons
   dropCap.firstLetterPending = false;
   inlineSize = InlineSizeState{};
   currentTextBlock = makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle,
-                                                   paragraphIndentSpaces, cjkIndentCells);
+                                                   paragraphIndentSpaces, cjkIndentCells, cjkGrid);
   if (!currentTextBlock) {
     // Evict rebuildable caches and retry once before failing the build.
     freeink::MemoryManager::instance().ensureFree(4 * 1024);
     currentTextBlock = makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle,
-                                                     paragraphIndentSpaces, cjkIndentCells);
+                                                     paragraphIndentSpaces, cjkIndentCells, cjkGrid);
   }
   if (!currentTextBlock) {
     LOG_ERR("EHP", "OOM: ParsedText");
@@ -1410,7 +1410,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
     lines.reserve(estimatedLines);
     tableLineVisibleOffsets.reserve(estimatedLines);
     const int cellFontId = prepareBlockFont(*tableRowCells[column], tableRowCells[column]->getBlockStyle().fontScale);
-    tableRowCells[column]->disallowCjkLayout();  // table columns indent in spaces
+    tableRowCells[column]->disallowCjkLayout();  // table columns keep their full width and indent in spaces
     tableRowCells[column]->layoutAndExtractLines(
         renderer, cellFontId,
         static_cast<uint16_t>(columnWidths[column] - tableRowCells[column]->getBlockStyle().paddingLeft -
@@ -1822,7 +1822,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
     self->currentTextBlock =
         makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled, tableCellBlockStyle,
-                                      self->paragraphIndentSpaces, self->cjkIndentCells);
+                                      self->paragraphIndentSpaces, self->cjkIndentCells, self->cjkGrid);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: table cell");
       self->skipUntilDepth = self->depth;
@@ -2580,7 +2580,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
         self->blockStyleStack.empty() ? BlockStyle() : self->blockStyleStack.back().withoutBottom();
     self->currentTextBlock =
         makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled, flowStyle,
-                                      self->paragraphIndentSpaces, self->cjkIndentCells);
+                                      self->paragraphIndentSpaces, self->cjkIndentCells, self->cjkGrid);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: text block for character data");
       return;
@@ -2990,7 +2990,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
         self->blockStyleStack.empty() ? BlockStyle() : self->blockStyleStack.back().withoutBottom();
     self->currentTextBlock =
         makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled, flowStyle,
-                                      self->paragraphIndentSpaces, self->cjkIndentCells);
+                                      self->paragraphIndentSpaces, self->cjkIndentCells, self->cjkGrid);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: text block after table");
     }

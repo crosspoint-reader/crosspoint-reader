@@ -27,7 +27,8 @@ constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_L
 
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_CJK_INDENT,   StrId::STR_ALIGNMENT,         StrId::STR_SCREEN_MARGIN};
+    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_CJK_INDENT,   StrId::STR_CJK_GRID,          StrId::STR_ALIGNMENT,
+    StrId::STR_SCREEN_MARGIN};
 constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
                                         StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW,
 #if CROSSPOINT_VECTOR_FONTS
@@ -254,6 +255,8 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       GUI.setCheckboxRow(rowItems_[i], styleRowChecked(i));
     } else if (tab_ == Tab::Layout && i == static_cast<int>(LayoutRow::ParaSpacing)) {
       GUI.setCheckboxRow(rowItems_[i], SETTINGS.extraParagraphSpacing);
+    } else if (tab_ == Tab::Layout && i == static_cast<int>(LayoutRow::CjkGrid)) {
+      GUI.setCheckboxRow(rowItems_[i], SETTINGS.cjkGrid);
     }
   }
 
@@ -278,8 +281,12 @@ const char* TextSettingsActivity::confirmLabelText() const {
     return I18N.get(TAB_NAME_IDS[(static_cast<int>(tab_) + 1) % static_cast<int>(Tab::Count)]);
   }
   switch (tab_) {
-    case Tab::Layout:
-      return ringPos() - 1 == static_cast<int>(LayoutRow::ParaSpacing) ? tr(STR_TOGGLE) : tr(STR_SELECT);
+    case Tab::Layout: {
+      const int row = ringPos() - 1;
+      return row == static_cast<int>(LayoutRow::ParaSpacing) || row == static_cast<int>(LayoutRow::CjkGrid)
+                 ? tr(STR_TOGGLE)
+                 : tr(STR_SELECT);
+    }
     case Tab::Style:
 #if CROSSPOINT_VECTOR_FONTS
       if (ringPos() - 1 == static_cast<int>(StyleRow::PublisherFonts)) return tr(STR_SELECT);
@@ -403,6 +410,11 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
   switch (static_cast<LayoutRow>(row)) {
     case LayoutRow::ParaSpacing:
       SETTINGS.extraParagraphSpacing = !SETTINGS.extraParagraphSpacing;
+      SETTINGS.saveToFile();
+      requestUpdate();
+      break;
+    case LayoutRow::CjkGrid:
+      SETTINGS.cjkGrid = !SETTINGS.cjkGrid;
       SETTINGS.saveToFile();
       requestUpdate();
       break;
