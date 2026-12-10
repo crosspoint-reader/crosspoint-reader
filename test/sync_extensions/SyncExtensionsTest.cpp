@@ -1,4 +1,5 @@
 #include <ArduinoJson.h>
+#include <HalClock.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
@@ -304,6 +305,51 @@ void sessionsUploadOnce() {
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
   JsonDocument unset;
   assert(!deserializeJson(unset, uploads[0]) && !unset["device_time"].is<int64_t>());
+
+  // Without a clock chip, sessions follow the trusted clock.
+  assert(readingSessionLog::clockNow() == fake::now);
+  // A chip holding a plausible date wins, as on the status bar; one that was never set does not.
+  fake::chipNow = 1000;
+  assert(readingSessionLog::clockNow() == fake::now);
+  const int64_t chip = fake::now - 7200;  // trusted clock two hours ahead of the chip
+  fake::chipNow = chip;
+  assert(readingSessionLog::clockNow() == chip);
+  // A session stamped while the trusted clock ran ahead still uploads, with the chip as device_time.
+  assert(readingSessionLog::append(document, book, "Chip clock", fake::now - 600, 45, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  fake::chipNow = 0;
+  assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+  JsonDocument chipped;
+  assert(!deserializeJson(chipped, uploads[0]) && chipped["device_time"] == chip);
+  const auto& marked = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  assert(
+      std::string(marked.begin(), marked.end()).find("\"title\":\"Chip clock\",\"path\":\"/book.epub\",\"clk\":1}") !=
+      std::string::npos);
+
+  // A chip ahead of a lagging trusted clock: its sessions are not taken for future ones.
+  fake::chipNow = fake::now + 3600;
+  assert(readingSessionLog::append(document, book, "Chip ahead", fake::now + 1800, 45, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+  JsonDocument ahead;
+  assert(!deserializeJson(ahead, uploads[0]) && ahead["device_time"] == fake::now + 3600);
+
+  // Sessions from the two clocks go in separate batches, each with its own clock's reading.
+  fake::chipNow = 0;
+  assert(readingSessionLog::append(document, book, "Trusted clock", 1700500000, 45, 0, 0));
+  fake::chipNow = chip;
+  assert(readingSessionLog::append(document, book, "Chip clock", 1700600000, 45, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  fake::chipNow = 0;
+  assert(uploads.size() == 2 && acceptedCount(uploads[0]) == 1 && acceptedCount(uploads[1]) == 1);
+  JsonDocument trustedBatch;
+  JsonDocument chipBatch;
+  assert(!deserializeJson(trustedBatch, uploads[0]) && trustedBatch["device_time"] == fake::now);
+  assert(!deserializeJson(chipBatch, uploads[1]) && chipBatch["device_time"] == chip);
+  assert(trustedBatch["items"][0]["started_at"] == 1700500000 && chipBatch["items"][0]["started_at"] == 1700600000);
 }
 
 void summaryIsCutOnCharacterBoundary() {

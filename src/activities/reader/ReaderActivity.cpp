@@ -6,7 +6,6 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
 #include <cctype>
@@ -277,12 +276,12 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    readerSession.onRenderComplete(millis(), readingSessionLog::clockNow(), getProgressBasisPoints());
     return;
   }
 
   renderBook();
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  readerSession.onRenderComplete(millis(), readingSessionLog::clockNow(), getProgressBasisPoints());
 }
 
 bool ReaderActivity::handleForcedRefresh() {

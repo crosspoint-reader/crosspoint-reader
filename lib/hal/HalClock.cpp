@@ -34,7 +34,7 @@ void HalClock::setTimezone(const char* posixTz) {
   _lastPollMs = 0;  // re-derive local time under the new rule immediately
 }
 
-bool HalClock::localTime(struct tm& out) const {
+bool HalClock::utcNow(time_t& out) const {
   if (!_available) return false;
 
   const unsigned long now = millis();
@@ -48,7 +48,14 @@ bool HalClock::localTime(struct tm& out) const {
     }
     _lastPollMs = now != 0 ? now : 1;  // 0 doubles as the invalidation sentinel
   }
-  localtime_r(&_cachedUtc, &out);
+  out = _cachedUtc;
+  return true;
+}
+
+bool HalClock::localTime(struct tm& out) const {
+  time_t utc;
+  if (!utcNow(utc)) return false;
+  localtime_r(&utc, &out);
   return true;
 }
 

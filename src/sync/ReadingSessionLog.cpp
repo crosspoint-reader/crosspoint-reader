@@ -1,6 +1,7 @@
 #include "ReadingSessionLog.h"
 
 #include <ArduinoJson.h>
+#include <HalClock.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <KOReaderSyncClient.h>
@@ -34,6 +35,9 @@ constexpr int64_t MIN_START = 946684800;  // 2000-01-01
 constexpr uint32_t MIN_SECONDS = 10;
 constexpr uint32_t MAX_SECONDS = 7 * 86400;
 constexpr int64_t MAX_FUTURE_SECONDS = 300;
+// Chip readings outside 2025-2100 were never set, or are a fault.
+constexpr int64_t MIN_CHIP_EPOCH = 1735689600;
+constexpr int64_t MAX_CHIP_EPOCH = 4102444800;
 
 int utcOffsetMinutes(const time_t at) {
   struct tm local;
@@ -83,7 +87,22 @@ bool saveOffset(const std::string& account, const size_t offset) {
   state["offset"] = offset;
   return PersistableStoreBase::writeDocToFile(STATE_PATH, state);
 }
+
+// The clock chip's UTC epoch while it holds a plausible date.
+bool chipEpoch(int64_t& out) {
+  time_t chip = 0;
+  if (!halClock.utcNow(chip) || chip < MIN_CHIP_EPOCH || chip >= MAX_CHIP_EPOCH) return false;
+  out = static_cast<int64_t>(chip);
+  return true;
+}
 }  // namespace
+
+int64_t readingSessionLog::clockNow() {
+  // Sessions follow the status bar clock where there is one. The trusted clock never steps back,
+  // so once it ran ahead it kept stamping sessions ahead after the chip and SNTP were right (#4641).
+  int64_t chip = 0;
+  return chipEpoch(chip) ? chip : trustedtime::trustedNow();
+}
 
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
                                const int64_t startTime, const uint32_t seconds, const uint16_t startProgressBp,
@@ -98,6 +117,10 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
   doc["to"] = endProgressBp;
   doc["title"] = title.substr(0, utf8SafeTruncateBuffer(title.data(), std::min<int>(title.size(), MAX_TITLE_BYTES)));
   doc["path"] = bookPath;
+  // The chip's state here matches its state when the start was stamped: it is set only from NTP on
+  // a Wi-Fi join, and Wi-Fi does not come up while a book is open.
+  int64_t chip = 0;
+  if (chipEpoch(chip)) doc["clk"] = 1;
   // One spare byte in front for a newline that ends an unfinished line already in the log.
   const auto buffer = makeUniqueNoThrow<char[]>(MAX_LINE + 2);
   if (!buffer) return false;
@@ -151,7 +174,9 @@ bool readingSessionLog::upload(SyncRequest& sync) {
 
   uint8_t mac[6] = {};
   esp_efuse_mac_get_default(mac);
-  const int64_t now = trustedtime::trustedNow();
+  // The later of both clocks, so neither a session stamped while the trusted clock ran ahead nor one
+  // stamped from a chip ahead of a lagging trusted clock is taken for a future one and skipped.
+  const int64_t now = std::max(trustedtime::trustedNow(), clockNow());
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/stats/sessions";
   bool ok = true;
   size_t consumed = offset;  // end of the last complete line read
@@ -169,8 +194,10 @@ bool readingSessionLog::upload(SyncRequest& sync) {
         snprintf(body, SyncRequest::BUFFER_SIZE, "{\"device_id\":\"%s\",\"items\":[", KOReaderSyncClient::DEVICE_ID);
     int64_t starts[BATCH_SIZE];
     size_t count = 0;
+    bool chipBatch = false;
     bool endOfLog = false;
     while (count < BATCH_SIZE) {
+      const size_t lineStart = consumed;
       if (!readLine(file, consumed, line, MAX_LINE + 1)) {
         endOfLog = true;
         break;
@@ -186,6 +213,14 @@ bool readingSessionLog::upload(SyncRequest& sync) {
           std::find(starts, starts + count, start) != starts + count) {
         continue;
       }
+      // One batch holds sessions from one clock: the server moves a whole batch by one amount.
+      const bool chipLine = (entry["clk"] | 0) == 1;
+      if (count == 0) {
+        chipBatch = chipLine;
+      } else if (chipLine != chipBatch) {
+        consumed = lineStart;  // starts the next batch
+        break;
+      }
       formatSessionId(sessionId, sizeof(sessionId), start, mac);
       length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length,
                          "%s{\"session_id\":\"%s\",\"document\":\"%s\",\"started_at\":%lld,\"ended_at\":%lld,"
@@ -197,10 +232,16 @@ bool readingSessionLog::upload(SyncRequest& sync) {
     }
 
     if (count > 0) {
-      // The trusted clock that session starts are stamped from, read as this batch is sent, so the
-      // server can compare it with real time and move the sessions back when that clock runs fast.
-      // It only shows an error the clock still has at upload.
-      const int64_t deviceTime = trustedtime::trustedNow();
+      // The clock this batch's starts were stamped from, read as it is sent, so the server can
+      // compare it with real time and move the sessions back when that clock runs fast. It only
+      // shows an error the clock still has at upload.
+      // A chip batch leaves it out when the chip has no plausible reading.
+      int64_t deviceTime = 0;
+      if (!chipBatch) {
+        deviceTime = trustedtime::trustedNow();
+      } else if (!chipEpoch(deviceTime)) {
+        deviceTime = 0;
+      }
       length += deviceTime > 0 ? snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "],\"device_time\":%lld}",
                                           static_cast<long long>(deviceTime))
                                : snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");

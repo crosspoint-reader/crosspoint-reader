@@ -30,6 +30,10 @@ class HalClock {
   // shows immediately.
   void setTimezone(const char* posixTz);
 
+  // Current UTC epoch from the RTC, the clock the status bar shows. Like localTime(), it
+  // reads the chip at most every CLOCK_POLL_MS. Returns false if RTC is not available.
+  bool utcNow(time_t& out) const;
+
   // Current wall-clock time in the configured timezone.
   // Returns false if RTC is not available.
   bool localTime(struct tm& out) const;
