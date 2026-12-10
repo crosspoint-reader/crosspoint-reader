@@ -156,6 +156,8 @@ class HalDisplay {
   void copyGrayscaleLsbBuffers(const uint8_t* lsbBuffer);
   void copyGrayscaleMsbBuffers(const uint8_t* msbBuffer);
   void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
+  // The glass shows this frame; drivers that track it draw the next frame from it.
+  void setGlassFrame(const uint8_t* bwBuffer);
 
   void displayGrayBuffer(bool turnOffScreen = false);
 

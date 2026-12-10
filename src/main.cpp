@@ -644,7 +644,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   activityManager.goToSleep(fromTimeout);
 
-  if (isQuickResumeSleep) {
+  // The E-Ink4-Plus driver draws the first frame after waking from the sleep
+  // image on the glass, so it keeps the frame for every sleep screen.
+  if (isQuickResumeSleep || BoardConfig::isMetalioEInk4Plus()) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
@@ -981,6 +983,10 @@ void setup() {
           // the baseline for the first reader paint without refreshing the panel.
           renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;
+        } else {
+          // The sleep image is still on the glass; drivers that track the
+          // glass draw the first frame from it instead of from white.
+          display.setGlassFrame(display.getFrameBuffer());
         }
       } else {
         // With the fading fix the X3 wake refresh is not promoted to HALF, and
