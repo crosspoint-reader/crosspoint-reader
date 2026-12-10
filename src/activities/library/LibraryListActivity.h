@@ -191,9 +191,9 @@ class LibraryListActivity final : public UiTabListActivity {
   uint16_t filteredCount = 0;
   bool filterFailed = false;
 
-  // One start row per group. Grouping is only offered for the sorted <=512-book
-  // index, so this fallible allocation is at most 1 KiB and is reused after its
-  // first successful allocation.
+  // One start row per group. Grouping is only offered for the sorted index, so
+  // this fallible allocation is at most 8 KiB at the 4,096-book format cap and
+  // is reused after its first successful allocation.
   std::unique_ptr<uint16_t[]> groupStarts;
   uint16_t groupCapacity = 0;
   uint16_t groupCount = 0;

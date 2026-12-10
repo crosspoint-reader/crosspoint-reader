@@ -830,9 +830,11 @@ sort arrays; its descending permutation is derived into one
 `uint16_t[bookCount]` array. A library with no series skips both and writes
 identity permutations. Sorting remains best effort through the format limit.
 
-`SERIES_DEGRADED` says either series allocation failed. Both permutations are
-then record order, and the Library hides the Series tab while the successful
-sorts stay usable. A later successful rebuild clears the flag.
+`SERIES_DEGRADED` says either series allocation failed. If the ascending key
+array failed, both permutations are record order; if only the descending array
+failed, ascending keeps the real series order and descending is record order.
+The Library hides the Series tab either way while the successful sorts stay
+usable. A later successful rebuild clears the flag.
 
 `DEDUP_DEGRADED` says a directory exceeded the fixed 1024-entry duplicate-key
 buffer, or that its fallible 8 KiB allocation failed. The walk still indexes

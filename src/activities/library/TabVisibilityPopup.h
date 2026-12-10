@@ -207,6 +207,10 @@ class TabVisibilityPopup {
           (!checked || (currentMask & static_cast<uint8_t>(~disabled) & static_cast<uint8_t>(~bit)) != 0);
       const bool focused = selected_.load() == i;
       if (!enabled) {
+        // A disabled checkbox publishes no hit, so swallow taps on its row
+        // here instead of letting the release fall through and close the
+        // picker as an outside tap.
+        frame.hit(row, ACTION_CHROME, 0, fui::InputTouch);
         // The last checked row cannot be unchecked. Its grey box marks it
         // disabled; a 2 px outline is the button cursor when it is selected.
         if (focused) target.stroke(row, fui::Paint::solid(fui::Color::Black), 2);
