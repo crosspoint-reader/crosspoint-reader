@@ -55,6 +55,7 @@ struct BuildStats {
   uint16_t metadataReused = 0;
   bool indexReplaced = false;
   bool ranksDegraded = false;
+  bool seriesDegraded = false;
   bool dedupDegraded = false;
 };
 

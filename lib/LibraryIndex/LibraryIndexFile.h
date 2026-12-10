@@ -25,8 +25,9 @@ enum class SortOrder : uint8_t {
   TitleDesc,
   AuthorAsc,
   AuthorDesc,
-  // Series name, then volume number; books without a series come last. A
-  // series without a number follows its numbered volumes.
+  // Series name, then volume number; books without a series come last in
+  // ascending order and first in descending. A series without a number follows
+  // its numbered volumes in both directions.
   SeriesAsc,
   SeriesDesc,
 };
@@ -59,6 +60,9 @@ class LibraryIndexFile {
   const ClixHeader& header() const { return head; }
   uint16_t bookCount() const { return opened ? head.bookCount : 0; }
   bool ranksDegraded() const { return opened && (head.flags & CLIX_FLAG_RANKS_DEGRADED) != 0; }
+  // Both series permutations are in record order; hide the Series tab instead
+  // of showing groups that are not contiguous.
+  bool seriesDegraded() const { return opened && (head.flags & CLIX_FLAG_SERIES_DEGRADED) != 0; }
   bool dedupDegraded() const { return opened && (head.flags & CLIX_FLAG_DEDUP_DEGRADED) != 0; }
 
   // Record ordinal of the row at display position `row` in `order`. Returns
