@@ -53,6 +53,8 @@ struct PngContext {
   int visibleHeight{0};
   int dstWidth{0};
   int dstHeight{0};
+  int srcXStep{0};
+  unsigned srcXStepRemainder{0};
   int lastDstY{-1};  // Track last rendered destination Y to avoid duplicates
   PixelCache cache;
   bool caching{false};
@@ -61,10 +63,21 @@ struct PngContext {
   uint8_t* alphaLineBuffer{nullptr};
   uint32_t lastYieldMs{0};  // throttle state for yieldDuringDecode()
 
+  // Keep the exact floor(dstX * visibleWidth / dstWidth) sample positions.
+  void advanceSourceX(int& srcX, unsigned& error) const {
+    srcX += srcXStep;
+    error += srcXStepRemainder;
+    if (error >= static_cast<unsigned>(dstWidth)) {
+      error -= dstWidth;
+      ++srcX;
+    }
+  }
+
 #if CROSSPOINT_ACCELERATED_IMAGES
   std::unique_ptr<uint8_t[]> indexedStorage;
   bool indexedPaletteAttempted{false};
   portraitImage::LevelRows levelRows;
+  size_t contiguousRgbColumns{0};
   int batchY{0};
   int batchRows{0};
   DirectPixelWriter batchPixels{};
@@ -101,32 +114,30 @@ void allocatePortraitLevels(PngContext& ctx) {
       (ctx.decoder->getPixelType() == PNG_PIXEL_GRAY_ALPHA || ctx.decoder->getPixelType() == PNG_PIXEL_TRUECOLOR_ALPHA))
     return;
   ctx.levelRows.allocate(std::min(ctx.dstWidth, ctx.screenWidth - ctx.config->x), "PNG");
+  if (ctx.levelRows.data() && ctx.srcXStep < 2 && ctx.visibleWidth != ctx.dstWidth) {
+    ctx.contiguousRgbColumns = (static_cast<uint64_t>(ctx.levelRows.width() - 1) * ctx.visibleWidth) / ctx.dstWidth + 1;
+  }
 }
 
 GrayRowLayout convertOpaqueRgbRow(PngContext& ctx, const uint8_t* rgb) {
   const int width = ctx.levelRows.width();
-  if (width > ctx.srcWidth) {
-    // On horizontal upscales every source sample in the selected prefix is used.
-    const size_t count = (static_cast<uint64_t>(width - 1) * ctx.visibleWidth) / ctx.dstWidth + 1;
-    imageops::rgb24ToGraySpan(rgb + ctx.cropLeft * 3, ctx.grayLineBuffer + ctx.cropLeft, count);
-    return GrayRowLayout::Source;
-  }
   if (ctx.visibleWidth == ctx.dstWidth) {
     imageops::rgb24ToGraySpan(rgb + ctx.cropLeft * 3, ctx.grayLineBuffer, width);
     return GrayRowLayout::Destination;
   }
+  if (ctx.srcXStep < 2) {
+    // At small scale changes, sampling contiguous gray is cheaper than gathering RGB.
+    imageops::rgb24ToGraySpan(rgb + ctx.cropLeft * 3, ctx.grayLineBuffer + ctx.cropLeft, ctx.contiguousRgbColumns);
+    return GrayRowLayout::Source;
+  }
   int srcX = ctx.cropLeft;
-  int error = 0;
+  unsigned error = 0;
   for (int x = 0; x < width;) {
     alignas(4) uint8_t packed[48];
     const int count = std::min(16, width - x);
     for (int i = 0; i < count; ++i) {
       memcpy(packed + i * 3, rgb + srcX * 3, 3);
-      error += ctx.visibleWidth;
-      while (error >= ctx.dstWidth) {
-        error -= ctx.dstWidth;
-        ++srcX;
-      }
+      ctx.advanceSourceX(srcX, error);
     }
     imageops::rgb24ToGraySpan(packed, ctx.grayLineBuffer + x, count);
     x += count;
@@ -134,7 +145,7 @@ GrayRowLayout convertOpaqueRgbRow(PngContext& ctx, const uint8_t* rgb) {
   return GrayRowLayout::Destination;
 }
 void preparePortraitRow(PngContext& ctx, const DirectPixelWriter& pixels, DirectCacheWriter* cache, int outY,
-                        GrayRowLayout layout, [[maybe_unused]] const PNGDRAW& draw) {
+                        GrayRowLayout layout, const PNGDRAW& draw, const uint8_t* grayLine) {
   if (ctx.batchRows != 0 && outY != ctx.batchY + ctx.batchRows) ctx.flushBatch();
   if (ctx.batchRows == 0) {
     ctx.batchY = outY;
@@ -149,17 +160,13 @@ void preparePortraitRow(PngContext& ctx, const DirectPixelWriter& pixels, Direct
       break;
     case GrayRowLayout::Source:
       if (ctx.visibleWidth == ctx.dstWidth) {
-        memcpy(row, ctx.grayLineBuffer + ctx.cropLeft, width);
+        memcpy(row, grayLine + ctx.cropLeft, width);
       } else {
         int srcX = ctx.cropLeft;
-        int error = 0;
+        unsigned error = 0;
         for (int x = 0; x < width; ++x) {
-          row[x] = ctx.grayLineBuffer[srcX];
-          error += ctx.visibleWidth;
-          while (error >= ctx.dstWidth) {
-            error -= ctx.dstWidth;
-            ++srcX;
-          }
+          row[x] = grayLine[srcX];
+          ctx.advanceSourceX(srcX, error);
         }
       }
       break;
@@ -169,14 +176,10 @@ void preparePortraitRow(PngContext& ctx, const DirectPixelWriter& pixels, Direct
       break;
     case GrayRowLayout::Indices: {
       int srcX = ctx.cropLeft;
-      int error = 0;
+      unsigned error = 0;
       for (int x = 0; x < width; ++x) {
         row[x] = ctx.indexedStorage[ctx.grayLineBuffer[srcX]];
-        error += ctx.visibleWidth;
-        while (error >= ctx.dstWidth) {
-          error -= ctx.dstWidth;
-          ++srcX;
-        }
+        ctx.advanceSourceX(srcX, error);
       }
       break;
     }
@@ -283,6 +286,26 @@ uint8_t alphaThreshold4x4(const int x, const int y) {
   return BAYER_4X4[((y & 0x03) << 2) | (x & 0x03)];
 }
 
+inline uint8_t rgbToGray(const uint8_t* rgb) {
+  return static_cast<uint8_t>((rgb[0] * 77 + rgb[1] * 150 + rgb[2] * 29) >> 8);
+}
+
+void convertOpaqueRgbScalar(const PngContext& ctx, const uint8_t* rgb) {
+  auto* const gray = ctx.grayLineBuffer;
+  if (ctx.srcXStep < 2) {
+    for (int x = 0; x < ctx.srcWidth; ++x, rgb += 3) gray[x] = rgbToGray(rgb);
+    return;
+  }
+
+  // Keep the samples at source indices so the renderer can use the same stepping.
+  int srcX = ctx.cropLeft;
+  unsigned error = 0;
+  for (int x = 0; x < ctx.dstWidth; ++x) {
+    gray[srcX] = rgbToGray(rgb + srcX * 3);
+    ctx.advanceSourceX(srcX, error);
+  }
+}
+
 #if CROSSPOINT_ACCELERATED_IMAGES
 bool useIndexedPalette(PngContext& ctx, const PNGDRAW& draw) {
   if (ctx.indexedPaletteAttempted) return ctx.indexedStorage != nullptr;
@@ -348,7 +371,7 @@ void convertLineToGray(const uint8_t* pPixels, uint8_t* grayLine, int width, int
     case PNG_PIXEL_TRUECOLOR:
       for (int x = 0; x < width; x++) {
         const uint8_t* p = &pPixels[x * 3];
-        const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
+        const uint8_t gray = rgbToGray(p);
         const uint32_t color = (static_cast<uint32_t>(p[0]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | p[2];
         store(x, gray, hasAlpha && color == transparentColor ? 0 : 255);
       }
@@ -359,7 +382,7 @@ void convertLineToGray(const uint8_t* pPixels, uint8_t* grayLine, int width, int
         for (int x = 0; x < width; x++) {
           const uint8_t idx = readPackedSample(pPixels, x, bitsPerSample);
           const uint8_t* p = &palette[idx * 3];
-          const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
+          const uint8_t gray = rgbToGray(p);
           store(x, gray, hasAlpha ? palette[768 + idx] : 255);
         }
       } else {
@@ -378,7 +401,7 @@ void convertLineToGray(const uint8_t* pPixels, uint8_t* grayLine, int width, int
     case PNG_PIXEL_TRUECOLOR_ALPHA:
       for (int x = 0; x < width; x++) {
         const uint8_t* p = &pPixels[x * 4];
-        const uint8_t gray = static_cast<uint8_t>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);
+        const uint8_t gray = rgbToGray(p);
         store(x, gray, p[3]);
       }
       break;
@@ -430,6 +453,13 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   DirectPixelWriter pw;
   pw.init(*ctx->renderer);
 
+  // Opaque 8-bit grayscale is already in source order; borrow it for this callback.
+  const bool opaque8Bit = pDraw->iBpp == 8 && !pDraw->iHasAlpha && !ctx->alphaLineBuffer;
+  const bool rawGray = opaque8Bit && pDraw->iPixelType == PNG_PIXEL_GRAYSCALE;
+  const bool opaqueRgb = opaque8Bit && pDraw->iPixelType == PNG_PIXEL_TRUECOLOR;
+  const uint8_t* grayLine = rawGray ? pDraw->pPixels : ctx->grayLineBuffer;
+  bool converted = rawGray;
+
 #if CROSSPOINT_ACCELERATED_IMAGES
   if (ctx->batchRows != 0 && !sameBatchTarget(ctx->batchPixels, pw)) ctx->flushBatch();
   const bool batch = ctx->levelRows.data() && canBatchPortrait(*ctx, pw) && !pDraw->iHasAlpha &&
@@ -437,22 +467,23 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   if (!batch) ctx->flushBatch();
   GrayRowLayout grayLayout = GrayRowLayout::Source;
 
-  bool converted = false;
   if (pDraw->iPixelType == PNG_PIXEL_INDEXED && useIndexedPalette(*ctx, *pDraw)) {
     grayLayout = convertIndexedRow(*ctx, *pDraw, batch);
     converted = true;
   }
-  if (!converted && batch && pDraw->iPixelType == PNG_PIXEL_TRUECOLOR && pDraw->iBpp == 8 && !ctx->alphaLineBuffer) {
+  if (!converted && batch && opaqueRgb) {
     grayLayout = convertOpaqueRgbRow(*ctx, pDraw->pPixels);
     converted = true;
   }
+#endif
   if (!converted) {
-#endif
-    convertLineToGray(pDraw->pPixels, ctx->grayLineBuffer, srcWidth, pDraw->iPixelType, pDraw->iBpp, pDraw->pPalette,
-                      pDraw->iHasAlpha, transparentColor, ctx->alphaLineBuffer);
-#if CROSSPOINT_ACCELERATED_IMAGES
+    if (opaqueRgb) {
+      convertOpaqueRgbScalar(*ctx, pDraw->pPixels);
+    } else {
+      convertLineToGray(pDraw->pPixels, ctx->grayLineBuffer, srcWidth, pDraw->iPixelType, pDraw->iBpp, pDraw->pPalette,
+                        pDraw->iHasAlpha, transparentColor, ctx->alphaLineBuffer);
+    }
   }
-#endif
 
   for (int dstY = firstDstY; dstY < endDstY; dstY++) {
     ctx->lastDstY = dstY;
@@ -479,20 +510,20 @@ int pngDrawCallback(PNGDRAW* pDraw) {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
     if (batch) {
-      preparePortraitRow(*ctx, pw, caching ? &cw : nullptr, outY, grayLayout, *pDraw);
+      preparePortraitRow(*ctx, pw, caching ? &cw : nullptr, outY, grayLayout, *pDraw, grayLine);
       continue;
     }
 #endif
 
     int srcX = ctx->cropLeft;
-    int error = 0;
+    unsigned error = 0;
 
     for (int dstX = 0; dstX < dstWidth; dstX++) {
       int outX = outXBase + dstX;
       if (outX < screenWidth) {
         const uint8_t alpha = ctx->alphaLineBuffer ? ctx->alphaLineBuffer[srcX] : 255;
         if (alpha >= 8 && alpha > alphaThreshold4x4(outX, outY)) {
-          uint8_t gray = ctx->grayLineBuffer[srcX];
+          uint8_t gray = grayLine[srcX];
 
           uint8_t ditheredGray;
           if (useDithering) {
@@ -505,12 +536,7 @@ int pngDrawCallback(PNGDRAW* pDraw) {
         }
       }
 
-      // Bresenham-style stepping: advance srcX based on ratio visibleWidth/dstWidth
-      error += ctx->visibleWidth;
-      while (error >= dstWidth) {
-        error -= dstWidth;
-        srcX++;
-      }
+      ctx->advanceSourceX(srcX, error);
     }
   }
 
@@ -605,6 +631,10 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
 
     ctx.dstWidth = (int)(ctx.visibleWidth * ctx.scale);
     ctx.dstHeight = (int)(ctx.visibleHeight * ctx.scale);
+  }
+  if (ctx.dstWidth > 0) {
+    ctx.srcXStep = ctx.visibleWidth / ctx.dstWidth;
+    ctx.srcXStepRemainder = ctx.visibleWidth % ctx.dstWidth;
   }
   ctx.lastDstY = -1;  // Reset row tracking
 
