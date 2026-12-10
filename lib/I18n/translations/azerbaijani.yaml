@@ -678,7 +678,6 @@ STR_BT_HOLD: "basıb saxla"
 STR_BT_MAPPING_CLEARED: "Düymə təyinatı silindi"
 STR_DELETE_ITEM_CONFIRM: "Silinsin?"
 STR_SET_SLEEP_COVER_CONFIRM: "Yuxu örtüyü təyin edilsin?"
-
 STR_POWER_BUTTON: "Güc düyməsi"
 STR_FRONT_BUTTONS: "Ön düymələr"
 STR_SIDE_BUTTONS: "Yan düymələr"
@@ -686,3 +685,7 @@ STR_TAPS_AND_GESTURES: "Toxunuş və jestlər"
 STR_PAGE_TURN_LONG_PRESS: "Uzun basaraq səhifəni çevirmək"
 
 STR_POWER_DOUBLE_CLICK: "Cüt toxunuş"
+
+STR_LIBRARY_UNKNOWN_SERIES: "Seriya yoxdur"
+STR_LIBRARY_TAB_SERIES: "Seriya"
+STR_LIBRARY_VISIBLE_TABS: "Görünən tablar"
