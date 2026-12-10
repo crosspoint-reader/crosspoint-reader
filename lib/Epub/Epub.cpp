@@ -25,8 +25,23 @@
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                const std::string& identitySourcePath) {
+  uint64_t fileSize = 0;
+  uint32_t modificationTime = 0;
+  if (HalFile source = Storage.open(identitySourcePath.c_str())) {
+    fileSize = source.fileSize64();
+    modificationTime = source.modificationTime();
+  } else {
+    LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
+  }
+
+  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath)) + "_" + std::to_string(fileSize) +
+         "_" + std::to_string(modificationTime);
+}
+
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
+  cachePath = makeCachePath(this->filepath, cacheDir, this->filepath);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
