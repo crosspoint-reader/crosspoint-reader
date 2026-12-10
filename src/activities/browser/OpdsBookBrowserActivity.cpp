@@ -261,6 +261,7 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
   if (!pageNextHref.empty() || !pagePrevHref.empty() || !pageFirstHref.empty() || !pageLastHref.empty()) {
     buildPaginationBar(screen);
   }
+  if (feedTruncated) buildTruncationNotice(screen);
 
   if (entries.empty()) {
     screen.centeredText(tr(STR_NO_ENTRIES), screen.theme().bodyText);
@@ -277,6 +278,27 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
   props.valueInset = 8;               // air between the nav chevron and the row edge
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void OpdsBookBrowserActivity::buildTruncationNotice(UiScreen& screen) {
+  char countText[80];
+  const char* message = tr(STR_OPDS_FEED_ITEMS_TRUNCATED);
+  if (feedEntriesTruncated && shownFeedEntryCount > 0 && totalFeedEntryCount > shownFeedEntryCount) {
+    snprintf(countText, sizeof(countText), tr(STR_OPDS_FEED_ENTRY_LIMIT_FORMAT),
+             static_cast<unsigned>(shownFeedEntryCount), static_cast<unsigned>(totalFeedEntryCount));
+    message = countText;
+  }
+
+  fui::TextStyle style = screen.theme().smallText;
+  style.align = fui::TextAlign::Center;
+  style.maxLines = 2;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int16_t lineHeight = screen.target().lineHeight(style.font);
+  const int16_t textHeight = static_cast<int16_t>(lineHeight * 2);
+  const fui::Rect band = screen.takeBottom(static_cast<int16_t>(textHeight + metrics.verticalSpacing));
+  screen.target().text(
+      fui::Rect{band.x, static_cast<int16_t>(band.y + metrics.verticalSpacing / 2), band.width, textHeight}, message,
+      style);
 }
 
 void OpdsBookBrowserActivity::drawFooter() {
@@ -371,12 +393,15 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
                      : "";
   pageCurrent = parser.currentPage();
   pageTotal = parser.pageCount();
-  const bool feedTruncated = parser.truncated();
+  feedTruncated = parser.truncated();
+  feedEntriesTruncated = parser.entriesTruncated();
+  totalFeedEntryCount = parser.entryCount();
   // Reset the selection before the swap: the render task reads the selected
   // entry under only an empty() guard, and the new feed can be shorter than
   // the old selection.
   nav.reset();
   entries = parser.takeEntries();
+  shownFeedEntryCount = entries.size();
 
   // Pagination is a bottom tab bar (buildPaginationBar), not list rows.
   auto facetRows = parser.takeFacetEntries();
@@ -453,6 +478,10 @@ void OpdsBookBrowserActivity::releaseEntries() {
   // The app's interaction table holds row indices (and hit rects) for the old
   // entries; stop routing touches against it until the next render.
   closeRouting();
+  feedTruncated = false;
+  feedEntriesTruncated = false;
+  shownFeedEntryCount = 0;
+  totalFeedEntryCount = 0;
   std::vector<OpdsEntry>().swap(entries);
   std::vector<fui::ListItem>().swap(rowItems);
 }
