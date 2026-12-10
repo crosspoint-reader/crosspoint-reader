@@ -538,14 +538,14 @@ TEST_F(LibraryBuilderTest, SharedLongSeriesPrefixDoesNotInterleaveVolumes) {
   fake::reset();
   bookMetadata.clear();
   for (unsigned volume = 1; volume <= 3; volume++) {
-    const std::string narnia = "/n" + numbered("", volume) + ".epub";
-    const std::string prydain = "/p" + numbered("", volume) + ".epub";
-    fake::add(narnia);
-    fake::add(prydain);
-    bookMetadata[narnia] = {"Narnia " + numbered("", volume), "Author", true, "The Chronicles of Narnia",
+    const std::string chronicles = "/c" + numbered("", volume) + ".epub";
+    const std::string cipher = "/p" + numbered("", volume) + ".epub";
+    fake::add(chronicles);
+    fake::add(cipher);
+    bookMetadata[chronicles] = {"Chronicles " + numbered("", volume), "Author", true, "The Lantern Coast Chronicles",
+                                static_cast<float>(volume)};
+    bookMetadata[cipher] = {"Cipher " + numbered("", volume), "Author", true, "The Lantern Coast Cipher",
                             static_cast<float>(volume)};
-    bookMetadata[prydain] = {"Prydain " + numbered("", volume), "Author", true, "The Chronicles of Prydain",
-                             static_cast<float>(volume)};
   }
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, true));
@@ -560,14 +560,55 @@ TEST_F(LibraryBuilderTest, SharedLongSeriesPrefixDoesNotInterleaveVolumes) {
   const auto firstOf = [&order](const char* first) {
     return std::find(order.begin(), order.end(), first) - order.begin();
   };
-  const auto narniaFirst = firstOf("/n0001.epub");
-  const auto prydainFirst = firstOf("/p0001.epub");
-  EXPECT_EQ(narniaFirst, 0);
-  EXPECT_EQ(prydainFirst, 3);
+  const auto chroniclesFirst = firstOf("/c0001.epub");
+  const auto cipherFirst = firstOf("/p0001.epub");
+  EXPECT_EQ(chroniclesFirst, 0);
+  EXPECT_EQ(cipherFirst, 3);
   for (unsigned volume = 1; volume <= 3; volume++) {
-    EXPECT_EQ(order[static_cast<size_t>(narniaFirst + volume - 1)], "/n" + numbered("", volume) + ".epub");
-    EXPECT_EQ(order[static_cast<size_t>(prydainFirst + volume - 1)], "/p" + numbered("", volume) + ".epub");
+    EXPECT_EQ(order[static_cast<size_t>(chroniclesFirst + volume - 1)], "/c" + numbered("", volume) + ".epub");
+    EXPECT_EQ(order[static_cast<size_t>(cipherFirst + volume - 1)], "/p" + numbered("", volume) + ".epub");
   }
+}
+
+TEST_F(LibraryBuilderTest, SeriesFractionalVolumesSortNumericallyInShuffledOrder) {
+  fake::reset();
+  bookMetadata.clear();
+  struct Volume {
+    const char* path;
+    float value;
+  };
+  const Volume volumes[] = {
+      {"/v3.epub", 3.0f}, {"/v01.epub", 0.1f}, {"/v4.epub", 4.0f},
+      {"/v1.epub", 1.0f}, {"/v35.epub", 3.5f}, {"/v2.epub", 2.0f},
+  };
+  for (const Volume& volume : volumes) {
+    fake::add(volume.path);
+    bookMetadata[volume.path] = {"Lantern Coast", "Rowan Hale", true, "Lantern Coast", volume.value};
+  }
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 6u);
+  const char* ascending[] = {"/v01.epub", "/v1.epub", "/v2.epub", "/v3.epub", "/v35.epub", "/v4.epub"};
+  const char* descending[] = {"/v4.epub", "/v35.epub", "/v3.epub", "/v2.epub", "/v1.epub", "/v01.epub"};
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), ascending[row]) << row;
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), descending[row]) << row;
+  }
+
+  const auto numberAt = [&index](const uint16_t row) {
+    ClixRecord record{};
+    EXPECT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, row), record));
+    std::string name;
+    std::string number;
+    EXPECT_TRUE(index.readSeries(record, name, number));
+    EXPECT_EQ(name, "Lantern Coast");
+    return number;
+  };
+  EXPECT_EQ(numberAt(0), "0.1");
+  EXPECT_EQ(numberAt(4), "3.5");
 }
 
 TEST_F(LibraryBuilderTest, MetadataOffLeavesSeriesEmptyAndOrdersByTitle) {

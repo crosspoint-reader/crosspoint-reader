@@ -683,3 +683,6 @@ STR_TAPS_AND_GESTURES: "Toques y gestos"
 STR_PAGE_TURN_LONG_PRESS: "Pulsación larga al pasar página"
 
 STR_POWER_DOUBLE_CLICK: "Doble pulsación"
+STR_LIBRARY_UNKNOWN_SERIES: "Sin serie"
+STR_LIBRARY_TAB_SERIES: "Serie"
+STR_LIBRARY_VISIBLE_TABS: "Pestañas visibles"

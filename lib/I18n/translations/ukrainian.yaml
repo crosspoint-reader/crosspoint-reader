@@ -678,3 +678,6 @@ STR_TAPS_AND_GESTURES: "Дотики та жести"
 STR_PAGE_TURN_LONG_PRESS: "Утрим. кнопки перегорт. сторінки"
 
 STR_POWER_DOUBLE_CLICK: "Подвійний натиск"
+STR_LIBRARY_UNKNOWN_SERIES: "Без серії"
+STR_LIBRARY_TAB_SERIES: "Серія"
+STR_LIBRARY_VISIBLE_TABS: "Видимі вкладки"
