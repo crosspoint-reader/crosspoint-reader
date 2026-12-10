@@ -124,8 +124,8 @@ class LibraryListActivity final : public UiTabListActivity {
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
   // (the display title may come from metadata and carry no extension).
-  // seriesName/seriesIndex, when asked for, are read only for index rows and
-  // only when both pointers are supplied.
+  // seriesName/seriesIndex, when asked for, are read only for index rows;
+  // seriesName alone skips the volume-number blob walk.
   bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr,
                   std::string* seriesName = nullptr, std::string* seriesIndex = nullptr);
   uint32_t titleInitialFor(int entry);
@@ -176,6 +176,9 @@ class LibraryListActivity final : public UiTabListActivity {
   // Set when the walk finished but the sort did not, so the screen can say the
   // order is discovery order rather than silently showing a wrong one.
   bool degraded = false;
+  // The installed index has no trustworthy series order; hide the Series tab
+  // without disabling the sorts that did build successfully.
+  bool seriesUnavailable = false;
 
   // Rows surviving the current query, as positions in the active sort order.
   // Empty query means no filtering and this owns no allocation, so the ordinary

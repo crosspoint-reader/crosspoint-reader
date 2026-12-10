@@ -849,6 +849,11 @@ series at all (including every metadata-disabled build) skips both allocations
 and writes identity permutations. Sorting is therefore best effort through the
 full format limit rather than being disabled at an arbitrary library size.
 
+`SERIES_DEGRADED` says the `SeriesSortKey[bookCount]` or descending-permutation
+allocation failed. Both series permutations are then written in record (title)
+order, and the Library hides the Series tab while the sorts that did build stay
+usable. The flag is written on rebuild; a later successful rebuild clears it.
+
 `DEDUP_DEGRADED` says a directory exceeded the fixed 1024-entry duplicate-key
 buffer, or that its fallible 8 KiB allocation failed. The walk still indexes
 every enumerated book; it only stops remembering additional identities for
