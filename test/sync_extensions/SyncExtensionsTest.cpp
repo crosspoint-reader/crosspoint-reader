@@ -1,4 +1,5 @@
 #include <ArduinoJson.h>
+#include <HalClock.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
@@ -230,8 +231,8 @@ void sessionsUploadOnce() {
 
   assert(!readingSessionLog::append("not-a-document", book, "Title", 1700000000, 60, 0, 10));
   assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, 600, 100, 250));
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now + 3600, 600, 250,
-                                   300));  // wrong clock: kept, not uploaded
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now + 2 * 86400, 600, 250,
+                                   300));  // a clock over a day ahead: kept, not uploaded
   for (int i = 1; i <= 21; ++i)
     assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000 + i * 1000, 30, 0, 0));
 
@@ -255,6 +256,7 @@ void sessionsUploadOnce() {
   JsonDocument first;
   deserializeJson(first, uploads[0]);
   assert(first["device_id"] == "crosspoint-reader" && first["items"].size() == 20);
+  assert(first["device_time"] == fake::now);
   assert(first["items"][0]["session_id"] == "1700000000-a0a1a2a3a4a5");
   assert(first["items"][0]["document"] == document);
   assert(uploads[0].find("title") == std::string::npos && uploads[0].find("/book.epub") == std::string::npos);
@@ -266,8 +268,44 @@ void sessionsUploadOnce() {
   assert(readingSessionLog::upload(sync));
   assert(uploads.empty());
 
+  // A session stamped before a time sync set the clock back two hours still goes; device_time is the clock
+  // as it would read without that sync, so the server can move it back. A session written after the sync
+  // was stamped with the corrected clock and goes in its own request, with the corrected clock.
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now - 600, 300, 0, 0));
+  fake::syncCorrection = -7200;
+  fake::systemNow = fake::now - 7200;
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now - 7200 - 300, 200, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.size() == 2 && acceptedCount(uploads[0]) == 1 && acceptedCount(uploads[1]) == 1);
+  JsonDocument ahead;
+  deserializeJson(ahead, uploads[0]);
+  assert(ahead["device_time"] == fake::now && ahead["items"][0]["started_at"] == fake::now - 600);
+  JsonDocument corrected;
+  deserializeJson(corrected, uploads[1]);
+  assert(corrected["device_time"] == fake::now - 7200);
+  // A second upload in the same boot, after more reading: the corrected clock, not the one before the sync.
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now - 7200 - 100, 60, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.size() == 1);
+  deserializeJson(corrected, uploads[0]);
+  assert(corrected["device_time"] == fake::now - 7200);
+  // With an RTC, the chip's reading.
+  fake::rtcAvailable = true;
+  fake::rtcNow = fake::now + 600;
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now - 50, 30, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  deserializeJson(corrected, uploads[0]);
+  assert(uploads.size() == 1 && corrected["device_time"] == fake::now + 600);
+  fake::rtcAvailable = false;
+  fake::syncCorrection = 0;
+  fake::systemNow = fake::now;
+
   // Only sessions added since the last upload are sent.
   assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700100000, 45, 0, 0));
+  uploads.clear();
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
 
@@ -288,6 +326,42 @@ void sessionsUploadOnce() {
   assert(readingSessionLog::append(document, book, "After the cut", 1700300000, 45, 0, 0));
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+
+  // Past the checkpoints kept in RAM, sessions go without device_time rather than with a wrong one.
+  for (int i = 1; i <= 6; ++i) {
+    fake::syncCorrection = -120 * i;
+    assert(readingSessionLog::append(document, book, "Step", 1700400000 + i * 1000, 45, 0, 0));
+  }
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.size() == 6);
+  JsonDocument known;
+  deserializeJson(known, uploads[4]);
+  assert(known["device_time"] == fake::now + 120);  // written under -600, read under -720
+  JsonDocument unknown;
+  deserializeJson(unknown, uploads[5]);
+  assert(!unknown["device_time"].is<int64_t>() && unknown["items"].size() == 1);
+  fake::syncCorrection = 0;
+}
+
+void sessionClockUsesRtc() {
+  // No RTC: the system clock, even after SNTP set it back behind the trusted floor.
+  fake::rtcAvailable = false;
+  fake::systemNow = fake::now - 3600;
+  assert(readingSessionLog::clockNow() == fake::now - 3600);
+  fake::systemNow = fake::now;
+  // The RTC chip wins over a system clock that drifted, ahead or behind.
+  fake::rtcAvailable = true;
+  fake::rtcNow = fake::now - 7200;
+  assert(readingSessionLog::clockNow() == fake::now - 7200);
+  fake::rtcNow = fake::now + 600;
+  assert(readingSessionLog::clockNow() == fake::now + 600);
+  // An RTC that was never set, or reads past 2100, is ignored.
+  fake::rtcNow = 946684800;
+  assert(readingSessionLog::clockNow() == fake::now);
+  fake::rtcNow = 4102444801;
+  assert(readingSessionLog::clockNow() == fake::now);
+  fake::rtcAvailable = false;
 }
 
 void summaryIsCutOnCharacterBoundary() {
@@ -303,6 +377,7 @@ int main() {
   bookmarksMerge();
   engineGatesEveryUpload();
   sessionsUploadOnce();
+  sessionClockUsesRtc();
   summaryIsCutOnCharacterBoundary();
   puts("Sync extension tests passed");
 }

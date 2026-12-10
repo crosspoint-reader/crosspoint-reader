@@ -1,6 +1,7 @@
 #include "ReadingSessionLog.h"
 
 #include <ArduinoJson.h>
+#include <HalClock.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <KOReaderSyncClient.h>
@@ -12,6 +13,7 @@
 #include <esp_mac.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -33,7 +35,9 @@ constexpr int MAX_TITLE_BYTES = 80;
 constexpr int64_t MIN_START = 946684800;  // 2000-01-01
 constexpr uint32_t MIN_SECONDS = 10;
 constexpr uint32_t MAX_SECONDS = 7 * 86400;
-constexpr int64_t MAX_FUTURE_SECONDS = 300;
+// The server moves sessions from a clock up to a day ahead back to real time and refuses later ones, so a
+// session is held back only past that: a time sync before the upload must not throw the rest away.
+constexpr int64_t MAX_FUTURE_SECONDS = 86400;
 
 int utcOffsetMinutes(const time_t at) {
   struct tm local;
@@ -85,6 +89,67 @@ bool saveOffset(const std::string& account, const size_t offset) {
 }
 }  // namespace
 
+namespace {
+// The RTC reading when the board has a set chip.
+bool rtcNow(int64_t& out) {
+  time_t utc;
+  if (!halClock.utcNow(utc) || !trustedtime::plausible(utc)) return false;
+  out = utc;
+  return true;
+}
+
+// Where in the log this boot's time syncs started to show in the system clock's stamps: lines
+// from a checkpoint on were written with its correction already applied, lines before the first
+// one with none. Kept in RAM because the correction is per boot. Changes under a minute are
+// ignored, as the server ignores leads that small. A session counts from when it was written;
+// the reader writes its session before every sync it starts.
+struct Checkpoint {
+  size_t offset;
+  int64_t correction;
+};
+constexpr size_t MAX_CHECKPOINTS = 8;
+constexpr int64_t MIN_CORRECTION_STEP = 60;
+constexpr int64_t UNKNOWN_CORRECTION = INT64_MIN;
+Checkpoint checkpoints[MAX_CHECKPOINTS];
+size_t checkpointCount = 0;
+
+void noteCorrection(const size_t offset) {
+  const int64_t last = checkpointCount ? checkpoints[checkpointCount - 1].correction : 0;
+  if (last == UNKNOWN_CORRECTION) return;
+  const int64_t now = trustedtime::syncCorrection();
+  if (now - last < MIN_CORRECTION_STEP && last - now < MIN_CORRECTION_STEP) return;
+  // Out of room: later lines go without device_time rather than with a wrong one.
+  const bool full = checkpointCount == MAX_CHECKPOINTS - 1;
+  checkpoints[checkpointCount++] = {offset, full ? UNKNOWN_CORRECTION : now};
+}
+
+int64_t correctionAt(const size_t offset) {
+  int64_t value = 0;
+  for (size_t i = 0; i < checkpointCount && checkpoints[i].offset <= offset; ++i) value = checkpoints[i].correction;
+  return value;
+}
+
+// The stamping clock's reading if every sync this boot after a line was written were undone, so
+// the server sees the error that line carries. 0 when unknown.
+int64_t deviceTime(const int64_t lineCorrection) {
+  int64_t utc;
+  // Sessions from before SNTP set the chip (first Wi-Fi join, Sync clock now) are not covered.
+  if (rtcNow(utc)) return utc;
+  int64_t correction;
+  if (lineCorrection == UNKNOWN_CORRECTION || !trustedtime::syncedClock(utc, correction)) return 0;
+  return utc - (correction - lineCorrection);
+}
+}  // namespace
+
+int64_t readingSessionLog::clockNow() {
+  // time() drifts while the ESP32 sleeps, so the RTC chip, which the status bar
+  // shows, comes first. Without one, the system clock, which SNTP corrects: the
+  // trusted floor never steps back from a time the clock ran ahead to.
+  int64_t utc;
+  if (rtcNow(utc)) return utc;
+  return trustedtime::systemNow();
+}
+
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
                                const int64_t startTime, const uint32_t seconds, const uint16_t startProgressBp,
                                const uint16_t endProgressBp) {
@@ -118,6 +183,7 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
     return false;
   }
   const size_t sizeBefore = file.size();
+  noteCorrection(sizeBefore);
   // A power cut can leave an unfinished line, which would swallow this record.
   char last = '\n';
   if (sizeBefore > 0 && file.seek(sizeBefore - 1)) file.read(&last, 1);
@@ -151,7 +217,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
 
   uint8_t mac[6] = {};
   esp_efuse_mac_get_default(mac);
-  const int64_t now = trustedtime::trustedNow();
+  const int64_t now = clockNow();
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/stats/sessions";
   bool ok = true;
   size_t consumed = offset;  // end of the last complete line read
@@ -169,8 +235,10 @@ bool readingSessionLog::upload(SyncRequest& sync) {
         snprintf(body, SyncRequest::BUFFER_SIZE, "{\"device_id\":\"%s\",\"items\":[", KOReaderSyncClient::DEVICE_ID);
     int64_t starts[BATCH_SIZE];
     size_t count = 0;
+    int64_t batchCorrection = 0;
     bool endOfLog = false;
     while (count < BATCH_SIZE) {
+      const size_t lineStart = consumed;
       if (!readLine(file, consumed, line, MAX_LINE + 1)) {
         endOfLog = true;
         break;
@@ -186,6 +254,14 @@ bool readingSessionLog::upload(SyncRequest& sync) {
           std::find(starts, starts + count, start) != starts + count) {
         continue;
       }
+      // One device_time per request, so a batch holds lines written under one correction.
+      const int64_t lineCorrection = correctionAt(lineStart);
+      if (count == 0) {
+        batchCorrection = lineCorrection;
+      } else if (lineCorrection != batchCorrection) {
+        consumed = lineStart;
+        break;
+      }
       formatSessionId(sessionId, sizeof(sessionId), start, mac);
       length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length,
                          "%s{\"session_id\":\"%s\",\"document\":\"%s\",\"started_at\":%lld,\"ended_at\":%lld,"
@@ -197,7 +273,14 @@ bool readingSessionLog::upload(SyncRequest& sync) {
     }
 
     if (count > 0) {
-      length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");
+      // The clock that stamped these sessions, as it would read without the syncs since, so the server
+      // can tell how far ahead of real time it ran.
+      if (const int64_t clock = deviceTime(batchCorrection); clock > 0) {
+        length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "],\"device_time\":%lld}",
+                           static_cast<long long>(clock));
+      } else {
+        length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");
+      }
       if (!sync.sendBody(url, length, doc)) {
         ok = false;
         break;

@@ -626,8 +626,9 @@ to derive keys again.
 
 When the key carries a due date, the reader enforces it against
 `lib/TrustedTime`: a monotonic clock floor persisted in NVS (on-flash, not on
-the removable card), restored into the system clock at boot, advanced at
-every sleep entry and snapped to real time by SNTP on every Wi-Fi join. The
+the removable card), restored at boot (into the system clock only after
+power loss), advanced at every sleep entry and snapped to real time by SNTP
+on every Wi-Fi join. The
 floor can lag real time while the device sits powered off, but it can never
 be rolled back — staying offline delays a due date at most by the powered-off
 gap, it does not suspend it. A book with a due date and no trustworthy clock

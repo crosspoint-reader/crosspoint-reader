@@ -15,10 +15,17 @@ class SyncRequest;
 // The file is never trimmed, so the full history can be uploaded to a new account.
 namespace readingSessionLog {
 
+// Unix time for session timestamps: the RTC chip when present and set, else the
+// system clock once it is set, else 0.
+int64_t clockNow();
+
 bool append(const std::string& document, const std::string& bookPath, const std::string& title, int64_t startTime,
             uint32_t seconds, uint16_t startProgressBp, uint16_t endProgressBp);
 
 // Uploads sessions the configured account has not acknowledged, oldest first.
+// Each request carries device_time, the clock that stamped its sessions as it
+// would read without this boot's later time syncs, so the server can correct a
+// clock that ran ahead.
 // One call sends a bounded number; the rest follow on later syncs.
 bool upload(SyncRequest& sync);
 

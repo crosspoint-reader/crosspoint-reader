@@ -34,7 +34,7 @@ void HalClock::setTimezone(const char* posixTz) {
   _lastPollMs = 0;  // re-derive local time under the new rule immediately
 }
 
-bool HalClock::localTime(struct tm& out) const {
+bool HalClock::utcNow(time_t& out) const {
   if (!_available) return false;
 
   const unsigned long now = millis();
@@ -42,13 +42,24 @@ bool HalClock::localTime(struct tm& out) const {
     Rtc::DateTime dt;
     if (_sdkRtc.now(dt)) {
       _cachedUtc = epochFromUtc(dt);
+      _cachedAtMs = now;
       _hasCachedTime = true;
     } else if (!_hasCachedTime) {
       return false;
     }
     _lastPollMs = now != 0 ? now : 1;  // 0 doubles as the invalidation sentinel
   }
-  localtime_r(&_cachedUtc, &out);
+  // Signed: another task may have polled after this one read millis(), and an unsigned
+  // difference would then wrap to about 49 days ahead.
+  const long elapsedMs = static_cast<long>(now - _cachedAtMs);
+  out = _cachedUtc + static_cast<time_t>(elapsedMs > 0 ? elapsedMs / 1000 : 0);
+  return true;
+}
+
+bool HalClock::localTime(struct tm& out) const {
+  time_t utc;
+  if (!utcNow(utc)) return false;
+  localtime_r(&utc, &out);
   return true;
 }
 
@@ -103,6 +114,7 @@ bool HalClock::syncFromNTP() {
       const bool ok = _sdkRtc.set(dt);
       if (ok) {
         _cachedUtc = epochFromUtc(dt);
+        _cachedAtMs = millis();
         _hasCachedTime = true;
         _lastPollMs = 0;
         LOG_INF("CLK", "RTC set to %04u-%02u-%02u %02u:%02u:%02u UTC", dt.year, dt.month, dt.day, dt.hour, dt.minute,
