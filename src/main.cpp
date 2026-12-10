@@ -453,16 +453,18 @@ static bool joinWifiForSleep(const bool showPopup) {
   return true;
 }
 
+constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
+
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
 // now — over the live connection, or by bringing WiFi up when a plugin
 // subscribes (e.g. fetching a fresh /sleep.bmp so THIS sleep shows it — the
 // drain runs before goToSleep() renders the sleep screen). The connect path
-// is bounded (join deadline + drain event budget), skipped on low battery,
-// and sleep is never blocked on the network: a failed join or delivery just
-// sleeps with the previous image and the queued events retry on the next
-// drain (at-least-once). The caller's WiFi shutdown tears the radio down
-// either way. Deferrable events already queued (reader.exit) ride along in
-// the same drain.
+// is skipped on low battery. After joining, the drain runs within
+// SLEEP_DRAIN_LIMITS; blocking SDK DNS/TCP connect can exceed its deadline.
+// A failed join or delivery keeps the previous image, and queued events retry
+// on the next drain (at-least-once). The caller's WiFi shutdown tears the
+// radio down either way. Deferrable events already queued (reader.exit) ride
+// along in the same drain.
 static void deliverSleepPluginEvents(const bool allowNetwork) {
   // Activity-owned state must be queued before sleep.enter and before this
   // same-sleep drain. The hook is idempotent with ordinary activity teardown.
@@ -490,7 +492,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     return;
   }
   if (WiFi.status() == WL_CONNECTED) {
-    pluginevents::drain(&renderer);
+    pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
     return;
   }
   // Any connect-flagged queued event justifies the join, not only
@@ -500,7 +502,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
     return;
   }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer);
+  if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
@@ -832,14 +834,16 @@ void setup() {
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
       // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
       // (its button is behind the PMIC). Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
-      // USB-power cold boot and sleep. Sleeping any of these here would strand
-      // the device in a USB-replug boot loop (or sleep right after a flash).
+      // USB-power cold boot and sleep. The Waveshare 3.97 reads the same way (its
+      // USB detect is a PMIC register, and charge termination reads as "no USB").
+      // Sleeping any of these here would strand the device in a USB-replug boot
+      // loop (or sleep right after a flash).
       break;
 #else
       Storage.prepareForDeepSleep();
@@ -921,6 +925,8 @@ void setup() {
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
+  const bool isSharedBackPower = (BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
+                                  BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED);
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
@@ -944,7 +950,8 @@ void setup() {
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
+             (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
+             APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
     activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
@@ -1052,7 +1059,7 @@ void loop() {
                          halTiltSensor.hadActivity() || remoteActed || consoleActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep()) {
+  if (userInput || activityManager.preventAutoSleep() || serialConsoleKeepsAwake()) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }

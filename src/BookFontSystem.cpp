@@ -155,9 +155,14 @@ bool BookFontSystem::readFamilyBytes(Family& family) {
 }
 
 bool BookFontSystem::loadFont(Family& family, const uint8_t pointSize, const int fontId) {
+  // Glyphs a book's font lacks (embedded fonts are often subset to the
+  // characters the publisher expected) come from the reader font at the
+  // nearest size. Registered only for a font that is loaded.
+  const auto linkFallback = [&] { renderer_->setGlyphFallbackFont(fontId, SETTINGS.getReaderFontId(pointSize)); };
   for (auto& loaded : loaded_) {
     if (loaded.fontId == fontId) {
       loaded.lastUse = ++clock_;
+      linkFallback();
       return true;
     }
   }
@@ -187,6 +192,7 @@ bool BookFontSystem::loadFont(Family& family, const uint8_t pointSize, const int
   renderer_->insertFont(fontId, font->family());
   renderer_->registerTtfFont(fontId, font.get());
   loaded_.push_back({fontId, ++clock_, std::move(font)});
+  linkFallback();
   LOG_DBG("BKF", "Loaded embedded font %08x @%upt (heap free %u)", static_cast<unsigned>(family.hash), pointSize,
           static_cast<unsigned>(ESP.getFreeHeap()));
   return true;

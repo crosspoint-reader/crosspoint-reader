@@ -2,8 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 class GfxRenderer;
+namespace PluginLocations {
+struct Entry;
+}
 
 // Firmware event hooks for SD plugins.
 //
@@ -66,6 +70,10 @@ struct Var {
 // opened, web-server session ended).
 void refreshSubscriptions();
 
+// Same, reusing a scan the caller already made (the plugin picker's discovery
+// pass) so the SD plugin roots are walked once per screen entry.
+void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered);
+
 // True when at least one plugin subscribes to `e` (a few string compares).
 bool anySubscriber(Event e);
 
@@ -84,13 +92,15 @@ bool wantsConnectAny();
 // newest events carry the current state; stale ones are worthless by then).
 void emit(Event e, const Var* vars, size_t varCount);
 
-// Replays queued events through their manifest handlers. Call only while WiFi
-// is connected; requests run synchronously on the calling task. At most
-// `maxEvents` handlers run per call (each is a bounded HTTPS request) so a
-// backlog cannot stall an interactive session. Successfully delivered events
-// leave the outbox; failures stay for the next drain. When `renderer` is
-// non-null, a handler's "toast" template is shown via the standard popup after
-// its request succeeds.
-void drain(GfxRenderer* renderer, size_t maxEvents = 4);
+// Replays queued events synchronously while WiFi is connected. maxEvents caps
+// delivered lines; failures stay queued. Limits default to none (0 = off); all
+// plugins share the operation count and the deadline, including auth mint and
+// retry. Blocking SDK DNS/TCP connect can exceed the deadline.
+// A non-null renderer shows the handler's toast after a successful request.
+struct DrainLimits {
+  size_t maxAttempts = 0;     // 0 disables the operation count limit
+  uint32_t maxElapsedMs = 0;  // 0 disables the cooperative deadline
+};
+void drain(GfxRenderer* renderer, size_t maxEvents = 4, DrainLimits limits = {});
 
 }  // namespace pluginevents

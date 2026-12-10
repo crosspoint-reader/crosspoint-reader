@@ -18,8 +18,9 @@
 //   OPEN [COLD] /path             open a book; COLD first drops its laid-out chapters
 //   RESTART [HOME|READER]         reboot normally, or silently into Home or the open book
 //
-// The input hooks KEY, TAP and LIGHT are parsed in SerialConsole.cpp instead and
-// answer KEY_OK, KEY_ERR and so on.
+// The input hooks KEY, TAP, LIGHT and WIFI:<ssid>:<password> (no space after
+// WIFI) are parsed in SerialConsole.cpp instead; KEY, TAP and LIGHT answer
+// KEY_OK, KEY_ERR and so on.
 struct SerialCommand {
   enum class Type { Invalid, Ping, State, Screenshot, Click, Turn, Menu, Home, Open, Restart };
   enum class RestartTarget { Boot, Home, Reader };

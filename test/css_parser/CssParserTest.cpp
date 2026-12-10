@@ -449,6 +449,30 @@ TEST_F(CssParserTest, CacheRoundTripsContextualAndFontSizeRules) {
   EXPECT_EQ(reader.resolveStyle("span", "b a", "t").fontWeight, CssFontWeight::Bold);
 }
 
+TEST_F(CssParserTest, ParsesTextTransformThroughCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".up { text-transform: uppercase; }\n"
+                    ".low { text-transform: LOWERCASE; }\n"
+                    ".cap { text-transform: capitalize; }\n"
+                    ".none { text-transform: none; }\n"
+                    ".bogus { text-transform: uppercase; text-transform: full-width; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.resolveStyle("span", "up").textTransform, CssTextTransform::Uppercase);
+  EXPECT_EQ(reader.resolveStyle("span", "low").textTransform, CssTextTransform::Lowercase);
+  EXPECT_EQ(reader.resolveStyle("span", "cap").textTransform, CssTextTransform::Capitalize);
+  const CssStyle none = reader.resolveStyle("span", "none");
+  EXPECT_TRUE(none.hasTextTransform());
+  EXPECT_EQ(none.textTransform, CssTextTransform::None);
+  EXPECT_FALSE(reader.resolveStyle("span", "other").hasTextTransform());
+  // An unsupported value leaves the earlier declaration in place.
+  EXPECT_EQ(reader.resolveStyle("span", "bogus").textTransform, CssTextTransform::Uppercase);
+}
+
 TEST_F(CssParserTest, ParsesSmallCapsAndForcedPageBreaks) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer,
@@ -527,25 +551,42 @@ TEST_F(CssParserTest, StoresFirstLetterRulesSeparately) {
                     "p { text-indent: 1em; }\n"
                     "p::before { content: 'x'; font-weight: bold; }\n"),
             CssParser::ParseResult::Complete);
-  EXPECT_TRUE(writer.hasFirstLetterRules());
+  EXPECT_TRUE(writer.hasPseudoElementRules());
   ASSERT_TRUE(writer.saveToCache(true));
 
   CssParser reader(cachePath());
   ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
-  EXPECT_TRUE(reader.hasFirstLetterRules());
+  EXPECT_TRUE(reader.hasPseudoElementRules());
   const CssStyle paragraph = reader.resolveStyle("p", "");
   EXPECT_TRUE(paragraph.hasTextIndent());
   EXPECT_FALSE(paragraph.hasFontSize());
   EXPECT_FALSE(paragraph.hasFontWeight());
 
-  const CssStyle letter = reader.resolveStyle("p", "", "", nullptr, 0, true);
+  const CssStyle letter = reader.resolveStyle("p", "", "", nullptr, 0, CssPseudo::FirstLetter);
   EXPECT_TRUE(letter.floatLeft);
   EXPECT_FLOAT_EQ(letter.fontSize.value, 3.0f);
   EXPECT_FALSE(letter.hasTextIndent());
   EXPECT_EQ(letter.initialLetter, 0);
 
   const CssAncestor chapter[] = {CssParser::makeAncestor("div", "chapter", "")};
-  EXPECT_EQ(reader.resolveStyle("p", "", "", chapter, 1, true).initialLetter, 4);
+  EXPECT_EQ(reader.resolveStyle("p", "", "", chapter, 1, CssPseudo::FirstLetter).initialLetter, 4);
+}
+
+TEST_F(CssParserTest, StoresFirstLineRulesApartFromFirstLetter) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".lead:first-line { font-variant: small-caps; }\n"
+                    ".lead::first-letter { font-weight: bold; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_FALSE(reader.resolveStyle("p", "lead").hasSmallCaps());
+  const CssStyle line = reader.resolveStyle("p", "lead", "", nullptr, 0, CssPseudo::FirstLine);
+  EXPECT_TRUE(line.hasSmallCaps() && line.smallCaps);
+  EXPECT_FALSE(line.hasFontWeight());
+  EXPECT_FALSE(reader.resolveStyle("p", "lead", "", nullptr, 0, CssPseudo::FirstLetter).hasSmallCaps());
 }
 
 TEST_F(CssParserTest, CacheHydrationRejectsNonFiniteStyleLengths) {

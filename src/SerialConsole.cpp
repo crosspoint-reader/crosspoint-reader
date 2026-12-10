@@ -26,21 +26,37 @@
 #include "util/SerialCommand.h"
 #include "util/SerialLineBuffer.h"
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+#include <HalPowerManager.h>
+#include <WiFi.h>
+
+#include <memory>
+
+#include "network/CrossPointWebServer.h"
+#include "util/TaskWatchdog.h"
+#endif
+
 namespace {
 
+// The name as echoed in replies and the log: up to its first ':', so a refused
+// WIFI:<ssid>:<password> line never echoes the password.
+std::string_view replyName(const SerialCommand& cmd) { return cmd.name.substr(0, cmd.name.find(':')); }
+
 void replyOk(const SerialCommand& cmd, const char* detail = "") {
-  logSerial.printf("CMD_OK %.*s%s%s\n", static_cast<int>(cmd.name.size()), cmd.name.data(), *detail ? " " : "", detail);
+  const std::string_view name = replyName(cmd);
+  logSerial.printf("CMD_OK %.*s%s%s\n", static_cast<int>(name.size()), name.data(), *detail ? " " : "", detail);
 }
 
 void replyErr(const SerialCommand& cmd, const char* reason) {
+  const std::string_view name = replyName(cmd);
   // Also in the device log, worded so the host never mistakes it for the reply.
   // A busy click is routine (the host retries), so it stays at debug level.
   if (std::strcmp(reason, "busy") == 0) {
-    LOG_DBG("CON", "%.*s refused: %s", static_cast<int>(cmd.name.size()), cmd.name.data(), reason);
+    LOG_DBG("CON", "%.*s refused: %s", static_cast<int>(name.size()), name.data(), reason);
   } else {
-    LOG_ERR("CON", "%.*s refused: %s", static_cast<int>(cmd.name.size()), cmd.name.data(), reason);
+    LOG_ERR("CON", "%.*s refused: %s", static_cast<int>(name.size()), name.data(), reason);
   }
-  logSerial.printf("CMD_ERR %.*s %s\n", static_cast<int>(cmd.name.size()), cmd.name.data(), reason);
+  logSerial.printf("CMD_ERR %.*s %s\n", static_cast<int>(name.size()), name.data(), reason);
 }
 
 void sendScreenshot() {
@@ -71,6 +87,52 @@ void sendScreenshot() {
 }
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+// Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
+// the web server directly, bypassing on-device button navigation. Useful for
+// exercising the web server (e.g. reproducing network-related bugs) without
+// physical access to the device.
+bool debugWifiConnecting = false;
+unsigned long debugWifiStartedAt = 0;
+// A join that has not finished by then is a bad network or credentials; the
+// hook gives up so the device can return to its normal sleep behavior.
+constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
+std::unique_ptr<CrossPointWebServer> debugWebServer;
+
+// Polls the WiFi join, starts the web server once joined, then pumps
+// handleClient() every loop pass.
+void serviceDebugWifi(GfxRenderer& renderer) {
+  if (debugWifiConnecting) {
+    if (WiFi.status() == WL_CONNECTED) {
+      debugWifiConnecting = false;
+      LOG_INF("DEBUGHOOK", "WiFi connected, IP=%s", WiFi.localIP().toString().c_str());
+      debugWebServer.reset(new CrossPointWebServer());
+      debugWebServer->begin(renderer);
+      LOG_INF("DEBUGHOOK", "Web server running: %d", debugWebServer->isRunning());
+    } else if (millis() - debugWifiStartedAt > kWifiDebugConnectTimeoutMs) {
+      // Invalid credentials must not hold the device awake indefinitely.
+      debugWifiConnecting = false;
+      WiFi.mode(WIFI_OFF);
+      LOG_ERR("DEBUGHOOK", "WiFi connect timed out after %lu ms", kWifiDebugConnectTimeoutMs);
+    } else {
+      static unsigned long lastWifiLog = 0;
+      if (millis() - lastWifiLog > 2000) {
+        lastWifiLog = millis();
+        LOG_DBG("DEBUGHOOK", "WiFi status: %d", WiFi.status());
+      }
+    }
+  }
+  if (debugWebServer && debugWebServer->isRunning()) {
+    // Mirror CrossPointWebServerActivity::loop()'s watchdog-safe burst
+    // handling so this debug hook doesn't trip the watchdog on its own.
+    resetTaskWatchdogIfSubscribed();
+    for (int i = 0; i < 500 && debugWebServer->isRunning(); i++) {
+      debugWebServer->handleClient();
+      if ((i & 0x1F) == 0x1F) resetTaskWatchdogIfSubscribed();
+      if ((i & 0x3F) == 0x3F) yield();
+    }
+  }
+}
+
 bool parseSerialNumber(const char* start, const char* end, long& value) {
   char* next;
   errno = 0;
@@ -78,10 +140,13 @@ bool parseSerialNumber(const char* start, const char* end, long& value) {
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
 
-// KEY, LIGHT and TAP, with their own replies. Returns false for any other command.
+// KEY, LIGHT, TAP and WIFI, with their own replies or log lines. Returns false
+// for any other command.
 bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxRenderer& renderer,
                   MappedInputManager& mappedInput) {
-  if (parsed.name != "KEY" && parsed.name != "LIGHT" && parsed.name != "TAP") return false;
+  if (parsed.name != "KEY" && parsed.name != "LIGHT" && parsed.name != "TAP" && parsed.name.substr(0, 5) != "WIFI:") {
+    return false;
+  }
   String cmd(line.data(), line.size());
   cmd.trim();
   if (cmd == "KEY" || cmd.startsWith("KEY ")) {
@@ -142,6 +207,21 @@ bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxR
       logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
     } else {
       logSerial.print("TAP_ERR\n");
+    }
+  } else if (cmd.startsWith("WIFI:")) {
+    const String rest = cmd.substring(5);
+    const int sep = rest.indexOf(':');
+    if (sep < 0) {
+      LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
+    } else {
+      const String ssid = rest.substring(0, sep);
+      const String password = rest.substring(sep + 1);
+      LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
+      powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
+      WiFi.mode(WIFI_STA);
+      WiFi.begin(ssid.c_str(), password.c_str());
+      debugWifiConnecting = true;
+      debugWifiStartedAt = millis();
     }
   }
   return true;
@@ -255,16 +335,12 @@ void runCommand(const SerialCommand& cmd) {
 #endif
 }
 
-}  // namespace
-
-bool pollSerialConsole([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
-#ifdef ENABLE_SERIAL_CONTROL
-  finishHome();
-#endif
+// Reads and runs at most one command; true as pollSerialConsole() describes.
+bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
   // Act only on a full line, so a slow or partial write never stalls the main
   // loop or runs a cut-off command.
 #if defined(ENABLE_SERIAL_CONTROL) || defined(CROSSPOINT_SERIAL_TEST_HOOKS)
-  static SerialLineBuffer<256> input;  // room for OPEN with a long path, or a TAP
+  static SerialLineBuffer<256> input;  // room for OPEN with a long path, or a hook line
 #else
   static SerialLineBuffer<32> input;  // CMD:SCREENSHOT is all a release build takes
 #endif
@@ -291,4 +367,25 @@ bool pollSerialConsole([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] 
 #endif
   }
   return false;
+}
+
+}  // namespace
+
+bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
+#ifdef ENABLE_SERIAL_CONTROL
+  finishHome();
+#endif
+  const bool acted = readCommand(renderer, mappedInput);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  serviceDebugWifi(renderer);
+#endif
+  return acted;
+}
+
+bool serialConsoleKeepsAwake() {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  return debugWifiConnecting || (debugWebServer && debugWebServer->isRunning());
+#else
+  return false;
+#endif
 }

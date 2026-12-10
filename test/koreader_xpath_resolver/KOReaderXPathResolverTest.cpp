@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ChapterXPathResolver.h"
+#include "KOReaderXPath.h"
 
 namespace {
 std::shared_ptr<Epub> epubWith(std::string xhtml) {
@@ -209,4 +210,14 @@ TEST(KOReaderXPathResolver, ResolvesTextDirectlyInsideBody) {
 TEST(KOReaderXPathResolver, ProgressEndExcludesTrailingWhitespaceInsideRun) {
   const auto epub = epubWith("<html><body><p>Text   </p></body></html>");
   EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[1]/text()[1].4");
+}
+
+TEST(KOReaderXPathResolver, AcceptsPlainAndIndexedBodiesFromSync) {
+  for (const auto* root : {"/body", "/body[1]"}) {
+    for (const auto* body : {"/body", "/body[1]"}) {
+      auto xpath = std::string(root) + "/DocFragment[2]" + body + "/div[1]/p[3]/text()[1].4";
+      normalizeEpubBodies(xpath);
+      EXPECT_EQ(xpath, "/body/DocFragment[2]/body/div[1]/p[3]/text()[1].4");
+    }
+  }
 }

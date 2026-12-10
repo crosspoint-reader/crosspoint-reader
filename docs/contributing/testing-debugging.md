@@ -65,8 +65,10 @@ development build (`pio run -e default`, or another environment without `gh_rele
 in its name): release builds keep only `SCREENSHOT` and refuse the rest. The raw protocol
 is one line per command, `CMD:<NAME> ...`, answered with `CMD_OK <NAME> ...` or
 `CMD_ERR <NAME> <reason>`; the grammar is in `src/util/SerialCommand.h`. The input hooks
-`KEY`, `TAP` and `LIGHT` are parsed in `src/SerialConsole.cpp`, answer `KEY_OK`, `TAP_ERR`
-and so on, and are not sent by `device_control.py`.
+`KEY`, `TAP`, `LIGHT` and `WIFI:<ssid>:<password>` are parsed in `src/SerialConsole.cpp`
+and are not sent by `device_control.py`. `KEY`, `TAP` and `LIGHT` answer `KEY_OK`,
+`TAP_ERR` and so on. `WIFI` joins the network, starts the web server and reports only in
+the log; the SSID ends at the first `:`, and the join gives up after 30 seconds.
 
 ## Useful bug report contents
 
