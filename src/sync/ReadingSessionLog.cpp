@@ -97,16 +97,18 @@ bool chipEpoch(int64_t& out) {
 }
 }  // namespace
 
-int64_t readingSessionLog::clockNow() {
+int64_t readingSessionLog::clockNow(bool* fromChip) {
   // Sessions follow the status bar clock where there is one. The trusted clock never steps back,
   // so once it ran ahead it kept stamping sessions ahead after the chip and SNTP were right (#4641).
   int64_t chip = 0;
-  return chipEpoch(chip) ? chip : trustedtime::trustedNow();
+  const bool useChip = chipEpoch(chip);
+  if (fromChip) *fromChip = useChip;
+  return useChip ? chip : trustedtime::trustedNow();
 }
 
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
-                               const int64_t startTime, const uint32_t seconds, const uint16_t startProgressBp,
-                               const uint16_t endProgressBp) {
+                               const int64_t startTime, const bool startFromChip, const uint32_t seconds,
+                               const uint16_t startProgressBp, const uint16_t endProgressBp) {
   if (!isDocumentId(document.c_str())) return false;
   JsonDocument doc;
   doc["doc"] = document;
@@ -117,10 +119,7 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
   doc["to"] = endProgressBp;
   doc["title"] = title.substr(0, utf8SafeTruncateBuffer(title.data(), std::min<int>(title.size(), MAX_TITLE_BYTES)));
   doc["path"] = bookPath;
-  // The chip's state here matches its state when the start was stamped: it is set only from NTP on
-  // a Wi-Fi join, and Wi-Fi does not come up while a book is open.
-  int64_t chip = 0;
-  if (chipEpoch(chip)) doc["clk"] = 1;
+  if (startFromChip) doc["clk"] = 1;
   // One spare byte in front for a newline that ends an unfinished line already in the log.
   const auto buffer = makeUniqueNoThrow<char[]>(MAX_LINE + 2);
   if (!buffer) return false;

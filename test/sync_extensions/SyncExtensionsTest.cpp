@@ -161,7 +161,7 @@ void bookmarksMerge() {
 void engineGatesEveryUpload() {
   fake::reset();
   assert(BookmarkFile::save(book, {bookmark("/local", false)}));
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, 600, 0, 0));
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, false, 600, 0, 0));
   syncCredentials.enabled = false;  // Sync Clippings off
   progressFetches.clear();
 
@@ -229,18 +229,18 @@ void sessionsUploadOnce() {
     return json;
   };
 
-  assert(!readingSessionLog::append("not-a-document", book, "Title", 1700000000, 60, 0, 10));
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, 600, 100, 250));
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now + 3600, 600, 250,
+  assert(!readingSessionLog::append("not-a-document", book, "Title", 1700000000, false, 60, 0, 10));
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, false, 600, 100, 250));
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", fake::now + 3600, false, 600, 250,
                                    300));  // wrong clock: kept, not uploaded
   for (int i = 1; i <= 21; ++i)
-    assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000 + i * 1000, 30, 0, 0));
+    assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000 + i * 1000, false, 30, 0, 0));
 
   // Path and title are stored escaped, and a path too long for one line is left out.
   const auto& log = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
   const std::string stored(log.begin(), log.end());
   assert(stored.find("\"title\":\"A \\\"quoted\\\" title\",\"path\":\"/book.epub\"}\n") != std::string::npos);
-  assert(readingSessionLog::append(document, std::string(600, 'p'), "Long", 1700050000, 30, 0, 0));
+  assert(readingSessionLog::append(document, std::string(600, 'p'), "Long", 1700050000, false, 30, 0, 0));
   const std::string grown(log.begin(), log.end());
   assert(grown.find("\"title\":\"Long\"}\n") != std::string::npos && grown.find("ppp") == std::string::npos);
 
@@ -273,7 +273,7 @@ void sessionsUploadOnce() {
   assert(uploads.empty());
 
   // Only sessions added since the last upload are sent.
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700100000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700100000, false, 45, 0, 0));
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
 
@@ -281,7 +281,7 @@ void sessionsUploadOnce() {
   auto& bytes = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
   const char cut[] = "{\"doc\":\"";
   bytes.insert(bytes.end(), cut, cut + sizeof(cut) - 1);
-  assert(readingSessionLog::append(document, book, "After the cut", 1700200000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "After the cut", 1700200000, false, 45, 0, 0));
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
@@ -291,14 +291,14 @@ void sessionsUploadOnce() {
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   assert(uploads.empty());
-  assert(readingSessionLog::append(document, book, "After the cut", 1700300000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "After the cut", 1700300000, false, 45, 0, 0));
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
 
   // A clock that was never set sends no reading of it.
   const int64_t savedNow = fake::now;
   fake::now = 0;
-  assert(readingSessionLog::append(document, book, "Unset clock", 1700400000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Unset clock", 1700400000, false, 45, 0, 0));
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   fake::now = savedNow;
@@ -315,7 +315,7 @@ void sessionsUploadOnce() {
   fake::chipNow = chip;
   assert(readingSessionLog::clockNow() == chip);
   // A session stamped while the trusted clock ran ahead still uploads, with the chip as device_time.
-  assert(readingSessionLog::append(document, book, "Chip clock", fake::now - 600, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Chip clock", fake::now - 600, true, 45, 0, 0));
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   fake::chipNow = 0;
@@ -329,18 +329,31 @@ void sessionsUploadOnce() {
 
   // A chip ahead of a lagging trusted clock: its sessions are not taken for future ones.
   fake::chipNow = fake::now + 3600;
-  assert(readingSessionLog::append(document, book, "Chip ahead", fake::now + 1800, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Chip ahead", fake::now + 1800, true, 45, 0, 0));
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
   JsonDocument ahead;
   assert(!deserializeJson(ahead, uploads[0]) && ahead["device_time"] == fake::now + 3600);
 
+  // The mark follows the clock the start came from, not the chip's state when the session is saved.
+  fake::chipNow = 0;
+  assert(readingSessionLog::append(document, book, "Chip start", 1700450000, true, 45, 0, 0));
+  const auto& carried = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  assert(
+      std::string(carried.begin(), carried.end()).find("\"title\":\"Chip start\",\"path\":\"/book.epub\",\"clk\":1}") !=
+      std::string::npos);
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+  JsonDocument unread;
+  assert(!deserializeJson(unread, uploads[0]) && !unread["device_time"].is<int64_t>());
+
   // Sessions from the two clocks go in separate batches, each with its own clock's reading.
   fake::chipNow = 0;
-  assert(readingSessionLog::append(document, book, "Trusted clock", 1700500000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Trusted clock", 1700500000, false, 45, 0, 0));
   fake::chipNow = chip;
-  assert(readingSessionLog::append(document, book, "Chip clock", 1700600000, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Chip clock", 1700600000, true, 45, 0, 0));
   uploads.clear();
   assert(readingSessionLog::upload(sync));
   fake::chipNow = 0;

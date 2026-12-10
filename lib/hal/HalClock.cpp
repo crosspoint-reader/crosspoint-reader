@@ -34,7 +34,7 @@ void HalClock::setTimezone(const char* posixTz) {
   _lastPollMs = 0;  // re-derive local time under the new rule immediately
 }
 
-bool HalClock::utcNow(time_t& out) const {
+bool HalClock::cachedUtc(time_t& out) const {
   if (!_available) return false;
 
   const unsigned long now = millis();
@@ -43,6 +43,7 @@ bool HalClock::utcNow(time_t& out) const {
     if (_sdkRtc.now(dt)) {
       _cachedUtc = epochFromUtc(dt);
       _hasCachedTime = true;
+      _lastReadMs = now;
     } else if (!_hasCachedTime) {
       return false;
     }
@@ -52,9 +53,18 @@ bool HalClock::utcNow(time_t& out) const {
   return true;
 }
 
+bool HalClock::utcNow(time_t& out) const {
+  time_t cached;
+  if (!cachedUtc(cached)) return false;
+  const unsigned long age = millis() - _lastReadMs;
+  if (age >= 3 * CLOCK_POLL_MS) return false;
+  out = cached + static_cast<time_t>(age / 1000);
+  return true;
+}
+
 bool HalClock::localTime(struct tm& out) const {
   time_t utc;
-  if (!utcNow(utc)) return false;
+  if (!cachedUtc(utc)) return false;
   localtime_r(&utc, &out);
   return true;
 }

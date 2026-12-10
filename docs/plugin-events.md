@@ -74,7 +74,7 @@ All values are strings in the event's `vars` object:
 |---|---|
 | `book` | SD path |
 | `document` | binary KOSync partial-MD5, exactly 32 lowercase hex characters |
-| `start_time` | Unix epoch at the start of the first counted dwell, from the clock chip (the status bar clock) where the reader has one, else the trusted clock |
+| `start_time` | Unix epoch at the start of the first counted dwell, from the clock chip (the status bar clock) while it holds a plausible date, else the trusted clock |
 | `end_time` | compact active end, exactly `start_time + duration_seconds` |
 | `duration_seconds` | sum of counted active dwell seconds |
 | `start_progress_bp` | first counted whole-book progress, 0..10000 basis points |
