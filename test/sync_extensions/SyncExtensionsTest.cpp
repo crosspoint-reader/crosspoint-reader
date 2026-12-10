@@ -349,6 +349,18 @@ void sessionsUploadOnce() {
   JsonDocument unread;
   assert(!deserializeJson(unread, uploads[0]) && !unread["device_time"].is<int64_t>());
 
+  // A chip session ahead of the trusted clock waits while the chip can't be read, with
+  // everything behind it, and goes once the chip answers again.
+  assert(readingSessionLog::append(document, book, "Chip waits", fake::now + 1800, true, 45, 0, 0));
+  assert(readingSessionLog::append(document, book, "Behind it", 1700460000, false, 45, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(uploads.empty());
+  fake::chipNow = fake::now + 3600;
+  assert(readingSessionLog::upload(sync));
+  fake::chipNow = 0;
+  assert(uploads.size() == 2 && acceptedCount(uploads[0]) == 1 && acceptedCount(uploads[1]) == 1);
+
   // Sessions from the two clocks go in separate batches, each with its own clock's reading.
   fake::chipNow = 0;
   assert(readingSessionLog::append(document, book, "Trusted clock", 1700500000, false, 45, 0, 0));

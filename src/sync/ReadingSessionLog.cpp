@@ -175,7 +175,9 @@ bool readingSessionLog::upload(SyncRequest& sync) {
   esp_efuse_mac_get_default(mac);
   // The later of both clocks, so neither a session stamped while the trusted clock ran ahead nor one
   // stamped from a chip ahead of a lagging trusted clock is taken for a future one and skipped.
-  const int64_t now = std::max(trustedtime::trustedNow(), clockNow());
+  bool chipReadable = false;
+  const int64_t clock = clockNow(&chipReadable);
+  const int64_t now = std::max(trustedtime::trustedNow(), clock);
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/stats/sessions";
   bool ok = true;
   size_t consumed = offset;  // end of the last complete line read
@@ -206,6 +208,14 @@ bool readingSessionLog::upload(SyncRequest& sync) {
       const char* document = entry["doc"] | "";
       const int64_t start = entry["start"] | static_cast<int64_t>(0);
       const uint32_t seconds = entry["secs"] | static_cast<uint32_t>(0);
+      const bool chipLine = (entry["clk"] | 0) == 1;
+      if (chipLine && !chipReadable && now > 0 && start + seconds > now + MAX_FUTURE_SECONDS) {
+        // Ahead of the trusted clock only because the chip that stamped it can't be read now:
+        // wait for the chip instead of dropping the session. Later sessions wait behind it.
+        consumed = lineStart;
+        endOfLog = true;
+        break;
+      }
       // A session dated in the future was measured with a wrong clock; it stays in the log only.
       if (!isDocumentId(document) || start < MIN_START || seconds < MIN_SECONDS || seconds > MAX_SECONDS ||
           (now > 0 && start + seconds > now + MAX_FUTURE_SECONDS) ||
@@ -213,7 +223,6 @@ bool readingSessionLog::upload(SyncRequest& sync) {
         continue;
       }
       // One batch holds sessions from one clock: the server moves a whole batch by one amount.
-      const bool chipLine = (entry["clk"] | 0) == 1;
       if (count == 0) {
         chipBatch = chipLine;
       } else if (chipLine != chipBatch) {
