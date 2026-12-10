@@ -255,6 +255,11 @@ void sessionsUploadOnce() {
   JsonDocument first;
   deserializeJson(first, uploads[0]);
   assert(first["device_id"] == "crosspoint-reader" && first["items"].size() == 20);
+  // Every request carries the reader's clock so the server can correct a clock that runs ahead.
+  assert(first["device_time"] == fake::now);
+  JsonDocument second;
+  deserializeJson(second, uploads[1]);
+  assert(second["device_time"] == fake::now);
   assert(first["items"][0]["session_id"] == "1700000000-a0a1a2a3a4a5");
   assert(first["items"][0]["document"] == document);
   assert(uploads[0].find("title") == std::string::npos && uploads[0].find("/book.epub") == std::string::npos);
@@ -288,6 +293,17 @@ void sessionsUploadOnce() {
   assert(readingSessionLog::append(document, book, "After the cut", 1700300000, 45, 0, 0));
   assert(readingSessionLog::upload(sync));
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+
+  // A clock that was never set sends no reading of it.
+  const int64_t savedNow = fake::now;
+  fake::now = 0;
+  assert(readingSessionLog::append(document, book, "Unset clock", 1700400000, 45, 0, 0));
+  uploads.clear();
+  assert(readingSessionLog::upload(sync));
+  fake::now = savedNow;
+  assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
+  JsonDocument unset;
+  assert(!deserializeJson(unset, uploads[0]) && !unset["device_time"].is<int64_t>());
 }
 
 void summaryIsCutOnCharacterBoundary() {

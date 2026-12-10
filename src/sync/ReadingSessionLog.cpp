@@ -197,7 +197,13 @@ bool readingSessionLog::upload(SyncRequest& sync) {
     }
 
     if (count > 0) {
-      length += snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");
+      // The trusted clock that session starts are stamped from, read as this batch is sent, so the
+      // server can compare it with real time and move the sessions back when that clock runs fast.
+      // It only shows an error the clock still has at upload.
+      const int64_t deviceTime = trustedtime::trustedNow();
+      length += deviceTime > 0 ? snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "],\"device_time\":%lld}",
+                                          static_cast<long long>(deviceTime))
+                               : snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");
       if (!sync.sendBody(url, length, doc)) {
         ok = false;
         break;
