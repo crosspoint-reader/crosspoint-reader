@@ -11,6 +11,7 @@
 #include "OpdsServerStore.h"
 #include "activities/CatalogActivity.h"
 #include "network/OpdsHttpTransport.h"
+#include "util/OpdsTruncationNotice.h"
 
 struct DetailsSpec;
 
@@ -61,10 +62,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   // Feed-reported pagination ("Page N of M" between the arrows); 0 = unknown.
   int pageCurrent = 0;
   int pageTotal = 0;
-  bool feedTruncated = false;
-  bool feedEntriesTruncated = false;
-  size_t shownFeedEntryCount = 0;
-  size_t totalFeedEntryCount = 0;
+  OpdsTruncationNotice truncationNotice;
   void setSearchQuery(const std::string& query);
   // The book the open details page acquires, and its cover art on an SD temp
   // (removed when the page closes).
