@@ -293,14 +293,18 @@ bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
     return true;
   }
 
+  constexpr unsigned long POWER_WAKE_STABILITY_MS = 10;
   const bool heldAtFirstSample = inputMgr.isPowerButtonPhysicallyPressed();
+  const unsigned long sampleStart = millis();
   inputMgr.update();
-  while (millis() < minimumHoldMs || inputMgr.isDebouncePending()) {
+  while (millis() - sampleStart < POWER_WAKE_STABILITY_MS || inputMgr.isDebouncePending()) {
     delay(1);
     inputMgr.update();
-    if (!inputMgr.isPowerButtonPhysicallyPressed()) return false;
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 bool HalGPIO::isUsbConnected() const {
