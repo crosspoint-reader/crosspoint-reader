@@ -266,7 +266,9 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 └── recent.json          # recent books list
 ```
 
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches. Replacing a book outside the firmware selects a new cache when its size or modification time changes. Path-only `epub_<hash>` caches from older versions are ignored and are not migrated because their source file identity is unknown; clear the cache to remove them.
+CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay available after an upgrade. CrossPoint cannot tell which file created an older `epub_<hash>` cache. It rebuilds the cache without restoring the old reading position. Replacing a book outside CrossPoint selects a new cache when the file size or modification time changes.
+
+To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, and device settings.
 
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 

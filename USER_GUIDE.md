@@ -835,4 +835,4 @@ Press **Ctrl-C** or close the graph window to exit.
 
 If the device is stuck in a bootloop, press and release the Reset button. Then, press and hold on to the configured Back button and the Power Button to boot to the Home Screen.
 
-There can be issues with broken cache or config. In this case, delete the `.crosspoint` directory on your SD card (or consider deleting only `settings.json`, `state.json`, or `epub_*` cache directories in the `.crosspoint/` folder).
+If a book cache causes a problem, use **Settings → Reader → Clear Reading Cache**. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete the `.crosspoint` directory. That folder also holds your bookmarks, clippings, and device settings.
