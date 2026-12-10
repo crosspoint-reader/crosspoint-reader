@@ -5,3 +5,13 @@ foreach(target ClippingStoreTest ClippingStoreS3Test)
   gtest_discover_tests(${target} TEST_PREFIX "${target}.")
 endforeach()
 target_compile_definitions(ClippingStoreS3Test PRIVATE CONFIG_IDF_TARGET_ESP32S3=1)
+
+target_sources(ClippingStoreTest PRIVATE
+  BookCacheUtilsTest.cpp
+  ${REPO_ROOT}/src/util/BookCacheUtils.cpp
+  ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
+)
+target_include_directories(ClippingStoreTest BEFORE PRIVATE
+  ../fs_helpers/stubs
+  ${REPO_ROOT}/lib/FsHelpers
+)
