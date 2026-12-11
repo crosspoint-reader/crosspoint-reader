@@ -36,7 +36,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
-- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
+- **Library workflow**: indexed title/author search, recently-added, alphabetical, and series views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
   

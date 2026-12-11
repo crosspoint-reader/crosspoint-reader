@@ -86,6 +86,15 @@ uint16_t LibraryIndexFile::ordinalForRow(const SortOrder order, const uint16_t r
       return readAt(arrivalOrderOffset(head, k), &ordinal, sizeof(ordinal)) && ordinal < head.bookCount ? ordinal
                                                                                                         : NONE;
     }
+    case SortOrder::SeriesAsc:
+    case SortOrder::SeriesDesc: {
+      // Both directions are stored: descending is not a reversal of ascending,
+      // because unnumbered volumes stay at the end of each series group.
+      const uint32_t offset =
+          order == SortOrder::SeriesAsc ? seriesOrderOffset(head, row) : seriesDescOrderOffset(head, row);
+      uint16_t ordinal = NONE;
+      return readAt(offset, &ordinal, sizeof(ordinal)) && ordinal < head.bookCount ? ordinal : NONE;
+    }
   }
   return NONE;
 }
@@ -162,7 +171,10 @@ bool LibraryIndexFile::readRecord(const uint16_t ordinal, ClixRecord& out) {
   // it at each call site would mean fixing it again at the next one.
   out.foldLen = static_cast<uint8_t>(std::min<size_t>(out.foldLen, CLIX_FOLD_BYTES));
   out.authorKeyLen = static_cast<uint8_t>(std::min<size_t>(out.authorKeyLen, CLIX_AUTHOR_KEY_BYTES));
-  if (out.metadataStatus > CLIX_METADATA_FAILED) return false;
+  // Validate the known status bits WITHOUT clearing SERIES_READ: the builder's
+  // reuse gate compares the full byte for exact equality, so stripping it here
+  // would re-parse every healthy EPUB on every rebuild.
+  if ((out.metadataStatus & ~CLIX_METADATA_SERIES_READ) > CLIX_METADATA_FAILED) return false;
   // nameOff is u32 and every reader adds a length to it before comparing against
   // the section size. A forged value near the top of the range wraps that sum and
   // passes the bounds check it was supposed to fail, so it is rejected here
@@ -229,6 +241,14 @@ bool LibraryIndexFile::readTitle(const ClixRecord& record, std::string& out) {
 
 bool LibraryIndexFile::readSourceAuthor(const ClixRecord& record, std::string& out) {
   return readBlobField(record, 2, out);
+}
+
+bool LibraryIndexFile::readSeries(const ClixRecord& record, std::string& name, std::string& indexText) {
+  return readBlobField(record, 3, name) && readBlobField(record, 4, indexText);
+}
+
+bool LibraryIndexFile::readSeriesName(const ClixRecord& record, std::string& name) {
+  return readBlobField(record, 3, name);
 }
 
 bool LibraryIndexFile::readPath(const ClixRecord& record, std::string& out) {

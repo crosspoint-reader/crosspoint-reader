@@ -8,11 +8,13 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#include "TabVisibilityPopup.h"
 #include "activities/UiTabListActivity.h"
 #include "components/OptionPopup.h"
+#include "util/LibraryTabMask.h"
 
 // One Library screen: every indexed book on the card shown by recency, title,
-// or author. The Recent shelf orders by file modification time (when a book
+// author, or series. The Recent shelf orders by file modification time (when a book
 // landed on the card) and pins the recently OPENED books from RecentBooksStore
 // on top, so active reads and fresh arrivals share one list.
 //
@@ -23,7 +25,8 @@
 // Rows render through fui::list on the UiTabListActivity ring (0 = the sort
 // strip, 1..N = the books), which is what brings touch to rows and tabs. Titles
 // wrap to two lines and are ellipsized beyond that; only rows with a long
-// title grow taller.
+// title grow taller. Title, Author, and Series collapse to their group
+// headings; Series rows keep the volume number under a series-name heading.
 //
 // Only the visible window of rows is materialized per render (strings and
 // ListItems for at most one page). The ordinary shelf therefore keeps one page
@@ -47,11 +50,17 @@ class LibraryListActivity final : public UiTabListActivity {
   void swipeDelete(int index) override;
 #endif
   int tabCount() const override;
+  int tabNavCount() const override { return library_tabs::COUNT; }
+  int tabIdAt(int slot) const override;
   int activeTab() const override;
   const char* tabLabel(int index) const override;
   freeink::ui::TabIndicator tabIndicator(int index) const override;
   void onTabAction(int index) override;
+  void onTabBarTrailingAction() override;
   void stepTab(int direction) override;
+  freeink::ui::BitmapRef tabBarTrailingIcon() const override;
+  bool tabBarTrailingFocused() const override;
+  bool tabBarCompactText() const override;
   bool handleCustomInput() override;
   bool handleButtons() override;
   void navigateButtons() override;
@@ -94,6 +103,12 @@ class LibraryListActivity final : public UiTabListActivity {
   void restoreExpandedList();
   void selectTab(int index, bool toggleIfActive);
   void toggleSortDirection();
+  // Visible tab slots, in the fixed Recent/Title/Author/Series order.
+  void rebuildVisibleTabs();
+  bool isTabVisible(int tabId) const;
+  int slotForTab(int tabId) const;
+  void openTabPicker(bool fromGearButton = false);
+  void applyVisibleTabs(uint8_t mask);
   // Sub-screens act on button press, so a button still held when we resume must
   // not also act here. Records what to swallow on the next release.
   void swallowHeldReleases();
@@ -109,7 +124,10 @@ class LibraryListActivity final : public UiTabListActivity {
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
   // (the display title may come from metadata and carry no extension).
-  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr);
+  // seriesName/seriesIndex, when asked for, are read only for index rows;
+  // seriesName alone skips the volume-number blob walk.
+  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr,
+                  std::string* seriesName = nullptr, std::string* seriesIndex = nullptr);
   uint32_t titleInitialFor(int entry);
   bool buildGroupStarts();
   int groupForBook(int bookEntry) const;
@@ -146,12 +164,24 @@ class LibraryListActivity final : public UiTabListActivity {
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;
+  // Visible tab IDs in display order; tabCount() is their count while
+  // activeTabIndex stays the stable tab ID.
+  uint8_t visibleTabIds[library_tabs::COUNT] = {0, 1, 2, 3};  // Recent, Title, Author, Series
+  uint8_t visibleTabCount = library_tabs::COUNT;
+  // The gear is the last stop in the tab-bar focus cycle on button devices.
+  bool tabBarGearFocused = false;
   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
   // One bit per tab; Recent starts descending (newest first).
   uint8_t descendingTabs = 1u << 0;
   // Set when the walk finished but the sort did not, so the screen can say the
   // order is discovery order rather than silently showing a wrong one.
   bool degraded = false;
+  // The installed index has no trustworthy series order; hide the Series tab
+  // without disabling the sorts that did build successfully.
+  bool seriesUnavailable = false;
+  // Reopening the index after a settings save or refresh failed. Keep the
+  // refresh path available instead of pretending the sort is degraded.
+  bool indexOpenFailed = false;
 
   // Rows surviving the current query, as positions in the active sort order.
   // Empty query means no filtering and this owns no allocation, so the ordinary
@@ -164,9 +194,9 @@ class LibraryListActivity final : public UiTabListActivity {
   uint16_t filteredCount = 0;
   bool filterFailed = false;
 
-  // One start row per group. Grouping is only offered for the sorted <=512-book
-  // index, so this fallible allocation is at most 1 KiB and is reused after its
-  // first successful allocation.
+  // One start row per group. Grouping is only offered for the sorted index, so
+  // this fallible allocation is at most 8 KiB at the 4,096-book format cap and
+  // is reused after its first successful allocation.
   std::unique_ptr<uint16_t[]> groupStarts;
   uint16_t groupCapacity = 0;
   uint16_t groupCount = 0;
@@ -196,4 +226,5 @@ class LibraryListActivity final : public UiTabListActivity {
   // Row options modal (Recent long-press menu); owned here so it outlives the
   // touch event that opened it.
   OptionPopup optionPopup;
+  TabVisibilityPopup tabVisibilityPopup;
 };

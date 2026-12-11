@@ -2,8 +2,8 @@
 
 // Builds the CLX1 index by walking the SD card once.
 //
-// The walk derives filename fallbacks and can read title and author metadata from
-// EPUBs. Fresh metadata is reused from the previous index.
+// The walk derives filename fallbacks and can read title, author, and series
+// metadata from EPUBs. Fresh metadata is reused from the previous index.
 //
 // Shape of the build, and why:
 //
@@ -55,6 +55,7 @@ struct BuildStats {
   uint16_t metadataReused = 0;
   bool indexReplaced = false;
   bool ranksDegraded = false;
+  bool seriesDegraded = false;
   bool dedupDegraded = false;
 };
 

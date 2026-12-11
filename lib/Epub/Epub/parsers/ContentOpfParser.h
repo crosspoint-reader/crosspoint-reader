@@ -107,6 +107,9 @@ class ContentOpfParser final : public Print {
   ~ContentOpfParser() override;
 
   bool setup();
+  // True once the metadata section has been parsed to its end. A truncated or
+  // malformed OPF that still reaches the stream's EOF leaves this false.
+  bool metadataParsed() const { return metadataComplete; }
 
   size_t write(uint8_t) override;
   size_t write(const uint8_t* buffer, size_t size) override;

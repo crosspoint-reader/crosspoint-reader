@@ -683,3 +683,6 @@ STR_TAPS_AND_GESTURES: "Tocs i gestos"
 STR_PAGE_TURN_LONG_PRESS: "Pulsació llarga en passar pàgina"
 
 STR_POWER_DOUBLE_CLICK: "Doble pulsació"
+STR_LIBRARY_NO_SERIES: "Sense sèrie"
+STR_LIBRARY_TAB_SERIES: "Sèrie"
+STR_LIBRARY_VISIBLE_TABS: "Pestanyes visibles"

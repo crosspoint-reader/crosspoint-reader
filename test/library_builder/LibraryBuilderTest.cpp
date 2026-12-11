@@ -300,10 +300,455 @@ TEST_F(LibraryBuilderTest, XtcTitleAndAuthorComeFromTheFile) {
     ASSERT_TRUE(index.readAuthor(record, author));
     EXPECT_EQ(title, bookMetadata[path].title);
     EXPECT_EQ(author, bookMetadata[path].author);
+    EXPECT_EQ(record.metadataStatus, CLIX_METADATA_EXTRACTED);
+    std::string seriesName;
+    std::string seriesIndex;
+    ASSERT_TRUE(index.readSeries(record, seriesName, seriesIndex));
+    EXPECT_TRUE(seriesName.empty());
+    EXPECT_TRUE(seriesIndex.empty());
     (path == "/Comics/one.xtc" ? sawXtc : sawXtch) = true;
   }
   EXPECT_TRUE(sawXtc);
   EXPECT_TRUE(sawXtch);
+}
+
+TEST_F(LibraryBuilderTest, FailedXtcMetadataIsRecordedAsFailed) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/bad.xtc");
+  bookMetadata["/bad.xtc"].success = false;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::TitleAsc, 0), record));
+  EXPECT_EQ(record.metadataStatus, CLIX_METADATA_FAILED);
+}
+
+TEST_F(LibraryBuilderTest, CachedBookSeriesIsFetchedByOneMetadataRead) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/a.epub");
+  bookMetadata["/a.epub"] = {"Cached", "Author", true, "Alpha", 2.0f, true};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(stats.parsed, 1);
+  EXPECT_EQ(fake::syncParses, 1u);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::TitleAsc, 0), record));
+  EXPECT_EQ(record.metadataStatus, CLIX_METADATA_EXTRACTED | CLIX_METADATA_SERIES_READ);
+  std::string name;
+  std::string number;
+  ASSERT_TRUE(index.readSeries(record, name, number));
+  EXPECT_EQ(name, "Alpha");
+  EXPECT_EQ(number, "2");
+}
+
+TEST_F(LibraryBuilderTest, CachedBookSeriesReadFailureIsRetried) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/a.epub");
+  bookMetadata["/a.epub"] = {"Cached", "Author", true, "Alpha", 2.0f, true, false};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::TitleAsc, 0), record));
+  EXPECT_EQ(record.metadataStatus, CLIX_METADATA_EXTRACTED);
+  index.close();
+
+  fake::parses = 0;
+  fake::syncParses = 0;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 1u);
+  EXPECT_EQ(fake::syncParses, 1u);
+  EXPECT_EQ(stats.metadataReused, 0);
+}
+
+TEST_F(LibraryBuilderTest, SeriesAllocationFailureFallsBackToTitleOrder) {
+  fake::reset();
+  bookMetadata.clear();
+  for (unsigned i = 0; i < 32; i++) {
+    const std::string path = "/s" + numbered("", i) + ".epub";
+    fake::add(path);
+    // Reverse the titles so the successful series order (by index) differs from
+    // title order; the assertion below can only pass on the identity fallback.
+    bookMetadata[path] = {"Title " + numbered("", 31 - i), "Author", true, "Alpha", static_cast<float>(i)};
+  }
+  // The series key array is the 15th checked allocation in this build; the
+  // preceding 14 all succeed.
+  fake::failAlloc = 14;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_TRUE(fake::failureTriggered);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.seriesDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_TRUE(index.seriesDegraded());
+  ASSERT_EQ(index.bookCount(), 32u);
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), pathAt(index, SortOrder::TitleAsc, row)) << row;
+  }
+}
+
+TEST_F(LibraryBuilderTest, SeriesDescendingAllocationFailureFallsBackToRecordOrder) {
+  fake::reset();
+  bookMetadata.clear();
+  for (unsigned i = 0; i < 32; i++) {
+    const std::string path = "/s" + numbered("", i) + ".epub";
+    fake::add(path);
+    // Title order equals series order, so the old reverse fallback would differ
+    // from the identity/record-order fallback this test checks.
+    bookMetadata[path] = {"Title " + numbered("", i), "Author", true, "Alpha", static_cast<float>(i)};
+  }
+  // The descending order array is the 16th checked allocation in this build.
+  fake::failAlloc = 15;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_TRUE(fake::failureTriggered);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.seriesDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_TRUE(index.seriesDegraded());
+  ASSERT_EQ(index.bookCount(), 32u);
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), pathAt(index, SortOrder::TitleAsc, row)) << row;
+  }
+}
+
+TEST_F(LibraryBuilderTest, DescendingKeepsPunctuationSeriesAndNoSeriesSeparate) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/p1.epub");
+  fake::add("/p2.epub");
+  fake::add("/x.epub");
+  bookMetadata["/p1.epub"] = {"Punctuation One", "Author", true, "!!!", 1.0f};
+  bookMetadata["/p2.epub"] = {"Punctuation Two", "Author", true, "!!!", 2.0f};
+  bookMetadata["/x.epub"] = {"Standalone", "Author", true};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/p1.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/p2.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 2), "/x.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 0), "/x.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 1), "/p2.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 2), "/p1.epub");
+}
+
+TEST_F(LibraryBuilderTest, NoSeriesLibraryDoesNotAllocateSeriesKeys) {
+  fake::reset();
+  for (unsigned i = 0; i < 32; i++) fake::add("/b" + numbered("", i) + ".txt");
+  // Without the anySeries gate the series array would be the 15th allocation
+  // and this would degrade the whole index.
+  fake::failAlloc = 14;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_FALSE(fake::failureTriggered);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+}
+
+TEST_F(LibraryBuilderTest, SeriesOrderIsNumericWithNoIndexAndNoSeriesRules) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/b.epub");
+  fake::add("/f.epub");
+  fake::add("/e.epub");
+  fake::add("/d.epub");
+  fake::add("/a.epub");
+  fake::add("/c.epub");
+  bookMetadata["/b.epub"] = {"Alpha One", "Author A", true, "Alpha", 1.0f};
+  bookMetadata["/f.epub"] = {"Alpha Ten", "Author A", true, "Alpha", 10.0f};
+  bookMetadata["/e.epub"] = {"Alpha Untitled", "Author A", true, "Alpha", std::nullopt};
+  bookMetadata["/d.epub"] = {"Beta One", "Author B", true, "Beta", 1.5f};
+  bookMetadata["/a.epub"] = {"Beta Two", "Author B", true, "Beta", 2.0f};
+  bookMetadata["/c.epub"] = {"Charlie", "Author C", true};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_FALSE(stats.seriesDegraded);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_FALSE(index.seriesDegraded());
+  const char* ascending[] = {"/b.epub", "/f.epub", "/e.epub", "/d.epub", "/a.epub", "/c.epub"};
+  // Descending reverses series groups and numbered volumes, but an unnumbered
+  // volume stays after its numbered volumes; the no-series group comes first.
+  const char* descending[] = {"/c.epub", "/a.epub", "/d.epub", "/f.epub", "/b.epub", "/e.epub"};
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), ascending[row]) << row;
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), descending[row]) << row;
+  }
+
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, 0), record));
+  std::string name;
+  std::string number;
+  ASSERT_TRUE(index.readSeries(record, name, number));
+  EXPECT_EQ(name, "Alpha");
+  EXPECT_EQ(number, "1");
+}
+
+TEST_F(LibraryBuilderTest, SeriesIndexZeroAndNegativeSortNumerically) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/z0.epub");
+  fake::add("/zn.epub");
+  fake::add("/z1.epub");
+  bookMetadata["/z0.epub"] = {"Zero", "Author", true, "Alpha", 0.0f};
+  bookMetadata["/zn.epub"] = {"Negative", "Author", true, "Alpha", -1.0f};
+  bookMetadata["/z1.epub"] = {"One", "Author", true, "Alpha", 1.0f};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/zn.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/z0.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 2), "/z1.epub");
+
+  const char* numbers[] = {"-1", "0", "1"};
+  for (uint16_t row = 0; row < 3; row++) {
+    ClixRecord record{};
+    ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, row), record));
+    std::string name;
+    std::string number;
+    ASSERT_TRUE(index.readSeries(record, name, number));
+    EXPECT_EQ(name, "Alpha");
+    EXPECT_EQ(number, numbers[row]);
+  }
+}
+
+TEST_F(LibraryBuilderTest, SharedLongSeriesPrefixDoesNotInterleaveVolumes) {
+  fake::reset();
+  bookMetadata.clear();
+  for (unsigned volume = 1; volume <= 3; volume++) {
+    const std::string chronicles = "/c" + numbered("", volume) + ".epub";
+    const std::string cipher = "/p" + numbered("", volume) + ".epub";
+    fake::add(chronicles);
+    fake::add(cipher);
+    bookMetadata[chronicles] = {"Chronicles " + numbered("", volume), "Author", true, "The Lantern Coast Chronicles",
+                                static_cast<float>(volume)};
+    bookMetadata[cipher] = {"Cipher " + numbered("", volume), "Author", true, "The Lantern Coast Cipher",
+                            static_cast<float>(volume)};
+  }
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 6u);
+  std::vector<std::string> order;
+  order.reserve(index.bookCount());
+  for (uint16_t row = 0; row < index.bookCount(); row++) order.push_back(pathAt(index, SortOrder::SeriesAsc, row));
+
+  const auto firstOf = [&order](const char* first) {
+    return std::find(order.begin(), order.end(), first) - order.begin();
+  };
+  const auto chroniclesFirst = firstOf("/c0001.epub");
+  const auto cipherFirst = firstOf("/p0001.epub");
+  EXPECT_EQ(chroniclesFirst, 0);
+  EXPECT_EQ(cipherFirst, 3);
+  for (unsigned volume = 1; volume <= 3; volume++) {
+    EXPECT_EQ(order[static_cast<size_t>(chroniclesFirst + volume - 1)], "/c" + numbered("", volume) + ".epub");
+    EXPECT_EQ(order[static_cast<size_t>(cipherFirst + volume - 1)], "/p" + numbered("", volume) + ".epub");
+  }
+}
+
+TEST_F(LibraryBuilderTest, SeriesFractionalVolumesSortNumericallyInShuffledOrder) {
+  fake::reset();
+  bookMetadata.clear();
+  struct Volume {
+    const char* path;
+    float value;
+  };
+  const Volume volumes[] = {
+      {"/v3.epub", 3.0f}, {"/v01.epub", 0.1f}, {"/v4.epub", 4.0f},
+      {"/v1.epub", 1.0f}, {"/v35.epub", 3.5f}, {"/v2.epub", 2.0f},
+  };
+  for (const Volume& volume : volumes) {
+    fake::add(volume.path);
+    bookMetadata[volume.path] = {"Lantern Coast", "Rowan Hale", true, "Lantern Coast", volume.value};
+  }
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 6u);
+  const char* ascending[] = {"/v01.epub", "/v1.epub", "/v2.epub", "/v3.epub", "/v35.epub", "/v4.epub"};
+  const char* descending[] = {"/v4.epub", "/v35.epub", "/v3.epub", "/v2.epub", "/v1.epub", "/v01.epub"};
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), ascending[row]) << row;
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), descending[row]) << row;
+  }
+
+  const auto numberAt = [&index](const uint16_t row) {
+    ClixRecord record{};
+    EXPECT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, row), record));
+    std::string name;
+    std::string number;
+    EXPECT_TRUE(index.readSeries(record, name, number));
+    EXPECT_EQ(name, "Lantern Coast");
+    return number;
+  };
+  EXPECT_EQ(numberAt(0), "0.1");
+  EXPECT_EQ(numberAt(4), "3.5");
+}
+
+TEST_F(LibraryBuilderTest, SeriesIndexTextKeepsCloseDistinctValues) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/a.epub");
+  fake::add("/b.epub");
+  bookMetadata["/a.epub"] = {"Alpha", "Rowan Hale", true, "Lantern Coast", 1.0000001f};
+  bookMetadata["/b.epub"] = {"Beta", "Rowan Hale", true, "Lantern Coast", 1.0000002f};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/a.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 0), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 1), "/a.epub");
+
+  const auto numberAt = [&index](const uint16_t row) {
+    ClixRecord record{};
+    EXPECT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, row), record));
+    std::string name;
+    std::string number;
+    EXPECT_TRUE(index.readSeries(record, name, number));
+    EXPECT_EQ(name, "Lantern Coast");
+    return number;
+  };
+  const std::string first = numberAt(0);
+  const std::string second = numberAt(1);
+  EXPECT_FALSE(first.empty());
+  EXPECT_FALSE(second.empty());
+  EXPECT_NE(first, second);
+}
+
+TEST_F(LibraryBuilderTest, SeriesDescendingKeepsTitleOrderWithinEqualVolumes) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/b.epub");
+  fake::add("/a.epub");
+  bookMetadata["/a.epub"] = {"Alpha", "Rowan Hale", true, "Lantern Coast", 2.0f};
+  bookMetadata["/b.epub"] = {"Beta", "Rowan Hale", true, "Lantern Coast", 2.0f};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/a.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 0), "/a.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, 1), "/b.epub");
+}
+
+TEST_F(LibraryBuilderTest, DegradedSeriesIndexRetriesAfterMemoryRecovers) {
+  fake::reset();
+  bookMetadata.clear();
+  for (unsigned i = 0; i < 32; i++) {
+    const std::string path = "/s" + numbered("", i) + ".epub";
+    fake::add(path);
+    bookMetadata[path] = {"Title " + numbered("", 31 - i), "Rowan Hale", true, "Lantern Coast", static_cast<float>(i)};
+  }
+  fake::failAlloc = 14;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_TRUE(fake::failureTriggered);
+  EXPECT_TRUE(stats.seriesDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+
+  fake::failAlloc = -1;
+  fake::failureTriggered = false;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_FALSE(fake::failureTriggered);
+  EXPECT_FALSE(stats.seriesDegraded);
+  EXPECT_FALSE(stats.ranksDegraded);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_FALSE(index.seriesDegraded());
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/s0000.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/s0001.epub");
+}
+
+TEST_F(LibraryBuilderTest, MetadataOffLeavesSeriesEmptyAndOrdersByTitle) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/s2.epub");
+  fake::add("/s1.epub");
+  fake::add("/c.epub");
+  bookMetadata["/s2.epub"] = {"Zulu", "Author", true, "Alpha", 2.0f};
+  bookMetadata["/s1.epub"] = {"Yankee", "Author", true, "Alpha", 1.0f};
+  bookMetadata["/c.epub"] = {"Charlie", "Author", true};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_FALSE(stats.ranksDegraded);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(index.header().metadataEnabled, 0);
+  for (uint16_t ordinal = 0; ordinal < index.bookCount(); ordinal++) {
+    ClixRecord record{};
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    EXPECT_EQ(record.metadataStatus, CLIX_METADATA_NOT_ATTEMPTED);
+    std::string name;
+    std::string number;
+    ASSERT_TRUE(index.readSeries(record, name, number));
+    EXPECT_TRUE(name.empty());
+    EXPECT_TRUE(number.empty());
+  }
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), pathAt(index, SortOrder::TitleAsc, row)) << row;
+  }
+}
+
+TEST_F(LibraryBuilderTest, ChangedSeriesIsReparsedAndReordered) {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/a.epub");
+  fake::add("/b.epub");
+  fake::add("/c.epub");
+  bookMetadata["/a.epub"] = {"Alpha One", "Author", true, "Alpha", 1.0f};
+  bookMetadata["/b.epub"] = {"Alpha Two", "Author", true, "Alpha", 2.0f};
+  bookMetadata["/c.epub"] = {"Beta One", "Author", true, "Beta", 1.0f};
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  fake::parses = 0;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 0u);
+  EXPECT_EQ(stats.metadataReused, 3);
+
+  bookMetadata["/a.epub"].series = "Omega";
+  fake::files["/a.epub"]->time++;
+  fake::parses = 0;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 1u);
+  EXPECT_EQ(stats.metadataReused, 2);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 0), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 1), "/c.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 2), "/a.epub");
 }
 
 TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex) {
@@ -662,6 +1107,9 @@ TEST_F(LibraryBuilderTest, LibrariesPastOldGateAndAtFormatCeilingKeepAllOrders) 
       EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, row), "/book" + numbered("", count - 1 - row) + ".epub")
           << count << ':' << row;
       EXPECT_EQ(pathAt(index, SortOrder::AuthorAsc, row), "/book" + numbered("", authorOrder[row]) + ".epub")
+          << count << ':' << row;
+      // No book has a series, so the series permutation is exactly title order.
+      EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), "/book" + numbered("", count - 1 - row) + ".epub")
           << count << ':' << row;
     }
   }

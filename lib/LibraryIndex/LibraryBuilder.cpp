@@ -1,6 +1,7 @@
 #include "LibraryBuilder.h"
 
 #include <Arduino.h>
+#include <AsciiText.h>
 #include <BufferedFile.h>
 #include <Epub.h>
 #include <FsHelpers.h>
@@ -12,8 +13,13 @@
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <optional>
 
 #include "LibraryIndexFile.h"
 #include "LibraryText.h"
@@ -40,6 +46,8 @@ constexpr size_t NAME_BUF_SIZE = 512;
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
 constexpr size_t STAGE_NAME_BYTES = 255;
 constexpr size_t STAGE_AUTHOR_BYTES = 128;
+constexpr size_t STAGE_SERIES_BYTES = 128;
+constexpr size_t STAGE_SERIES_INDEX_BYTES = 24;
 // A folder path is stored behind one length byte in the folder section.
 constexpr size_t FOLDER_PATH_BYTES = 255;
 struct StagedEntry {
@@ -57,8 +65,48 @@ struct StagedEntry {
   // title on the other.
   uint8_t titleLen;
   char title[STAGE_NAME_BYTES];
+  // Series metadata. The display name is kept separate from the canonical
+  // number text so a later rebuild can reconstruct the numeric sort key. The
+  // full fold is stored so the sort can refine distinct series that share their
+  // first 16 bytes without re-folding on the device.
+  uint8_t seriesLen;
+  char series[STAGE_SERIES_BYTES];
+  uint8_t seriesFoldLen;
+  char seriesFold[STAGE_SERIES_BYTES];
+  uint8_t seriesIndexLen;
+  char seriesIndex[STAGE_SERIES_INDEX_BYTES];
+  float seriesIndexValue;  // +INFINITY when absent
 };
 constexpr size_t STAGE_STRIDE = sizeof(StagedEntry);
+
+std::optional<float> parseSeriesIndexText(const std::string& text);
+
+// Canonical on-disk number text. Prefer %.6g for compact common values like
+// "3.5" and "10"; if that would not round-trip to the same float, use %.9g,
+// which is sufficient for every finite float. A value >= 1e6 renders in
+// exponent form, which is parseable and absurd for a real series.
+std::string formatSeriesIndexText(const float value) {
+  char text[STAGE_SERIES_INDEX_BYTES];
+  int written = snprintf(text, sizeof(text), "%.6g", value);
+  if (written > 0) {
+    const std::string compact(text, std::min<size_t>(static_cast<size_t>(written), sizeof(text) - 1));
+    if (parseSeriesIndexText(compact) == value) return compact;
+  }
+  written = snprintf(text, sizeof(text), "%.9g", value);
+  return written > 0 ? std::string(text, std::min<size_t>(static_cast<size_t>(written), sizeof(text) - 1))
+                     : std::string();
+}
+
+// The on-disk text is the single source of truth for both display and order.
+std::optional<float> parseSeriesIndexText(const std::string& text) {
+  if (text.empty()) return std::nullopt;
+  char* end = nullptr;
+  const float parsed = strtof(text.c_str(), &end);
+  if (end == text.c_str()) return std::nullopt;
+  while (isAsciiWhitespace(*end)) ++end;
+  if (*end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+  return parsed;
+}
 
 // Sort array element. Holding a 12-byte key prefix rather than the whole fold
 // keeps this at 14 bytes per book; ties fall back to the ordinal, so the order
@@ -81,6 +129,23 @@ static_assert(sizeof(SpellingSlot) <= 136, "spelling vote scratch grew unexpecte
 bool sortKeyLess(const SortKey& a, const SortKey& b) {
   const int cmp = memcmp(a.key, b.key, sizeof(a.key));
   if (cmp != 0) return cmp < 0;
+  return a.ordinal < b.ordinal;
+}
+
+// Series order key. 24 bytes at the 4,096-book ceiling is 98,304 bytes, and it
+// is allocated only after the author, spelling, arrival, and canonical arrays
+// have been released.
+struct SeriesSortKey {
+  char key[16];
+  float index;       // +infinity when the series has no number
+  uint16_t ordinal;  // record position, which is also the title position
+};
+static_assert(sizeof(SeriesSortKey) == 24, "SeriesSortKey must stay at 24 bytes");
+
+bool seriesKeyLess(const SeriesSortKey& a, const SeriesSortKey& b) {
+  const int cmp = memcmp(a.key, b.key, sizeof(a.key));
+  if (cmp != 0) return cmp < 0;
+  if (a.index != b.index) return a.index < b.index;
   return a.ordinal < b.ordinal;
 }
 
@@ -291,6 +356,9 @@ struct WalkState {
   LibraryIndexFile* previous = nullptr;
   BuildStats* stats = nullptr;
   uint16_t enriched = 0;
+  // A no-series library (including every metadata-off build) needs no 98 KB
+  // series key array; the identity permutation is already title order.
+  bool anySeries = false;
   HalFile folders;  // folder section, staged separately then copied in
   // Books the previous index knew. Empty on a first build, in which case every
   // book is new and gets a fresh firstSeen.
@@ -330,6 +398,8 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   // and a name pulled out of one by pattern is a guess wearing a fact's clothes.
   std::string title = stemOf(name);
   std::string author;
+  std::string seriesName;
+  std::string seriesIndexText;
   bool titleFromBook = false;
   bool authorFromBook = false;
 
@@ -337,8 +407,14 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   const int priorIndex = findPrior(st, entry.pathHash);
 
   const bool isXtc = FsHelpers::hasXtcExtension(name);
-  const bool extractionExpected = st.readMetadata && (FsHelpers::hasEpubExtension(name) || isXtc);
-  const uint8_t expectedStatus = extractionExpected ? CLIX_METADATA_EXTRACTED : CLIX_METADATA_NOT_ATTEMPTED;
+  const bool isEpub = FsHelpers::hasEpubExtension(name);
+  const bool extractionExpected = st.readMetadata && (isEpub || isXtc);
+  // A healthy EPUB carries the series-read bit; XTC has no series metadata, and
+  // a metadata-disabled build attempts nothing. The reuse gate compares the full
+  // byte, so a failed series read is retried on the next rebuild.
+  const uint8_t expectedStatus =
+      extractionExpected ? (isEpub ? (CLIX_METADATA_EXTRACTED | CLIX_METADATA_SERIES_READ) : CLIX_METADATA_EXTRACTED)
+                         : CLIX_METADATA_NOT_ATTEMPTED;
   bool reuseMetadata = false;
   ClixRecord priorRecord{};
   if (priorIndex >= 0) {
@@ -361,6 +437,18 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
     if (!hasBookTitle && st.previous->ioFailed()) {
       st.failed = true;
       return false;
+    }
+    if (isEpub && extractionExpected) {
+      std::string priorSeries;
+      std::string priorIndexText;
+      if (!st.previous->readSeries(priorRecord, priorSeries, priorIndexText)) {
+        st.failed = true;
+        return false;
+      }
+      if (!priorSeries.empty()) {
+        seriesName = std::move(priorSeries);
+        seriesIndexText = std::move(priorIndexText);
+      }
     }
     entry.record = priorRecord;
     authorFromBook = !author.empty();
@@ -387,20 +475,38 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
       if (loaded) {
         bookTitle = xtc.getTitle();
         author = xtc.getAuthor();
+        // XTC has no series metadata; the series-read bit stays clear.
+        entry.record.metadataStatus = CLIX_METADATA_EXTRACTED;
+      } else {
+        entry.record.metadataStatus = CLIX_METADATA_FAILED;
       }
     } else {
       Epub epub(fullPath, CACHE_DIR);
-      loaded = epub.loadMetadata(bookTitle, author);
+      Epub::SyncMetadata sync;
+      loaded = epub.loadMetadata(bookTitle, author, &sync);
+      // An opened book answers title/author from book.bin, which has no series.
+      // One metadata-only OPF read fills that gap; failure is not fatal because
+      // the cached title/author remain valid.
+      if (loaded && isEpub && !sync.seriesKnown) {
+        epub.loadSyncMetadata(sync);
+      }
+      if (loaded) {
+        entry.record.metadataStatus =
+            CLIX_METADATA_EXTRACTED | ((isEpub && sync.seriesKnown) ? CLIX_METADATA_SERIES_READ : 0);
+        if (isEpub && sync.seriesKnown && !sync.series.empty()) {
+          seriesName = sync.series;
+          if (sync.seriesIndex) seriesIndexText = formatSeriesIndexText(*sync.seriesIndex);
+        }
+      } else {
+        entry.record.metadataStatus = CLIX_METADATA_FAILED;
+      }
     }
     if (loaded) {
-      entry.record.metadataStatus = CLIX_METADATA_EXTRACTED;
       if (!bookTitle.empty()) {
         title = std::move(bookTitle);
         titleFromBook = true;
       }
       authorFromBook = !author.empty();
-    } else {
-      entry.record.metadataStatus = CLIX_METADATA_FAILED;
     }
     if (!titleFromBook && !authorFromBook) LOG_DBG("LIBIDX", "no metadata for %s", fullPath.c_str());
   }
@@ -457,6 +563,37 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   const std::string displayAuthor = cleanPersonName(author);
   entry.authorLen = static_cast<uint8_t>(std::min(displayAuthor.size(), STAGE_AUTHOR_BYTES));
   memcpy(entry.author, displayAuthor.data(), entry.authorLen);
+
+  // Finalize the series fields for EVERY record, including books without one.
+  // The staging entry was zeroed, so the +infinity value must be assigned
+  // unconditionally or a no-series book would sort ahead of every series.
+  const std::string_view trimmedSeries = trimAsciiWhitespace(seriesName);
+  if (trimmedSeries.size() != seriesName.size()) seriesName.assign(trimmedSeries);
+  entry.seriesIndexValue = std::numeric_limits<float>::infinity();
+  if (!seriesName.empty()) {
+    const size_t nameBytes = std::min(seriesName.size(), STAGE_SERIES_BYTES);
+    entry.seriesLen = static_cast<uint8_t>(utf8SafeTruncateBuffer(seriesName.data(), static_cast<int>(nameBytes)));
+    memcpy(entry.series, seriesName.data(), entry.seriesLen);
+
+    const std::string seriesFold = fold(std::string_view(entry.series, static_cast<size_t>(entry.seriesLen)));
+    const size_t foldBytes = std::min(seriesFold.size(), STAGE_SERIES_BYTES);
+    entry.seriesFoldLen = static_cast<uint8_t>(utf8SafeTruncateBuffer(seriesFold.data(), static_cast<int>(foldBytes)));
+    memcpy(entry.seriesFold, seriesFold.data(), entry.seriesFoldLen);
+
+    entry.seriesIndexLen = static_cast<uint8_t>(std::min(seriesIndexText.size(), STAGE_SERIES_INDEX_BYTES));
+    memcpy(entry.seriesIndex, seriesIndexText.data(), entry.seriesIndexLen);
+    if (entry.seriesIndexLen > 0) {
+      entry.seriesIndexValue = parseSeriesIndexText(std::string(entry.seriesIndex, entry.seriesIndexLen))
+                                   .value_or(std::numeric_limits<float>::infinity());
+    }
+  } else {
+    // An index without a series name is meaningless and must not create a
+    // number-only row.
+    entry.seriesLen = 0;
+    entry.seriesFoldLen = 0;
+    entry.seriesIndexLen = 0;
+  }
+  if (entry.seriesLen > 0) st.anySeries = true;
 
   st.stageOut->write(&entry, STAGE_STRIDE);
   st.books++;
@@ -585,7 +722,7 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
 // truth.
 uint32_t blobBytesFor(const StagedEntry& entry, const StagedEntry& canonical) {
   return sizeof(entry.pathHash) + entry.record.nameLen + 1u + canonical.authorLen + 1u + entry.titleLen + 1u +
-         entry.authorLen;
+         entry.authorLen + 1u + entry.seriesLen + 1u + entry.seriesIndexLen;
 }
 
 bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order, const uint16_t* resolvedFirstSeen,
@@ -985,8 +1122,18 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // bytes in the buffer, so the emit would write a duplicate row — and since the
   // duplicate is internally consistent, written == selfSize still holds and the
   // corrupt index would pass validation.
-  const auto fetch = [&readStageAt](const uint16_t stagingIndex, StagedEntry& dest) {
-    return readStageAt(static_cast<uint64_t>(stagingIndex) * STAGE_STRIDE, &dest, STAGE_STRIDE);
+  const auto fetch = [&readStageAt, &ioFailed](const uint16_t stagingIndex, StagedEntry& dest) {
+    if (!readStageAt(static_cast<uint64_t>(stagingIndex) * STAGE_STRIDE, &dest, STAGE_STRIDE)) return false;
+    // The stage is builder-written, but a damaged sector must not turn a corrupt
+    // field length into an out-of-bounds blob write later.
+    if (dest.seriesLen > STAGE_SERIES_BYTES || dest.seriesFoldLen > STAGE_SERIES_BYTES ||
+        dest.seriesIndexLen > STAGE_SERIES_INDEX_BYTES) {
+      LOG_ERR("LIBIDX", "staging series lengths invalid: %u/%u/%u", static_cast<unsigned>(dest.seriesLen),
+              static_cast<unsigned>(dest.seriesFoldLen), static_cast<unsigned>(dest.seriesIndexLen));
+      ioFailed = true;
+      return false;
+    }
+    return true;
   };
 
   const auto canonicalEntry = [&](const uint16_t titlePosition) -> const StagedEntry* {
@@ -1000,8 +1147,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     serviceBuilder(serviceUnits);
     if (!fetch(order[i], entry)) break;
     entry.record.nameOff = nameCursor;
-    // The blob holds the path hash, basename, chosen author spelling, title, and
-    // source author spelling used by later rebuilds.
+    // The blob holds the path hash, basename, chosen author spelling, title,
+    // source author spelling, series name, and series index text.
     // Keeping them adjacent means no second offset has to live in the record.
     const auto* chosen = canonicalEntry(i);
     if (!chosen) break;
@@ -1021,6 +1168,12 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     const uint16_t ordinal = arrivalOrder[k];
     put(&ordinal, sizeof(ordinal));
   }
+  // These three arrays are finished. Release them before the name blobs and the
+  // 98 KB series key array so their peak never coexists with it. canonicalFrom
+  // must stay until the blob writer has chosen each book's author spelling.
+  authorSort.reset();
+  spellingScratch.reset();
+  arrivalOrder.reset();
   padTo(header.nameStart);
 
   uint32_t blobWritten = 0;
@@ -1038,11 +1191,180 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     if (entry.titleLen > 0) put(entry.title, entry.titleLen);
     put(&entry.authorLen, 1);
     if (entry.authorLen > 0) put(entry.author, entry.authorLen);
+    put(&entry.seriesLen, 1);
+    if (entry.seriesLen > 0) put(entry.series, entry.seriesLen);
+    put(&entry.seriesIndexLen, 1);
+    if (entry.seriesIndexLen > 0) put(entry.seriesIndex, entry.seriesIndexLen);
     blobWritten += blobBytesFor(entry, *chosen);
   }
   header.nameLen = blobWritten;
   header.selfSize = header.nameStart + blobWritten;
-  stage.close();
+
+  // The blob writer needed canonicalFrom for the chosen author spelling. The
+  // series sort is the next large allocation, so release the last array first.
+  canonicalFrom.reset();
+
+  // --- series order ---------------------------------------------------------
+  //
+  // The series permutation lives between arrival and the name blobs in the
+  // layout, but is computed and written only now so the 98 KB key array never
+  // coexists with the author/arrival/canonical arrays. The staging handle stays
+  // open for the equal-prefix refinement below; it is closed once the sort has
+  // read every fold it needs.
+  std::unique_ptr<SeriesSortKey[]> seriesOrder;
+  std::unique_ptr<uint16_t[]> seriesDescOrder;
+  if (n > 1 && st.anySeries && rankable) {
+    LOG_DBG("LIBIDX", "series sort alloc: %u bytes, heap %u, max block %u",
+            static_cast<unsigned>(n * sizeof(SeriesSortKey)), static_cast<unsigned>(ESP.getFreeHeap()),
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    seriesOrder = makeUniqueNoThrow<SeriesSortKey[]>(n);
+  }
+  if (n > 1 && st.anySeries && rankable && !seriesOrder) {
+    LOG_ERR("LIBIDX", "series sort alloc failed; series view degraded to record order");
+    stats.seriesDegraded = true;
+  }
+
+  if (seriesOrder) {
+    for (uint16_t i = 0; i < n; i++) {
+      serviceBuilder(serviceUnits);
+      if (!fetch(order[i], entry)) break;
+      if (entry.seriesLen == 0) {
+        memset(seriesOrder[i].key, 0xFF, sizeof(seriesOrder[i].key));
+      } else {
+        memset(seriesOrder[i].key, 0, sizeof(seriesOrder[i].key));
+        memcpy(seriesOrder[i].key, entry.seriesFold, std::min<size_t>(entry.seriesFoldLen, sizeof(seriesOrder[i].key)));
+      }
+      const float seriesIndex = entry.seriesIndexValue;
+      seriesOrder[i].index = std::isfinite(seriesIndex) ? seriesIndex : std::numeric_limits<float>::infinity();
+      seriesOrder[i].ordinal = i;
+    }
+
+    if (!ioFailed) {
+      if (n > 1) {
+        delay(1);
+        std::sort(seriesOrder.get(), seriesOrder.get() + n, seriesKeyLess);
+        delay(1);
+      }
+
+      // A 16-byte prefix alone interleaves distinct series that share it (for
+      // example "The Chronicles of Narnia" and "The Chronicles of Prydain").
+      // Refine every tied run by the next 16 bytes of the full stored fold,
+      // recursing until the run splits or the stored 128 bytes are exhausted.
+      // The parent run already proved the preceding bytes equal, so the same
+      // comparator is exact at every level. Stack depth is at most 8.
+      const auto refineSeries = [&](auto&& self, const uint16_t begin, const uint16_t end,
+                                    const uint16_t offset) -> bool {
+        if (end - begin <= 1 || offset >= STAGE_SERIES_BYTES) return true;
+        // The no-series run is all 0xFF and already in title order.
+        if (static_cast<unsigned char>(seriesOrder[begin].key[0]) == 0xFF) return true;
+
+        uint16_t maxFoldLen = 0;
+        for (uint16_t k = begin; k < end; k++) {
+          serviceBuilder(serviceUnits);
+          const uint16_t src = order[seriesOrder[k].ordinal];
+          const uint64_t base = static_cast<uint64_t>(src) * STAGE_STRIDE;
+          uint8_t foldLen = 0;
+          if (!readStageAt(base + offsetof(StagedEntry, seriesFoldLen), &foldLen, sizeof(foldLen))) return false;
+          maxFoldLen = std::max<uint16_t>(maxFoldLen, foldLen);
+          memset(seriesOrder[k].key, 0, sizeof(seriesOrder[k].key));
+          if (offset < foldLen) {
+            const size_t want = std::min<size_t>(sizeof(seriesOrder[k].key), static_cast<size_t>(foldLen) - offset);
+            if (!readStageAt(base + offsetof(StagedEntry, seriesFold) + offset, seriesOrder[k].key, want)) return false;
+          }
+        }
+        // Every remaining byte is the zero padding of an identical or fully
+        // compared name; the parent run already left them in title order.
+        if (offset >= maxFoldLen) return true;
+        std::sort(seriesOrder.get() + begin, seriesOrder.get() + end, seriesKeyLess);
+
+        uint16_t runStart = begin;
+        while (runStart < end) {
+          uint16_t runEnd = runStart + 1;
+          while (runEnd < end &&
+                 memcmp(seriesOrder[runEnd].key, seriesOrder[runStart].key, sizeof(seriesOrder[runStart].key)) == 0) {
+            serviceBuilder(serviceUnits);
+            runEnd++;
+          }
+          if (runEnd - runStart > 1 && !self(self, runStart, runEnd, static_cast<uint16_t>(offset + 16))) return false;
+          runStart = runEnd;
+        }
+        return true;
+      };
+
+      uint16_t runStart = 0;
+      while (runStart < n) {
+        uint16_t runEnd = runStart + 1;
+        while (runEnd < n &&
+               memcmp(seriesOrder[runEnd].key, seriesOrder[runStart].key, sizeof(seriesOrder[runStart].key)) == 0) {
+          serviceBuilder(serviceUnits);
+          runEnd++;
+        }
+        if (runEnd - runStart > 1 && !refineSeries(refineSeries, runStart, runEnd, 16)) break;
+        runStart = runEnd;
+      }
+    }
+  }
+  if (seriesOrder && !ioFailed) {
+    // Descending is not a reversal of ascending: unnumbered volumes must stay
+    // at the end of each series group. Walk the ascending groups and write each
+    // block from the end backwards, numbered volumes descending then unnumbered
+    // in title order. This is one extra 2-byte-per-book array, not a second sort.
+    seriesDescOrder = makeUniqueNoThrow<uint16_t[]>(n);
+    if (!seriesDescOrder) {
+      LOG_ERR("LIBIDX", "series descending alloc failed; series view degraded");
+      stats.seriesDegraded = true;
+    } else {
+      uint16_t descCursor = n;
+      uint16_t groupStart = 0;
+      uint16_t unnumberedStart = n;
+      char previousFold[STAGE_SERIES_BYTES] = {};
+      uint8_t previousFoldLen = 0;
+      bool previousNoSeries = false;
+      bool havePrevious = false;
+      const auto finishGroup = [&](const uint16_t end, const uint16_t numberedEnd) {
+        const uint16_t size = static_cast<uint16_t>(end - groupStart);
+        descCursor = static_cast<uint16_t>(descCursor - size);
+        uint16_t dst = descCursor;
+        // Reverse distinct volume runs, but keep title order within a run of
+        // equal volumes. Ascending uses ordinal as the final tie-break.
+        uint16_t runEnd = numberedEnd;
+        while (runEnd > groupStart) {
+          const float volume = seriesOrder[runEnd - 1].index;
+          uint16_t runStart = static_cast<uint16_t>(runEnd - 1);
+          while (runStart > groupStart && seriesOrder[runStart - 1].index == volume) --runStart;
+          for (uint16_t k = runStart; k < runEnd; ++k) seriesDescOrder[dst++] = seriesOrder[k].ordinal;
+          runEnd = runStart;
+        }
+        for (uint16_t k = numberedEnd; k < end; ++k) seriesDescOrder[dst++] = seriesOrder[k].ordinal;
+      };
+
+      for (uint16_t i = 0; i < n; i++) {
+        serviceBuilder(serviceUnits);
+        if (!fetch(order[seriesOrder[i].ordinal], entry)) break;
+        const bool noSeries = entry.seriesLen == 0;
+        if (!havePrevious) {
+          groupStart = i;
+          unnumberedStart = n;
+          havePrevious = true;
+        } else if (noSeries != previousNoSeries || entry.seriesFoldLen != previousFoldLen ||
+                   memcmp(entry.seriesFold, previousFold, entry.seriesFoldLen) != 0) {
+          finishGroup(i, std::min<uint16_t>(unnumberedStart, i));
+          groupStart = i;
+          unnumberedStart = n;
+        }
+        // Match the sanitized ascending key: any non-finite value is the
+        // no-number marker.
+        if (!std::isfinite(entry.seriesIndexValue) && unnumberedStart == n) unnumberedStart = i;
+        previousNoSeries = noSeries;
+        previousFoldLen = entry.seriesFoldLen;
+        memcpy(previousFold, entry.seriesFold, entry.seriesFoldLen);
+      }
+      if (!ioFailed) finishGroup(n, std::min<uint16_t>(unnumberedStart, n));
+    }
+  }
+
+  const bool seriesSortReady = !ioFailed;
+  if (!stage.close()) ioFailed = true;
 
   // Captured HERE, at the end of the data, and not after the header rewrite
   // below: that rewrite seeks back to 0, so asking afterwards reports 64 — the
@@ -1050,8 +1372,47 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   const uint32_t written = static_cast<uint32_t>(outBuffer.position());
   if (!outBuffer.flush()) ioFailed = true;
 
-  header.flags =
-      (stats.ranksDegraded ? CLIX_FLAG_RANKS_DEGRADED : 0) | (stats.dedupDegraded ? CLIX_FLAG_DEDUP_DEGRADED : 0);
+  // The series area was already zero-filled by padTo(header.nameStart), so
+  // rewriting it here neither changes the file length nor selfSize. An
+  // allocation failure writes the identity permutation, which is title order.
+  if (seriesSortReady && !ioFailed) {
+    const auto writePermutation = [&](const uint32_t offset, const bool descending) {
+      if (ioFailed) return;
+      if (!out.seekSet(offset)) {
+        ioFailed = true;
+        return;
+      }
+      // Bounded stack batch: one SD transaction per 64 bytes instead of one per
+      // book, without a second buffer allocation.
+      uint16_t block[32];
+      size_t blockCount = 0;
+      for (uint16_t k = 0; k < n; k++) {
+        serviceBuilder(serviceUnits);
+        uint16_t ordinal = k;
+        if (descending) {
+          // A failed descending allocation falls back to identity/record order;
+          // a pure reverse would contradict the unnumbered-at-end contract.
+          if (seriesDescOrder) ordinal = seriesDescOrder[k];
+        } else if (seriesOrder) {
+          ordinal = seriesOrder[k].ordinal;
+        }
+        block[blockCount++] = ordinal;
+        if (blockCount == sizeof(block) / sizeof(block[0])) {
+          if (out.write(block, sizeof(block)) != static_cast<int>(sizeof(block))) ioFailed = true;
+          blockCount = 0;
+        }
+      }
+      if (blockCount > 0 &&
+          out.write(block, blockCount * sizeof(block[0])) != static_cast<int>(blockCount * sizeof(block[0])))
+        ioFailed = true;
+    };
+    writePermutation(seriesOrderOffset(header, 0), false);
+    writePermutation(seriesDescOrderOffset(header, 0), true);
+  }
+
+  header.flags = (stats.ranksDegraded ? CLIX_FLAG_RANKS_DEGRADED : 0) |
+                 (stats.seriesDegraded ? CLIX_FLAG_SERIES_DEGRADED : 0) |
+                 (stats.dedupDegraded ? CLIX_FLAG_DEDUP_DEGRADED : 0);
 
   if (!out.seekSet(0)) {
     ioFailed = true;
@@ -1246,8 +1607,8 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && st.books == priorCount && st.reused == priorCount && stats.metadataReused == priorCount &&
-      st.unreadableSkipped == 0) {
+  if (previous.isOpen() && !previous.seriesDegraded() && st.books == priorCount && st.reused == priorCount &&
+      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
