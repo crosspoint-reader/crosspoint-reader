@@ -229,6 +229,30 @@ TEST(ContentOpfParserMetadata, StopsBeforeManifestWithoutOpeningTemporaryStorage
   EXPECT_EQ(Storage.readOpens, 0);
 }
 
+TEST(ContentOpfParserMetadata, ReportsMetadataParsedOnlyAfterMetadataEnds) {
+  const std::string complete =
+      R"(<package xmlns:dc="urn:dc"><metadata><dc:title>Lantern Coast</dc:title></metadata></package>)";
+  ContentOpfParser full("", "", complete.size(), nullptr);
+  ASSERT_TRUE(full.setup());
+  EXPECT_EQ(full.write(reinterpret_cast<const uint8_t*>(complete.data()), complete.size()), complete.size());
+  EXPECT_TRUE(full.metadataParsed());
+
+  const std::string truncated = R"(<package xmlns:dc="urn:dc"><metadata><dc:title>Lantern Coast</dc:title>)";
+  ContentOpfParser partial("", "", truncated.size(), nullptr);
+  ASSERT_TRUE(partial.setup());
+  EXPECT_EQ(partial.write(reinterpret_cast<const uint8_t*>(truncated.data()), truncated.size()), 0u);
+  EXPECT_FALSE(partial.metadataParsed());
+
+  const std::string withManifest = R"(<package xmlns:dc="urn:dc"><metadata>
+    <dc:title>Lantern Coast</dc:title>
+  </metadata><manifest><item id="chapter" href="chapter.xhtml"/></manifest></package>)";
+  ContentOpfParser metadataOnly("/missing-cache", "OPS/", withManifest.size(), nullptr, true);
+  ASSERT_TRUE(metadataOnly.setup());
+  EXPECT_LT(metadataOnly.write(reinterpret_cast<const uint8_t*>(withManifest.data()), withManifest.size()),
+            withManifest.size());
+  EXPECT_TRUE(metadataOnly.metadataParsed());
+}
+
 TEST(ContentOpfParserMetadata, NeverEntersManifestWhenMetadataElementIsMissing) {
   const std::string xml =
       R"(<package><manifest><item id="chapter" href="chapter.xhtml"/></manifest><spine/></package>)";
