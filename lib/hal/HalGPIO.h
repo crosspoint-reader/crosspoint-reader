@@ -103,6 +103,9 @@ class HalGPIO {
   // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // True once since the last call if the touch controller signalled a report
+  // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
+  bool consumeTouchEdge();
   bool hasTouch() const;
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.

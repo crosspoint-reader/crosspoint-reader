@@ -470,14 +470,10 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
   delay(100);
 
-  // Use fast scan so the first responding 2.4 GHz AP is selected immediately.
-  // WIFI_ALL_CHANNEL_SCAN (introduced in #2655) triggers band-steering on
-  // dual-band routers sharing an SSID across 2.4 GHz and 5 GHz: the router
-  // sees the extended probe sequence and redirects the client to 5 GHz, which
-  // the ESP32-C3 cannot join, causing a connection timeout. WIFI_FAST_SCAN
-  // matches the behaviour of the stock Boox firmware and avoids this redirect.
-  WiFi.setScanMethod(WIFI_FAST_SCAN);
-  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SECURITY);
+  // Scan all channels so networks with multiple APs use the strongest matching
+  // BSSID instead of the first match found by the framework's default fast scan.
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
   // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
   uint8_t mac[6] = {};
