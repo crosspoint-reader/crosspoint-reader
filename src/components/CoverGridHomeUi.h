@@ -30,6 +30,7 @@ class CoverGridHomeUi final : public UiAppHost {
   // Thumbs must be generated at the drawn size: rescaling a dithered 1-bit
   // image aliases badly.
   int thumbHeightFor() const;
+  bool hasThumbHeight() const { return thumbHeight > 0; }
   bool takeThumbHeightChanged();
 
  private:

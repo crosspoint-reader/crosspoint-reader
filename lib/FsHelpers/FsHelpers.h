@@ -48,6 +48,9 @@ inline bool hasGifExtension(const String& fileName) {
   return hasGifExtension(std::string_view{fileName.c_str(), fileName.length()});
 }
 
+// Check for an embedded cover image format supported by the cover decoders (.jpg, .jpeg, .png, .gif).
+bool hasSupportedCoverImageExtension(std::string_view fileName);
+
 // Check for .epub extension (case-insensitive)
 bool hasEpubExtension(std::string_view fileName);
 inline bool hasEpubExtension(const String& fileName) {

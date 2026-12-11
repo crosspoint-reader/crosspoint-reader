@@ -10,6 +10,7 @@
 #include <Bitmap.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <ThumbCache.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -25,11 +26,14 @@ void yieldDuringThumbnail(uint8_t& rowsSinceYield) {
 
 bool Xtc::load() {
   LOG_DBG("XTC", "Loading XTC: %s", filepath.c_str());
+  loaded = false;
+  lastError = xtc::XtcError::OK;
 
   // Initialize parser
   parser = makeUniqueNoThrow<xtc::XtcParser>();
   if (!parser) {
     LOG_ERR("XTC", "OOM: XtcParser");
+    lastError = xtc::XtcError::MEMORY_ERROR;
     return false;
   }
 
@@ -37,6 +41,7 @@ bool Xtc::load() {
   xtc::XtcError err = parser->open(filepath.c_str());
   if (err != xtc::XtcError::OK) {
     LOG_ERR("XTC", "Failed to load: %s", xtc::errorToString(err));
+    lastError = err;
     parser.reset();
     return false;
   }
@@ -276,13 +281,51 @@ bool Xtc::generateCoverBmp() const {
   return true;
 }
 
-std::string Xtc::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
-std::string Xtc::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
+bool Xtc::prepareThumbCover() {
+  if (ThumbCache::hasNoCoverMarker(cachePath)) {
+    return false;
+  }
 
-bool Xtc::generateThumbBmp(int height) const {
-  // Already generated
-  if (Storage.exists(getThumbBmpPath(height).c_str())) {
+  if (!loaded && !load()) {
+    if (xtc::isDeterministicFormatError(getLastError())) {
+      ThumbCache::writeNoCoverMarker(cachePath);
+    }
+    return false;
+  }
+
+  if (!parser || parser->getPageCount() == 0) {
+    LOG_ERR("XTC", "No pages in XTC file");
+    ThumbCache::writeNoCoverMarker(cachePath);
+    return false;
+  }
+
+  xtc::PageInfo pageInfo;
+  if (!parser->getPageInfo(0, pageInfo)) {
+    // Page count is already > 0; failure here is a transient SD reopen/read error.
+    LOG_DBG("XTC", "Failed to read first page info");
+    return false;
+  }
+
+  if (pageInfo.width == 0 || pageInfo.height == 0) {
+    LOG_ERR("XTC", "Invalid first page dimensions");
+    ThumbCache::writeNoCoverMarker(cachePath);
+    return false;
+  }
+
+  return true;
+}
+
+std::string Xtc::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
+std::string Xtc::getThumbBmpPath(int height) const { return ThumbCache::thumbBmpPath(cachePath, height); }
+
+bool Xtc::generateThumbBmp(const int height) const {
+  const std::string thumbPath = getThumbBmpPath(height);
+  if (ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
     return true;
+  }
+
+  if (ThumbCache::hasNoCoverMarker(cachePath)) {
+    return false;
   }
 
   if (!loaded || !parser) {
@@ -292,6 +335,7 @@ bool Xtc::generateThumbBmp(int height) const {
 
   if (parser->getPageCount() == 0) {
     LOG_ERR("XTC", "No pages in XTC file");
+    ThumbCache::writeNoCoverMarker(cachePath);
     return false;
   }
 
@@ -301,7 +345,12 @@ bool Xtc::generateThumbBmp(int height) const {
   // Get first page info for cover
   xtc::PageInfo pageInfo;
   if (!parser->getPageInfo(0, pageInfo)) {
-    LOG_DBG("XTC", "Failed to get first page info");
+    LOG_DBG("XTC", "Failed to read first page info");
+    return false;
+  }
+  if (pageInfo.width == 0 || pageInfo.height == 0) {
+    LOG_ERR("XTC", "Invalid first page dimensions");
+    ThumbCache::writeNoCoverMarker(cachePath);
     return false;
   }
 
@@ -322,18 +371,29 @@ bool Xtc::generateThumbBmp(int height) const {
     // Page is already small enough, just use cover.bmp
     // Copy cover.bmp to thumb.bmp
     if (generateCoverBmp()) {
+      bool copyOk = false;
       HalFile src, dst;
-      if (Storage.openFileForRead("XTC", getCoverBmpPath(), src)) {
-        if (Storage.openFileForWrite("XTC", getThumbBmpPath(height), dst)) {
-          uint8_t buffer[512];
-          while (src.available()) {
-            size_t bytesRead = src.read(buffer, sizeof(buffer));
-            dst.write(buffer, bytesRead);
+      if (Storage.openFileForRead("XTC", getCoverBmpPath(), src) && Storage.openFileForWrite("XTC", thumbPath, dst)) {
+        copyOk = true;
+        uint8_t buffer[128];
+        int bytesRead = 0;
+        while ((bytesRead = src.read(buffer, sizeof(buffer))) > 0) {
+          if (dst.write(buffer, static_cast<size_t>(bytesRead)) != static_cast<size_t>(bytesRead)) {
+            copyOk = false;
+            break;
           }
         }
+        if (bytesRead < 0) copyOk = false;
+      }
+      if (src) src.close();
+      if (dst && !dst.close()) copyOk = false;
+      if (!copyOk) {
+        LOG_ERR("XTC", "Failed copying cover to thumb");
+        Storage.remove(thumbPath.c_str());
+        return false;
       }
       LOG_DBG("XTC", "Copied cover to thumb (no scaling needed)");
-      return Storage.exists(getThumbBmpPath(height).c_str());
+      return ThumbCache::validateOrRemoveThumbBmp(thumbPath);
     }
     return false;
   }
@@ -369,7 +429,7 @@ bool Xtc::generateThumbBmp(int height) const {
 
   // Create thumbnail BMP file - use 1-bit format for fast home screen rendering (no gray passes)
   HalFile thumbBmp;
-  if (!Storage.openFileForWrite("XTC", getThumbBmpPath(height), thumbBmp)) {
+  if (!Storage.openFileForWrite("XTC", thumbPath, thumbBmp)) {
     LOG_DBG("XTC", "Failed to create thumb BMP file");
     return false;
   }
@@ -377,7 +437,7 @@ bool Xtc::generateThumbBmp(int height) const {
   // Write 1-bit BMP header (top-down row order)
   BmpHeader bmpHeader;
   createBmpHeader(&bmpHeader, thumbWidth, thumbHeight, BmpRowOrder::TopDown);
-  thumbBmp.write(reinterpret_cast<const uint8_t*>(&bmpHeader), sizeof(bmpHeader));
+  bool writeOk = thumbBmp.write(reinterpret_cast<const uint8_t*>(&bmpHeader), sizeof(bmpHeader)) == sizeof(bmpHeader);
 
   // Fixed-point scale factor (16.16)
   uint32_t scaleInv_fp = static_cast<uint32_t>(65536.0f / scale);
@@ -390,7 +450,7 @@ bool Xtc::generateThumbBmp(int height) const {
   const size_t srcRowBytes = (bitDepth == 1) ? ((pageInfo.width + 7) / 8) : 0;
   uint8_t rowsSinceYield = 0;
 
-  for (uint16_t dstY = 0; dstY < thumbHeight; dstY++) {
+  for (uint16_t dstY = 0; writeOk && dstY < thumbHeight; dstY++) {
     memset(rowBuffer, 0xFF, rowSize);  // Start with all white (bit 1)
 
     // Calculate source Y range with bounds checking
@@ -480,10 +540,19 @@ bool Xtc::generateThumbBmp(int height) const {
     }
 
     // Write row (already padded to 4-byte boundary by rowSize)
-    thumbBmp.write(rowBuffer, rowSize);
+    if (thumbBmp.write(rowBuffer, rowSize) != rowSize) {
+      writeOk = false;
+      break;
+    }
     yieldDuringThumbnail(rowsSinceYield);
   }
-  LOG_DBG("XTC", "Generated thumb BMP (%dx%d): %s", thumbWidth, thumbHeight, getThumbBmpPath(height).c_str());
+  if (!thumbBmp.close()) writeOk = false;
+  if (!writeOk) {
+    LOG_ERR("XTC", "Failed writing thumb BMP: %s", thumbPath.c_str());
+    Storage.remove(thumbPath.c_str());
+    return false;
+  }
+  LOG_DBG("XTC", "Generated thumb BMP (%dx%d): %s", thumbWidth, thumbHeight, thumbPath.c_str());
   return true;
 }
 
@@ -531,7 +600,7 @@ uint8_t Xtc::calculateProgress(uint32_t currentPage) const {
 
 xtc::XtcError Xtc::getLastError() const {
   if (!parser) {
-    return xtc::XtcError::FILE_NOT_FOUND;
+    return lastError != xtc::XtcError::OK ? lastError : xtc::XtcError::FILE_NOT_FOUND;
   }
   return parser->getLastError();
 }

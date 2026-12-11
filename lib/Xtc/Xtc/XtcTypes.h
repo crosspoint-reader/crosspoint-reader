@@ -147,4 +147,9 @@ inline const char* errorToString(XtcError err) {
   }
 }
 
+inline bool isDeterministicFormatError(XtcError err) {
+  return err == XtcError::INVALID_MAGIC || err == XtcError::INVALID_VERSION || err == XtcError::CORRUPTED_HEADER ||
+         err == XtcError::PAGE_OUT_OF_RANGE;
+}
+
 }  // namespace xtc

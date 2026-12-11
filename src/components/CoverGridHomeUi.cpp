@@ -25,9 +25,12 @@ constexpr fui::ActionId SELECT = 1;
 // inset so the cover columns land on the header chrome's inset line.
 constexpr int16_t COVER_CELL_INSET = 6;
 constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
-// The slot height from the last Home visit, so the first draw of the next one
-// already has the cover paths instead of drawing twice.
+// The slot height from the last Home visit at the same screen dimensions, so
+// the first draw of the next one already has the cover paths without decoding
+// at a stale height after an orientation change.
 int rememberedThumbHeight = 0;
+int rememberedScreenWidth = 0;
+int rememberedScreenHeight = 0;
 }  // namespace
 
 CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
@@ -41,7 +44,10 @@ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const SlotTab
   resetUi();
   app.on(SELECT, &CoverGridHomeUi::onAction, this);
   app.setScreen(&CoverGridHomeUi::screenFn, this);
-  thumbHeight = rememberedThumbHeight;
+  thumbHeight =
+      (renderer.getScreenWidth() == rememberedScreenWidth && renderer.getScreenHeight() == rememberedScreenHeight)
+          ? rememberedThumbHeight
+          : 0;
   refreshCoverPaths();
   progress = hasContinueReading && !books->empty() ? loadBookProgress(books->front().path) : -1;
   if (progress >= 0) snprintf(progressText, sizeof(progressText), "%d%%", progress);
@@ -72,6 +78,8 @@ void CoverGridHomeUi::noteThumbHeight(int slotHeight) {
   if (thumbHeight != height) {
     thumbHeight = height;
     rememberedThumbHeight = height;
+    rememberedScreenWidth = renderer.getScreenWidth();
+    rememberedScreenHeight = renderer.getScreenHeight();
     thumbHeightChanged = true;
     refreshCoverPaths();
   }
