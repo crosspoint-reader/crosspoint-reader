@@ -57,10 +57,12 @@ HalDisplay::GrayscaleMode sleepGrayscaleMode(const GfxRenderer& renderer) {
              : HalDisplay::GrayscaleMode::Absolute;
 }
 
-// SSD absolute images use the new thresholds; other panels retain legacy tuning.
+// Sleep images dither to the panel's own four gray levels (from its display
+// driver, see setPanelGrayLevels), unless a cover filter is set. The legacy
+// tuning they replace mapped mid grays, such as colored cover titles, to light
+// gray.
 bool useOriginalCoverThresholds(const GfxRenderer& renderer) {
   return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-         display.getController() == HalDisplay::Controller::SSD1677 &&
          SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
 }
 
@@ -828,7 +830,8 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
   const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
                           '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
+                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
+                          (thresholds ? std::string("|t") + panelGrayLevelsTag() : "") +
                           (source.hasNativePalette() ? "|n" : "");
   const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
   if (!Storage.exists(cachePath.c_str())) {
