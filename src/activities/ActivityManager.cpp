@@ -89,10 +89,18 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+      // Input time first: sampled after renderStart, a fresh input could be later
+      // and the difference would wrap. 0 = no input recorded yet.
+      const uint32_t inputMs = lastInputMs.load(std::memory_order_relaxed);
       const uint32_t renderStart = millis();
-      (void)renderStart;  // read only by the timing logs
-      LOG_DBG("UIT", "render %s start, %lu ms after input", currentActivity->name.c_str(),
-              static_cast<unsigned long>(renderStart - lastInputMs.load(std::memory_order_relaxed)));
+      (void)inputMs;  // read only by the timing logs
+      (void)renderStart;
+      if (inputMs != 0) {
+        LOG_DBG("UIT", "render %s start, %lu ms after input", currentActivity->name.c_str(),
+                static_cast<unsigned long>(renderStart - inputMs));
+      } else {
+        LOG_DBG("UIT", "render %s start", currentActivity->name.c_str());
+      }
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
       LOG_DBG("UIT", "render done in %lu ms", static_cast<unsigned long>(millis() - renderStart));
