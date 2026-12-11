@@ -101,28 +101,27 @@ void HomeActivity::fillCoverGridFromLibrary() {
 }
 
 namespace {
-// Per-boot guard for covers that failed raster decoding at a specific height
-// (e.g., corrupt or unsupported-variant JPEG). Kept in RAM instead of `.nocover`
-// so transient OOM can recover after deep sleep/reboot, and only recorded on
-// actual decode failures (never for missing TXT/MD companion covers).
+// Per-boot guard for covers that failed thumbnail generation at a specific height
+// (e.g., corrupt/unsupported raster, OOM, or storage error). Keyed by cache path
+// in RAM so replaced EPUBs retry immediately and transient errors clear on sleep/reboot.
 struct DecodeFailure {
-  std::string path;
+  std::string cachePath;
   int height;
 };
 constexpr size_t MAX_DECODE_FAILURES = 16;
 std::vector<DecodeFailure> bootDecodeFailures;
 
-bool hasBootDecodeFailure(const std::string& path, const int height) {
+bool hasBootDecodeFailure(const std::string& cachePath, const int height) {
   return std::any_of(bootDecodeFailures.begin(), bootDecodeFailures.end(),
-                     [&](const DecodeFailure& f) { return f.height == height && f.path == path; });
+                     [&](const DecodeFailure& f) { return f.height == height && f.cachePath == cachePath; });
 }
 
-void recordBootDecodeFailure(const std::string& path, const int height) {
-  if (hasBootDecodeFailure(path, height)) return;
+void recordBootDecodeFailure(const std::string& cachePath, const int height) {
+  if (hasBootDecodeFailure(cachePath, height)) return;
   if (bootDecodeFailures.size() >= MAX_DECODE_FAILURES) {
     bootDecodeFailures.erase(bootDecodeFailures.begin());
   }
-  bootDecodeFailures.push_back({path, height});
+  bootDecodeFailures.push_back({cachePath, height});
 }
 }  // namespace
 
@@ -152,8 +151,8 @@ bool HomeActivity::loadRecentCovers(const int coverHeight, void (*preparePopupBa
       const std::string thumbPath = ThumbCache::thumbBmpPath(cachePath, thumbHeight);
       if (ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
         resolved = thumbPath;
-      } else if (hasBootDecodeFailure(bookPath, thumbHeight)) {
-        // Already failed raster decode at this height during this boot.
+      } else if (hasBootDecodeFailure(cachePath, thumbHeight)) {
+        // Already failed thumbnail generation at this height during this boot.
       } else if (Txt::isTxtOrMd(bookPath)) {
         const std::string companion = Txt::findCompanionCoverImage(bookPath);
         if (!companion.empty()) {
@@ -163,7 +162,7 @@ bool HomeActivity::loadRecentCovers(const int coverHeight, void (*preparePopupBa
               ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
             resolved = thumbPath;
           } else {
-            recordBootDecodeFailure(bookPath, thumbHeight);
+            recordBootDecodeFailure(cachePath, thumbHeight);
           }
         }
       } else if (!ThumbCache::hasNoCoverMarker(cachePath)) {
@@ -174,11 +173,12 @@ bool HomeActivity::loadRecentCovers(const int coverHeight, void (*preparePopupBa
           const std::string coverHref = epub->prepareThumbCover();
           if (!coverHref.empty()) {
             showLoading(i);
+            const std::string generatedThumbPath = epub->getThumbBmpPath(thumbHeight);
             if (epub->generateThumbBmpForCover(thumbHeight, coverHref) &&
-                ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
-              resolved = thumbPath;
+                ThumbCache::validateOrRemoveThumbBmp(generatedThumbPath)) {
+              resolved = generatedThumbPath;
             } else {
-              recordBootDecodeFailure(bookPath, thumbHeight);
+              recordBootDecodeFailure(epub->getCachePath(), thumbHeight);
             }
           }
         }
@@ -188,8 +188,8 @@ bool HomeActivity::loadRecentCovers(const int coverHeight, void (*preparePopupBa
       const std::string thumbPath = ThumbCache::thumbBmpPath(cachePath, thumbHeight);
       if (ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
         resolved = thumbPath;
-      } else if (hasBootDecodeFailure(bookPath, thumbHeight)) {
-        // Already failed raster decode at this height during this boot.
+      } else if (hasBootDecodeFailure(cachePath, thumbHeight)) {
+        // Already failed thumbnail generation at this height during this boot.
       } else if (!ThumbCache::hasNoCoverMarker(cachePath)) {
         auto xtc = makeUniqueNoThrow<Xtc>(bookPath, "/.crosspoint");
         if (!xtc) {
@@ -199,7 +199,7 @@ bool HomeActivity::loadRecentCovers(const int coverHeight, void (*preparePopupBa
           if (xtc->generateThumbBmp(thumbHeight) && ThumbCache::validateOrRemoveThumbBmp(thumbPath)) {
             resolved = thumbPath;
           } else {
-            recordBootDecodeFailure(bookPath, thumbHeight);
+            recordBootDecodeFailure(cachePath, thumbHeight);
           }
         }
       }
