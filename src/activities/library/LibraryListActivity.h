@@ -179,6 +179,9 @@ class LibraryListActivity final : public UiTabListActivity {
   // The installed index has no trustworthy series order; hide the Series tab
   // without disabling the sorts that did build successfully.
   bool seriesUnavailable = false;
+  // Reopening the index after a settings save or refresh failed. Keep the
+  // refresh path available instead of pretending the sort is degraded.
+  bool indexOpenFailed = false;
 
   // Rows surviving the current query, as positions in the active sort order.
   // Empty query means no filtering and this owns no allocation, so the ordinary
