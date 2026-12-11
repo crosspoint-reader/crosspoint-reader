@@ -83,7 +83,7 @@ const char* tabLabelFor(const int tab) {
 // instead of being scattered under an invented series name.
 void formatSeriesHeading(const std::string& seriesName, std::string& out) {
   if (seriesName.empty())
-    out = tr(STR_LIBRARY_UNKNOWN_SERIES);
+    out = tr(STR_LIBRARY_NO_SERIES);
   else
     out = seriesName;
 }
