@@ -107,6 +107,7 @@ void LibraryListActivity::onEnter() {
   RenderLock lock(*this);
   // Normalize visibility before the base sizes tabNavs and binds activeNav.
   seriesUnavailable = false;
+  indexOpenFailed = false;
   rebuildVisibleTabs();
   if (!isTabVisible(activeTabIndex)) activeTabIndex = visibleTabIds[0];
   sortOrder = orderForTab(activeTabIndex, descendingTabs);
@@ -132,6 +133,7 @@ void LibraryListActivity::onEnter() {
     rebuildIndex();
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
   }
+  indexOpenFailed = !index.isOpen();
   degraded = index.isOpen() && index.ranksDegraded();
   if (index.isOpen() && index.dedupDegraded()) {
     LOG_ERR("LIB", "index was built without duplicate detection");
@@ -392,6 +394,7 @@ void LibraryListActivity::promptRebuildIndex() {
 void LibraryListActivity::resetAfterRebuild() {
   // A manual rebuild can change whether the sort allocations succeeded; keep
   // the tab bar and header in step with the index just installed.
+  indexOpenFailed = !index.isOpen();
   degraded = index.isOpen() && index.ranksDegraded();
   if (degraded) tabBarGearFocused = false;
   seriesUnavailable = index.isOpen() && index.seriesDegraded();
@@ -664,7 +667,7 @@ void LibraryListActivity::applyVisibleTabs(const uint8_t mask) {
     if (!SETTINGS.saveToFile()) LOG_ERR("LIB", "cannot save visible tabs");
     if (reopen && !index.open(library::libraryIndexPath())) {
       LOG_ERR("LIB", "cannot reopen library index after saving visible tabs");
-      degraded = true;
+      indexOpenFailed = true;
       tabBarGearFocused = false;
       requestUpdate();
       return;
@@ -1022,7 +1025,7 @@ void LibraryListActivity::navigateButtons() {
   });
   // Search is an activation: defer it so holding Previous can still step tabs.
   buttonNavigator.onPreviousRelease([this] {
-    if (navigationStartedOnTabs && tabsFocused() && !degraded) openSearch();
+    if (navigationStartedOnTabs && tabsFocused() && !degraded && !indexOpenFailed) openSearch();
   });
   // A held button steps tabs while the strip has focus (the base behaviour
   // Settings keeps) and page-jumps once the selection is down in the rows,
@@ -1236,9 +1239,12 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
   }
   if (!degraded) {
     // Keep both touch actions together on the right; button boards reach
-    // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
-    header.trailingAction = ACTION_SEARCH;
+    // rebuild through the row options menu. A failed index reopen keeps the
+    // refresh action so the reader can retry.
+    if (!indexOpenFailed) {
+      header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
+      header.trailingAction = ACTION_SEARCH;
+    }
     if (mappedInput.hasTouch()) {
       header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);
       header.trailingAdjacentAction = ACTION_REBUILD;
@@ -1268,6 +1274,10 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
       fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                   static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
 
+  if (indexOpenFailed) {
+    screen.centeredText(tr(STR_LIBRARY_REBUILD_FAILED));
+    return;
+  }
   if (!degraded) buildTabBar(screen);
   if (bookRowCount() == 0) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
@@ -1349,7 +1359,7 @@ void LibraryListActivity::drawFooter() {
   const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty();
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
-  const bool canSearch = tabsFocused() && !degraded;
+  const bool canSearch = tabsFocused() && !degraded && !indexOpenFailed;
   const char* tabConfirm = tabBarGearFocused ? tr(STR_SELECT) : tr(STR_TOGGLE);
   const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tabConfirm : confirmLabel,
                                             canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));

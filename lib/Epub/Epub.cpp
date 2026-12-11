@@ -123,15 +123,17 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   bookMetadata.title = utf8ComposeNfc(opfParser.title);
   bookMetadata.author = utf8ComposeNfc(opfParser.author);
   bookMetadata.language = opfParser.language;
-  if (sync != nullptr) {
+  const auto captureSyncMetadata = [&] {
+    if (sync == nullptr) return;
     // Same NFC treatment as title/author, so the cached-book path and this one
     // write byte-compatible series names into the Library index.
     sync->series = utf8ComposeNfc(opfParser.series);
     sync->seriesIndex = opfParser.seriesIndex;
-    sync->seriesKnown = true;
-  }
+    sync->seriesKnown = opfParser.metadataParsed();
+  };
 
   if (metadataOnly) {
+    captureSyncMetadata();
     LOG_DBG("EBP", "Successfully parsed package metadata");
     return true;
   }
@@ -198,6 +200,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
     cssFiles = opfParser.cssFiles;
   }
 
+  captureSyncMetadata();
   LOG_DBG("EBP", "Successfully parsed content.opf");
   return true;
 }
@@ -777,7 +780,7 @@ bool Epub::loadSyncMetadata(SyncMetadata& metadata) {
   metadata.asin = std::move(parser.asin);
   metadata.series = utf8ComposeNfc(parser.series);
   metadata.seriesIndex = parser.seriesIndex;
-  metadata.seriesKnown = true;
+  metadata.seriesKnown = parser.metadataParsed();
   return true;
 }
 

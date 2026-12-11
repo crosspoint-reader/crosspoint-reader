@@ -79,12 +79,20 @@ struct StagedEntry {
 };
 constexpr size_t STAGE_STRIDE = sizeof(StagedEntry);
 
-// Canonical on-disk number text. %.6g keeps 3.5 as "3.5" and 10 as "10"; a
-// value >= 1e6 renders in exponent form, which is parseable and absurd for a
-// real series.
+std::optional<float> parseSeriesIndexText(const std::string& text);
+
+// Canonical on-disk number text. Prefer %.6g for compact common values like
+// "3.5" and "10"; if that would not round-trip to the same float, use %.9g,
+// which is sufficient for every finite float. A value >= 1e6 renders in
+// exponent form, which is parseable and absurd for a real series.
 std::string formatSeriesIndexText(const float value) {
   char text[STAGE_SERIES_INDEX_BYTES];
-  const int written = snprintf(text, sizeof(text), "%.6g", value);
+  int written = snprintf(text, sizeof(text), "%.6g", value);
+  if (written > 0) {
+    const std::string compact(text, std::min<size_t>(static_cast<size_t>(written), sizeof(text) - 1));
+    if (parseSeriesIndexText(compact) == value) return compact;
+  }
+  written = snprintf(text, sizeof(text), "%.9g", value);
   return written > 0 ? std::string(text, std::min<size_t>(static_cast<size_t>(written), sizeof(text) - 1))
                      : std::string();
 }
@@ -1317,7 +1325,16 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
         const uint16_t size = static_cast<uint16_t>(end - groupStart);
         descCursor = static_cast<uint16_t>(descCursor - size);
         uint16_t dst = descCursor;
-        for (uint16_t k = numberedEnd; k > groupStart; --k) seriesDescOrder[dst++] = seriesOrder[k - 1].ordinal;
+        // Reverse distinct volume runs, but keep title order within a run of
+        // equal volumes. Ascending uses ordinal as the final tie-break.
+        uint16_t runEnd = numberedEnd;
+        while (runEnd > groupStart) {
+          const float volume = seriesOrder[runEnd - 1].index;
+          uint16_t runStart = static_cast<uint16_t>(runEnd - 1);
+          while (runStart > groupStart && seriesOrder[runStart - 1].index == volume) --runStart;
+          for (uint16_t k = runStart; k < runEnd; ++k) seriesDescOrder[dst++] = seriesOrder[k].ordinal;
+          runEnd = runStart;
+        }
         for (uint16_t k = numberedEnd; k < end; ++k) seriesDescOrder[dst++] = seriesOrder[k].ordinal;
       };
 
@@ -1590,8 +1607,8 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && st.books == priorCount && st.reused == priorCount && stats.metadataReused == priorCount &&
-      st.unreadableSkipped == 0) {
+  if (previous.isOpen() && !previous.seriesDegraded() && st.books == priorCount && st.reused == priorCount &&
+      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());

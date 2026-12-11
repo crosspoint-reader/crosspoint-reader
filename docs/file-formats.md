@@ -800,8 +800,9 @@ to the record ordinal, which is title order, so the order is total.
 
 The descending permutation is stored separately because it is not a reversal of
 ascending: series groups are reversed and numbered volumes descend, but a
-series' unnumbered volumes remain after its numbered volumes. The no-series
-group is first when descending, with its books still in title order.
+series' unnumbered volumes remain after its numbered volumes. Equal series and
+volume keep title order in both directions. The no-series group is first when
+descending, with its books still in title order.
 
 The sort key holds the first 16 folded bytes; equal runs are refined in
 16-byte chunks up to the stored 128 bytes, so series sharing a long prefix do
