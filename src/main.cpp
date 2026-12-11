@@ -666,6 +666,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 #endif
 
   display.begin(seamless);
+  {
+    uint8_t levels[4];
+    display.imageGrayLevels(levels);
+    setPanelGrayLevels(levels);
+  }
   renderer.begin();
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
