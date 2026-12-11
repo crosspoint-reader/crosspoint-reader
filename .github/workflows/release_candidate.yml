@@ -33,6 +33,8 @@ jobs:
             device: picco
           - pio_env: onepage-gh_release_rc
             device: onepage
+          - pio_env: ws397-gh_release_rc
+            device: ws397
     steps:
       - name: Set artifact name
         id: artifact
