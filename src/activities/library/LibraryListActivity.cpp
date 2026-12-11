@@ -965,6 +965,17 @@ bool LibraryListActivity::handleCustomInput() {
 }
 
 bool LibraryListActivity::handleButtons() {
+  if (indexOpenFailed) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      promptRebuildIndex();
+      return true;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      handleBackAction();
+      return true;
+    }
+    return false;
+  }
   const int count = listCount();
   if (!tabsFocused() || degraded) tabBarGearFocused = false;
 
@@ -1276,6 +1287,20 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
 
   if (indexOpenFailed) {
     screen.centeredText(tr(STR_LIBRARY_REBUILD_FAILED));
+    if (mappedInput.hasTouch()) {
+      // Button boards use the Confirm hint below; touch has no physical retry.
+      const auto& theme = screen.theme();
+      const fui::Rect body = screen.body();
+      const int16_t buttonWidth = static_cast<int16_t>(body.width / 2);
+      const fui::Rect buttonRect{static_cast<int16_t>(body.x + (body.width - buttonWidth) / 2),
+                                 static_cast<int16_t>(body.y + body.height * 2 / 3), buttonWidth, theme.rowHeight};
+      fui::ButtonProps retry;
+      retry.label = tr(STR_RETRY);
+      retry.action = ACTION_REBUILD;
+      retry.inputMask = fui::InputTouch;
+      retry.text = theme.bodyText;
+      fui::button(screen.frame(), buttonRect, retry);
+    }
     return;
   }
   if (!degraded) buildTabBar(screen);
@@ -1353,6 +1378,11 @@ void LibraryListActivity::render(RenderLock&& lock) {
 }
 
 void LibraryListActivity::drawFooter() {
+  if (indexOpenFailed) {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_RETRY), "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    return;
+  }
   drawPositionReadout();
   drawHoldHelp();
 
