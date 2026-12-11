@@ -25,8 +25,8 @@ inline void setPanelGrayLevels(const uint8_t levels[4]) {
   if (levels[0] == 0 && levels[1] == 85 && levels[2] == 170 && levels[3] == 255)
     g_panelGrayLevelsTag[0] = '\0';
   else
-    snprintf(g_panelGrayLevelsTag, sizeof(g_panelGrayLevelsTag), "_lv%02x%02x%02x%02x", levels[0], levels[1],
-             levels[2], levels[3]);
+    snprintf(g_panelGrayLevelsTag, sizeof(g_panelGrayLevelsTag), "_lv%02x%02x%02x%02x", levels[0], levels[1], levels[2],
+             levels[3]);
 }
 inline const char* panelGrayLevelsTag() { return g_panelGrayLevelsTag; }
 inline uint8_t quantizePanelLevel(const int value, int& levelValue) {
