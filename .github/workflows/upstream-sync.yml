@@ -1,0 +1,195 @@
+name: Upstream sync
+
+# Every six hours, merge crosspoint-reader/crosspoint-reader develop into
+# this fork's develop. On a conflict the fork's side wins, so the Picco
+# and FB2 work stays (.github/scripts/upstream-merge.sh). The merge is
+# host-tested and built for the Picco before it is pushed. If it fails,
+# develop is left alone, the merge goes to the upstream-sync/failed
+# branch and the run reports why.
+#
+# Once RC_THRESHOLD upstream changes to the Picco firmware
+# (.github/upstream-rc-paths.txt) have arrived since the last automatic
+# candidate, the build is published as a prerelease tagged
+# v<version>-rc.<UTC date and time>.
+#
+# Optional secret SYNC_TOKEN: a token with contents and workflows write
+# access. With it, upstream changes to .github/workflows are merged too
+# and the push to develop starts CI (build). Without it they are left
+# out and listed in the run summary.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_rc:
+        description: Publish a release candidate even below the threshold
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/crosspoint-reader/crosspoint-reader.git
+  UPSTREAM_BRANCH: develop
+  TARGET_BRANCH: develop
+  RC_THRESHOLD: 5
+  PIO_ENV: picco-gh_release_rc
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Merge upstream
+        id: merge
+        env:
+          KEEP_UPSTREAM_WORKFLOWS: ${{ secrets.SYNC_TOKEN != '' }}
+          SYNC_REPORT: ${{ runner.temp }}/sync-report.md
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash .github/scripts/upstream-merge.sh
+
+      - name: Decide whether to build
+        id: plan
+        env:
+          CHANGED: ${{ steps.merge.outputs.changed }}
+          FORCE_RC: ${{ inputs.force_rc || false }}
+        run: |
+          if [ "$CHANGED" = true ] || [ "$FORCE_RC" = true ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch submodules
+        if: steps.plan.outputs.build == 'true'
+        run: git submodule update --init --recursive
+
+      - uses: actions/setup-python@v6
+        if: steps.plan.outputs.build == 'true'
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        if: steps.plan.outputs.build == 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install PlatformIO Core
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Cache PlatformIO packages
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v2-${{ runner.os }}-
+
+      - name: Pin pioarduino core inside the platform penv
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          pio pkg install -e "$PIO_ENV"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Run host tests
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zlib1g-dev
+          cmake -S test -B build/test -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/test
+          ctest --test-dir build/test --output-on-failure -j
+
+      - name: Build Picco firmware
+        if: steps.plan.outputs.build == 'true'
+        run: CROSSPOINT_RC_HASH="$(git rev-parse --short=7 HEAD)" pio run -e "$PIO_ENV"
+
+      - name: Push the merge
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          REPORT: ${{ runner.temp }}/sync-report.md
+        run: |
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check for a release candidate
+        id: rc
+        if: steps.plan.outputs.build == 'true'
+        env:
+          UPSTREAM_REF: upstream/${{ env.UPSTREAM_BRANCH }}
+          START: ${{ steps.merge.outputs.base }}
+          FORCE_RC: ${{ inputs.force_rc || false }}
+          RC_NOTES: ${{ runner.temp }}/rc-notes.md
+        run: bash .github/scripts/rc-check.sh
+
+      # GITHUB_TOKEN creates the prerelease, so release.yml does not run
+      # for it; the firmware built above is attached instead.
+      - name: Publish release candidate
+        if: steps.rc.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ runner.temp }}/rc-notes.md
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = //p' platformio.ini | head -n 1)
+          sha=$(git rev-parse --short=7 HEAD)
+          tag="v${version}-rc.$(date -u +%Y%m%d%H%M)"
+          asset="crosspoint-${version}-rc-${sha}-picco.bin"
+          cp ".pio/build/$PIO_ENV/firmware.bin" "$asset"
+          gh release create "$tag" "$asset" --prerelease \
+            --target "$(git rev-parse HEAD)" \
+            --title "Picco ${version} RC ${sha}" \
+            --notes-file "$NOTES"
+          echo "### Published $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a failed sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ runner.temp }}/sync-report.md
+          MERGED: ${{ steps.merge.outputs.merged }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch=upstream-sync/failed
+          if [ -n "$MERGED" ]; then
+            git push --force origin "$MERGED:refs/heads/$branch" || MERGED=
+          fi
+          {
+            echo "The upstream sync failed, so \`$TARGET_BRANCH\` was not changed."
+            echo
+            echo "Run: $RUN_URL"
+            if [ -n "$MERGED" ]; then
+              echo
+              echo "The merge is on \`$branch\` for a look."
+            fi
+            if [ -f "$REPORT" ]; then
+              echo
+              cat "$REPORT"
+            fi
+          } > "$RUNNER_TEMP/failure.md"
+          bash .github/scripts/notify.sh "Upstream sync needs attention" "$RUNNER_TEMP/failure.md"

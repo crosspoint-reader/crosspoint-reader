@@ -1,0 +1,13 @@
+# Upstream changes that count toward a Picco release candidate.
+# Git pathspecs, one per line; ":(exclude)" lines drop paths.
+# The firmware that runs on the Picco: reader, formats, rendering,
+# fonts, hardware layer and the FreeInk SDK pin.
+src
+lib
+freeink-sdk
+platformio.ini
+partitions_picco.csv
+# Not part of the Picco firmware.
+:(exclude)lib/I18n/translations
+:(exclude)boards
+:(exclude)**/*.md
