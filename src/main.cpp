@@ -1207,10 +1207,7 @@ void loop() {
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
-  if (userInput) {
-    lastInputTime = millis();
-    activityManager.noteInput(lastInputTime);
-  }
+  if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
       (debugWebServer && debugWebServer->isRunning())) {

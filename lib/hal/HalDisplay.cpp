@@ -1,6 +1,5 @@
 #include <HalDisplay.h>
 #include <HalGPIO.h>
-#include <Logging.h>
 
 // Global HalDisplay instance
 HalDisplay display;
@@ -60,10 +59,7 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
     einkDisplay.requestResync(1);
   }
 
-  const unsigned long start = millis();
-  (void)start;  // read only by the timing log
   einkDisplay.displayBuffer(convertRefreshMode(mode), turnOffScreen);
-  LOG_DBG("UIT", "display mode=%d %lu ms", static_cast<int>(mode), millis() - start);
 }
 
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
