@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "ImageOpsConfig.h"
+
 namespace imageops {
 
 inline constexpr auto BLUE_NOISE_OFFSETS = [] {
@@ -25,9 +27,21 @@ inline uint8_t quantizeDitheredGray(int gray) {
   return static_cast<uint8_t>(gray >> 6);
 }
 
+struct OrderedGrayMap {
+  std::array<uint8_t, 256> values;
+#if USE_SIMD_S3_PIE
+  // [tile row][output level minus one][tile column], biased for signed comparisons.
+  alignas(8) std::array<std::array<std::array<int8_t, 8>, 3>, 8> thresholds;
+#endif
+};
+
+// Invert the mean brightness over the tile. Return false for an invalid panel palette.
+bool buildOrderedGrayMap(OrderedGrayMap& map, const uint8_t levels[4]);
+
 // Apply ordered dithering at an absolute logical pixel coordinate.
-inline uint8_t applyOrderedDither4Level(uint8_t gray, int x, int y) {
-  return quantizeDitheredGray(gray + BLUE_NOISE_OFFSETS[y & 7][x & 7]);
+inline uint8_t applyOrderedDither4Level(uint8_t gray, int x, int y, const OrderedGrayMap* grayMap = nullptr) {
+  const uint8_t mappedGray = grayMap ? grayMap->values[gray] : gray;
+  return quantizeDitheredGray(mappedGray + BLUE_NOISE_OFFSETS[y & 7][x & 7]);
 }
 
 }  // namespace imageops

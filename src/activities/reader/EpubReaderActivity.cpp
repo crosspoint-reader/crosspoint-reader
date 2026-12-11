@@ -15,6 +15,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <OrderedDither.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
@@ -2234,7 +2235,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW;
   struct DitherScope {
     GfxRenderer& renderer;
-    ~DitherScope() { renderer.setDitherImagesInBw(false); }
+    ~DitherScope() {
+      renderer.setDitherImagesInBw(false);
+      renderer.setImageDitherGrayMap(nullptr);
+    }
   } ditherScope{renderer};
   renderer.setDitherImagesInBw(!imageGrayscale);
   const bool pageHasImages = imageGrayscale && page->hasImages();
@@ -2256,6 +2260,16 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   const auto grayscale = renderer.grayscaleCapabilities(absoluteImageGrayscale ? HalDisplay::GrayscaleMode::Absolute
                                                                                : HalDisplay::GrayscaleMode::Overlay);
+  if (pageHasImages && grayscale.supported() && !display.isInverted()) {
+    // The SDK reports one image palette per panel, in normal polarity.
+    static imageops::OrderedGrayMap grayMap;
+    static const bool hasGrayMap = [] {
+      uint8_t levels[4];
+      display.imageGrayLevels(levels);
+      return imageops::buildOrderedGrayMap(grayMap, levels);
+    }();
+    if (hasGrayMap) renderer.setImageDitherGrayMap(&grayMap);
+  }
   const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
   // Paper Mono only (no other panel combines): defer the B/W base activation so
   // the gray planes join it in a single waveform. Displaying the base

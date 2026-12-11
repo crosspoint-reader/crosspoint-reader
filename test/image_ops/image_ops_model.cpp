@@ -1,14 +1,28 @@
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 
-// Model the signed saturation and word shift; this does not execute S3 instructions.
-extern "C" void imageOpsOrderedSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
-                                            const uint8_t* constants) {
+// Model both S3 loops; this does not execute S3 instructions.
+extern "C" void imageOpsOrderedSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const void* phaseData,
+                                            const uint8_t* constants, int calibratedPhaseX) {
   assert(blocks != 0);
   assert(((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) |
-           reinterpret_cast<uintptr_t>(offsets) | reinterpret_cast<uintptr_t>(constants)) &
+           reinterpret_cast<uintptr_t>(constants)) &
           15) == 0);
+  if (calibratedPhaseX >= 0) {
+    assert(calibratedPhaseX < 8);
+    assert((reinterpret_cast<uintptr_t>(phaseData) & 7) == 0);
+    const auto* thresholds = static_cast<const std::array<int8_t, 8>*>(phaseData);
+    for (size_t i = 0; i < blocks * 16; ++i) {
+      const auto phase = (calibratedPhaseX + i) & 7;
+      const int gray = static_cast<int>(input[i]) - 128;
+      output[i] = 3 - (gray < thresholds[0][phase]) - (gray < thresholds[1][phase]) - (gray < thresholds[2][phase]);
+    }
+    return;
+  }
+  assert((reinterpret_cast<uintptr_t>(phaseData) & 15) == 0);
+  const auto* offsets = static_cast<const int8_t*>(phaseData);
   for (size_t block = 0; block < blocks; ++block) {
     for (size_t wordIndex = 0; wordIndex < 4; ++wordIndex) {
       uint32_t word = 0;

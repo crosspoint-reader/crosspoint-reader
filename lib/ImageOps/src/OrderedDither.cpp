@@ -39,42 +39,49 @@ alignas(16) constexpr uint8_t CONSTANTS[32] = {128, 128, 128, 128, 128, 128, 128
 
 }  // namespace
 
-extern "C" void imageOpsOrderedSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
-                                            const uint8_t* constants);
+extern "C" void imageOpsOrderedSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const void* phaseData,
+                                            const uint8_t* constants, int calibratedPhaseX);
 #endif
 
 namespace imageops {
 namespace {
 
-void scalarSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y) {
+void scalarSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y, const OrderedGrayMap* grayMap) {
   const auto& row = BLUE_NOISE_OFFSETS[static_cast<unsigned>(y) & 7];
   const unsigned phase = static_cast<unsigned>(x) & 7;
   for (size_t i = 0; i < count; ++i) {
-    output[i] = quantizeDitheredGray(input[i] + row[(phase + i) & 7]);
+    const uint8_t gray = grayMap ? grayMap->values[input[i]] : input[i];
+    output[i] = quantizeDitheredGray(gray + row[(phase + i) & 7]);
   }
 }
 
 }  // namespace
 
-void ditherOrdered4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y) {
+void ditherOrdered4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y,
+                             const OrderedGrayMap* grayMap) {
   if (count == 0) return;
 #if USE_SIMD_S3_PIE
   const size_t vectorCount = count & ~size_t{15};
   if (vectorCount == 0) {
-    scalarSpan(input, output, count, x, y);
+    scalarSpan(input, output, count, x, y, grayMap);
     return;
   }
   const unsigned phaseX = static_cast<unsigned>(x) & 7;
   const unsigned phaseY = static_cast<unsigned>(y) & 7;
 #if USE_FLASH_PHASE_TABLE
-  const auto* offsets = PHASE_VECTORS[phaseY][phaseX].offsets;
+  const void* phaseData = PHASE_VECTORS[phaseY][phaseX].offsets;
 #else
-  const auto& row = BLUE_NOISE_OFFSETS[phaseY];
   alignas(16) int8_t offsets[16];
-  for (unsigned i = 0; i < 8; ++i) offsets[i + 8] = offsets[i] = row[(phaseX + i) & 7];
+  if (!grayMap) {
+    const auto& row = BLUE_NOISE_OFFSETS[phaseY];
+    for (unsigned i = 0; i < 8; ++i) offsets[i + 8] = offsets[i] = row[(phaseX + i) & 7];
+  }
+  const void* phaseData = offsets;
 #endif
+  if (grayMap) phaseData = grayMap->thresholds[phaseY].data();
+  const int calibratedPhaseX = grayMap ? static_cast<int>(phaseX) : -1;
   if (((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output)) & 15) == 0) {
-    imageOpsOrderedSpanS3Blocks(input, output, vectorCount / 16, offsets, CONSTANTS);
+    imageOpsOrderedSpanS3Blocks(input, output, vectorCount / 16, phaseData, CONSTANTS, calibratedPhaseX);
   } else {
     // PIE vector addresses round down; stage only bytes within the valid span.
     alignas(16) uint8_t inputBlock[64];
@@ -82,15 +89,15 @@ void ditherOrdered4LevelSpan(const uint8_t* input, uint8_t* output, size_t count
     for (size_t i = 0; i < vectorCount;) {
       const size_t bytes = vectorCount - i < sizeof(inputBlock) ? vectorCount - i : sizeof(inputBlock);
       memcpy(inputBlock, input + i, bytes);
-      imageOpsOrderedSpanS3Blocks(inputBlock, outputBlock, bytes / 16, offsets, CONSTANTS);
+      imageOpsOrderedSpanS3Blocks(inputBlock, outputBlock, bytes / 16, phaseData, CONSTANTS, calibratedPhaseX);
       memcpy(output + i, outputBlock, bytes);
       i += bytes;
     }
   }
   // The vector prefix is a multiple of the eight-pixel period.
-  scalarSpan(input + vectorCount, output + vectorCount, count - vectorCount, x, y);
+  scalarSpan(input + vectorCount, output + vectorCount, count - vectorCount, x, y, grayMap);
 #else
-  scalarSpan(input, output, count, x, y);
+  scalarSpan(input, output, count, x, y, grayMap);
 #endif
 }
 

@@ -32,6 +32,10 @@ struct Frame;
 // 0 = transparent, 1-16 = gray levels (white to black)
 enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 0x0A, Black = 0x10 };
 
+namespace imageops {
+struct OrderedGrayMap;
+}
+
 class GfxRenderer {
  public:
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
@@ -52,6 +56,7 @@ class GfxRenderer {
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
   bool ditherImagesInBw = false;
+  const imageops::OrderedGrayMap* imageDitherGrayMap = nullptr;
   Orientation orientation;
   bool fadingFix;
   uint8_t* frameBuffer = nullptr;
@@ -468,6 +473,8 @@ class GfxRenderer {
   // because overlay gray planes expect every gray pixel black in the base.
   void setDitherImagesInBw(bool enabled) { ditherImagesInBw = enabled; }
   bool imagesDitheredInBw() const { return ditherImagesInBw; }
+  void setImageDitherGrayMap(const imageops::OrderedGrayMap* grayMap) { imageDitherGrayMap = grayMap; }
+  const imageops::OrderedGrayMap* getImageDitherGrayMap() const { return imageDitherGrayMap; }
 
   // Tiled grayscale (X4): stream one band of a plane straight to controller RAM
   // from `scratch` (panelWidthBytes * numRows, physical rows [yStart, yStart+
