@@ -85,6 +85,23 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+namespace {
+volatile bool s_touchEdge = false;
+void IRAM_ATTR onTouchEdge() { s_touchEdge = true; }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+  const bool edge = s_touchEdge;
+  s_touchEdge = false;
+  return edge;
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -112,6 +129,15 @@ void HalGPIO::begin() {
     pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
   }
   inputMgr.begin();
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+  // The GT911 pulses INT on each report frame while touched. Latch the edge so
+  // the idle loop can end its sleep slice on a touch (consumeTouchEdge). Not
+  // with the INT-wake build, which owns the pin as a level wake source.
+  if (inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Gt911 &&
+      BoardConfig::ACTIVE.touch.irq >= 0) {
+    attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
+  }
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.

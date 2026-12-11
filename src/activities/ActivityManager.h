@@ -72,6 +72,8 @@ class ActivityManager {
   uint32_t screenVisit = 0;
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
+  // Timing log only: when the main loop last saw user input.
+  std::atomic<uint32_t> lastInputMs{0};
 
  public:
   explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -133,6 +135,9 @@ class ActivityManager {
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
+
+  // Timing log only: called by the main loop on user input.
+  void noteInput(const uint32_t ms) { lastInputMs.store(ms, std::memory_order_relaxed); }
 };
 
 extern ActivityManager activityManager;  // singleton, to be defined in main.cpp

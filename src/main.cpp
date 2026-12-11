@@ -1082,6 +1082,9 @@ void loop() {
     if (line.startsWith("CMD:")) {
       String cmd = line.substring(4);
       cmd.trim();
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+      LOG_DBG("BENCH", "cmd %s", cmd.c_str());  // timestamp for bench timing
+#endif
       if (cmd == "SCREENSHOT") {
         const uint32_t bufferSize = display.getBufferSize();
         logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
@@ -1207,7 +1210,10 @@ void loop() {
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
-  if (userInput) lastInputTime = millis();
+  if (userInput) {
+    lastInputTime = millis();
+    activityManager.noteInput(lastInputTime);
+  }
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
       (debugWebServer && debugWebServer->isRunning())) {
@@ -1345,6 +1351,15 @@ void loop() {
   bool skipLoopDelay = false;
   {
     RenderLock lock(RenderLock::Mode::Try);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    if (lock.ownsLock()) {
+      // Bench timing: log when a deferred refresh stops driving the panel.
+      static bool panelBusy = false;
+      const bool busy = display.refreshBusy();
+      if (panelBusy && !busy) LOG_DBG("BENCH", "panel idle");
+      panelBusy = busy;
+    }
+#endif
     if (!lock.ownsLock()) {
       // Let rendering advance without treating lock contention as idle.
       delay(10);
@@ -1363,13 +1378,14 @@ void loop() {
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
-      // Sleep in short slices and wake the poll as soon as a button contact closes.
+      // Sleep in short slices and wake the poll as soon as a button contact closes
+      // or the touch controller reports a contact.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
-        if (gpio.rawInputActive()) break;
+        if (gpio.rawInputActive() || gpio.consumeTouchEdge()) break;
       }
     } else {
       // Short delay to prevent tight loop while still being responsive
