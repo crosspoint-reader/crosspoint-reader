@@ -6,13 +6,13 @@ namespace {
 
 TEST(ReaderSession, UsesOnlyBoundedScalarState) { EXPECT_LE(sizeof(ReaderSession), 48u); }
 
-void anchor(ReaderSession& session, uint32_t ms, int64_t epoch, int progress) {
-  session.onRenderComplete(ms, epoch, progress);
+void anchor(ReaderSession& session, uint32_t ms, int64_t epoch, int progress, bool fromChip = false) {
+  session.onRenderComplete(ms, epoch, fromChip, progress);
 }
 
 void turnAndRender(ReaderSession& session, bool forward, bool succeeded, uint32_t ms, int64_t epoch, int progress) {
   session.noteTurn(forward, succeeded);
-  session.onRenderComplete(ms, epoch, progress);
+  session.onRenderComplete(ms, epoch, false, progress);
 }
 
 TEST(ReaderSession, IgnoresDwellsUnderTwoSeconds) {
@@ -45,7 +45,7 @@ TEST(ReaderSession, ExcludesBackwardSkipAndFailedTurns) {
   turnAndRender(session, false, true, 11000, 110, 900);
   turnAndRender(session, true, false, 21000, 120, 1100);
   session.noteTurn(false, false);  // owner uses this signal for skips
-  session.onRenderComplete(31000, 130, 2000);
+  session.onRenderComplete(31000, 130, false, 2000);
 
   EXPECT_EQ(session.durationSeconds(), 0u);
 }
@@ -69,6 +69,21 @@ TEST(ReaderSession, KeepsFirstEpochAndProgressAcrossContributions) {
   EXPECT_EQ(session.startProgressBp(), 3000);
   EXPECT_EQ(session.endProgressBp(), 3300);
   EXPECT_EQ(session.durationSeconds(), 10u);
+}
+
+TEST(ReaderSession, KeepsTheClockSourceOfTheStart) {
+  ReaderSession session;
+  anchor(session, 1000, 1000, 3000, true);
+  turnAndRender(session, true, true, 5000, 1004, 3100);
+  turnAndRender(session, true, true, 11000, 1010, 3300);
+  EXPECT_EQ(session.startTime(), 1000);
+  EXPECT_TRUE(session.startFromChip());
+
+  session.reset();
+  EXPECT_FALSE(session.startFromChip());
+  anchor(session, 1000, 1000, 3000);
+  turnAndRender(session, true, true, 5000, 1004, 3100);
+  EXPECT_FALSE(session.startFromChip());
 }
 
 TEST(ReaderSession, ClampsProgressRangeAndMonotonicEnd) {
@@ -102,7 +117,7 @@ TEST(ReaderSession, ResetClearsSummaryAnchorAndPendingTurn) {
   anchor(session, 1000, 100, 1000);
   session.noteTurn(true, true);
   session.reset();
-  session.onRenderComplete(12000, 111, 2000);
+  session.onRenderComplete(12000, 111, false, 2000);
 
   EXPECT_EQ(session.startTime(), 0);
   EXPECT_EQ(session.durationSeconds(), 0u);
