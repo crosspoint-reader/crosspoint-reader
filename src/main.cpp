@@ -1082,9 +1082,6 @@ void loop() {
     if (line.startsWith("CMD:")) {
       String cmd = line.substring(4);
       cmd.trim();
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-      LOG_DBG("BENCH", "cmd %s", cmd.c_str());  // timestamp for bench timing
-#endif
       if (cmd == "SCREENSHOT") {
         const uint32_t bufferSize = display.getBufferSize();
         logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
@@ -1351,15 +1348,6 @@ void loop() {
   bool skipLoopDelay = false;
   {
     RenderLock lock(RenderLock::Mode::Try);
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-    if (lock.ownsLock()) {
-      // Bench timing: log when a deferred refresh stops driving the panel.
-      static bool panelBusy = false;
-      const bool busy = display.refreshBusy();
-      if (panelBusy && !busy) LOG_DBG("BENCH", "panel idle");
-      panelBusy = busy;
-    }
-#endif
     if (!lock.ownsLock()) {
       // Let rendering advance without treating lock contention as idle.
       delay(10);

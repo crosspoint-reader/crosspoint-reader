@@ -71,8 +71,6 @@ class HalDisplay {
   // True when displayBufferAsync() genuinely overlaps (panel driver defers);
   // false where it falls back to a blocking refresh.
   bool supportsAsyncRefresh() const;
-  // True while a deferred refresh is still driving the panel (BUSY asserted).
-  bool refreshBusy() { return einkDisplay.refreshBusy(); }
 
   // Output polarity. The framebuffer remains in normal polarity; inversion is
   // applied by the display driver while sending it to the panel.
