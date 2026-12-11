@@ -27,8 +27,9 @@ void LevelRows::allocate(int width, [[maybe_unused]] const char* logTag) {
   visibleWidth = width;
 }
 
-void finishDitheredRow(uint8_t* row, int width, int x, int y, DirectCacheWriter* cache) {
-  imageops::ditherOrdered4LevelSpan(row, row, width, x, y);
+void finishDitheredRow(uint8_t* row, int width, int x, int y, const imageops::OrderedGrayMap* grayMap,
+                       DirectCacheWriter* cache) {
+  imageops::ditherOrdered4LevelSpan(row, row, width, x, y, grayMap);
   if (cache) {
     for (int column = 0; column < width; ++column) cache->writePixel(x + column, row[column]);
   }

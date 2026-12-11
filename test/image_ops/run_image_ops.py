@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="crosspoint-image-ops-") as directory:
         sources = [SRC / "OrderedDither.cpp", SRC / "TilePlanes.cpp", SRC / "Rgb24.cpp",
                    SRC / "Indexed.cpp"]
         if enabled:
+            sources.append(SRC / "OrderedGrayMap.cpp")
             sources.extend(HERE / name for name in ("test_image_ops.cpp", "test_tile_planes.cpp",
                                                     "test_rgb24.cpp", "test_indexed.cpp"))
             if simd:
