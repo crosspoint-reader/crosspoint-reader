@@ -68,6 +68,9 @@ name until a book has been opened once.
 ### Other changes
 
 - Russian translation completed for the strings that were missing.
+- Book caches live in `/.crosspoint/epub_<hash>_<size>_<mtime>/` (upstream 2.1.x): replacing a book file outside the
+  firmware selects a fresh cache. Use Clear Reading Cache in the reader settings to remove old ones; do not delete
+  `/.crosspoint`, which also holds bookmarks, clippings and settings.
 - CI and release workflows build **only Picco** (`picco` / `picco-gh_release` / `picco-gh_release_rc`) instead of every
   supported device.
 - Host unit tests for the FB2 converter in [test/fb2](test/fb2).

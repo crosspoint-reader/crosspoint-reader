@@ -15,8 +15,12 @@ class HalClock {
   mutable time_t _cachedUtc = 0;
   mutable bool _hasCachedTime = false;
   mutable unsigned long _lastPollMs = 0;
+  mutable unsigned long _lastReadMs = 0;  // millis() of the last successful chip read
 
   static constexpr unsigned long CLOCK_POLL_MS = 10000;  // 10 seconds
+
+  // The cached UTC epoch, refreshed from the chip at most every CLOCK_POLL_MS.
+  bool cachedUtc(time_t& out) const;
 
  public:
   // Call after BoardConfig has selected the active device.
@@ -29,6 +33,11 @@ class HalClock {
   // read. nullptr/empty falls back to UTC. Drops the read cache so the change
   // shows immediately.
   void setTimezone(const char* posixTz);
+
+  // Current UTC epoch from the RTC, the clock the status bar shows, advanced by the time since
+  // the last successful chip read. Returns false if RTC is not available or no read has
+  // succeeded for a few polls, so a failing chip is not taken for a stopped clock.
+  bool utcNow(time_t& out) const;
 
   // Current wall-clock time in the configured timezone.
   // Returns false if RTC is not available.
