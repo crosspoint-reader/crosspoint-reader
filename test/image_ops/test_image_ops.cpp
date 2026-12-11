@@ -17,25 +17,48 @@ alignas(16) uint8_t output[CAPACITY];
 alignas(16) uint8_t expected[CAPACITY];
 alignas(16) uint8_t inPlace[CAPACITY];
 
-void check(size_t count, size_t inputOffset, size_t outputOffset, int x, int y) {
+uint8_t reference(uint8_t gray, unsigned x, int y, const imageops::OrderedGrayMap* map) {
+  return blueNoiseReference(map ? map->values[gray] : gray, x, y);
+}
+
+void check(size_t count, size_t inputOffset, size_t outputOffset, int x, int y,
+           const imageops::OrderedGrayMap* map = nullptr) {
   assert(count + inputOffset <= CAPACITY && count + outputOffset <= CAPACITY);
   memcpy(original, input, CAPACITY);
   memset(output, 0xa5, CAPACITY);
   memset(expected, 0xa5, CAPACITY);
   for (size_t i = 0; i < count; ++i) {
-    expected[outputOffset + i] = blueNoiseReference(input[inputOffset + i], static_cast<unsigned>(x) + i, y);
+    expected[outputOffset + i] = reference(input[inputOffset + i], static_cast<unsigned>(x) + i, y, map);
   }
-  imageops::ditherOrdered4LevelSpan(input + inputOffset, output + outputOffset, count, x, y);
+  imageops::ditherOrdered4LevelSpan(input + inputOffset, output + outputOffset, count, x, y, map);
   assert(memcmp(output, expected, CAPACITY) == 0);
   assert(memcmp(input, original, CAPACITY) == 0);
 
   memcpy(inPlace, input, CAPACITY);
-  imageops::ditherOrdered4LevelSpan(inPlace + inputOffset, inPlace + inputOffset, count, x, y);
+  imageops::ditherOrdered4LevelSpan(inPlace + inputOffset, inPlace + inputOffset, count, x, y, map);
   for (size_t i = 0; i < CAPACITY; ++i) {
     const uint8_t wanted = i >= inputOffset && i - inputOffset < count
-                               ? blueNoiseReference(input[i], static_cast<unsigned>(x) + i - inputOffset, y)
+                               ? reference(input[i], static_cast<unsigned>(x) + i - inputOffset, y, map)
                                : input[i];
     assert(inPlace[i] == wanted);
+  }
+}
+
+void testCalibratedSpans() {
+  constexpr uint8_t palettes[][4] = {{0, 85, 170, 255}, {0, 43, 125, 255}, {0, 92, 199, 255}};
+  for (const auto& levels : palettes) {
+    imageops::OrderedGrayMap map;
+    assert(imageops::buildOrderedGrayMap(map, levels));
+    for (int gray = 0; gray < 256; ++gray) {
+      memset(input, gray, CAPACITY);
+      for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) check(33, 16, 16, x, y, &map);
+      }
+    }
+    for (size_t i = 0; i < CAPACITY; ++i) input[i] = i % 256;
+    check(15, 17, 18, INT_MIN, INT_MAX, &map);
+    check(800, 16, 16, INT_MAX, INT_MIN, &map);
+    check(799, 17, 18, INT_MIN, INT_MAX, &map);
   }
 }
 
@@ -49,6 +72,7 @@ int main() {
   testTilePlanes();
   testRgb24();
   testIndexed();
+  testCalibratedSpans();
   imageops::ditherOrdered4LevelSpan(nullptr, nullptr, 0, INT_MIN, INT_MAX);
   imageops::ditherOrdered4LevelSpan(input, nullptr, 0, 0, 0);
   imageops::ditherOrdered4LevelSpan(nullptr, output, 0, 0, 0);

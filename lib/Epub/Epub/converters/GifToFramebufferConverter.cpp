@@ -170,13 +170,8 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
       const int outX = outXBase + dstX;
       if (outX < ctx.screenWidth) {
         const uint8_t gray = grayRow[srcX];
-        uint8_t ditheredGray;
-        if (useDithering) {
-          ditheredGray = imageops::applyOrderedDither4Level(gray, outX, outY);
-        } else {
-          ditheredGray = gray / 85;
-          if (ditheredGray > 3) ditheredGray = 3;
-        }
+        const uint8_t ditheredGray =
+            useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, ctx.config->ditherGrayMap) : gray / 85;
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (packed)
           ctx.packedRow[dstX / 4] |= ditheredGray << (6 - (dstX % 4) * 2);

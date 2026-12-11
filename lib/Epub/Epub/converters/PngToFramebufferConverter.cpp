@@ -181,7 +181,7 @@ void preparePortraitRow(PngContext& ctx, const DirectPixelWriter& pixels, Direct
       break;
     }
   }
-  portraitImage::finishDitheredRow(row, width, ctx.config->x, outY, cache);
+  portraitImage::finishDitheredRow(row, width, ctx.config->x, outY, ctx.config->ditherGrayMap, cache);
   ++ctx.batchRows;
   if (ctx.batchRows == portraitImage::batchRows(pixels, ctx.batchY, 8)) ctx.flushBatch();
 }
@@ -424,7 +424,7 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   int dstWidth = ctx->dstWidth;
   int outXBase = ctx->config->x;
   int screenWidth = ctx->screenWidth;
-  bool useDithering = ctx->config->useDithering;
+  const bool useDithering = ctx->config->useDithering;
 
   // Pre-compute orientation and render-mode state once per callback.
   DirectPixelWriter pw;
@@ -494,12 +494,9 @@ int pngDrawCallback(PNGDRAW* pDraw) {
         if (alpha >= 8 && alpha > alphaThreshold4x4(outX, outY)) {
           uint8_t gray = ctx->grayLineBuffer[srcX];
 
-          uint8_t ditheredGray;
-          if (useDithering) {
-            ditheredGray = imageops::applyOrderedDither4Level(gray, outX, outY);
-          } else {
-            ditheredGray = gray >> 6;
-          }
+          const uint8_t ditheredGray =
+              useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, ctx->config->ditherGrayMap)
+                           : (gray >> 6);
           pw.writePixel(outX, ditheredGray, ctx->alphaLineBuffer != nullptr);
           if (caching) cw.writePixel(outX, ditheredGray);
         }
