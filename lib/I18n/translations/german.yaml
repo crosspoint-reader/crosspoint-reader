@@ -691,6 +691,6 @@ STR_TAPS_AND_GESTURES: "Tippen und Gesten"
 STR_PAGE_TURN_LONG_PRESS: "Umblättern gedrückt halten"
 STR_POWER_DOUBLE_CLICK: "Doppelklick"
 
-STR_LIBRARY_UNKNOWN_SERIES: "Keine Serie"
+STR_LIBRARY_NO_SERIES: "Keine Serie"
 STR_LIBRARY_TAB_SERIES: "Serie"
 STR_LIBRARY_VISIBLE_TABS: "Sichtbare Tabs"
