@@ -3,6 +3,7 @@
 #include <FsHelpers.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 
@@ -28,6 +29,7 @@ struct IndexState {
   std::vector<uint32_t>* offsets;
   bool sawHeader = false;
   bool headerOk = false;
+  bool oom = false;
   uint32_t skipped = 0;
 };
 
@@ -47,6 +49,15 @@ void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, 
   if (state->offsets->size() >= series::MAX_CHAPTERS) {
     ++state->skipped;
     return;
+  }
+  if (state->offsets->size() == state->offsets->capacity()) {
+    // Growth allocation must fail the load, not abort it (-fno-exceptions).
+    const size_t want = state->offsets->capacity() == 0 ? 16 : state->offsets->capacity() * 2;
+    if (ESP.getMaxAllocHeap() < want * sizeof(uint32_t)) {
+      state->oom = true;
+      return;
+    }
+    state->offsets->reserve(want);
   }
   state->offsets->push_back(offset);
 }
@@ -81,6 +92,10 @@ bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
   // A chapter line is rarely shorter than ~24 bytes ("c1.xtch\t12\tChapter 1\n").
   size_t estimate = file.fileSize() / 24 + 1;
   if (estimate > series::MAX_CHAPTERS) estimate = series::MAX_CHAPTERS;
+  if (estimate > lineOffsets.capacity() && ESP.getMaxAllocHeap() < estimate * sizeof(uint32_t)) {
+    LOG_ERR("XTS", "OOM: idx offsets (%u chapters)", static_cast<unsigned>(estimate));
+    return false;
+  }
   lineOffsets.reserve(estimate);
 
   IndexState state{&lineOffsets};
@@ -93,13 +108,16 @@ bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
   }
   splitter.finish();
 
+  if (state.oom) {
+    LOG_ERR("XTS", "OOM: idx offsets");
+    return false;
+  }
   if (!state.headerOk) {
     LOG_ERR("XTS", "Not a series index: %s", listPath.c_str());
     return false;
   }
   if (state.skipped > 0) LOG_ERR("XTS", "Skipped %lu invalid idx lines", static_cast<unsigned long>(state.skipped));
   headerOnly = lineOffsets.empty();
-  lineOffsets.shrink_to_fit();
   return true;
 }
 
@@ -110,21 +128,39 @@ bool XtcSeries::writeNaturalOrderList() {
     return false;
   }
 
+  // Count matching files first so the name pool is sized (and checked) exactly.
+  // Names are needed together only to sort them; freed before reading starts.
+  // A checked pool + index sort replaces vector<string>: string growth would
+  // abort on OOM under -fno-exceptions instead of failing the load.
   size_t candidates = 0;
-  for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) ++candidates;
+  for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
+    file.getName(lineBuf, sizeof(lineBuf));
+    if (file.isDirectory() || lineBuf[0] == '.' || !FsHelpers::hasXtcExtension(std::string_view(lineBuf))) continue;
+    if (strlen(lineBuf) < FILE_NAME_BYTES) ++candidates;
+  }
   dir.rewindDirectory();
   if (candidates > series::MAX_FALLBACK_FILES) candidates = series::MAX_FALLBACK_FILES;
 
-  // Names are needed together only to sort them; freed before reading starts.
-  std::vector<std::string> names;
-  names.reserve(candidates);
-  for (auto file = dir.openNextFile(); file && names.size() < series::MAX_FALLBACK_FILES; file = dir.openNextFile()) {
+  auto pool = makeUniqueNoThrow<char[]>(candidates * FILE_NAME_BYTES);
+  std::vector<uint16_t> order;
+  if (!pool || ESP.getMaxAllocHeap() < candidates * sizeof(uint16_t)) {
+    LOG_ERR("XTS", "OOM: natural order names");
+    return false;
+  }
+  order.reserve(candidates);
+  for (auto file = dir.openNextFile(); file && order.size() < candidates; file = dir.openNextFile()) {
     file.getName(lineBuf, sizeof(lineBuf));
     if (file.isDirectory() || lineBuf[0] == '.' || !FsHelpers::hasXtcExtension(std::string_view(lineBuf))) continue;
-    names.emplace_back(lineBuf);
+    const size_t len = strlen(lineBuf);
+    if (len >= FILE_NAME_BYTES) continue;
+    memcpy(pool.get() + order.size() * FILE_NAME_BYTES, lineBuf, len + 1);
+    order.push_back(static_cast<uint16_t>(order.size()));
   }
   dir.close();
-  series::sortNatural(names);
+  std::sort(order.begin(), order.end(), [&pool](const uint16_t a, const uint16_t b) {
+    return FsHelpers::naturalLess(std::string_view(pool.get() + a * FILE_NAME_BYTES),
+                                  std::string_view(pool.get() + b * FILE_NAME_BYTES));
+  });
 
   setupCacheDir();
   const std::string generated = cachePath + "/order.idx";
@@ -132,7 +168,8 @@ bool XtcSeries::writeNaturalOrderList() {
   if (!Storage.openFileForWrite("XTS", generated, out)) return false;
   out.write(series::HEADER.data(), series::HEADER.size());
   out.write("\n", 1);
-  for (const auto& name : names) {
+  for (const uint16_t idx : order) {
+    const std::string_view name(pool.get() + idx * FILE_NAME_BYTES);
     const size_t n = series::formatEntry(lineBuf, sizeof(lineBuf), name, 0, series::fileStem(name));
     if (n > 0 && out.write(lineBuf, n) != n) {
       LOG_ERR("XTS", "Short write: %s", generated.c_str());
@@ -140,7 +177,7 @@ bool XtcSeries::writeNaturalOrderList() {
     }
   }
   listPath = generated;
-  LOG_DBG("XTS", "Natural order list: %u files", static_cast<unsigned>(names.size()));
+  LOG_DBG("XTS", "Natural order list: %u files", static_cast<unsigned>(order.size()));
   return true;
 }
 

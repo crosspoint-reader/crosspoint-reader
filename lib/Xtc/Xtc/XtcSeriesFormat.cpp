@@ -85,7 +85,10 @@ size_t formatEntry(char* out, const size_t cap, const std::string_view file, con
   return total;
 }
 
-void sortNatural(std::vector<std::string>& files) { std::sort(files.begin(), files.end(), FsHelpers::naturalLess); }
+void sortNatural(std::vector<std::string>& files) {
+  std::sort(files.begin(), files.end(),
+            [](const std::string& a, const std::string& b) { return FsHelpers::naturalLess(a, b); });
+}
 
 void LineSplitter::emit() {
   fn(ctx, lineStart, std::string_view(buf, lineLen), truncated);
