@@ -26,10 +26,10 @@ void copyTruncated(char* out, const size_t cap, std::string_view in) {
 }
 
 struct IndexState {
-  std::vector<uint32_t>* offsets;
+  uint32_t* offsets;
+  uint32_t* count;
   bool sawHeader = false;
   bool headerOk = false;
-  bool oom = false;
   uint32_t skipped = 0;
 };
 
@@ -46,20 +46,11 @@ void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, 
     if (!line.empty() && line != "\r") ++state->skipped;
     return;
   }
-  if (state->offsets->size() >= series::MAX_CHAPTERS) {
+  if (*state->count >= series::MAX_CHAPTERS) {
     ++state->skipped;
     return;
   }
-  if (state->offsets->size() == state->offsets->capacity()) {
-    // Growth allocation must fail the load, not abort it (-fno-exceptions).
-    const size_t want = state->offsets->capacity() == 0 ? 16 : state->offsets->capacity() * 2;
-    if (ESP.getMaxAllocHeap() < want * sizeof(uint32_t)) {
-      state->oom = true;
-      return;
-    }
-    state->offsets->reserve(want);
-  }
-  state->offsets->push_back(offset);
+  state->offsets[(*state->count)++] = offset;
 }
 
 }  // namespace
@@ -88,17 +79,16 @@ bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
     return false;
   }
 
-  lineOffsets.clear();
-  // A chapter line is rarely shorter than ~24 bytes ("c1.xtch\t12\tChapter 1\n").
-  size_t estimate = file.fileSize() / 24 + 1;
-  if (estimate > series::MAX_CHAPTERS) estimate = series::MAX_CHAPTERS;
-  if (estimate > lineOffsets.capacity() && ESP.getMaxAllocHeap() < estimate * sizeof(uint32_t)) {
-    LOG_ERR("XTS", "OOM: idx offsets (%u chapters)", static_cast<unsigned>(estimate));
-    return false;
+  if (!lineOffsets) {
+    lineOffsets = makeUniqueNoThrow<uint32_t[]>(series::MAX_CHAPTERS);
+    if (!lineOffsets) {
+      LOG_ERR("XTS", "OOM: idx offsets");
+      return false;
+    }
   }
-  lineOffsets.reserve(estimate);
+  lineOffsetCount = 0;
 
-  IndexState state{&lineOffsets};
+  IndexState state{lineOffsets.get(), &lineOffsetCount};
   series::LineSplitter splitter(lineBuf, &onIndexLine, &state);
   for (;;) {
     const int n = file.read(chunk.get(), READ_CHUNK_BYTES);
@@ -114,16 +104,12 @@ bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
   }
   splitter.finish();
 
-  if (state.oom) {
-    LOG_ERR("XTS", "OOM: idx offsets");
-    return false;
-  }
   if (!state.headerOk) {
     LOG_ERR("XTS", "Not a series index: %s", listPath.c_str());
     return false;
   }
   if (state.skipped > 0) LOG_ERR("XTS", "Skipped %lu invalid idx lines", static_cast<unsigned long>(state.skipped));
-  headerOnly = lineOffsets.empty();
+  headerOnly = lineOffsetCount == 0;
   return true;
 }
 
@@ -148,22 +134,23 @@ bool XtcSeries::writeNaturalOrderList() {
   if (candidates > series::MAX_FALLBACK_FILES) candidates = series::MAX_FALLBACK_FILES;
 
   auto pool = makeUniqueNoThrow<char[]>(candidates * FILE_NAME_BYTES);
-  std::vector<uint16_t> order;
-  if (!pool || ESP.getMaxAllocHeap() < candidates * sizeof(uint16_t)) {
+  auto order = makeUniqueNoThrow<uint16_t[]>(candidates);
+  if (!pool || !order) {
     LOG_ERR("XTS", "OOM: natural order names");
     return false;
   }
-  order.reserve(candidates);
-  for (auto file = dir.openNextFile(); file && order.size() < candidates; file = dir.openNextFile()) {
+  size_t orderCount = 0;
+  for (auto file = dir.openNextFile(); file && orderCount < candidates; file = dir.openNextFile()) {
     file.getName(lineBuf, sizeof(lineBuf));
     if (file.isDirectory() || lineBuf[0] == '.' || !FsHelpers::hasXtcExtension(std::string_view(lineBuf))) continue;
     const size_t len = strlen(lineBuf);
     if (len >= FILE_NAME_BYTES) continue;
-    memcpy(pool.get() + order.size() * FILE_NAME_BYTES, lineBuf, len + 1);
-    order.push_back(static_cast<uint16_t>(order.size()));
+    memcpy(pool.get() + orderCount * FILE_NAME_BYTES, lineBuf, len + 1);
+    order[orderCount] = static_cast<uint16_t>(orderCount);
+    ++orderCount;
   }
   dir.close();
-  std::sort(order.begin(), order.end(), [&pool](const uint16_t a, const uint16_t b) {
+  std::sort(order.get(), order.get() + orderCount, [&pool](const uint16_t a, const uint16_t b) {
     return FsHelpers::naturalLess(std::string_view(pool.get() + a * FILE_NAME_BYTES),
                                   std::string_view(pool.get() + b * FILE_NAME_BYTES));
   });
@@ -174,8 +161,8 @@ bool XtcSeries::writeNaturalOrderList() {
   if (!Storage.openFileForWrite("XTS", generated, out)) return false;
   out.write(series::HEADER.data(), series::HEADER.size());
   out.write("\n", 1);
-  for (const uint16_t idx : order) {
-    const std::string_view name(pool.get() + idx * FILE_NAME_BYTES);
+  for (size_t i = 0; i < orderCount; ++i) {
+    const std::string_view name(pool.get() + order[i] * FILE_NAME_BYTES);
     // Empty title: readEntry derives the stem, and repeating it here would
     // overflow the line buffer for long filenames (silently dropping chapters).
     const size_t n = series::formatEntry(lineBuf, sizeof(lineBuf), name, 0, {});
@@ -191,7 +178,7 @@ bool XtcSeries::writeNaturalOrderList() {
     return false;
   }
   listPath = generated;
-  LOG_DBG("XTS", "Natural order list: %u files", static_cast<unsigned>(order.size()));
+  LOG_DBG("XTS", "Natural order list: %u files", static_cast<unsigned>(orderCount));
   return true;
 }
 
@@ -222,7 +209,7 @@ bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out) const
 
 bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out, char* const scratch,
                           const size_t scratchCap) const {
-  if (index >= lineOffsets.size() || !list.isOpen() || !list.seek(lineOffsets[index])) return false;
+  if (index >= lineOffsetCount || !list.isOpen() || !list.seek(lineOffsets[index])) return false;
   const int n = list.read(scratch, scratchCap);
   if (n <= 0) return false;
   std::string_view line(scratch, static_cast<size_t>(n));

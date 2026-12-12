@@ -41,7 +41,7 @@ class XtcSeries {
   // folder's .xtc/.xtch files in natural name order instead.
   bool load();
 
-  uint32_t chapterCount() const { return static_cast<uint32_t>(lineOffsets.size()); }
+  uint32_t chapterCount() const { return lineOffsetCount; }
   const std::string& getTitle() const { return title; }
   const std::string& getCachePath() const { return cachePath; }
 
@@ -63,8 +63,8 @@ class XtcSeries {
     explicit AvailabilityScan(const XtcSeries& series) : series(series) {}
     const XtcSeries& series;
     HalFile list;
-    std::unique_ptr<Entry> entry;                 // allocated on the first probe only
-    std::unique_ptr<char[]> scratch;              // allocated on the first probe only
+    std::unique_ptr<Entry> entry;     // allocated on the first probe only
+    std::unique_ptr<char[]> scratch;  // allocated on the first probe only
   };
   static bool isAvailable(void* scan, uint32_t index);
 
@@ -80,7 +80,10 @@ class XtcSeries {
   std::string cachePath;
   std::string listPath;  // indexPath, or the generated natural-order list
   std::string title;
-  std::vector<uint32_t> lineOffsets;
+  // Checked storage: allocated once by load() at MAX_CHAPTERS entries; a failed
+  // allocation fails the load instead of aborting under -fno-exceptions.
+  std::unique_ptr<uint32_t[]> lineOffsets;
+  uint32_t lineOffsetCount = 0;
   // Line scratch shared by load() and readEntry(); kept off the task stack.
   mutable char lineBuf[xtc::series::MAX_LINE_BYTES];
 
