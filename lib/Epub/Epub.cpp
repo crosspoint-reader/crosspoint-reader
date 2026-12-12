@@ -387,6 +387,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     if (freeHeap < MIN_HEAP_FOR_CSS_PARSING) {
       LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", freeHeap,
               MIN_HEAP_FOR_CSS_PARSING, cssPath.c_str());
+      cssParser->markStylesheetSkipped();
       if (parseResult == CssParser::ParseResult::Complete) {
         parseResult = CssParser::ParseResult::Partial;
       }
@@ -399,9 +400,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
       if (cssFileSize > MAX_CSS_FILE_SIZE) {
         LOG_ERR("EBP", "CSS file too large (%zu bytes > %zu max), skipping: %s", cssFileSize, MAX_CSS_FILE_SIZE,
                 cssPath.c_str());
-        if (parseResult == CssParser::ParseResult::Complete) {
-          parseResult = CssParser::ParseResult::Partial;
-        }
+        // Deterministic: a retry would skip it again, so it does not make the cache partial.
         continue;
       }
     }
@@ -458,21 +457,35 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     return CssParser::ParseResult::Error;
   }
 
-  if (parseResult == CssParser::ParseResult::Partial && hasPartialCache) {
+  // A rule-cap stop is deterministic: a retry would produce the same rules, so it is cached as
+  // complete and reloaded without parsing. Memory or input stops may succeed later, so they
+  // stay partial and are retried on the next EPUB load. A stylesheet skipped for lack of heap can
+  // hold rules a retry would add, so it also keeps the cache partial.
+  const bool cacheAsComplete = parseResult == CssParser::ParseResult::Complete || cssParser->partialOnlyByRuleLimit();
+
+  if (parseResult == CssParser::ParseResult::Partial && hasPartialCache && !cacheAsComplete) {
     LOG_DBG("EBP", "CSS retry remained partial; preserving the previous partial cache");
     cssParser->clear();
     return parseResult;
   }
 
-  // A partial cache remains useful for this session, but its header ensures a
-  // later EPUB load retries the source stylesheets when more heap is available.
-  if (!cssParser->saveToCache(parseResult == CssParser::ParseResult::Complete)) {
+  if (!cssParser->saveToCache(cacheAsComplete)) {
     LOG_ERR("EBP", "Failed to save CSS rules to cache");
     cssParser->clear();
     return CssParser::ParseResult::Error;
   }
   if (!cssParser->saveFontFaces()) {
     LOG_ERR("EBP", "Failed to save @font-face rules");
+    // A complete rules cache is reused without reparsing, so it would miss its @font-face list
+    // for good. Rewrite it as partial: this session keeps its rules, and the next open retries.
+    // If the rewrite also fails, keep the complete cache for this session and mark it, so the
+    // next open reparses and rebuilds the @font-face list.
+    if (!cssParser->saveToCache(false)) {
+      LOG_ERR("EBP", "Failed to mark CSS rules cache for retry; keeping complete cache");
+      cssParser->markForRetry();
+    }
+  } else {
+    cssParser->clearRetryMarker();
   }
 
   LOG_DBG("EBP", "Loaded %zu CSS style rules from %zu files (%zu identical duplicates skipped, %s)",
@@ -533,7 +546,9 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
       return true;
     }
     if (!skipLoadingCss) {
-      const CssParser::CacheStatus cacheStatus = cssParser->inspectCache();
+      // A rules cache marked for retry is reparsed, which rebuilds its @font-face list.
+      const CssParser::CacheStatus cacheStatus =
+          cssParser->needsRetry() ? CssParser::CacheStatus::Invalid : cssParser->inspectCache();
       CssParser::CacheLoadResult cacheLoadResult = CssParser::CacheLoadResult::Invalid;
       if (cacheStatus == CssParser::CacheStatus::Complete) {
         cacheLoadResult = cssParser->loadFromCache();
@@ -564,9 +579,10 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
           LOG_ERR("EBP", "Failed to reload cache after CSS rebuild");
           return false;
         }
+        // A rule-cap parse stores a complete cache although its result stays Partial, so compare the
+        // status on disk with the one before instead of relying on the parse result alone.
         const bool cssCacheChanged =
-            cssParseResult == CssParser::ParseResult::Complete ||
-            (cssParseResult == CssParser::ParseResult::Partial && cacheStatus != CssParser::CacheStatus::Partial);
+            cssParseResult == CssParser::ParseResult::Complete || cssParser->inspectCache() != cacheStatus;
         if (cssCacheChanged) {
           // The CSS cache changed, so section caches must use the same rule set.
           Storage.removeDir((cachePath + "/sections").c_str());

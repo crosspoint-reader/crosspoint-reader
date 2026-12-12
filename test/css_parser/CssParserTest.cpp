@@ -88,6 +88,24 @@ TEST_F(CssParserTest, DeduplicatedStylesReachTheBoundedRuleCap) {
   EXPECT_FALSE(parser.resolveStyle("div", "class-1500").hasFontWeight());
 }
 
+TEST_F(CssParserTest, RuleLimitStopIsCachedAsCompleteAndReloads) {
+  // More distinct selectors than the cap: a retry cannot add rules, so the cache need not stay partial.
+  std::string css;
+  for (size_t i = 0; i < kMaxRules + 20; ++i) {
+    css += ".class-" + std::to_string(i) + " { font-weight: bold; }\n";
+  }
+
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, css), CssParser::ParseResult::Partial);
+  ASSERT_TRUE(writer.partialOnlyByRuleLimit());
+  ASSERT_TRUE(writer.saveToCache(true));
+  EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Complete);
+
+  CssParser reader(cachePath());
+  EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.ruleCount(), kMaxRules);
+}
+
 TEST_F(CssParserTest, CascadeUpdatesContinueAfterRuleCap) {
   CssParser parser(cachePath());
   std::string css;
@@ -244,6 +262,19 @@ TEST_F(CssParserTest, PartialCacheIsValidatedDuringInspection) {
   const auto size = fs::file_size(cacheFile());
   fs::resize_file(cacheFile(), size - 1);
   EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Invalid);
+}
+
+TEST_F(CssParserTest, RetryMarkerIsDroppedWithTheRulesCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".a { font-weight: bold; }\n"), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  writer.markForRetry();
+  EXPECT_TRUE(writer.needsRetry());
+  EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Complete);  // the rules stay for this session
+
+  writer.deleteCache();
+  EXPECT_FALSE(writer.needsRetry());
 }
 
 TEST_F(CssParserTest, CompleteCacheDefersPayloadValidationToHydration) {
