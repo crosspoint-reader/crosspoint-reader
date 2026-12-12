@@ -15,6 +15,7 @@ bool buildOrderedGrayMap(OrderedGrayMap& map, const uint8_t levels[4]) {
   int darkerInput = 0;
   int darkerSum = TILE_PIXELS * levels[0];
   int target = 0;
+  // Tile brightness never decreases, so one sweep assigns each target to its nearest attainable mean.
   for (int input = 1; input < 256; ++input) {
     int brighterSum = 0;
     for (const auto& row : BLUE_NOISE_OFFSETS) {
@@ -39,6 +40,7 @@ bool buildOrderedGrayMap(OrderedGrayMap& map, const uint8_t levels[4]) {
         const auto first = std::partition_point(map.values.begin(), map.values.end(), [offset, level](uint8_t gray) {
           return quantizeDitheredGray(gray + offset) < level;
         });
+        // White reaches level 3 at every phase, so the boundary is always in [0, 255].
         map.thresholds[y][level - 1][x] = static_cast<int8_t>((first - map.values.begin()) - 128);
       }
     }
