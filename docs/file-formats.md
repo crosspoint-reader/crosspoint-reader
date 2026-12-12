@@ -91,6 +91,46 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+The header gains a `cjkGrid` bool after `cjkIndentCells`. Completed and partial
+sections are rebuilt.
+
+When `cjkGrid` is set, a CJK paragraph (see Version 81) is laid out on a grid of
+its cells. The line width becomes a whole number of cells, centered in the
+viewport. A line whose words are all whole cells, with no word space between
+them, is not stretched for justification. With a proportional font, narrower
+punctuation and kana make a line fall short of whole cells, so it is stretched.
+Line-end punctuation stays inside the last column. A viewport too narrow for two
+columns skips the grid for that layout only.
+
+The clipping layout signature includes `cjkGrid` only when it is set, because
+layout with the grid off is unchanged from version 81. Book metadata and reading
+progress are kept.
+
+### Version 81
+
+The header gains a `cjkIndentCells` byte after `publisherFonts`. Completed and
+partial sections are rebuilt.
+
+A left-aligned or justified paragraph whose leading words are mostly Chinese
+characters or kana is a CJK paragraph, unless it is in a table cell laid out as a
+column. A word is judged by its first character after any opening quotes or
+brackets, so `「Hello」` is Latin and `“你` is Chinese. Fullwidth Latin letters do
+not count as CJK. Its cell is the first lone ideograph in the block font, plus
+character spacing. With no ideograph, the widest lone kana is used, because
+proportional Japanese fonts draw kana narrower than ideographs. A superscript or
+subscript character is not used. A character with ruby is measured without the
+extra width given to the annotation. Its first-line indent is `cjkIndentCells`
+cells (0 means none) instead of the paragraph-indent setting, leaving at least
+one cell for the first line. If no lone character in the block font can be
+measured, the paragraph uses the paragraph-indent setting. A negative CSS
+`text-indent` is unchanged.
+
+Cached line breaks and word positions from version 80 no longer match. The
+clipping layout signature version becomes 3 and includes `cjkIndentCells`. Book
+metadata and reading progress are kept.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
