@@ -494,25 +494,43 @@ bool BookMetadataCache::load() {
     return rejectCache();
   }
 
-  // Spine entries follow the LUTs in index order; keep every SIZE_WINDOW-th cumulative size.
+  // Cumulative sizes are running totals: windowStarts[w] is the cumulative size of spine
+  // w*SIZE_WINDOW-1 and bookSize is that of the last spine. Read only those entries, located
+  // through the spine LUT, instead of scanning every spine on SD on each open and wake.
   const size_t fileSize = bookFile.size();
   const uint32_t lutSize = (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t);
-  if (lutOffset > fileSize || lutSize > fileSize - lutOffset || !bookFile.seek(lutOffset + lutSize)) {
+  if (lutOffset > fileSize || lutSize > fileSize - lutOffset) {
     return rejectCache();
   }
+  const auto readCumulativeAt = [&](const uint32_t spineIndex, uint32_t& cumulative) -> bool {
+    uint32_t spinePos = 0;
+    // Spine entries live after the LUTs: a pointer into the header or LUTs is corrupt.
+    if (!bookFile.seek(lutOffset + sizeof(uint32_t) * spineIndex) || !serialization::tryReadPod(bookFile, spinePos) ||
+        spinePos < lutOffset + lutSize || spinePos >= fileSize || !bookFile.seek(spinePos)) {
+      return false;
+    }
+    uint32_t hrefLen = 0;
+    int16_t tocIndex = 0;
+    return serialization::tryReadPod(bookFile, hrefLen) && hrefLen <= fileSize - bookFile.position() &&
+           bookFile.seekCur(hrefLen) && serialization::tryReadPod(bookFile, cumulative) &&
+           serialization::tryReadPod(bookFile, tocIndex);
+  };
+
   windowStarts.clear();
   bookSize = 0;
   windowFirst = -1;
   windowStarts.reserve((spineCount + SIZE_WINDOW - 1) / SIZE_WINDOW);
-  for (uint16_t i = 0; i < spineCount; i++) {
-    if (i % SIZE_WINDOW == 0) windowStarts.push_back(bookSize);
-    uint32_t hrefLen;
-    int16_t tocIndex;
-    if (!serialization::tryReadPod(bookFile, hrefLen) || hrefLen > fileSize - bookFile.position() ||
-        !bookFile.seekCur(hrefLen) || !serialization::tryReadPod(bookFile, bookSize) ||
-        !serialization::tryReadPod(bookFile, tocIndex)) {
-      return rejectCache();
+  if (spineCount > 0 && !readCumulativeAt(spineCount - 1, bookSize)) {
+    return rejectCache();
+  }
+  for (uint32_t first = 0; first < spineCount; first += SIZE_WINDOW) {
+    if (first == 0) {
+      windowStarts.push_back(0);
+      continue;
     }
+    uint32_t windowStart = 0;
+    if (!readCumulativeAt(first - 1, windowStart)) return rejectCache();
+    windowStarts.push_back(windowStart);
   }
 
   loaded = true;
@@ -545,8 +563,9 @@ bool BookMetadataCache::fillWindow(const int first) const {
   // Spine entry: href length, href, cumulative size, TOC index.
   for (int i = 0; ok && i < SIZE_WINDOW && first + i < spineCount; i++) {
     uint32_t hrefLen = 0;
-    ok = u32(hrefLen) && file.seek(file.position() + hrefLen) && u32(window[i]) &&
-         file.seek(file.position() + sizeof(int16_t));
+    // Bound the href before seeking: on 32-bit size_t a corrupt length would wrap the position.
+    ok = u32(hrefLen) && hrefLen <= file.size() - file.position() && file.seek(file.position() + hrefLen) &&
+         u32(window[i]) && file.seek(file.position() + sizeof(int16_t));
   }
   if (ok) windowFirst = first;
   return ok;
@@ -581,8 +600,25 @@ BookMetadataCache::SpineEntry BookMetadataCache::getSpineEntry(const int index) 
 
   // Seek to spine LUT item, read from LUT and get out data
   bookFile.seek(lutOffset + sizeof(uint32_t) * index);
-  uint32_t spineEntryPos;
+  uint32_t spineEntryPos = 0;
   serialization::readPod(bookFile, spineEntryPos);
+  // getSpineEntry reads one entry on demand, so it checks the href length against the file itself:
+  // the open-time load does not cover this entry. A stored length past the end is corrupt.
+  const size_t fileSize = bookFile.size();
+  uint32_t hrefLen = 0;
+  bookFile.seek(spineEntryPos);
+  // Spine entries live after the LUTs, the same rule readCumulativeAt applies.
+  const size_t lutEnd = lutOffset + sizeof(uint32_t) * (static_cast<size_t>(spineCount) + tocCount);
+  if (spineEntryPos < lutEnd || spineEntryPos >= fileSize || !serialization::tryReadPod(bookFile, hrefLen) ||
+      hrefLen > fileSize - bookFile.position()) {
+    // Drop the damaged book.bin: the next open rebuilds it. This session is unloaded, so no
+    // getter reads the closed file; sizes and entries answer empty until the book is reopened.
+    LOG_ERR("BMC", "Spine entry %d is corrupt; discarding book.bin for a rebuild", index);
+    bookFile.close();
+    Storage.remove((cachePath + bookBinFile).c_str());
+    loaded = false;
+    return {};
+  }
   bookFile.seek(spineEntryPos);
   return readSpineEntry(bookFile);
 }
