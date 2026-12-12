@@ -127,6 +127,11 @@ class BookMetadataCache {
   uint32_t getCumulativeSize(int index) const;
   // First spine index whose cumulative size reaches `size` (-1 past the end or not loaded). Reads at most one window.
   int getSpineIndexForSize(uint32_t size) const;
+  // Return false to stop the walk early.
+  using SpineVisitor = bool (*)(void* context, int spineIndex, int16_t tocIndex, uint32_t cumulativeSize);
+  // One sequential pass over the spine entries in book.bin, skipping hrefs: no per-item
+  // LUT seek or string. False if the cache is not loaded or a read fails.
+  bool forEachSpineEntry(SpineVisitor visit, void* context) const;
   int getSpineCount() const { return spineCount; }
   int getTocCount() const { return tocCount; }
   bool isLoaded() const { return loaded; }

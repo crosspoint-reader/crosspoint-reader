@@ -95,6 +95,7 @@ class Epub {
   int getTocItemsCount() const;
   int getTocIndexForSpineIndex(int spineIndex) const;
   size_t getCumulativeSpineItemSize(int spineIndex) const;
+  bool forEachSpineEntry(BookMetadataCache::SpineVisitor visit, void* context) const;
   // First spine index whose cumulative size reaches `bytes`, or -1 past the end.
   int getSpineIndexForSize(size_t bytes) const;
   int getSpineIndexForTextReference() const;

@@ -552,6 +552,31 @@ bool BookMetadataCache::fillWindow(const int first) const {
   return ok;
 }
 
+bool BookMetadataCache::forEachSpineEntry(const SpineVisitor visit, void* context) const {
+  if (!loaded || spineCount == 0) return false;
+  // Own handle, as in fillWindow(): getSpineEntry() moves bookFile.
+  HalFile file;
+  uint32_t pos = 0;
+  const auto u32 = [&file](uint32_t& v) { return file.read(&v, sizeof(v)) == static_cast<int>(sizeof(v)); };
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file) || !file.seek(lutOffset) || !u32(pos) ||
+      !file.seek(pos)) {
+    return false;
+  }
+  // Spine entries are contiguous: href length, href, cumulative size, TOC index.
+  const size_t fileSize = file.size();
+  for (int i = 0; i < spineCount; i++) {
+    uint32_t hrefLen = 0;
+    uint32_t cumulativeSize = 0;
+    int16_t tocIndex = -1;
+    if (!u32(hrefLen) || hrefLen > fileSize - file.position() || !file.seek(file.position() + hrefLen) ||
+        !u32(cumulativeSize) || file.read(&tocIndex, sizeof(tocIndex)) != static_cast<int>(sizeof(tocIndex))) {
+      return false;
+    }
+    if (!visit(context, i, tocIndex, cumulativeSize)) break;
+  }
+  return true;
+}
+
 int BookMetadataCache::getSpineIndexForSize(const uint32_t size) const {
   if (!loaded || spineCount == 0 || size > bookSize) return -1;
   // windowStarts[w] is the total through item w * SIZE_WINDOW - 1, so the answer lies in the window

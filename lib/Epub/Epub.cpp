@@ -1244,6 +1244,10 @@ size_t Epub::getCumulativeSpineItemSize(const int spineIndex) const {
   return bookMetadataCache->getCumulativeSize(spineIndex);
 }
 
+bool Epub::forEachSpineEntry(const BookMetadataCache::SpineVisitor visit, void* context) const {
+  return bookMetadataCache && bookMetadataCache->forEachSpineEntry(visit, context);
+}
+
 BookMetadataCache::SpineEntry Epub::getSpineItem(const int spineIndex) const {
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
     LOG_ERR("EBP", "getSpineItem called but cache not loaded");

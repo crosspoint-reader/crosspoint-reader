@@ -145,6 +145,14 @@ class EpubReaderActivity final : public ReaderActivity {
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
+  // Chapter starts on the book progress bar, in 1/10000 of the book. Allocated on
+  // first use, so readers with marks off pay only the pointer; a mark closer than
+  // 10000/MAX to the previous one is dropped.
+  static constexpr int MAX_CHAPTER_TICKS = 128;
+  mutable std::unique_ptr<uint16_t[]> chapterTicks;
+  mutable int chapterTickCount = 0;
+  mutable bool chapterTicksReady = false;
+  void computeChapterTicks() const;
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
