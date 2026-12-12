@@ -459,6 +459,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   local.metaValid = loadMeta(*c);
   local.hasValidator = local.metaValid && c->meta.validator[0] != '\0';
   local.metaTotal = c->meta.total;
+  g_lastContentDisposition.clear();
 
   Transfer transfer;
   freeink::FetchSink sink;
@@ -473,6 +474,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
         etag = transfer.client->getHeader("etag");
         lastModified = transfer.client->getHeader("last-modified");
         if (transfer.client->hasContentLength()) total = transfer.client->getContentLength();
+        g_lastContentDisposition = transfer.client->getCombinedHeader("content-disposition");
       }
       c->meta = http_resume::Meta{};
       c->meta.urlHash = c->urlHash;
