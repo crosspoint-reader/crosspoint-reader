@@ -612,8 +612,10 @@ static bool holdSleepWhileUsbPowered() {
 }
 #endif
 
-// Enter deep sleep mode
-void enterDeepSleep(bool fromTimeout = false) {
+enum class SleepTrigger { PowerClick, PowerHold, IdleTimeout };
+
+void enterDeepSleep(SleepTrigger trigger) {
+  const bool fromTimeout = trigger == SleepTrigger::IdleTimeout;
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
@@ -673,7 +675,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
-  powerManager.startDeepSleep(gpio, wakeOnHeldButton);
+  const bool tapToWake =
+      trigger == SleepTrigger::PowerClick && SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP;
+  powerManager.startDeepSleep(gpio, wakeOnHeldButton, tapToWake);
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
@@ -1315,7 +1319,7 @@ void loop() {
     // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
     mappedInputManager.resetPowerButtonInput();
   } else if (mappedInputManager.powerSleepClick()) {
-    enterDeepSleep();
+    enterDeepSleep(SleepTrigger::PowerClick);
     return;
   }
   const bool powerDoubleClickEnabled =
@@ -1329,7 +1333,7 @@ void loop() {
 #endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
-    enterDeepSleep(true);
+    enterDeepSleep(SleepTrigger::IdleTimeout);
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
@@ -1341,13 +1345,21 @@ void loop() {
                                    SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
                                    gpio.getPowerButtonHeldTime() <= PowerButtonClickInput::MAX_CLICK_HOLD_MS;
 
-  if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
+  const bool metalioTapToSleep =
+      BoardConfig::isMetalioEInk4Plus() && SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP;
+  // On the Plus, wait for release to confirm a tap. A deliberate hold can
+  // still cut power even when the short-press action is Sleep.
+  const bool awaitingMetalioRelease = metalioTapToSleep && gpio.isPressed(HalGPIO::BTN_POWER) &&
+                                      gpio.getPowerButtonHeldTime() <= PowerButtonInput::LONG_PRESS_MS;
+  if (!awaitingClickWindow && !awaitingMetalioRelease && millis() >= allowSleepAt &&
+      mappedInputManager.powerSleepRequested()) {
     // If the screenshot combination is potentially being pressed, don't sleep
     if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
       return;
     }
-    LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
-    enterDeepSleep();
+    LOG_DBG("MAIN", "Power button sleep requested after %lums", gpio.getPowerButtonHeldTime());
+    enterDeepSleep(metalioTapToSleep && mappedInputManager.wasShortPowerReleased() ? SleepTrigger::PowerClick
+                                                                                   : SleepTrigger::PowerHold);
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
@@ -1362,7 +1374,7 @@ void loop() {
   if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP ||
        SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
       loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
-    enterDeepSleep();
+    enterDeepSleep(SleepTrigger::PowerClick);
     return;
   }
 #endif

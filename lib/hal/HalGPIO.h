@@ -45,6 +45,9 @@ class HalGPIO {
 
   bool lastUsbConnected = false;
   bool usbStateChanged = false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool tapWakeBoot = false;
+#endif
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
@@ -175,6 +178,9 @@ class HalGPIO {
   enum class WakeupReason { PowerButton, AfterFlash, AfterUSBPower, Other };
 
   WakeupReason getWakeupReason() const;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  [[noreturn]] void restartFromTapWake() const;
+#endif
 
   // Button indices
   static constexpr uint8_t BTN_BACK = 0;
