@@ -14,7 +14,7 @@
 namespace {
 std::string getBookCachePath(const std::string& path) {
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    return Epub::makeCachePath(path, "/.crosspoint", path);
+    return Epub::findCachePath(path, "/.crosspoint");
   }
   if (FsHelpers::hasXtcExtension(path)) {
     return Xtc(path, "/.crosspoint").getCachePath();

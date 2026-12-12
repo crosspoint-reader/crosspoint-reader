@@ -27,22 +27,8 @@
 #include "Epub/parsers/TocNcxParser.h"
 
 namespace {
-std::string makeMigratedCachePath(const std::string& filepath, const std::string& cacheDir, uint64_t fileSize,
-                                  uint32_t modificationTime) {
-  const std::string legacy = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
-  const std::string path = legacy + "_" + std::to_string(fileSize) + "_" + std::to_string(modificationTime);
-
-  if (fileSize == 0) return Storage.exists(legacy.c_str()) ? legacy : path;
-  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
-
-  if (Storage.rename(legacy.c_str(), path.c_str())) {
-    LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
-  } else {
-    LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
-    return legacy;
-  }
-
-  return path;
+std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
+  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
 }
 }  // namespace
 
@@ -57,11 +43,34 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
     LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
   }
 
-  return makeMigratedCachePath(filepath, cacheDir, fileSize, modificationTime);
+  return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
+         std::to_string(modificationTime);
+}
+
+std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
+  const std::string path = makeCachePath(filepath, cacheDir, filepath);
+  const std::string legacy = pathOnlyCachePath(filepath, cacheDir);
+  // Without the book, the new key is "_0_0" and must not take the old cache.
+  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str()) || !Storage.exists(filepath.c_str())) {
+    return path;
+  }
+  // Sections store image paths inside the old folder, so drop them before the
+  // move. Rebuilt sections restore the position from the text offset in progress.bin.
+  const std::string sections = legacy + "/sections";
+  if (Storage.exists(sections.c_str()) && !Storage.removeDir(sections.c_str())) {
+    LOG_ERR("EBP", "Failed to clear old sections: %s", sections.c_str());
+    return legacy;
+  }
+  if (!Storage.rename(legacy.c_str(), path.c_str())) {
+    LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
+    return legacy;
+  }
+  LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
+  return path;
 }
 
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = makeCachePath(this->filepath, cacheDir, this->filepath);
+  cachePath = findCachePath(this->filepath, cacheDir);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
