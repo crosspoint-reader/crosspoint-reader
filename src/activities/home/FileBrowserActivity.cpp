@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -28,6 +29,18 @@ namespace fui = freeink::ui;
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
+
+std::string getBookCachePath(const std::string& path, const std::string& identitySourcePath) {
+  const char* prefix = nullptr;
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    return Epub::makeCachePath(path, "/.crosspoint", identitySourcePath);
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    prefix = "xtc_";
+  } else {
+    return "";
+  }
+  return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
+}
 
 bool moveStatePath(const std::string& oldPath, const std::string& newPath, bool& moved) {
   moved = false;
@@ -480,8 +493,8 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
-  const std::string oldCachePath = bookCachePath(oldPath);
-  const std::string newCachePath = bookCachePath(newPath);
+  const std::string oldCachePath = getBookCachePath(oldPath, oldPath);
+  const std::string newCachePath = getBookCachePath(newPath, oldPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";

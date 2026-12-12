@@ -91,6 +91,9 @@ class GfxRenderer {
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
   mutable uint8_t* _stripBuf = nullptr;
+#ifdef BOARD_HAS_PSRAM
+  mutable uint8_t* _grayPairMsb = nullptr;
+#endif
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
@@ -106,6 +109,8 @@ class GfxRenderer {
   // appears at the same point size as the surrounding UI text. Populated by the
   // app-level SD font setup when an SD family is loaded. See resolveTextFontId().
   std::map<int, int> fallbackFontMap_;
+  std::map<int, int> glyphFallbackIds_;  // see setGlyphFallbackFont
+  void relinkGlyphFallbacks();
   FontVariantProvider fontVariantProvider_;
 
   // If `text` contains a CJK codepoint that `fontId` cannot render and `fontId`
@@ -147,13 +152,21 @@ class GfxRenderer {
   // Setup
   void begin();  // must be called right after display.begin()
   void insertFont(int fontId, EpdFontFamily font);
-  // Clears both the flash-font map and any SD-font registration for fontId.
+  // Clears the flash-font map, any SD-font registration and the glyph fallback
+  // registered for fontId.
   // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
     fontMap.erase(fontId);
     sdCardFonts_.erase(fontId);
+    glyphFallbackIds_.erase(fontId);
+    relinkGlyphFallbacks();
   }
+  // fontId draws the glyphs it lacks from fallbackFontId, one glyph at a time.
+  // Held by id: the link is remade whenever either font is inserted or removed,
+  // so an SD font that is unloaded and reloaded never leaves a dangling pointer.
+  // Removing fontId itself drops its registration; register again after reinserting it.
+  void setGlyphFallbackFont(int fontId, int fallbackFontId);
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
   // Batch-prewarm CJK fallback glyphs for a screenful of static strings in ONE
@@ -192,6 +205,14 @@ class GfxRenderer {
   int resolveFontVariant(const int fontId, const float scale) const {
     return fontVariantProvider_.resolveFont(fontId, scale);
   }
+  int resolveFontFamily(const uint32_t family, const float scale) const {
+    return fontVariantProvider_.resolveFamily
+               ? fontVariantProvider_.resolveFamily(fontVariantProvider_.ctx, family, scale)
+               : 0;
+  }
+  // The smaller reader font that small caps draw their lowercase letters from, or 0
+  // when there is none and they are scaled down from the full-size capitals.
+  int smallCapsFontId(int fontId) const;
   // True when fontId is registered, loading it through the variant provider if needed.
   bool ensureFontLoaded(const int fontId) const {
     if (fontMap.count(fontId) != 0) return true;
@@ -259,6 +280,10 @@ class GfxRenderer {
   // after the orientation rotate, so it is orientation-agnostic. Used to render
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
+#ifdef BOARD_HAS_PSRAM
+  // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
+  void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
+#endif
   void endStripTarget() const;
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
@@ -351,7 +376,8 @@ class GfxRenderer {
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const;
   // Draws one glyph at scale256/256 of its size with its baseline at baselineY (drop caps).
-  // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded.
+  // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded,
+  // and drawn as gray levels so the gray passes anti-alias them.
   // Returns the scaled advance in pixels.
   int drawScaledCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style, int x, int baselineY,
                           int scale256) const;
@@ -462,7 +488,7 @@ class GfxRenderer {
   void cleanupGrayscaleWithFrameBuffer() const;
 
   // Font helpers
-  const uint8_t* getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const;
+  const uint8_t* getGlyphBitmap(const GlyphBitmapSource& source, const EpdGlyph* glyph) const;
 
   // Lend the 48 KB framebuffer's bytes to a memory-hungry phase (chapter
   // builds) WITHOUT freeing the allocation, so it never moves and repeated

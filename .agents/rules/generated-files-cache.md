@@ -53,17 +53,18 @@ release conversion downloads source fonts, so verify asset hashes before publish
 
 ### Cache Structure on SD Card
 
-Book data uses `/.crosspoint/epub_<hash>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`.
-The directory key is `std::hash<std::string>{}(filepath)`, not content identity.
+Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`.
+The directory key combines the path hash with the source file size and FAT modification time.
 Rename/move flows must preserve progress and other book state; replacing contents
-at the same path leaves this key unchanged.
+at the same path selects a different cache when size or modification time changes.
+Older path-only keys are ignored, not migrated, because their source identity is unknown.
 
 ### Cache Invalidation Rules
 
 Inspect `Section::loadSectionFile()` for the full comparison of layout settings,
 fonts, and viewport dimensions. Format/version mismatches invalidate saved data.
-Path changes select another cache; same-path content replacement needs the
-appropriate freshness check and an affected-cache reset during testing.
+Path changes select another cache; verify that same-path replacement selects a
+fresh cache and that a rename still follows the existing cached state.
 
 Back up progress/state first. Prefer clearing only the affected book's
 `sections/` when checking layout regeneration. Removing all of `.crosspoint/`

@@ -126,6 +126,38 @@ TEST(TextBlockDisplay, RenderDrawsTheStoredDisplayForm) {
   EXPECT_EQ(renderer.textDraws[1].text, kShaped);
 }
 
+// Gray strip passes skip a line whose ink cannot reach the active band. The
+// fixture ascender is 12 px, so a line at y=100 can ink from y=87 (a raised
+// combining mark: ascender + MIN_GAP_PX above the top) down to y=124.
+TEST(TextBlockDisplay, StripPassSkipsAnOutOfBandLine) {
+  TextBlock block({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 300, 480, 340};
+  block.render(renderer, 0, 0, 100);
+  EXPECT_TRUE(renderer.textDraws.empty());
+}
+
+TEST(TextBlockDisplay, StripPassDrawsALineWhoseRaisedMarksReachTheBand) {
+  TextBlock block({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 80, 480, 88};
+  block.render(renderer, 0, 0, 100);
+  EXPECT_EQ(renderer.textDraws.size(), 1u);
+}
+
+TEST(TextBlockDisplay, StripPassDrawsHangingIndentInkLeftOfTheBlock) {
+  // A negative text-indent puts the first word left of the block's x; in
+  // portrait the bands run along logical X.
+  TextBlock block({"word"}, {-20}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 0, 10, 800};
+  block.render(renderer, 0, 20, 100);
+  EXPECT_EQ(renderer.textDraws.size(), 1u);
+}
+
 class TextBlockDisplayLayout : public testing::TestWithParam<std::tuple<uint16_t, bool>> {};
 
 TEST_P(TextBlockDisplayLayout, RoundTripsDisplayFormsWithOptionalFocusArrays) {

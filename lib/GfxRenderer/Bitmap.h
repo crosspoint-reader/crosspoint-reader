@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "BitmapHelpers.h"
+#include "RowWindow.h"
 
 #pragma pack(push, 1)
 struct BmpHeader {
@@ -80,6 +81,7 @@ class Bitmap {
   int getRowBytes() const { return rowBytes; }
   bool is1Bit() const { return bpp == 1; }
   uint16_t getBpp() const { return bpp; }
+  bool hasNativePalette() const { return nativePalette; }
 
  private:
   static uint16_t readLE16(HalFile& f);
@@ -105,4 +107,15 @@ class Bitmap {
 
   mutable AtkinsonDitherer* atkinsonDitherer = nullptr;
   mutable FloydSteinbergDitherer* fsDitherer = nullptr;
+
+  // Read-ahead window over the raw pixel rows (see RowWindow.h): one file
+  // read serves many rows, so a per-row read's ~0.1ms FS-call overhead
+  // stops dominating cover-tile draws. Rule: any code that moves the file
+  // must drop the window first — parseHeaders(), rewindToData() and
+  // readRowGray() invalidate at entry. The window grows when a reused bitmap
+  // parses wider rows. rowWindowFailed latches until the next parseHeaders()
+  // after an allocation failure and falls back to per-row reads (exact
+  // pre-window behavior).
+  mutable RowWindow rowWindow_;
+  mutable bool rowWindowFailed = false;
 };
