@@ -100,7 +100,13 @@ bool XtcReaderActivity::changeSeriesChapter(const uint32_t chapter, const bool a
   }
   if (openSeriesChapter(previousChapter, false)) {
     currentPage = previousPage;
+    return false;
   }
+  // Both opens failed and xtc is null: rendering cannot recover from here, so
+  // leave the reader instead of stranding it. Saved progress is untouched
+  // (open attempts do not save).
+  LOG_ERR("XTR", "Cannot reopen chapter %lu either; leaving reader", static_cast<unsigned long>(previousChapter));
+  activityManager.goHome();
   return false;
 }
 
