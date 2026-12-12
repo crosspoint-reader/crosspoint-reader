@@ -38,7 +38,7 @@ constexpr Placement planPlacement(const int pageHeight, const int screenHeight, 
   }
   p.stripY = insetTop;
   const int belowStrip = insetTop + stripHeight;
-  p.overlay = belowStrip + pageHeight > screenHeight;
+  p.overlay = belowStrip + pageHeight > screenHeight - insetBottom;
   p.pageY = p.overlay ? 0 : belowStrip;
   return p;
 }

@@ -45,6 +45,16 @@ TEST(XtcReadingPlacement, TopBarPushesAFittingPageDown) {
   EXPECT_EQ(p.pageY, 23);
 }
 
+TEST(XtcReadingPlacement, TopFitRespectsTheBottomBezelInset) {
+  // Usable rows end at 800 - 10 = 790; below the strip starts at 23.
+  const auto fits = planPlacement(767, 800, 0, 10, 23, BarPosition::Top);
+  EXPECT_FALSE(fits.overlay);
+  EXPECT_EQ(fits.pageY, 23);
+  const auto overflows = planPlacement(768, 800, 0, 10, 23, BarPosition::Top);
+  EXPECT_TRUE(overflows.overlay);
+  EXPECT_EQ(overflows.pageY, 0);
+}
+
 TEST(XtcReadingPlacement, TopBarOverlaysAFullScreenPage) {
   const auto p = planPlacement(800, 800, 0, 0, 23, BarPosition::Top);
   EXPECT_TRUE(p.overlay);
