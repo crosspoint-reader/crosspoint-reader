@@ -1282,18 +1282,19 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
         }
 
         if (ruleGrowthStopped_) {
-          // Continue the cascade for stored selectors without retrying failed
-          // allocations for new rules.
+          // Past the cap or after an allocation failure, only stored selectors are retried;
+          // new selectors are dropped.
           bool exact = false;
           const size_t matchingIndex = lowerBound(key, exact);
           if (!exact || matchingIndex >= entryCount_) return;
         }
         const RuleInsertResult result = insertOrMerge(key, style);
+        // Log the first refusal only: later rules in the same parse would repeat the same line.
         if (result == RuleInsertResult::Limit) {
-          LOG_ERR("CSS", "CSS rule store limit reached at %u rules", entryCount_);
+          if (!ruleGrowthStopped_) LOG_ERR("CSS", "CSS rule store limit reached at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
         } else if (result == RuleInsertResult::OutOfMemory) {
-          LOG_ERR("CSS", "OOM while growing CSS rule store at %u rules", entryCount_);
+          if (!ruleGrowthStopped_) LOG_ERR("CSS", "OOM while growing CSS rule store at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
         }
       });

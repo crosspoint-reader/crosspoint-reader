@@ -116,6 +116,21 @@ TEST_F(CssParserTest, UniqueStyleCapStopsWithoutCorruptingAcceptedRules) {
   EXPECT_FALSE(parser.resolveStyle("p", "unique-256").hasTextIndent());
 }
 
+TEST_F(CssParserTest, OverrideReusingAStoredStyleSurvivesTheStyleCap) {
+  // The style pool is full after kMaxUniqueStyles, so the overflow rule is refused. The final
+  // override reuses style 2px, which is still stored, so it must not be dropped.
+  CssParser parser(cachePath());
+  std::string css;
+  for (size_t i = 0; i < kMaxUniqueStyles; ++i) {
+    css += ".s" + std::to_string(i) + " { text-indent: " + std::to_string(i + 1) + "px; }\n";
+  }
+  css += ".overflow { text-indent: 100000px; }\n";
+  css += ".s0 { text-indent: 2px; }\n";
+
+  EXPECT_EQ(loadCss(parser, css), CssParser::ParseResult::Partial);
+  EXPECT_FLOAT_EQ(parser.resolveStyle("p", "s0").textIndent.value, 2.0f);
+}
+
 TEST_F(CssParserTest, RepeatedOverridesReuseAnUnsharedStyleSlot) {
   CssParser parser(cachePath());
   std::string css;
