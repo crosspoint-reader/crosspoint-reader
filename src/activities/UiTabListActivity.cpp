@@ -6,6 +6,7 @@
 #include <cassert>
 
 #include "MappedInputManager.h"
+#include "activities/RenderLock.h"
 #include "activities/TabWindow.h"
 #include "components/UITheme.h"
 
@@ -56,9 +57,14 @@ void UiTabListActivity::loop() {
   if (handleTabBarSwipe()) return;
   // Buttons re-follow the active tab after a manual swipe scroll of the tab window.
   // Done here rather than in navigateButtons() so overrides (Library) get it too.
-  if (tabWindowManualFor >= 0 && (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
-                                  mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
-    tabWindowManualFor = -1;
+  // Under the render lock: buildTabBar() computes and stores the window there,
+  // and an interleaved store from either side would lose the other's update.
+  {
+    RenderLock lock;
+    if (tabWindowManualFor >= 0 && (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
+                                    mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
+      tabWindowManualFor = -1;
+    }
   }
   UiListActivity::loop();
 }
@@ -75,11 +81,17 @@ bool UiTabListActivity::handleTabBarSwipe() {
   int ex = 0;
   int ey = 0;
   if (!mappedInput.decodeSwipe(sx, sy, ex, ey) || sy < tabBandTop || sy >= tabBandBottom) return false;
-  const int next = tabwindow::swipeScroll(tabFirstVisible, ex - sx, tabSlotWidth, tabVisibleCount, tabTotalCount);
-  if (next != tabFirstVisible) {
-    tabFirstVisible = next;
-    tabWindowManualFor = activeTab();
-    requestUpdate();
+  // Compute and store under the render lock so a concurrent buildTabBar()
+  // cannot overwrite this update with its own computed window (or vice versa).
+  {
+    RenderLock lock;
+    const int next =
+        tabwindow::swipeScroll(tabFirstVisible.load(), ex - sx, tabSlotWidth, tabVisibleCount, tabTotalCount);
+    if (next != tabFirstVisible.load()) {
+      tabFirstVisible.store(next);
+      tabWindowManualFor.store(activeTab());
+      requestUpdate();
+    }
   }
   return true;
 }
