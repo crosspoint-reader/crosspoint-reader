@@ -57,7 +57,8 @@ Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.
 The directory key combines the path hash with the source file size and FAT modification time.
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.
-Older path-only keys are ignored, not migrated, because their source identity is unknown.
+An older path-only `epub_<hash>` folder is renamed to the new key the first time
+the book is looked up, when source size metadata is available and the destination is absent.
 
 ### Cache Invalidation Rules
 

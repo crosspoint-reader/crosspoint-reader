@@ -26,6 +26,26 @@
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 
+namespace {
+std::string makeMigratedCachePath(const std::string& filepath, const std::string& cacheDir, uint64_t fileSize,
+                                  uint32_t modificationTime) {
+  const std::string legacy = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+  const std::string path = legacy + "_" + std::to_string(fileSize) + "_" + std::to_string(modificationTime);
+
+  if (fileSize == 0) return Storage.exists(legacy.c_str()) ? legacy : path;
+  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
+
+  if (Storage.rename(legacy.c_str(), path.c_str())) {
+    LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
+  } else {
+    LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
+    return legacy;
+  }
+
+  return path;
+}
+}  // namespace
+
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
                                 const std::string& identitySourcePath) {
   uint64_t fileSize = 0;
@@ -37,8 +57,7 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
     LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
   }
 
-  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath)) + "_" + std::to_string(fileSize) +
-         "_" + std::to_string(modificationTime);
+  return makeMigratedCachePath(filepath, cacheDir, fileSize, modificationTime);
 }
 
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
