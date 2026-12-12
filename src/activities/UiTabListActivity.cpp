@@ -175,7 +175,9 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
       if (w > widest) widest = w;
     }
     const int slotMin = widest + kTabLabelPad + tabProps.tabInset.left + tabProps.tabInset.right + tabProps.gap;
-    const int slotsWidth = screen.frame().screen().width - 2 * side;
+    // The drawn slots live inside the content rect (callers may reserve a
+    // hint gutter in landscape), so capacity must be measured there too.
+    const int slotsWidth = screen.contentRect().width - 2 * side;
     count = visibleTabCount(total, slotMin, slotsWidth);
     // A swipe-scrolled window stays put (even with the active tab out of view) until the active tab changes or a
     // button moves the selection.
