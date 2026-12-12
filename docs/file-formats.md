@@ -91,6 +91,29 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 81
+
+The header gains a `cjkIndentCells` byte after `publisherFonts`. Completed and
+partial sections are rebuilt.
+
+A left-aligned or justified paragraph whose leading words are mostly Chinese
+characters or kana is a CJK paragraph, unless it is in a table cell laid out as a
+column. A word is judged by its first character after any opening quotes or
+brackets, so `「Hello」` is Latin and `“你` is Chinese. Fullwidth Latin letters do
+not count as CJK. Its cell is the first lone ideograph in the block font, plus
+character spacing. With no ideograph, the widest lone kana is used, because
+proportional Japanese fonts draw kana narrower than ideographs. A superscript or
+subscript character is not used. A character with ruby is measured without the
+extra width given to the annotation. Its first-line indent is `cjkIndentCells`
+cells (0 means none) instead of the paragraph-indent setting, leaving at least
+one cell for the first line. If no lone character in the block font can be
+measured, the paragraph uses the paragraph-indent setting. A negative CSS
+`text-indent` is unchanged.
+
+Cached line breaks and word positions from version 80 no longer match. The
+clipping layout signature version becomes 3 and includes `cjkIndentCells`. Book
+metadata and reading progress are kept.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.

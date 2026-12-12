@@ -284,6 +284,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Paragraph Alignment**: Set the alignment of paragraphs; options are "Justified" (default), "Left", "Center", or "Right".
 
+  When a paragraph is justified or left-aligned and its first words are mostly Chinese characters or Japanese kana, its first-line indent comes from **CJK Indent** (**Text Settings → Layout**), counted in characters: Off, 1, 2 (default), 3, or 4. Table columns and Korean text do not use **CJK Indent**; they use **Paragraph Indentation**, like all other paragraphs.
+
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
 
 - **Publisher Fonts**: On devices with external RAM, open **Text Settings → Style** to choose how fonts embedded in an EPUB are used. **Embedded Style** must be on, and the book must contain supported font files.
