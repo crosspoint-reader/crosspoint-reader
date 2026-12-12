@@ -57,6 +57,7 @@ XtcSeries::XtcSeries(std::string indexPath, const std::string& cacheDir) : index
   folder = FsHelpers::extractFolderPath(this->indexPath);
   const size_t slash = folder.find_last_of('/');
   title = slash == std::string::npos ? folder : folder.substr(slash + 1);
+  if (title.empty()) title = folder.empty() ? "/" : folder;  // root-level series.idx
   cachePath = cachePathFor(this->indexPath, cacheDir);
   listPath = this->indexPath;
 }
