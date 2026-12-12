@@ -176,9 +176,11 @@ bool XtcSeries::writeNaturalOrderList() {
   out.write("\n", 1);
   for (const uint16_t idx : order) {
     const std::string_view name(pool.get() + idx * FILE_NAME_BYTES);
-    const size_t n = series::formatEntry(lineBuf, sizeof(lineBuf), name, 0, series::fileStem(name));
-    if (n > 0 && out.write(lineBuf, n) != n) {
-      LOG_ERR("XTS", "Short write: %s", generated.c_str());
+    // Empty title: readEntry derives the stem, and repeating it here would
+    // overflow the line buffer for long filenames (silently dropping chapters).
+    const size_t n = series::formatEntry(lineBuf, sizeof(lineBuf), name, 0, {});
+    if (n == 0 || out.write(lineBuf, n) != n) {
+      LOG_ERR("XTS", "Cannot write chapter %s to generated list", name.data());
       return false;
     }
   }
@@ -291,8 +293,7 @@ bool XtcSeries::loadProgress(uint32_t& chapter, uint32_t& page) const {
   }
   // The idx was rewritten (chapters inserted or removed): find the file again.
   for (uint32_t i = 0; i < chapterCount(); ++i) {
-    if (readEntry(list, i, *entry, scratch.get(), series::MAX_LINE_BYTES) &&
-        strcmp(entry->file, savedFile) == 0) {
+    if (readEntry(list, i, *entry, scratch.get(), series::MAX_LINE_BYTES) && strcmp(entry->file, savedFile) == 0) {
       chapter = i;
       return true;
     }

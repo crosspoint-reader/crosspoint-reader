@@ -86,6 +86,19 @@ TEST(XtcSeriesEntry, FormatRoundTripsThroughParse) {
   EXPECT_EQ(formatEntry(buf, 8, "ch10.xtch"sv, 0, ""sv), 0u);
 }
 
+TEST(XtcSeriesEntry, LongNameWithEmptyTitleFitsLineBuffer) {
+  // A 161-char name plus its repeated stem exceeds the 320-byte line scratch;
+  // the generated natural-order list omits the title (readEntry derives the stem).
+  const std::string name = std::string(157, 'a') + ".xtc";
+  char buf[320];
+  const size_t n = formatEntry(buf, sizeof(buf), name, 0, ""sv);
+  ASSERT_GT(n, 0u);
+  EntryView e;
+  ASSERT_TRUE(parseEntry(std::string_view(buf, n - 1), e));
+  EXPECT_EQ(e.file, name);
+  EXPECT_TRUE(e.title.empty());
+}
+
 TEST(XtcSeriesEntry, FileStem) {
   EXPECT_EQ(fileStem("ch10.xtch"sv), "ch10"sv);
   EXPECT_EQ(fileStem("vol.1.xtc"sv), "vol.1"sv);
