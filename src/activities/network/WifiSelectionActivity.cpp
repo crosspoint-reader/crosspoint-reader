@@ -575,8 +575,10 @@ void WifiSelectionActivity::checkConnectionStatus() {
     return;
   }
 
-  // Check for timeout
-  const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+  // The first automatic attempt often needs the full time to join. Later ones
+  // time out sooner so the next saved network is tried quickly.
+  const bool laterAutoAttempt = autoConnecting && autoAttemptedSsids.size() > 1;
+  const unsigned long timeoutMs = laterAutoAttempt ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
   if (millis() - connectionStartTime > timeoutMs) {
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
