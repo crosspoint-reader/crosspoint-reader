@@ -22,19 +22,12 @@ PreviewLayout::~PreviewLayout() = default;
 
 namespace {
 
-// Map the paragraph-alignment setting to the engine's CssTextAlign (BOOK_STYLE = justified)
-CssTextAlign toCssAlign(uint8_t align) {
-  if (align == CrossPointSettings::BOOK_STYLE) return CssTextAlign::Justify;
-  return static_cast<CssTextAlign>(align);
-}
-
 // Lay the sample text out through the reader engine into layout.lines
 void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, int textWidth) {
   layout.lines.clear();
 
-  BlockStyle style;
-  style.alignment = toCssAlign(SETTINGS.paragraphAlignment);
-  style.textAlignDefined = true;  // honor the user's choice; RTL auto-detected from text
+  auto style = BlockStyle::fromCssStyle({}, 0, static_cast<CssTextAlign>(SETTINGS.paragraphAlignment));
+  style.textAlignDefined = style.proseAlignment == CssTextAlign::None;
 
   ParsedText parsed(SETTINGS.hyphenationEnabled != 0, SETTINGS.focusReadingEnabled != 0, style,
                     SETTINGS.paragraphIndentSpaces);
