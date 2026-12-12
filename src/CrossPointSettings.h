@@ -64,6 +64,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     STATUS_BAR_CLOCK_HIDE = 0,
     STATUS_BAR_CLOCK_RIGHT = 1,
     STATUS_BAR_CLOCK_LEFT = 2,
+    STATUS_BAR_CLOCK_TOP = 3,  // centered above the text, EPUB only
     STATUS_BAR_CLOCK_MODE_COUNT
   };
 
@@ -508,11 +509,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     bool showsProgressBar() const { return progressBarMode != HIDE_PROGRESS; }
     bool showsTitle() const { return titleMode != HIDE_TITLE; }
     bool showsClock() const { return clockMode != STATUS_BAR_CLOCK_HIDE; }
+    bool clockAtTop() const { return clockMode == STATUS_BAR_CLOCK_TOP; }
     // Visibility of the text lane. Clock hardware presence is the caller's
     // concern: pass halClock.isAvailable(), or true for layout reservation.
     bool textLaneVisible(bool clockAvailable) const {
       return showChapterPageCount || showBookProgressPercent || showsTitle() || showBattery ||
-             (showsClock() && clockAvailable);
+             (showsClock() && !clockAtTop() && clockAvailable);
     }
   };
   StatusBarSpec statusBarSpec() const;
