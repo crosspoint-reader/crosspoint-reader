@@ -5,6 +5,18 @@
 
 #include <algorithm>
 
+namespace {
+bool inLegacyEpubCache(const std::string& coverBmpPath) {
+  constexpr char PREFIX[] = "/.crosspoint/epub_";
+  constexpr size_t PREFIX_LEN = sizeof(PREFIX) - 1;
+  if (coverBmpPath.compare(0, PREFIX_LEN, PREFIX) != 0) return false;
+
+  size_t at = PREFIX_LEN;
+  while (at < coverBmpPath.size() && coverBmpPath[at] >= '0' && coverBmpPath[at] <= '9') ++at;
+  return at > PREFIX_LEN && at < coverBmpPath.size() && coverBmpPath[at] == '/';
+}
+}  // namespace
+
 void RecentBooksStore::toJson(JsonDocument& doc) const {
   JsonArray arr = doc["books"].to<JsonArray>();
   for (const auto& book : recentBooks) {
@@ -29,6 +41,7 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
+    if (inLegacyEpubCache(book.coverBmpPath)) book.coverBmpPath.clear();
     recentBooks.push_back(book);
   }
 
