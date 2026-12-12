@@ -71,13 +71,18 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // escape hatch for a zone whose law changed before the firmware caught up.
   enum CLOCK_DST_MODE { CLOCK_DST_AUTO = 0, CLOCK_DST_ON = 1, CLOCK_DST_OFF = 2, CLOCK_DST_MODE_COUNT };
 
+  // Named by text rotation; GfxRenderer::Orientation is named by device rotation.
   enum ORIENTATION {
     PORTRAIT = 0,       // 480x800 logical coordinates (current default)
-    LANDSCAPE_CW = 1,   // 800x480 logical coordinates, rotated 180° (swap top/bottom)
+    LANDSCAPE_CW = 1,   // 800x480, text turned clockwise (native panel orientation)
     INVERTED = 2,       // 480x800 logical coordinates, inverted
-    LANDSCAPE_CCW = 3,  // 800x480 logical coordinates, native panel orientation
+    LANDSCAPE_CCW = 3,  // 800x480, text turned counter-clockwise
     ORIENTATION_COUNT
   };
+  // Text and device rotations are inverses: swaps 1 and 3 in either direction.
+  static constexpr uint8_t invertRotation(const uint8_t orientation) {
+    return static_cast<uint8_t>((ORIENTATION_COUNT - orientation % ORIENTATION_COUNT) % ORIENTATION_COUNT);
+  }
 
   // Front button layout options (legacy)
   // Default: Back, Confirm, Left, Right
@@ -310,7 +315,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);
   // EPUB reading orientation settings
-  // 0 = portrait (default), 1 = landscape clockwise, 2 = inverted, 3 = landscape counter-clockwise
+  // 0 = portrait (default), 1 = text clockwise, 2 = inverted, 3 = text counter-clockwise
   uint8_t orientation = PORTRAIT;
   // Button layouts (front layout retained for migration only)
   uint8_t frontButtonLayout = BACK_CONFIRM_LEFT_RIGHT;
