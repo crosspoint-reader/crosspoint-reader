@@ -53,6 +53,11 @@ struct ClippingResult {
   uint32_t endOffset = UINT32_MAX;
   // True when the cursor (not the anchor) was on the first word, i.e. the selection was extended leftwards.
   bool cursorAtStart = false;
+  // Screen box (reader margins applied) of a single selected word, kept shaded during lookup; width 0 = none.
+  int16_t wordX = 0;
+  int16_t wordY = 0;
+  int16_t wordWidth = 0;
+  int16_t wordHeight = 0;
 };
 
 struct ProgressChangeResult {

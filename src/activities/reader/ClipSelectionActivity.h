@@ -28,8 +28,8 @@ class ClipSelectionActivity final : public Activity {
   };
 
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                        std::vector<std::unique_ptr<Page>> pages, int marginLeft, int marginTop, int initialX = -1,
-                        int initialY = -1, Mode mode = Mode::Clip);
+                        std::vector<std::unique_ptr<Page>> pages, int marginLeft, int marginTop, bool lookupAvailable,
+                        int initialX = -1, int initialY = -1, Mode mode = Mode::Clip);
 
   // The definition viewer retains these pages until this child exits.
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -38,6 +38,13 @@ class ClipSelectionActivity final : public Activity {
 
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
+  // Buttons a touch selection offers, in display order. A long-press applies the Hold on text settings; if none of
+  // the enabled actions is usable, every usable action is offered.
+  static uint8_t availableActions(bool lookupAvailable, bool fromLongPress, std::array<ClippingResult::Action, 3>& out);
+  // True when a long-press runs its only action at once instead of showing the buttons.
+  static bool longPressRunsAtOnce(bool lookupAvailable);
+  // True when Look Up is the only action the Hold on text settings turn on.
+  static bool longPressOnlyLooksUp();
 
   void onEnter() override;
   void loop() override;
@@ -68,8 +75,8 @@ class ClipSelectionActivity final : public Activity {
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
   bool isLookup() const { return mode != Mode::Clip; }
-  int firstAction() const { return lookupAvailable ? 0 : 1; }
-  int actionCount() const { return mode == Mode::DefinitionLookup ? 1 : 3 - firstAction(); }
+  int actionCount() const { return actionTotal; }
+  void buildActions(bool fromLongPress);
   int actionAt(int x, int y) const;
   int closestInRow(uint16_t row, int centerX) const;
   int wordAt(int x, int y) const;
@@ -103,7 +110,11 @@ class ClipSelectionActivity final : public Activity {
   const int initialX;
   const int initialY;
   const Mode mode;
-  bool lookupAvailable = false;
+  const bool lookupAvailable;
+  // Buttons shown above a touch selection, in display order.
+  std::array<ClippingResult::Action, 3> actions{};
+  std::array<const char*, 3> actionLabels{};
+  uint8_t actionTotal = 0;
   OptionPopup actionPopup;
   // ponytail: retain 16 button frames during refresh; increase only if overflow is observed.
   std::array<uint8_t, 16> pendingButtons{};

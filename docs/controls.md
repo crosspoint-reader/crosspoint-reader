@@ -9,6 +9,7 @@ options depend on the device.
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Hold on text** contains **Look Up**, **Clip** and **Bookmark**, the buttons shown after pressing and holding a word (Look Up only when the selected dictionary is installed).
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
 right. The remapping preview follows this order.

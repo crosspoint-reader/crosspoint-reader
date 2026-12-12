@@ -64,6 +64,7 @@
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/DictionaryRegistry.h"
 #include "util/ScreenshotUtil.h"
 
 namespace {
@@ -575,13 +576,30 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const int pageNumber = section->currentPage;
   const uint16_t pageCount = section->pageCount;
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
+  std::string dictionaryPath;
+  const bool lookupAvailable = DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath);
+  // A long-press that runs its only action at once does that on a highlighted word instead of removing the clipping.
+  const bool longPressRemovesClipping =
+      initialX >= 0 && CLIPPINGS.hasClippings() && !ClipSelectionActivity::longPressRunsAtOnce(lookupAvailable);
+  // Only Look Up is on but it cannot run: say so rather than offer the actions the user turned off.
+  // A long-press on a highlighted clipping still removes it first.
+  const bool lookupOnlyUnavailable = initialX >= 0 && !lookupAvailable && ClipSelectionActivity::longPressOnlyLooksUp();
+  const auto showNoDictionary = [this] {
+    showDictionaryMessage = true;
+    dictionaryMessageTime = millis();
+    requestUpdate();
+  };
+  if (lookupOnlyUnavailable && !longPressRemovesClipping) {
+    showNoDictionary();
+    return;
+  }
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
-    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
+    if (pageOffset == 0 && longPressRemovesClipping) {
       RenderLock lock;
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
       if (clippingIndex >= 0) {
@@ -593,6 +611,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         requestUpdate();
         return;
       }
+    }
+    if (lookupOnlyUnavailable) {
+      showNoDictionary();
+      return;
     }
     pages.push_back(std::move(page));
   }
@@ -622,7 +644,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   std::string author = epub->getAuthor();
 
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode);
+                                                           marginTop, lookupAvailable, initialX, initialY, mode);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
@@ -691,6 +713,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         requestUpdate();
         return;
       }
+      lookup->setHighlight(clipping.wordX, clipping.wordY, clipping.wordWidth, clipping.wordHeight);
       lookupReturnSelection = lookupReturnSelectionFor(clipping);
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) {
         if (!result.isCancelled && !mappedInput.hasTouch()) {
