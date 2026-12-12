@@ -59,6 +59,8 @@ void UiTabListActivity::loop() {
 
 bool UiTabListActivity::handleTabBarSwipe() {
   // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
+  // An edge (back) gesture belongs to navigation, not to tab scrolling.
+  if (mappedInput.wasBackGesture()) return false;
   if (tabBandBottom <= tabBandTop || tabVisibleCount >= tabTotalCount) return false;
   const auto swipe = mappedInput.wasSwipe();
   if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
