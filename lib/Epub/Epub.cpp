@@ -33,27 +33,29 @@ std::string pathOnlyCachePath(const std::string& filepath, const std::string& ca
 }  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                const std::string& identitySourcePath) {
+                                const std::string& identitySourcePath, bool* identityRead) {
   uint64_t fileSize = 0;
   uint32_t modificationTime = 0;
-  if (HalFile source = Storage.open(identitySourcePath.c_str())) {
+  HalFile source = Storage.open(identitySourcePath.c_str());
+  if (source) {
     fileSize = source.fileSize64();
     modificationTime = source.modificationTime();
   } else {
     LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
   }
+  if (identityRead) *identityRead = static_cast<bool>(source);
 
   return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
          std::to_string(modificationTime);
 }
 
 std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
-  const std::string path = makeCachePath(filepath, cacheDir, filepath);
+  bool identityRead = false;
+  const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
   const std::string legacy = pathOnlyCachePath(filepath, cacheDir);
-  // Without the book, the new key is "_0_0" and must not take the old cache.
-  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str()) || !Storage.exists(filepath.c_str())) {
-    return path;
-  }
+  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
+  // An unread book gives a "_0_0" key; keep the old cache until it can be read.
+  if (!identityRead) return legacy;
   // Sections store image paths inside the old folder, so drop them before the
   // move. Rebuilt sections restore the position from the text offset in progress.bin.
   const std::string sections = legacy + "/sections";

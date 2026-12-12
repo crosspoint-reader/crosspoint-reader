@@ -58,8 +58,8 @@ The directory key combines the path hash with the source file size and FAT modif
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.
 `Epub::makeCachePath()` only computes a key; rename and move targets use it.
-`Epub::findCachePath()` looks up the book's own cache. When the book and an older
-path-only `epub_<hash>` folder exist but the new key does not, it deletes that
+`Epub::findCachePath()` looks up the book's own cache. When the book can be read, an older
+path-only `epub_<hash>` folder exists, and the new key does not, it deletes that
 folder's `sections/` (section files store absolute image paths), then renames the
 folder to the new key.
 
