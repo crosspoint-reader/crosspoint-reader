@@ -111,6 +111,7 @@ add_subdirectory(plugin_event_budget)
 add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
+add_subdirectory(long_press_rotation)
 add_subdirectory(protected_paths)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
