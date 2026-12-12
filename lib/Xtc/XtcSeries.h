@@ -54,11 +54,15 @@ class XtcSeries {
 
   // Context for xtc::series::findAvailable/planTurn: keeps the list file open
   // across a scan over many missing chapters instead of reopening it per chapter.
+  // The scratch buffer is the scan's own: availability probes run on the main
+  // task while chapter-list rows read entries on the render task, and the shared
+  // member scratch would let either side parse the other's line.
   struct AvailabilityScan {
     explicit AvailabilityScan(const XtcSeries& series) : series(series) {}
     const XtcSeries& series;
     HalFile list;
-    std::unique_ptr<Entry> entry;  // allocated on the first probe only
+    std::unique_ptr<Entry> entry;                 // allocated on the first probe only
+    std::unique_ptr<char[]> scratch;              // allocated on the first probe only
   };
   static bool isAvailable(void* scan, uint32_t index);
 
@@ -80,4 +84,6 @@ class XtcSeries {
 
   bool indexList(HalFile& file, bool& headerOnly);
   bool writeNaturalOrderList();
+  // readEntry with a caller-provided line scratch (see AvailabilityScan).
+  bool readEntry(HalFile& list, uint32_t index, Entry& out, char* scratch, size_t scratchCap) const;
 };

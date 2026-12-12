@@ -215,10 +215,15 @@ bool XtcSeries::load() {
 bool XtcSeries::openList(HalFile& file) const { return Storage.openFileForRead("XTS", listPath, file); }
 
 bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out) const {
+  return readEntry(list, index, out, lineBuf, sizeof(lineBuf));
+}
+
+bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out, char* const scratch,
+                          const size_t scratchCap) const {
   if (index >= lineOffsets.size() || !list.isOpen() || !list.seek(lineOffsets[index])) return false;
-  const int n = list.read(lineBuf, sizeof(lineBuf));
+  const int n = list.read(scratch, scratchCap);
   if (n <= 0) return false;
-  std::string_view line(lineBuf, static_cast<size_t>(n));
+  std::string_view line(scratch, static_cast<size_t>(n));
   const size_t newline = line.find('\n');
   if (newline != std::string_view::npos) line = line.substr(0, newline);
 
@@ -243,9 +248,10 @@ bool XtcSeries::isAvailable(void* scan, const uint32_t index) {
   auto* s = static_cast<AvailabilityScan*>(scan);
   if (!s->entry) {
     s->entry = makeUniqueNoThrow<Entry>();
-    if (!s->entry || !s->series.openList(s->list)) return false;
+    s->scratch = makeUniqueNoThrow<char[]>(series::MAX_LINE_BYTES);
+    if (!s->entry || !s->scratch || !s->series.openList(s->list)) return false;
   }
-  return s->series.readEntry(s->list, index, *s->entry) &&
+  return s->series.readEntry(s->list, index, *s->entry, s->scratch.get(), series::MAX_LINE_BYTES) &&
          Storage.exists(s->series.chapterPath(s->entry->file).c_str());
 }
 
@@ -256,13 +262,17 @@ bool XtcSeries::isChapterAvailable(const uint32_t index) const {
 
 bool XtcSeries::loadProgress(uint32_t& chapter, uint32_t& page) const {
   if (chapterCount() == 0) return false;
+  // Own scratch: this runs on the main task while the render task may be
+  // reading entries through the shared member buffer.
+  auto scratch = makeUniqueNoThrow<char[]>(series::MAX_LINE_BYTES);
+  if (!scratch) return false;
   char savedFile[FILE_NAME_BYTES];
   series::Progress progress;
   {
     HalFile f;
     if (!Storage.openFileForRead("XTS", cachePath + "/progress.bin", f)) return false;
-    static_assert(sizeof(lineBuf) >= series::MAX_PROGRESS_BYTES, "progress must fit the line scratch");
-    auto* data = reinterpret_cast<uint8_t*>(lineBuf);
+    static_assert(series::MAX_LINE_BYTES >= series::MAX_PROGRESS_BYTES, "progress must fit the scratch");
+    auto* data = reinterpret_cast<uint8_t*>(scratch.get());
     const int n = f.read(data, series::MAX_PROGRESS_BYTES);
     if (n <= 0 || !series::decodeProgress(data, static_cast<size_t>(n), progress)) return false;
     if (progress.file.size() >= sizeof(savedFile)) return false;
@@ -273,14 +283,16 @@ bool XtcSeries::loadProgress(uint32_t& chapter, uint32_t& page) const {
   HalFile list;
   if (!entry || !openList(list)) return false;
   page = progress.page;
-  if (progress.chapter < chapterCount() && readEntry(list, progress.chapter, *entry) &&
+  if (progress.chapter < chapterCount() &&
+      readEntry(list, progress.chapter, *entry, scratch.get(), series::MAX_LINE_BYTES) &&
       strcmp(entry->file, savedFile) == 0) {
     chapter = progress.chapter;
     return true;
   }
   // The idx was rewritten (chapters inserted or removed): find the file again.
   for (uint32_t i = 0; i < chapterCount(); ++i) {
-    if (readEntry(list, i, *entry) && strcmp(entry->file, savedFile) == 0) {
+    if (readEntry(list, i, *entry, scratch.get(), series::MAX_LINE_BYTES) &&
+        strcmp(entry->file, savedFile) == 0) {
       chapter = i;
       return true;
     }
