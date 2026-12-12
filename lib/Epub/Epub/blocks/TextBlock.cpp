@@ -582,15 +582,19 @@ bool TextBlock::serialize(HalFile& file) const {
 }
 
 std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
-  uint16_t wc;
-  uint8_t flags;
-  uint16_t textBytes;
-  uint16_t paragraphStartWord;
+  uint8_t headerBuf[7];
+  if (file.read(headerBuf, sizeof(headerBuf)) != sizeof(headerBuf)) {
+    LOG_ERR("TXB", "Deserialization failed: truncated header");
+    return nullptr;
+  }
+  uint16_t wc = 0;
+  const uint8_t flags = headerBuf[2];
+  uint16_t textBytes = 0;
+  uint16_t paragraphStartWord = 0;
   uint16_t displayBytes = 0;
-  serialization::readPod(file, wc);
-  serialization::readPod(file, flags);
-  serialization::readPod(file, textBytes);
-  serialization::readPod(file, paragraphStartWord);
+  memcpy(&wc, headerBuf + 0, sizeof(wc));
+  memcpy(&textBytes, headerBuf + 3, sizeof(textBytes));
+  memcpy(&paragraphStartWord, headerBuf + 5, sizeof(paragraphStartWord));
   const bool hasDisplay = (flags & FLAG_DISPLAY) != 0;
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
@@ -691,27 +695,37 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
     block->rubyTexts[i] = std::move(scratch);
   }
 
-  // Style (alignment + margins/padding/indent)
+  // Style (alignment + margins/padding/indent) + hasWordFonts flag in one read
+  static_assert(sizeof(CssTextAlign) == 1 && sizeof(bool) == 1, "unexpected BlockStyle field size");
+  uint8_t styleBuf[29];
+  if (file.read(styleBuf, sizeof(styleBuf)) != sizeof(styleBuf)) {
+    LOG_ERR("TXB", "Deserialization failed: truncated block style");
+    return nullptr;
+  }
   BlockStyle& blockStyle = block->blockStyle;
-  serialization::readPod(file, blockStyle.alignment);
-  serialization::readPod(file, blockStyle.textAlignDefined);
-  serialization::readPod(file, blockStyle.marginTop);
-  serialization::readPod(file, blockStyle.marginBottom);
-  serialization::readPod(file, blockStyle.marginLeft);
-  serialization::readPod(file, blockStyle.marginRight);
-  serialization::readPod(file, blockStyle.paddingTop);
-  serialization::readPod(file, blockStyle.paddingBottom);
-  serialization::readPod(file, blockStyle.paddingLeft);
-  serialization::readPod(file, blockStyle.paddingRight);
-  serialization::readPod(file, blockStyle.textIndent);
-  serialization::readPod(file, blockStyle.textIndentDefined);
-  serialization::readPod(file, blockStyle.isRtl);
-  serialization::readPod(file, blockStyle.directionDefined);
-  serialization::readPod(file, blockStyle.characterSpacing);
-  serialization::readPod(file, blockStyle.fontId);
-
+  size_t off = 0;
+  const auto readField = [&](auto& dst) {
+    memcpy(&dst, styleBuf + off, sizeof(dst));
+    off += sizeof(dst);
+  };
+  readField(blockStyle.alignment);
+  readField(blockStyle.textAlignDefined);
+  readField(blockStyle.marginTop);
+  readField(blockStyle.marginBottom);
+  readField(blockStyle.marginLeft);
+  readField(blockStyle.marginRight);
+  readField(blockStyle.paddingTop);
+  readField(blockStyle.paddingBottom);
+  readField(blockStyle.paddingLeft);
+  readField(blockStyle.paddingRight);
+  readField(blockStyle.textIndent);
+  readField(blockStyle.textIndentDefined);
+  readField(blockStyle.isRtl);
+  readField(blockStyle.directionDefined);
+  readField(blockStyle.characterSpacing);
+  readField(blockStyle.fontId);
   uint8_t hasWordFonts = 0;
-  serialization::readPod(file, hasWordFonts);
+  readField(hasWordFonts);
   if (hasWordFonts > 1) {
     LOG_ERR("TXB", "Deserialization failed: bad word font flag %u", hasWordFonts);
     return nullptr;
