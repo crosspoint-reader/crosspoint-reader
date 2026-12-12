@@ -15,6 +15,7 @@
 
 #include "BookCacheUtils.h"
 #include "PluginDrainBudget.h"
+#include "PluginEventAsset.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
 #include "components/UITheme.h"
@@ -264,6 +265,8 @@ struct DrainManifest {
     // "download" variant: the response streams to `dest` on SD (e.g. a fresh
     // sleep image) instead of being read as an acknowledgement.
     std::string dest;
+    bool checkedBmp = false;
+    int width = 0, height = 0;
     bool isDownload() const { return !dest.empty(); }
   };
   std::vector<Handler> handlers;
@@ -304,6 +307,18 @@ bool loadDrainManifest(const Subscriber& sub, DrainManifest& out) {
       pluginhttp::readRequest(dl, "GET", h.req);
       h.dest = dl["dest"] | "";
       if (h.dest.empty()) continue;  // a download without a destination is meaningless
+      if (!dl["format"].isUnbound()) {
+        const char* format = dl["format"].as<const char*>();
+        // Dimensions must be JSON integers, not coerced strings or fractions.
+        h.width = dl["width"].is<int>() ? dl["width"].as<int>() : 0;
+        h.height = dl["height"].is<int>() ? dl["height"].as<int>() : 0;
+        // A handler that can never deliver would block the queue: drop it like a missing dest.
+        if (!format || strcmp(format, "bmp") != 0 || !plugineventasset::validSize(h.width, h.height)) {
+          LOG_ERR("PEVT", "%s: invalid download format or size; handler ignored", sub.name);
+          continue;
+        }
+        h.checkedBmp = true;
+      }
     } else {
       pluginhttp::readRequest(kv.value()["request"], "POST", h.req);
     }
@@ -385,8 +400,7 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
         LOG_ERR("PEVT", "unsafe download dest rejected: %s", dest.c_str());
         return 200;  // treat as delivered: retrying can never fix the manifest
       }
-      // Generous for images (a 4-bit 800x480 BMP is ~192KB), still bounded.
-      constexpr size_t MAX_EVENT_DOWNLOAD = 1024 * 1024;
+      if (handler->checkedBmp && !plugineventasset::recover(dest)) return -1;
       // Stream to a sibling temp and swap it in only on a clean 2xx, so a
       // 404/500 error body can never replace an existing dest (e.g. /sleep.bmp).
       const std::string tmp = dest + ".part";
@@ -394,8 +408,23 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
       const int st = pluginhttp::requestToFile(
           nullptr, drainSubstituted(handler->req.url, tok, config, meta, vars, ts, id), handler->req.method,
           drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, tmp.c_str(),
-          MAX_EVENT_DOWNLOAD, shouldAbort);
+          plugineventasset::MAX_EVENT_DOWNLOAD, shouldAbort);
       if (st >= 200 && st < 300) {
+        if (handler->checkedBmp) {
+          // 204 means no new image: delivered, and dest stays as it is.
+          if (st == 204) {
+            Storage.remove(tmp.c_str());
+            return st;
+          }
+          // Only a complete 200 BMP may replace the previous image.
+          if (!plugineventasset::commit(dest, handler->width, handler->height, st)) {
+            Storage.remove(tmp.c_str());
+            return -1;
+          }
+          sleepImageChanged(dest.c_str());
+          if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
+          return st;
+        }
         // rename won't overwrite an existing file, so park the old dest as a
         // backup and restore it if the swap fails: a failed commit must not
         // lose both the old file and the fresh download. -1 (local failure,
