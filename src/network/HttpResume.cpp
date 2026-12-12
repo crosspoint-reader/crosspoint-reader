@@ -70,8 +70,8 @@ size_t formatMeta(const Meta& meta, char* out, size_t outSize) {
     totalText[--pos] = static_cast<char>('0' + total % 10);
     total /= 10;
   } while (total != 0);
-  const int n = snprintf(out, outSize, "%s %08lx %s\n%s\n", META_MAGIC, static_cast<unsigned long>(meta.urlHash),
-                         totalText + pos, meta.validator);
+  const int n = snprintf(out, outSize, "%s %08lx %s\n%s\n%s\n", META_MAGIC, static_cast<unsigned long>(meta.urlHash),
+                         totalText + pos, meta.validator, meta.contentDisposition);
   if (n < 0 || static_cast<size_t>(n) >= outSize) {
     out[0] = '\0';
     return 0;
@@ -104,6 +104,17 @@ bool parseMeta(const char* data, size_t len, Meta& out) {
   if (validatorLen > MAX_VALIDATOR_LEN || memchr(p, '\0', validatorLen) != nullptr) return false;
   memcpy(meta.validator, p, validatorLen);
   meta.validator[validatorLen] = '\0';
+  p = validatorEnd + 1;
+
+  // Optional third line (absent in sidecars written before it existed).
+  if (p < end) {
+    const char* cdEnd = static_cast<const char*>(memchr(p, '\n', end - p));
+    const size_t cdLen = static_cast<size_t>((cdEnd != nullptr ? cdEnd : end) - p);
+    if (cdLen > MAX_CONTENT_DISPOSITION_LEN || memchr(p, '\0', cdLen) != nullptr || memchr(p, '\r', cdLen) != nullptr)
+      return false;
+    memcpy(meta.contentDisposition, p, cdLen);
+    meta.contentDisposition[cdLen] = '\0';
+  }
 
   out = meta;
   return true;

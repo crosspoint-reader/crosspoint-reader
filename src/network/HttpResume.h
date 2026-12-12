@@ -14,8 +14,11 @@ namespace http_resume {
 // ETags are 20-40 chars and an HTTP-date is 29; longer ones are not stored and
 // the resume then goes without If-Range.
 constexpr size_t MAX_VALIDATOR_LEN = 63;
-// Upper bound for the serialized sidecar (header line + validator line).
-constexpr size_t MAX_META_LEN = 128;
+// Longest Content-Disposition value kept in the sidecar, so a resumed transfer
+// whose 206 omits the header still knows the server-provided filename.
+constexpr size_t MAX_CONTENT_DISPOSITION_LEN = 191;
+// Upper bound for the serialized sidecar (header, validator and disposition lines).
+constexpr size_t MAX_META_LEN = 320;
 
 // Contents of the "<dest>.part.meta" sidecar. It is what makes a ".part"
 // resumable: a ".part" without a matching sidecar is discarded.
@@ -23,6 +26,7 @@ struct Meta {
   uint32_t urlHash = 0;
   uint64_t total = 0;  // full entity length, 0 = unknown
   char validator[MAX_VALIDATOR_LEN + 1] = {};
+  char contentDisposition[MAX_CONTENT_DISPOSITION_LEN + 1] = {};
 };
 
 // FNV-1a over the request URL; ties a ".part" to the URL that produced it.

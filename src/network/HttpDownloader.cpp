@@ -370,7 +370,8 @@ struct ResumeContext {
   uint32_t crc = 0;
   size_t sinceSync = 0;
   bool verifyCrc = false;
-  bool metaPending = false;  // sidecar must describe the response before its first body byte
+  bool metaPending = false;       // sidecar must describe the response before its first body byte
+  bool cdCapturePending = false;  // resumed transfer: capture a Content-Disposition the 206 still carries
   bool fileError = false;
   uint8_t io[RESUME_IO_CHUNK] = {};
 };
@@ -378,6 +379,15 @@ struct ResumeContext {
 // HalFile::close() asserts on a handle that was never opened.
 void closeFile(HalFile& file) {
   if (file.isOpen()) file.close();
+}
+
+// Header values are line-split by the client parser already; cut defensively
+// so a stray CR/LF can never forge extra sidecar lines.
+void copyContentDisposition(char* out, size_t outSize, const std::string& value) {
+  size_t len = 0;
+  while (len < value.size() && len + 1 < outSize && value[len] != '\r' && value[len] != '\n') ++len;
+  memcpy(out, value.data(), len);
+  out[len] = '\0';
 }
 
 bool loadMeta(ResumeContext& ctx) {
@@ -459,11 +469,25 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   local.metaValid = loadMeta(*c);
   local.hasValidator = local.metaValid && c->meta.validator[0] != '\0';
   local.metaTotal = c->meta.total;
-  g_lastContentDisposition.clear();
+  // A resumed transfer may get no Content-Disposition on its 206s; the sidecar
+  // copy from the original response covers that (OPDS ServerFilename).
+  g_lastContentDisposition = local.metaValid ? c->meta.contentDisposition : "";
+  c->cdCapturePending = local.partSize > 0 && local.metaValid;
 
   Transfer transfer;
   freeink::FetchSink sink;
   sink.write = [c, &transfer, &options](const uint8_t* data, size_t len) {
+    if (c->cdCapturePending) {
+      c->cdCapturePending = false;
+      if (transfer.client) {
+        std::string cd = transfer.client->getCombinedHeader("content-disposition");
+        if (!cd.empty()) {
+          g_lastContentDisposition = cd;
+          copyContentDisposition(c->meta.contentDisposition, sizeof(c->meta.contentDisposition), cd);
+          writeMeta(*c);  // best effort: the filename is chrome, not integrity
+        }
+      }
+    }
     if (c->metaPending) {
       // First body byte of a fresh (or restarted) entity: record what resumes it.
       c->metaPending = false;
@@ -480,6 +504,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
       c->meta.urlHash = c->urlHash;
       c->meta.total = total;
       http_resume::selectValidator(etag.c_str(), lastModified.c_str(), c->meta.validator, sizeof(c->meta.validator));
+      copyContentDisposition(c->meta.contentDisposition, sizeof(c->meta.contentDisposition), g_lastContentDisposition);
       transfer.ifRange = c->meta.validator;
       if (!writeMeta(*c)) {
         c->fileError = true;

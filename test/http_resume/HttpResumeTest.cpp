@@ -29,6 +29,7 @@ TEST(HttpResumeMeta, RoundTrips) {
   meta.urlHash = 0x0badf00d;
   meta.total = 123456789012ull;
   strcpy(meta.validator, "Wed, 21 Oct 2015 07:28:00 GMT");
+  strcpy(meta.contentDisposition, "attachment; filename=\"Real.epub\"");
   char buf[MAX_META_LEN];
   const size_t n = formatMeta(meta, buf, sizeof(buf));
   ASSERT_GT(n, 0u);
@@ -37,6 +38,7 @@ TEST(HttpResumeMeta, RoundTrips) {
   EXPECT_EQ(parsed.urlHash, meta.urlHash);
   EXPECT_EQ(parsed.total, meta.total);
   EXPECT_STREQ(parsed.validator, meta.validator);
+  EXPECT_STREQ(parsed.contentDisposition, meta.contentDisposition);
 }
 
 TEST(HttpResumeMeta, MaxValidatorFitsBuffer) {
@@ -51,6 +53,22 @@ TEST(HttpResumeMeta, MaxValidatorFitsBuffer) {
   Meta parsed;
   ASSERT_TRUE(parseMeta(buf, n, parsed));
   EXPECT_EQ(parsed.total, UINT64_MAX);
+}
+
+TEST(HttpResumeMeta, MaxFieldsFitBuffer) {
+  Meta meta;
+  meta.urlHash = 0xffffffffu;
+  meta.total = UINT64_MAX;
+  memset(meta.validator, 'x', MAX_VALIDATOR_LEN);
+  meta.validator[MAX_VALIDATOR_LEN] = '\0';
+  memset(meta.contentDisposition, 'y', MAX_CONTENT_DISPOSITION_LEN);
+  meta.contentDisposition[MAX_CONTENT_DISPOSITION_LEN] = '\0';
+  char buf[MAX_META_LEN];
+  const size_t n = formatMeta(meta, buf, sizeof(buf));
+  ASSERT_GT(n, 0u);
+  Meta parsed;
+  ASSERT_TRUE(parseMeta(buf, n, parsed));
+  EXPECT_STREQ(parsed.contentDisposition, meta.contentDisposition);
 }
 
 TEST(HttpResumeMeta, EmptyValidatorRoundTrips) {
@@ -68,6 +86,7 @@ TEST(HttpResumeMeta, RejectsCorruptOrTruncated) {
   Meta parsed;
   const std::string good = "CPRESUME1 0000abcd 42\n\"etag\"\n";
   ASSERT_TRUE(parseMeta(good.data(), good.size(), parsed));
+  EXPECT_STREQ(parsed.contentDisposition, "");  // two-line sidecars predate the disposition line
   for (size_t cut = 0; cut < good.size(); ++cut) {
     EXPECT_FALSE(parseMeta(good.data(), cut, parsed)) << "cut at " << cut;
   }
