@@ -14,7 +14,7 @@ struct OrderedGrayMap;
 // Exact in-place use is supported; otherwise spans must not overlap. No alignment
 // or padding is required. For count == 0, pointers may be null.
 // Stateless, allocation-free task code; not safe while the flash cache is off.
-// A null gray map uses the original blue-noise quantizer.
+// A null gray map selects uncalibrated blue-noise dithering.
 void ditherOrdered4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y,
                              const OrderedGrayMap* grayMap = nullptr);
 
