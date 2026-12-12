@@ -106,7 +106,7 @@ bool BmpViewerActivity::canSetSleepCover() const {
          (overlaySleepMode() && FsHelpers::hasPngExtension(filePath));
 }
 
-bool BmpViewerActivity::renderImage() {
+bool BmpViewerActivity::renderImage(HalDisplay::RefreshMode bwRefreshMode) {
   const bool jpeg = FsHelpers::hasJpgExtension(filePath);
   JpegToFramebufferConverter jpegDecoder;
   PngToFramebufferConverter pngDecoder;
@@ -130,7 +130,7 @@ bool BmpViewerActivity::renderImage() {
 
   if (!drawImage()) return false;
   if (!jpeg) {
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    renderer.displayBuffer(bwRefreshMode);
     return true;
   }
 
@@ -168,13 +168,24 @@ void BmpViewerActivity::onEnter() {
     loadSiblingImages();
   }
 
+  RenderLock lock;
+  renderCurrentImage(HalDisplay::FAST_REFRESH);
+}
+
+bool BmpViewerActivity::handleForcedRefresh() {
+  RenderLock lock;
+  renderCurrentImage(HalDisplay::HALF_REFRESH);
+  return true;
+}
+
+void BmpViewerActivity::renderCurrentImage(HalDisplay::RefreshMode bwRefreshMode) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
   Rect popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   GUI.fillPopupProgress(renderer, popupRect, 20);  // Initial 20% progress
   if (FsHelpers::hasPngExtension(filePath) || FsHelpers::hasJpgExtension(filePath)) {
     renderer.clearScreen();
-    if (!renderImage()) {
+    if (!renderImage(bwRefreshMode)) {
       renderer.clearScreen();
       renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_FILE_OPEN_FAILED));
       const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
@@ -273,7 +284,7 @@ void BmpViewerActivity::onEnter() {
         renderer.cleanupGrayscaleWithFrameBuffer();
         if (!planesReady) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
       } else {
-        renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+        renderer.displayBuffer(bwRefreshMode);
       }
 
     } else {

@@ -13,12 +13,14 @@ class BmpViewerActivity final : public Activity {
   void onEnter() override;
   void onExit() override;
   void loop() override;
+  bool handleForcedRefresh() override;
 
  private:
   void loadSiblingImages();
   void doSetSleepCover();
   bool canSetSleepCover() const;
-  bool renderImage();
+  bool renderImage(HalDisplay::RefreshMode bwRefreshMode);
+  void renderCurrentImage(HalDisplay::RefreshMode bwRefreshMode);
   bool saveJpegSleepCover();
 
   std::string filePath;
