@@ -22,7 +22,9 @@
 
 class XtcSeries {
  public:
-  static constexpr size_t FILE_NAME_BYTES = 128;
+  // 255 bytes of FAT name plus NUL: parseEntry accepts full-length names, so
+  // reader-side buffers (Entry, progress lookup, fallback pool) must too.
+  static constexpr size_t FILE_NAME_BYTES = 256;
   static constexpr size_t TITLE_BYTES = 128;
 
   struct Entry {
