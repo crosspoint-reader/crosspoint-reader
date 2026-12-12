@@ -73,6 +73,10 @@ bool UiTabListActivity::handleTabBarSwipe() {
   // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
   // An edge (back) gesture belongs to navigation, not to tab scrolling.
   if (mappedInput.wasBackGesture()) return false;
+  // Geometry and window state are written by buildTabBar() on the render task;
+  // read and update them under the render lock so neither side can act on (or
+  // overwrite) the other's half-updated view.
+  RenderLock lock;
   if (tabBandBottom <= tabBandTop || tabVisibleCount >= tabTotalCount) return false;
   const auto swipe = mappedInput.wasSwipe();
   if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
@@ -81,17 +85,12 @@ bool UiTabListActivity::handleTabBarSwipe() {
   int ex = 0;
   int ey = 0;
   if (!mappedInput.decodeSwipe(sx, sy, ex, ey) || sy < tabBandTop || sy >= tabBandBottom) return false;
-  // Compute and store under the render lock so a concurrent buildTabBar()
-  // cannot overwrite this update with its own computed window (or vice versa).
-  {
-    RenderLock lock;
-    const int next =
-        tabwindow::swipeScroll(tabFirstVisible.load(), ex - sx, tabSlotWidth, tabVisibleCount, tabTotalCount);
-    if (next != tabFirstVisible.load()) {
-      tabFirstVisible.store(next);
-      tabWindowManualFor.store(activeTab());
-      requestUpdate();
-    }
+  const int next =
+      tabwindow::swipeScroll(tabFirstVisible.load(), ex - sx, tabSlotWidth, tabVisibleCount, tabTotalCount);
+  if (next != tabFirstVisible.load()) {
+    tabFirstVisible.store(next);
+    tabWindowManualFor.store(activeTab());
+    requestUpdate();
   }
   return true;
 }
