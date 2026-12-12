@@ -182,6 +182,12 @@ bool XtcSeries::writeNaturalOrderList() {
       return false;
     }
   }
+  // The destructor closes too, but discards the result; pending data and
+  // directory writes happen at close, so only report success after it.
+  if (!out.close()) {
+    LOG_ERR("XTS", "Close failed: %s", generated.c_str());
+    return false;
+  }
   listPath = generated;
   LOG_DBG("XTS", "Natural order list: %u files", static_cast<unsigned>(order.size()));
   return true;
