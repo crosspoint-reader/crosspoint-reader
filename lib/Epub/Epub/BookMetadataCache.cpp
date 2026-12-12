@@ -494,25 +494,42 @@ bool BookMetadataCache::load() {
     return rejectCache();
   }
 
-  // Spine entries follow the LUTs in index order; keep every SIZE_WINDOW-th cumulative size.
+  // Cumulative sizes are running totals: windowStarts[w] is the cumulative size of spine
+  // w*SIZE_WINDOW-1 and bookSize is that of the last spine. Read only those entries, located
+  // through the spine LUT, instead of scanning every spine on SD on each open and wake.
   const size_t fileSize = bookFile.size();
   const uint32_t lutSize = (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t);
-  if (lutOffset > fileSize || lutSize > fileSize - lutOffset || !bookFile.seek(lutOffset + lutSize)) {
+  if (lutOffset > fileSize || lutSize > fileSize - lutOffset) {
     return rejectCache();
   }
+  const auto readCumulativeAt = [&](const uint32_t spineIndex, uint32_t& cumulative) -> bool {
+    uint32_t spinePos = 0;
+    if (!bookFile.seek(lutOffset + sizeof(uint32_t) * spineIndex) || !serialization::tryReadPod(bookFile, spinePos) ||
+        spinePos >= fileSize || !bookFile.seek(spinePos)) {
+      return false;
+    }
+    uint32_t hrefLen = 0;
+    int16_t tocIndex = 0;
+    return serialization::tryReadPod(bookFile, hrefLen) && hrefLen <= fileSize - bookFile.position() &&
+           bookFile.seekCur(hrefLen) && serialization::tryReadPod(bookFile, cumulative) &&
+           serialization::tryReadPod(bookFile, tocIndex);
+  };
+
   windowStarts.clear();
   bookSize = 0;
   windowFirst = -1;
   windowStarts.reserve((spineCount + SIZE_WINDOW - 1) / SIZE_WINDOW);
-  for (uint16_t i = 0; i < spineCount; i++) {
-    if (i % SIZE_WINDOW == 0) windowStarts.push_back(bookSize);
-    uint32_t hrefLen;
-    int16_t tocIndex;
-    if (!serialization::tryReadPod(bookFile, hrefLen) || hrefLen > fileSize - bookFile.position() ||
-        !bookFile.seekCur(hrefLen) || !serialization::tryReadPod(bookFile, bookSize) ||
-        !serialization::tryReadPod(bookFile, tocIndex)) {
-      return rejectCache();
+  if (spineCount > 0 && !readCumulativeAt(spineCount - 1, bookSize)) {
+    return rejectCache();
+  }
+  for (uint32_t first = 0; first < spineCount; first += SIZE_WINDOW) {
+    if (first == 0) {
+      windowStarts.push_back(0);
+      continue;
     }
+    uint32_t windowStart = 0;
+    if (!readCumulativeAt(first - 1, windowStart)) return rejectCache();
+    windowStarts.push_back(windowStart);
   }
 
   loaded = true;

@@ -458,15 +458,18 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     return CssParser::ParseResult::Error;
   }
 
-  if (parseResult == CssParser::ParseResult::Partial && hasPartialCache) {
+  // A rule-cap stop is deterministic: a retry would produce the same rules, so it is cached as
+  // complete and reloaded without parsing. Memory or input stops may succeed later, so they
+  // stay partial and are retried on the next EPUB load.
+  const bool cacheAsComplete = parseResult == CssParser::ParseResult::Complete || cssParser->partialOnlyByRuleLimit();
+
+  if (parseResult == CssParser::ParseResult::Partial && hasPartialCache && !cacheAsComplete) {
     LOG_DBG("EBP", "CSS retry remained partial; preserving the previous partial cache");
     cssParser->clear();
     return parseResult;
   }
 
-  // A partial cache remains useful for this session, but its header ensures a
-  // later EPUB load retries the source stylesheets when more heap is available.
-  if (!cssParser->saveToCache(parseResult == CssParser::ParseResult::Complete)) {
+  if (!cssParser->saveToCache(cacheAsComplete)) {
     LOG_ERR("EBP", "Failed to save CSS rules to cache");
     cssParser->clear();
     return CssParser::ParseResult::Error;
