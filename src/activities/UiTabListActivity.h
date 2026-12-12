@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <vector>
 
 #include "activities/UiListActivity.h"
@@ -76,10 +77,12 @@ class UiTabListActivity : public UiListActivity {
   // with more tabs (Settings) keep the default of 0 (fill the slot).
   int16_t tabPillMaxPad = 0;
 
+  // Written by the loop task (swipes, button navigation) and read/written by the
+  // render task (buildTabBar), so they are atomic like the reader overlay state.
   // First tab shown while the tab bar scrolls horizontally (labels wider than the screen).
-  int tabFirstVisible = 0;
+  std::atomic<int> tabFirstVisible{0};
   // Active tab when the window was last scrolled by a swipe (-1 = follow the active tab).
-  int tabWindowManualFor = -1;
+  std::atomic<int> tabWindowManualFor{-1};
   // Geometry of the last tab-bar build, for swipe hit-testing.
   int tabBandTop = 0;
   int tabBandBottom = 0;
