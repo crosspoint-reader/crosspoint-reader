@@ -87,6 +87,12 @@ class MappedInputManager {
   bool wasReleased(Button button) const;
   // One-shot threshold event while the button is down; consumes its release.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
+  // Call after a change that remaps the buttons, such as a rotation: a button
+  // that is still held will not fire again or act on its release.
+  void consumeHeldButtons() const;
+  // True when the held page button has its previous/next role swapped for the
+  // current orientation.
+  bool isHeldPageButtonSwapped() const;
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
   bool hasTouch() const;

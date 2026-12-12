@@ -1151,10 +1151,15 @@ void EpubReaderActivity::loop() {
   }
 
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE) {
+    // A button keeps its turning direction in every orientation, so holding it
+    // again goes on to the next one and does not undo the last rotation.
+    const bool stepBack = nextTriggered != mappedInput.isHeldPageButtonSwapped();
     const uint8_t newOrientation =
-        nextTriggered ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
-                      : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
+        stepBack ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
+                 : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
     applyOrientation(newOrientation);
+    // The held button can have a new role now; it must not rotate again.
+    mappedInput.consumeHeldButtons();
     if (touch.prev || touch.next) haptic_feedback::touchAction(true);
     requestUpdate();
     return;
