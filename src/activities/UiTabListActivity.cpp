@@ -54,6 +54,12 @@ void UiTabListActivity::tabActionTrampoline(const fui::ActionEvent& event, void*
 
 void UiTabListActivity::loop() {
   if (handleTabBarSwipe()) return;
+  // Buttons re-follow the active tab after a manual swipe scroll of the tab window.
+  // Done here rather than in navigateButtons() so overrides (Library) get it too.
+  if (tabWindowManualFor >= 0 && (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
+                                  mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
+    tabWindowManualFor = -1;
+  }
   UiListActivity::loop();
 }
 
@@ -99,11 +105,6 @@ void UiTabListActivity::navigateButtons() {
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
     navigationStartedOnTabs = ringPos() == 0;
-  }
-  // Buttons re-follow the active tab after a manual swipe scroll of the tab window.
-  if (tabWindowManualFor >= 0 && (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
-                                  mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
-    tabWindowManualFor = -1;
   }
   // Buttons walk the tab band (index 0) plus the rows (1..listCount).
   const int ringSize = listCount() + 1;
