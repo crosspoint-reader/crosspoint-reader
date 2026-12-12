@@ -2,8 +2,10 @@
 
 #include <EpdFontFamily.h>
 #include <GfxRenderer/FontVariantProvider.h>
+#include <ShapingTokens.h>
 #include <Utf8.h>
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -22,7 +24,11 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   int boldGlyphAdvance = 8;
+  int boldGlyphTop = 10;
+  int boldGlyphHeight = 10;
+  int uppercaseGlyphTop = 10;
   mutable size_t fontPreparations = 0;
+  mutable size_t inkMeasurements = 0;
   std::function<void()> onFontPrepare;
   enum class TextMeasureMode { Layout, Rendered };
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
@@ -52,12 +58,22 @@ class GfxRenderer {
   }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
+  struct RectDraw {
+    int x;
+    int y;
+    int width;
+    int height;
+  };
+  mutable std::vector<RectDraw> rectFills;
   void drawLine(int, int y, int, int, int, bool) const {
     lastLineY = y;
     ++drawnLineCount;
   }
   mutable std::string boxPaints;
-  void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
+  void fillRect(int x, int y, int width, int height, bool = true) const {
+    boxPaints += 'b';
+    rectFills.push_back({x, y, width, height});
+  }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
@@ -68,10 +84,39 @@ class GfxRenderer {
     top = 10;
     return true;
   }
+  bool getCodepointMetrics(int, uint32_t cp, EpdFontFamily::Style style, int32_t& advanceFP, int& top, int& height,
+                           int& left, int& width) const {
+    advanceFP = 8 << 4;
+    top = (style & EpdFontFamily::BOLD) != 0 ? boldGlyphTop : cp == 'A' ? uppercaseGlyphTop : 10;
+    height = (style & EpdFontFamily::BOLD) != 0 ? boldGlyphHeight : cp == 'g' ? 13 : 10;
+    left = 0;
+    width = 8;
+    return true;
+  }
   struct LaidOutText {
     const char* text;
     const char* display;
   };
+  bool extendTextInkBounds(int, int y, const LaidOutText& text, EpdFontFamily::Style style, BidiUtils::BidiBaseDir,
+                           int& top, int& bottom) const {
+    ++inkMeasurements;
+    const auto* cursor = reinterpret_cast<const unsigned char*>(text.display ? text.display : text.text);
+    shaping::PendingGlyph position;
+    while (const auto cp = utf8NextCodepoint(&cursor)) {
+      if (text.display && position.consume(cp)) continue;
+      const auto upper = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
+      const int scale = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) ? 2 : (cp != upper ? 3 : 4);
+      int32_t advance;
+      int bearing, height, left, width;
+      getCodepointMetrics(0, upper, style, advance, bearing, height, left, width);
+      const int dy = scale == 2 ? position.dy / 2 : (scale == 3 ? 0 : position.dy);
+      const int glyphY = y + 12 + dy - bearing * scale / 4;
+      top = std::min(top, glyphY - 1);
+      bottom = std::max(bottom, glyphY + (height * scale + 3) / 4 + 1);
+      position.reset();
+    }
+    return true;
+  }
   struct TextDraw {
     int x;
     std::string text;

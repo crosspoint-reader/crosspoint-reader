@@ -74,6 +74,8 @@ class PageHorizontalRule final : public PageElement {
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageHorizontalRule; }
   static std::unique_ptr<PageHorizontalRule> deserialize(HalFile& file);
+  uint16_t getWidth() const { return width; }
+  uint8_t getThickness() const { return thickness; }
 };
 
 // An initial letter spanning several lines, drawn scaled up from a font's glyph.
@@ -92,6 +94,8 @@ class PageDropCap final : public PageElement {
   PageDropCap(int32_t fontId, uint16_t scale256, EpdFontFamily::Style style, const char* utf8, int16_t xPos,
               int16_t yPos);
   const char* getText() const { return text; }
+  void inkBounds(const GfxRenderer& renderer, int sectionFontId, int yOffset, int& top, int& bottom) const;
+  bool horizontalInkBounds(const GfxRenderer& renderer, int sectionFontId, int xOffset, int& left, int& right) const;
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageDropCap; }
@@ -119,6 +123,33 @@ class PageBorderBox final : public PageElement {
   PageElementTag getTag() const override { return TAG_PageBorderBox; }
   static std::unique_ptr<PageBorderBox> deserialize(HalFile& file);
   void renderBackground(GfxRenderer& renderer, int xOffset, int yOffset) const;
+};
+
+// Geometry for one page render, shared by the base and all grayscale passes.
+class PageGuidelines {
+  friend class Page;
+  struct Row {
+    int16_t top;
+    int16_t bottom;
+    int16_t y;
+    bool eligible;
+  };
+  struct Obstacle {
+    int16_t left;
+    int16_t right;
+    int16_t top;
+    int16_t bottom;
+    bool splitGuide;
+  };
+  std::unique_ptr<Row[]> rows;
+  std::unique_ptr<Obstacle[]> obstacles;
+  size_t rowCount = 0;
+  size_t obstacleCount = 0;
+  int left = 0;
+  int right = 0;
+
+ public:
+  void render(const GfxRenderer& renderer) const;
 };
 
 class Page {
@@ -165,6 +196,9 @@ class Page {
   }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
+  // Use the same origin and orientation as the subsequent render passes.
+  PageGuidelines prepareGuidelines(const GfxRenderer& renderer, int fontId, int bodyX, int bodyY, int bodyWidth,
+                                   int bodyHeight) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   void renderWithImagePlaceholders(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) const;

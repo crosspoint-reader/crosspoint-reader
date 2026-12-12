@@ -375,6 +375,10 @@ class GfxRenderer {
   void drawText(int fontId, int x, int y, const LaidOutText& text, bool black = true,
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const;
+  // Extends vertical ink bounds by a one-pixel guard. Returns false if metrics are missing.
+  // Text decorations are not included.
+  bool extendTextInkBounds(int fontId, int y, const LaidOutText& text, EpdFontFamily::Style style,
+                           BidiUtils::BidiBaseDir baseDir, int& top, int& bottom) const;
   // Draws one glyph at scale256/256 of its size with its baseline at baselineY (drop caps).
   // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded,
   // and drawn as gray levels so the gray passes anti-alias them.
@@ -383,6 +387,9 @@ class GfxRenderer {
                           int scale256) const;
   // Unscaled metrics for laying out drawScaledCodepoint: advance (12.4 fixed point) and top bearing.
   bool getCodepointMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int32_t& advanceFP, int& top) const;
+  // Full glyph bounds for overlays that must avoid visible ink.
+  bool getCodepointMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int32_t& advanceFP, int& top,
+                           int& height, int& left, int& width) const;
   int getSpaceWidth(int fontId, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   /// Returns the total inter-word advance: fp4::toPixel(spaceAdvance + kern(leftCp,' ') + kern(' ',rightCp)).
   /// Using a single snap avoids the +/-1 px rounding error that arises when space advance and kern are
@@ -425,6 +432,9 @@ class GfxRenderer {
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
                       EpdFontFamily::Style style, int8_t tracking) const;
+  template <bool MeasureInk>
+  bool visitVisualGlyphs(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
+                         EpdFontFamily::Style style, int8_t tracking, int& top, int& bottom) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
                         int8_t tracking, TextMeasureMode mode) const;
 

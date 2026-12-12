@@ -2229,6 +2229,17 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   scope.endScanAndPrewarm();
   const auto tPrewarm = millis();
 
+  const auto guidelines =
+      SETTINGS.readingGuidelinesEnabled
+          ? page->prepareGuidelines(renderer, fontId, orientedMarginLeft, orientedMarginTop,
+                                    renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight,
+                                    renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom)
+          : PageGuidelines{};
+  const auto renderPage = [&] {
+    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+    guidelines.render(renderer);
+  };
+
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing.
   const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW;
@@ -2269,7 +2280,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      renderPage();
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
@@ -2286,7 +2297,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   [[maybe_unused]] const bool drewClippingHighlights =
       drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  renderPage();
   renderStatusBar();
   const auto tBwRender = millis();
 

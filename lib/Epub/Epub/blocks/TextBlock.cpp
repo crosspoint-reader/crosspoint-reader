@@ -7,6 +7,7 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -232,6 +233,91 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
+bool TextBlock::hasVisibleText() const {
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+      const bool whitespace = cp == 0x20 || (cp >= 0x09 && cp <= 0x0D) || cp == 0xA0 ||
+                              (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+                              cp == 0x205F || cp == 0x3000;
+      if (!whitespace) return true;
+    }
+  }
+  return false;
+}
+
+namespace {
+struct FocusPrefix {
+  // ParsedText caps the bold prefix at nine UTF-8 codepoints.
+  char text[40];
+  static_assert(sizeof(text) >= 9 * 4 + 1);
+  size_t length;
+
+  FocusPrefix(const char* word, const size_t wordLength, const uint8_t boundary)
+      : length(std::min({static_cast<size_t>(boundary), wordLength, sizeof(text) - 1})) {
+    memcpy(text, word, length);
+    text[length] = '\0';
+  }
+};
+}  // namespace
+
+void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
+                          int& bottom) const {
+  if (!isValid || numWords == 0) {
+    top = bottom = y;
+    return;
+  }
+
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  const int ascender = lineAscent(renderer, sectionFontId);
+  const int blockAscender = renderer.getFontAscenderSize(fontId);
+  const int rubyShift = getRubyShift(ascender);
+  top = y;
+  bottom = y;
+  bool hasUnmeasuredGlyph = false;
+
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const int wordFont = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
+    const int wordAscender = renderer.getFontAscenderSize(wordFont);
+    const EpdFontFamily::Style style = wordStyle(i);
+    int wordY = y + rubyShift + (ascender - wordAscender);
+    if ((style & EpdFontFamily::SUP) != 0) {
+      wordY -= ascender * 2 / 5;
+    } else if ((style & EpdFontFamily::SUB) != 0) {
+      wordY += ascender / 4;
+    }
+
+    const char* word = wordText(i);
+    const auto baseDir =
+        static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
+    const auto measure = [&](const int id, const int textY, const GfxRenderer::LaidOutText& text,
+                             const EpdFontFamily::Style textStyle, const BidiUtils::BidiBaseDir dir) {
+      if (!renderer.extendTextInkBounds(id, textY, text, textStyle, dir, top, bottom)) hasUnmeasuredGlyph = true;
+    };
+    if (const uint8_t boundary = focusBoundary(i); boundary > 0) {
+      const FocusPrefix prefix(word, wordTextLen(i), boundary);
+      measure(wordFont, wordY, {prefix.text, nullptr}, static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD),
+              baseDir);
+      measure(wordFont, wordY, {word + prefix.length, nullptr}, style, baseDir);
+    } else {
+      measure(wordFont, wordY, laidOutWord(i), style, baseDir);
+    }
+
+    if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
+
+    if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
+        (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
+      measure(fontId, wordY - ascender, {rubyTexts[i].c_str(), nullptr}, EpdFontFamily::SUP, baseDir);
+    }
+  }
+
+  if (hasUnmeasuredGlyph) {
+    top = std::min(top, y - blockAscender);
+    bottom =
+        std::max(bottom, y + renderer.getLineHeight(fontId) + extraAscent(renderer, sectionFontId) + rubyShift + 3);
+  }
+}
+
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
@@ -404,24 +490,14 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
     if (boundary > 0) {
       // Place the logical prefix on the right for RTL words. Each run is reordered by drawText.
-      // The bold prefix is bounded to 9 codepoints by the clamp on targetBoldChars in
-      // ParsedText::addWord; 9 UTF-8 codepoints occupy at most 9 * 4 = 36 bytes, +1 for null = 37.
-      // The split offset is computed at cache-creation time to avoid font metric lookups at render time.
-      static constexpr size_t MAX_FOCUS_PREFIX_BYTES = 9 * 4 + 1;
-      char boldBuf[40];
-      static_assert(sizeof(boldBuf) >= MAX_FOCUS_PREFIX_BYTES,
-                    "boldBuf too small for max focus prefix (9 codepoints * 4 UTF-8 bytes + null)");
+      const FocusPrefix prefix(word, wordTextLen(i), boundary);
       const auto boldStyle = static_cast<EpdFontFamily::Style>(currentStyle | EpdFontFamily::BOLD);
-      const size_t boldLen =
-          std::min<size_t>({static_cast<size_t>(boundary), static_cast<size_t>(wordTextLen(i)), sizeof(boldBuf) - 1});
-      memcpy(boldBuf, word, boldLen);
-      boldBuf[boldLen] = '\0';
       // Numeric runs keep LTR order even inside an RTL paragraph. Match layout.
       const bool rtl = BidiUtils::startsWithRtl(word);
       const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
       const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
-      renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, prefixX, wordY, prefix.text, true, boldStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, word + prefix.length, true, currentStyle, baseDir, tracking);
     } else {
       renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking);
     }
@@ -530,7 +606,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (isHeading() ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -595,7 +672,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -709,6 +786,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   serialization::readPod(file, blockStyle.directionDefined);
   serialization::readPod(file, blockStyle.characterSpacing);
   serialization::readPod(file, blockStyle.fontId);
+  blockStyle.keepWithNext = (flags & FLAG_HEADING) != 0;
 
   uint8_t hasWordFonts = 0;
   serialization::readPod(file, hasWordFonts);
