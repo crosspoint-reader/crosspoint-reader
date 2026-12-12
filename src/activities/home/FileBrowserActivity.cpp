@@ -30,10 +30,10 @@ namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
 
-std::string getBookCachePath(const std::string& path, const std::string& identitySourcePath) {
+std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    return Epub::makeCachePath(path, "/.crosspoint", identitySourcePath);
+    return Epub::findCachePath(path, "/.crosspoint");
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
   } else {
@@ -493,8 +493,11 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
-  const std::string oldCachePath = getBookCachePath(oldPath, oldPath);
-  const std::string newCachePath = getBookCachePath(newPath, oldPath);
+  const std::string oldCachePath = getBookCachePath(oldPath);
+  // Key only: an old path-only cache for newPath belongs to a different book.
+  const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
+                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
+                                       : getBookCachePath(newPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
