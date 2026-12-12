@@ -102,7 +102,13 @@ bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
   series::LineSplitter splitter(lineBuf, &onIndexLine, &state);
   for (;;) {
     const int n = file.read(chunk.get(), READ_CHUNK_BYTES);
-    if (n <= 0) break;
+    if (n < 0) {
+      // SdFat: -1 is an I/O error, 0 is EOF. Accepting a prefix here would
+      // silently drop the chapters after the error.
+      LOG_ERR("XTS", "idx read failed: %s", listPath.c_str());
+      return false;
+    }
+    if (n == 0) break;
     splitter.feed(chunk.get(), static_cast<size_t>(n));
     if (state.sawHeader && !state.headerOk) break;
   }
