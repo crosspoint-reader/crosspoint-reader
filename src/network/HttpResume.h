@@ -42,6 +42,7 @@ void selectValidator(const char* etag, const char* lastModified, char* out, size
 struct LocalState {
   uint64_t partSize = 0;      // bytes already in "<dest>.part"
   bool metaValid = false;     // sidecar present, parsed, and same URL hash
+  bool hasValidator = false;  // sidecar carries a usable ETag/Last-Modified
   uint64_t metaTotal = 0;     // Meta::total when metaValid
   uint64_t expectedSize = 0;  // caller-supplied, 0 = unknown
 };

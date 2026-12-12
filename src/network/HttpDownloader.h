@@ -142,7 +142,9 @@ class HttpDownloader {
    * A "<destPath>.part.meta" sidecar records the source URL hash, the entity
    * length and a validator (strong ETag or Last-Modified, sent as If-Range, so
    * a changed entity comes back as a full 200 and restarts the file); a ".part"
-   * without a matching sidecar is discarded. The finished file is checked
+   * without a matching sidecar is discarded, as is one whose sidecar has no
+   * validator — without one, saved bytes cannot be tied to the entity the
+   * server answers with now. The finished file is checked
    * against the optional expected size and CRC-32 before it replaces destPath.
    * Progress reports absolute bytes, including the resumed prefix.
    *

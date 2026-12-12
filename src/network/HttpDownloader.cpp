@@ -457,6 +457,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
     if (Storage.openFileForRead("HTTP", c->partPath.c_str(), part)) local.partSize = part.fileSize64();
   }
   local.metaValid = loadMeta(*c);
+  local.hasValidator = local.metaValid && c->meta.validator[0] != '\0';
   local.metaTotal = c->meta.total;
 
   Transfer transfer;

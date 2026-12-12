@@ -132,6 +132,7 @@ TEST(HttpResumePlan, ResumesFromPartSize) {
   LocalState local;
   local.partSize = 400;
   local.metaValid = true;
+  local.hasValidator = true;
   local.metaTotal = 1000;
   const RequestPlan plan = planRequest(local);
   EXPECT_TRUE(plan.resume);
@@ -143,6 +144,7 @@ TEST(HttpResumePlan, ResumesWithUnknownTotal) {
   LocalState local;
   local.partSize = 400;
   local.metaValid = true;
+  local.hasValidator = true;
   const RequestPlan plan = planRequest(local);
   EXPECT_TRUE(plan.resume);
   EXPECT_EQ(plan.knownTotal, 0u);
@@ -152,6 +154,7 @@ TEST(HttpResumePlan, PartLargerThanTotalStartsFresh) {
   LocalState local;
   local.partSize = 1001;
   local.metaValid = true;
+  local.hasValidator = true;
   local.metaTotal = 1000;
   EXPECT_FALSE(planRequest(local).resume);
 
@@ -164,6 +167,7 @@ TEST(HttpResumePlan, SidecarTotalConflictingWithExpectedSizeStartsFresh) {
   LocalState local;
   local.partSize = 10;
   local.metaValid = true;
+  local.hasValidator = true;
   local.metaTotal = 1000;
   local.expectedSize = 2000;
   const RequestPlan plan = planRequest(local);
@@ -171,10 +175,24 @@ TEST(HttpResumePlan, SidecarTotalConflictingWithExpectedSizeStartsFresh) {
   EXPECT_EQ(plan.knownTotal, 2000u);
 }
 
+TEST(HttpResumePlan, PartWithoutValidatorStartsFresh) {
+  // Same-length replacement entity: without a validator the saved prefix
+  // could be spliced onto different content of the same total size.
+  LocalState local;
+  local.partSize = 400;
+  local.metaValid = true;
+  local.metaTotal = 1000;
+  local.expectedSize = 1000;
+  const RequestPlan plan = planRequest(local);
+  EXPECT_FALSE(plan.resume);
+  EXPECT_EQ(plan.knownTotal, 1000u);
+}
+
 TEST(HttpResumePlan, CompletePartStillAsksServer) {
   LocalState local;
   local.partSize = 1000;
   local.metaValid = true;
+  local.hasValidator = true;
   local.metaTotal = 1000;
   const RequestPlan plan = planRequest(local);
   EXPECT_TRUE(plan.resume);

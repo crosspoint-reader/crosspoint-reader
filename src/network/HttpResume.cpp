@@ -132,7 +132,9 @@ RequestPlan planRequest(const LocalState& local) {
   // a different version of the entity.
   const bool metaConflicts =
       local.metaValid && local.metaTotal != 0 && local.expectedSize != 0 && local.metaTotal != local.expectedSize;
-  if (!local.metaValid || metaConflicts || local.partSize == 0) return plan;
+  // Without a validator the saved prefix cannot be tied to the entity the
+  // server answers with now: a same-length replacement would splice silently.
+  if (!local.metaValid || !local.hasValidator || metaConflicts || local.partSize == 0) return plan;
   const uint64_t known = local.expectedSize != 0 ? local.expectedSize : local.metaTotal;
   if (known != 0 && local.partSize > known) return plan;
   plan.resume = true;
