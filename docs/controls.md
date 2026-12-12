@@ -23,7 +23,12 @@ Ignore elsewhere. With a double-click action enabled, a single
 click waits up to half a second before its action runs. A double click runs only
 its assigned action. Set Double click to **Ignore** to remove this wait.
 Reader actions such as page turn and footnotes apply while reading. Sleep,
-screen refresh, Confirm, and the frontlight retain their usual behavior.
+screen refresh, Confirm, Back, and the frontlight retain their usual behavior.
+
+**Confirm** and **Back** make a power click act as that front button. They are
+not offered where the power button is already Confirm. For example, set
+**Short click** to Confirm and **Double click** to Back: holding the power
+button still sleeps.
 
 On X4 Pro, set **Home button gestures → Tap → Browse Files** to return from
 a reading page to the folder containing the current book. You can also assign

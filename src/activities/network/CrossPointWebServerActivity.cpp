@@ -20,6 +20,7 @@
 #include "util/PluginEvents.h"
 #include "util/QrUtils.h"
 #include "util/TaskWatchdog.h"
+#include "util/UploadCancelCheck.h"
 
 namespace {
 // AP Mode configuration
@@ -311,13 +312,14 @@ void CrossPointWebServerActivity::startWebServer() {
   // An upload holds loop() inside handleClient(), so input is sampled on each received chunk instead. On a slow
   // link chunks come ~0.5 s apart, so a button found down gets a second sample past the SDK's 5 ms debounce.
   webServer->setUploadCancelCheck([this] {
-    mappedInput.update(true);
-    if (gpio.rawInputActive()) {
-      delay(6);
-      mappedInput.update(true);
-    }
-    leaveRequested = leaveRequested || mappedInput.isPressed(MappedInputManager::Button::Back) ||
-                     mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
+    const auto sample = [this] { mappedInput.update(true); };
+    const auto backRequested = [this] {
+      return mappedInput.isPressed(MappedInputManager::Button::Back) ||
+             mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
+    };
+    const auto inputActive = [] { return gpio.rawInputActive(); };
+    const auto debounce = [] { delay(6); };
+    leaveRequested = uploadCancelRequested(sample, backRequested, inputActive, debounce) || leaveRequested;
     return leaveRequested;
   });
   webServer->begin(renderer);

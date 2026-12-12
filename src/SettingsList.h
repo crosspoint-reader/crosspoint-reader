@@ -214,11 +214,13 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
                                                  {StrId::STR_FORCE_REFRESH, CrossPointSettings::FORCE_REFRESH},
                                                  {StrId::STR_FOOTNOTES, CrossPointSettings::FOOTNOTES}};
   options.reserve(CrossPointSettings::SHORT_PWRBTN_COUNT);
-  if (BoardConfig::hasTouch()) {
+  if (!BoardConfig::hasTouch()) options.push_back({StrId::STR_SAVE_CLIPPING, CrossPointSettings::CREATE_CLIPPING});
+  // Not offered where the power key is already Confirm (touch boards keep Confirm).
+  const bool powerIsSeparate = CrossPointSettings::hasPowerDoubleClick();
+  if (BoardConfig::hasTouch() || powerIsSeparate) {
     options.push_back({StrId::STR_CONFIRM, CrossPointSettings::PWR_CONFIRM});
-  } else {
-    options.push_back({StrId::STR_SAVE_CLIPPING, CrossPointSettings::CREATE_CLIPPING});
   }
+  if (powerIsSeparate) options.push_back({StrId::STR_PWR_BACK, CrossPointSettings::PWR_BACK});
   // Touch boards without a home key have no button for these shortcuts; the
   // EEGO A4 offers them on the power button as well.
   if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {
