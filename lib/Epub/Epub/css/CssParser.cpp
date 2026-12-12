@@ -1297,9 +1297,11 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
         if (result == RuleInsertResult::Limit) {
           if (!ruleGrowthStopped_) LOG_ERR("CSS", "CSS rule store limit reached at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
+          ruleLimitReached_ = true;
         } else if (result == RuleInsertResult::OutOfMemory) {
           if (!ruleGrowthStopped_) LOG_ERR("CSS", "OOM while growing CSS rule store at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
+          partialForOtherReasons_ = true;
         }
       });
 }
@@ -1486,6 +1488,7 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
     LOG_ERR("CSS", "CSS input exceeded parser buffer; cache will remain partial");
   }
   const bool incompleteInput = bodyDepth > 0 || inAtRule || inComment || !selector.empty();
+  if (inputTruncated || incompleteInput) partialForOtherReasons_ = true;
   LOG_DBG("CSS", "Parsed %zu rules from %zu bytes", ruleCount(), totalRead);
   return ruleGrowthStopped_ || inputTruncated || incompleteInput ? ParseResult::Partial : ParseResult::Complete;
 }
