@@ -46,7 +46,19 @@ void clearBookCache(const std::string& path) {
   } else if (FsHelpers::hasXtcExtension(path)) {
     Xtc(path, "/.crosspoint").clearCache();
   } else if (FsHelpers::isXtcSeriesIndex(path)) {
-    Storage.removeDir(XtcSeries::cachePathFor(path, "/.crosspoint").c_str());
+    // Regenerable cache only: progress.bin (and its .tmp sibling) is the saved
+    // reading position and must survive an idx rewrite.
+    const std::string cacheDir = XtcSeries::cachePathFor(path, "/.crosspoint");
+    if (HalFile dir = Storage.open(cacheDir.c_str()); dir && dir.isDirectory()) {
+      char name[48];
+      for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+        entry.getName(name, sizeof(name));
+        entry.close();
+        if (strcasecmp(name, "progress.bin") != 0 && strcasecmp(name, "progress.bin.tmp") != 0) {
+          Storage.remove((cacheDir + "/" + name).c_str());
+        }
+      }
+    }
   } else {
     return;
   }
