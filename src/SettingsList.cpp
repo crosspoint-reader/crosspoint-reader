@@ -1,5 +1,7 @@
 #include "SettingsList.h"
 
+#include <HalPowerManager.h>
+
 #include <array>
 #include <utility>
 
@@ -214,6 +216,13 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_SHOW_FILE_EXTENSIONS, &CrossPointSettings::showFileExtensions,
                            "showFileExtensions", StrId::STR_CAT_SYSTEM));
+  {
+    auto wakeOnUsbPlugIn = SettingInfo::Toggle(StrId::STR_WAKE_ON_USB_PLUG_IN, &CrossPointSettings::wakeOnUsbPlugIn,
+                                               "wakeOnUsbPlugIn", StrId::STR_CAT_SYSTEM);
+    // Keep it persisted, but do not offer it on the web where the board cannot wake on it.
+    if (!HalPowerManager::supportsChargeWake()) wakeOnUsbPlugIn.withWebHidden();
+    emit(wakeOnUsbPlugIn);
+  }
   emit(SettingInfo::Toggle(StrId::STR_LIBRARY_USE_METADATA, &CrossPointSettings::libraryUseMetadata,
                            "libraryUseMetadata", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_LIBRARY_RECENT_OPENED_ONLY, &CrossPointSettings::libraryRecentOpenedOnly,
