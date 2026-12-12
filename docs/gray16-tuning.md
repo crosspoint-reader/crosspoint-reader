@@ -20,8 +20,11 @@ own driver support in the SDK and its own session.
   (`GfxRenderer::displayGray16Bitmap`). It is a still, so it is drawn in one
   clean frame of the panel's own table, which has the smoothest levels. It needs
   real gray data: a book cover carries an 8-bit copy after its 2-bit pixels, and
-  a picture of 8 or more bits per pixel is used as it is. Without either, the
-  cover is drawn in four tones as before.
+  a picture of 8 or more bits per pixel is used as it is. On gray-UI panels with
+  no cover filter, a custom sleep image that must be converted is cached as an
+  8-bit gray picture (1-bit B/W images are not). A panel-sized 2-bit sleep image
+  is drawn as it is, so it needs an 8-bit copy after its pixels to reach 16
+  levels. Without real gray data, the image is drawn in four tones as before.
 - **Book pages** keep the reader's own four-tone path.
 
 ## What the table says
