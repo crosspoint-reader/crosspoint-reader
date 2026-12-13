@@ -12,52 +12,41 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: recursive
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: '3.13'
 
-      - name: Install PlatformIO and dependencies
-        run: |
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          which pio || pip install platformio
-          pip install scons
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
 
-      - name: Prepare and patch SCons
+      - name: Install PlatformIO Core
         run: |
-          pio pkg install -g -t platformio/tool-scons || true
-          pio run -e gh_release --list-targets || true
-          python - << 'EOF'
-          import os, shutil, glob, SCons
-          src = os.path.dirname(SCons.__file__)
-          core_dir = os.environ.get("PLATFORMIO_CORE_DIR", os.path.expanduser("~/.platformio"))
-          targets = glob.glob(os.path.join(core_dir, "packages", "tool-scons*", "**", "SCons"), recursive=True)
-          print("Found SCons dirs:", targets)
-          for dst in targets:
-              if not os.path.isdir(dst):
-                  continue
-              copied = 0
-              for root, _, files in os.walk(src):
-                  rel = os.path.relpath(root, src)
-                  os.makedirs(os.path.join(dst, rel), exist_ok=True)
-                  for f in files:
-                      d = os.path.join(dst, rel, f)
-                      if not os.path.exists(d):
-                          shutil.copy2(os.path.join(root, f), d)
-                          copied += 1
-              print(f"Patched {dst}: copied {copied} files")
-          EOF
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Pin pioarduino core inside the platform penv
+        run: |
+          set -euo pipefail
+          pio pkg install -e gh_release
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
 
       - name: Build Xteink X3 firmware
-        run: pio run -e gh_release
+        run: pio run -e gh_release -j1
 
       - name: Upload firmware.bin
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: xteink-x3-firmware
           path: .pio/build/gh_release/firmware.bin
+          if-no-files-found: error
