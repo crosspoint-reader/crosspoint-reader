@@ -39,10 +39,11 @@ inline constexpr ScriptInfo SCRIPTS[] = {
     {"Kannada", 0x0C80, isoTag("Knda"), 0x0C95},     // Kannada
     {"Malayalam", 0x0D00, isoTag("Mlym"), 0x0D15},   // Malayalam
     {"Sinhala", 0x0D80, isoTag("Sinh"), 0x0D9A},     // Sinhala
+    {"Thai", 0x0E00, isoTag("Thai"), 0x0E01},        // Thai
 };
 inline constexpr size_t SCRIPT_COUNT = sizeof(SCRIPTS) / sizeof(SCRIPTS[0]);
 inline constexpr uint32_t FIRST_CODEPOINT = 0x0900;
-inline constexpr uint32_t LAST_CODEPOINT = 0x0DFF;
+inline constexpr uint32_t LAST_CODEPOINT = 0x0E7F;
 
 constexpr bool scriptsAreConsecutiveBlocks() {
   for (size_t i = 0; i < SCRIPT_COUNT; i++) {
@@ -77,7 +78,7 @@ constexpr size_t indexOf(const ScriptInfo& script) { return static_cast<size_t>(
 
 // True when the UTF-8 at `p` starts a codepoint of the Indic blocks:
 // U+0900-U+0DFF encode as E0 A4 xx .. E0 B7 xx.
-inline bool startsIndic(const unsigned char* p) { return p[0] == 0xE0 && p[1] >= 0xA4 && p[1] <= 0xB7; }
+inline bool startsIndic(const unsigned char* p) { return p[0] == 0xE0 && p[1] >= 0xA4 && p[1] <= 0xB9; }
 
 // True when `utf8` contains any codepoint of the Indic blocks. A byte scan.
 inline bool containsIndic(const char* utf8) {
@@ -190,6 +191,10 @@ inline constexpr CodepointRange DEPENDENT_SIGNS[] = {
     {0x0DD6, 0x0DD6},
     {0x0DD8, 0x0DDF},
     {0x0DF2, 0x0DF3},
+    // Thai
+    {0x0E31, 0x0E31},
+    {0x0E34, 0x0E3A},
+    {0x0E47, 0x0E4E},
 };
 
 constexpr bool isDependentSign(const uint32_t cp) {
