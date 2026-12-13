@@ -176,24 +176,33 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     tabProps.tabInset = tabsFocused ? fui::Insets{2, 4, 4, 4} : fui::Insets{2, 4, 0, 4};
     tabProps.contentInset = fui::Insets{2, 0, 2, 0};
   }
+  if (tabPillMaxPad > 0) {
+    tabProps.contentInset.left = tabPillMaxPad;
+    tabProps.contentInset.right = tabPillMaxPad;
+  }
   // Tabs are equal-width slots; when the labels no longer fit (many tabs, long translations) only a window of
   // them is laid out and it scrolls to keep the active tab in view.
   const auto side = static_cast<int16_t>(metrics.contentSidePadding);
   {
     int widest = 0;
     for (int i = 0; i < total; i++) {
-      const int w = screen.target().measureText(tabProps.text.font, tabLabel(i), tabProps.text).width;
+      int w = screen.target().measureText(tabProps.text.font, tabLabel(i), tabProps.text).width;
+      if (tabIndicator(i) != fui::TabIndicator::None && tabProps.indicatorSize > 0) {
+        if (w > 0 && tabProps.indicatorGap > 0) w += tabProps.indicatorGap;
+        w += tabProps.indicatorSize;
+      }
       if (w > widest) widest = w;
     }
-    const int slotMin = widest + kTabLabelPad + tabProps.tabInset.left + tabProps.tabInset.right + tabProps.gap;
+    const int slotMin = widest + kTabLabelPad + tabProps.contentInset.left + tabProps.contentInset.right +
+                        tabProps.tabInset.left + tabProps.tabInset.right + tabProps.gap;
     // The drawn slots live inside the content rect (callers may reserve a
     // hint gutter in landscape), so capacity must be measured there too.
     const int slotsWidth = screen.contentRect().width - 2 * side;
     count = visibleTabCount(total, slotMin, slotsWidth);
     // The one place the manual window ends: when the active tab moved since
-    // the swipe placed the window, follow the active tab again. Buttons,
-    // taps and programmatic switches all change activeTab(), so none of them
-    // needs its own reset.
+    // the swipe placed the window, follow the active tab again. A selection
+    // change (tap, Confirm on the band, hold-step, or a programmatic switch)
+    // changes activeTab(); ring-only button moves keep the manual placement.
     if (tabWindow.manualFor >= 0 && tabWindow.manualFor != activeTab()) tabWindow.manualFor = -1;
     tabWindow.first = tabWindow.manualFor >= 0 ? tabwindow::clampFirst(tabWindow.first, count, total)
                                                : scrollTabWindow(tabWindow.first, count, total, activeTab());
@@ -215,16 +224,6 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   const int16_t preferredTabHeight =
       mappedInput.hasTouch() ? TOUCH_TAB_BAR_HEIGHT : static_cast<int16_t>(metrics.tabBarHeight);
   const int16_t tabBand = preferredTabHeight > tabLineHeight + 10 ? preferredTabHeight : tabLineHeight + 10;
-
-  if (tabPillMaxPad > 0) {
-    // Cap each pill at its label plus this padding: the equal-width slots (and
-    // so the tab positions) stay exactly where they were, only the pill stops
-    // stretching across the whole slot. The SDK shrinks the pill to content
-    // width and centers it in its slot when the horizontal contentInset is
-    // nonzero.
-    tabProps.contentInset.left = tabPillMaxPad;
-    tabProps.contentInset.right = tabPillMaxPad;
-  }
 
   // Legacy Lyra two-state treatment: with the selection on the tab band, the
   // band fills gray and the active tab is a solid pill; with the selection
