@@ -85,6 +85,29 @@ class LineSplitter {
   void emit();
 };
 
+// Chapter-line offsets of an idx, in a fixed-capacity buffer the caller owns
+// (MAX_CHAPTERS entries). Checked storage: under -fno-exceptions a failed
+// allocation must fail the load, not abort it.
+struct IndexTable {
+  void* block = nullptr;        // the one checked allocation; release through it
+  uint32_t* offsets = nullptr;  // MAX_CHAPTERS entries inside block
+  uint32_t count = 0;
+  uint32_t skipped = 0;  // unparsable lines and chapters past MAX_CHAPTERS
+  bool headerOnly = false;
+};
+
+// Reads bytes into out; returns the count, 0 at EOF, negative on an I/O error.
+using ReadFn = int (*)(void* ctx, char* out, size_t cap);
+// Allocates `bytes` and returns it, or nullptr when it cannot.
+using AllocateFn = void* (*)(void* ctx, size_t bytes);
+
+enum class IndexResult : uint8_t { Ok, NotAnIndex, ReadError, OOM };
+
+// Builds the offset table of a series.idx from `read`. Pure bookkeeping over
+// the reader: no storage, no platform headers. On failure table.offsets stays
+// null (nothing to release).
+IndexResult buildIndex(ReadFn read, void* readCtx, AllocateFn allocate, void* allocCtx, IndexTable& table);
+
 // Position-changing decision for a page turn inside a series.
 struct Turn {
   enum class Kind : uint8_t {

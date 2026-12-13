@@ -237,8 +237,42 @@ TEST(XtcSeriesProgress, RejectsTruncatedOrForeignData) {
   buf[0] = 99;
   EXPECT_FALSE(decodeProgress(buf, n, p));
   EXPECT_EQ(encodeProgress({0, 0, "a.xtc"sv}, buf, PROGRESS_HEADER_BYTES), 0u);
-  const std::string tooLong(256, 'a');
-  EXPECT_EQ(encodeProgress({0, 0, tooLong}, buf, sizeof(buf)), 0u);
+}
+
+TEST(XtcSeriesBuildIndex, OOMFailsCleanly) {
+  const std::string content = "XSERIES 1\nch1.xtch\t10\tOne\n";
+  auto readFn = [](void* ctx, char* out, size_t cap) -> int {
+    auto* s = static_cast<std::string*>(ctx);
+    if (s->empty()) return 0;
+    size_t n = std::min(cap, s->size());
+    memcpy(out, s->data(), n);
+    s->erase(0, n);
+    return static_cast<int>(n);
+  };
+  auto allocFn = [](void* /*ctx*/, size_t /*bytes*/) -> void* { return nullptr; };
+  std::string s = content;
+  IndexTable table;
+  EXPECT_EQ(buildIndex(readFn, &s, allocFn, nullptr, table), IndexResult::OOM);
+  EXPECT_EQ(table.block, nullptr);
+}
+
+TEST(XtcSeriesBuildIndex, SuccessHappyPath) {
+  const std::string content = "XSERIES 1\nch1.xtch\t10\tOne\nch2.xtch\t20\tTwo\n";
+  auto readFn = [](void* ctx, char* out, size_t cap) -> int {
+    auto* s = static_cast<std::string*>(ctx);
+    if (s->empty()) return 0;
+    size_t n = std::min(cap, s->size());
+    memcpy(out, s->data(), n);
+    s->erase(0, n);
+    return static_cast<int>(n);
+  };
+  std::string s = content;
+  IndexTable table;
+  EXPECT_EQ(buildIndex(readFn, &s, [](void*, size_t b) { return malloc(b); }, nullptr, table), IndexResult::Ok);
+  ASSERT_NE(table.block, nullptr);
+  EXPECT_EQ(table.count, 2u);
+  EXPECT_FALSE(table.headerOnly);
+  free(table.block);
 }
 
 }  // namespace

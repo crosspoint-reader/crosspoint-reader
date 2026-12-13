@@ -80,9 +80,11 @@ class XtcSeries {
   std::string cachePath;
   std::string listPath;  // indexPath, or the generated natural-order list
   std::string title;
-  // Checked storage: allocated once by load() at MAX_CHAPTERS entries; a failed
-  // allocation fails the load instead of aborting under -fno-exceptions.
-  std::unique_ptr<uint32_t[]> lineOffsets;
+  // Checked storage for the idx offsets: one block from buildIndex(), owned by
+  // lineOffsets and released with free; a failed allocation fails the load
+  // instead of aborting under -fno-exceptions. lineOffsetTable points inside.
+  std::unique_ptr<void, void (*)(void*)> lineOffsets{nullptr, free};
+  uint32_t* lineOffsetTable = nullptr;
   uint32_t lineOffsetCount = 0;
   // Line scratch shared by load() and readEntry(); kept off the task stack.
   mutable char lineBuf[xtc::series::MAX_LINE_BYTES];

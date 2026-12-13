@@ -13,8 +13,6 @@ namespace series = xtc::series;
 
 namespace {
 
-constexpr size_t READ_CHUNK_BYTES = 512;
-
 // Copies at most cap-1 bytes without splitting a UTF-8 sequence.
 void copyTruncated(char* out, const size_t cap, std::string_view in) {
   size_t n = in.size() < cap - 1 ? in.size() : cap - 1;
@@ -25,32 +23,20 @@ void copyTruncated(char* out, const size_t cap, std::string_view in) {
   out[n] = '\0';
 }
 
-struct IndexState {
-  uint32_t* offsets;
-  uint32_t* count;
-  bool sawHeader = false;
-  bool headerOk = false;
-  uint32_t skipped = 0;
+// Checked allocation for buildIndex(): makeUniqueNoThrow semantics (nullptr
+// on OOM) behind the plain function pointer the pure code takes.
+void* indexAllocate(void*, const size_t bytes) { return malloc(bytes); }
+
+struct FileReader {
+  HalFile* file;
+  bool error = false;
 };
 
-void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, bool /*truncated*/) {
-  auto* state = static_cast<IndexState*>(ctx);
-  if (!state->sawHeader) {
-    state->sawHeader = true;
-    state->headerOk = series::isHeaderLine(line);
-    return;
-  }
-  if (!state->headerOk) return;
-  series::EntryView entry;
-  if (!series::parseEntry(line, entry)) {
-    if (!line.empty() && line != "\r") ++state->skipped;
-    return;
-  }
-  if (*state->count >= series::MAX_CHAPTERS) {
-    ++state->skipped;
-    return;
-  }
-  state->offsets[(*state->count)++] = offset;
+int indexRead(void* ctx, char* const out, const size_t cap) {
+  auto* reader = static_cast<FileReader*>(ctx);
+  const int n = reader->file->read(out, cap);
+  if (n < 0) reader->error = true;
+  return n;
 }
 
 }  // namespace
@@ -73,43 +59,28 @@ void XtcSeries::setupCacheDir() const {
 }
 
 bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
-  auto chunk = makeUniqueNoThrow<char[]>(READ_CHUNK_BYTES);
-  if (!chunk) {
-    LOG_ERR("XTS", "OOM: idx read chunk");
-    return false;
-  }
-
-  if (!lineOffsets) {
-    lineOffsets = makeUniqueNoThrow<uint32_t[]>(series::MAX_CHAPTERS);
-    if (!lineOffsets) {
-      LOG_ERR("XTS", "OOM: idx offsets");
+  FileReader reader{&file};
+  series::IndexTable table;
+  switch (series::buildIndex(&indexRead, &reader, &indexAllocate, nullptr, table)) {
+    case series::IndexResult::Ok:
+      break;
+    case series::IndexResult::OOM:
+      LOG_ERR("XTS", "OOM: idx index");
       return false;
-    }
-  }
-  lineOffsetCount = 0;
-
-  IndexState state{lineOffsets.get(), &lineOffsetCount};
-  series::LineSplitter splitter(lineBuf, &onIndexLine, &state);
-  for (;;) {
-    const int n = file.read(chunk.get(), READ_CHUNK_BYTES);
-    if (n < 0) {
+    case series::IndexResult::ReadError:
       // SdFat: -1 is an I/O error, 0 is EOF. Accepting a prefix here would
       // silently drop the chapters after the error.
       LOG_ERR("XTS", "idx read failed: %s", listPath.c_str());
       return false;
-    }
-    if (n == 0) break;
-    splitter.feed(chunk.get(), static_cast<size_t>(n));
-    if (state.sawHeader && !state.headerOk) break;
+    case series::IndexResult::NotAnIndex:
+      LOG_ERR("XTS", "Not a series index: %s", listPath.c_str());
+      return false;
   }
-  splitter.finish();
-
-  if (!state.headerOk) {
-    LOG_ERR("XTS", "Not a series index: %s", listPath.c_str());
-    return false;
-  }
-  if (state.skipped > 0) LOG_ERR("XTS", "Skipped %lu invalid idx lines", static_cast<unsigned long>(state.skipped));
-  headerOnly = lineOffsetCount == 0;
+  if (table.skipped > 0) LOG_ERR("XTS", "Skipped %lu invalid idx lines", static_cast<unsigned long>(table.skipped));
+  lineOffsets.reset(table.block);
+  lineOffsetTable = table.offsets;
+  lineOffsetCount = table.count;
+  headerOnly = table.headerOnly;
   return true;
 }
 
@@ -209,7 +180,7 @@ bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out) const
 
 bool XtcSeries::readEntry(HalFile& list, const uint32_t index, Entry& out, char* const scratch,
                           const size_t scratchCap) const {
-  if (index >= lineOffsetCount || !list.isOpen() || !list.seek(lineOffsets[index])) return false;
+  if (index >= lineOffsetCount || !list.isOpen() || !list.seek(lineOffsetTable[index])) return false;
   const int n = list.read(scratch, scratchCap);
   if (n <= 0) return false;
   std::string_view line(scratch, static_cast<size_t>(n));

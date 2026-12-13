@@ -116,6 +116,69 @@ void LineSplitter::finish() {
   lineStart = streamOffset;
 }
 
+namespace {
+
+constexpr size_t INDEX_READ_CHUNK = 512;
+
+// One checked allocation serves the whole build: read chunk, line scratch and
+// the offset table, so a single failure (and a single release) covers all.
+struct alignas(4) IndexScratch {
+  char chunk[INDEX_READ_CHUNK];
+  char line[MAX_LINE_BYTES];
+  uint32_t offsets[MAX_CHAPTERS];
+};
+
+struct IndexBuildState {
+  IndexTable* table;
+  bool sawHeader = false;
+  bool headerOk = false;
+};
+
+void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, bool /*truncated*/) {
+  auto* state = static_cast<IndexBuildState*>(ctx);
+  if (!state->sawHeader) {
+    state->sawHeader = true;
+    state->headerOk = isHeaderLine(line);
+    return;
+  }
+  if (!state->headerOk) return;
+  EntryView entry;
+  if (!parseEntry(line, entry)) {
+    if (!line.empty() && line != "\r") ++state->table->skipped;
+    return;
+  }
+  if (state->table->count >= MAX_CHAPTERS) {
+    ++state->table->skipped;
+    return;
+  }
+  state->table->offsets[state->table->count++] = offset;
+}
+
+}  // namespace
+
+IndexResult buildIndex(const ReadFn read, void* const readCtx, const AllocateFn allocate, void* const allocCtx,
+                       IndexTable& table) {
+  table = IndexTable{};
+  auto* const scratch = static_cast<IndexScratch*>(allocate(allocCtx, sizeof(IndexScratch)));
+  if (!scratch) return IndexResult::OOM;
+  table.block = scratch;
+  table.offsets = scratch->offsets;
+
+  IndexBuildState state{&table};
+  LineSplitter splitter(scratch->line, &onIndexLine, &state);
+  for (;;) {
+    const int n = read(readCtx, scratch->chunk, INDEX_READ_CHUNK);
+    if (n < 0) return IndexResult::ReadError;
+    if (n == 0) break;
+    splitter.feed(scratch->chunk, static_cast<size_t>(n));
+    if (state.sawHeader && !state.headerOk) break;
+  }
+  splitter.finish();
+  if (!state.headerOk) return IndexResult::NotAnIndex;
+  table.headerOnly = table.count == 0;
+  return IndexResult::Ok;
+}
+
 int32_t findAvailable(int64_t from, const int dir, const uint32_t count, const AvailableFn available, void* ctx) {
   for (; from >= 0 && from < static_cast<int64_t>(count); from += dir) {
     if (available(ctx, static_cast<uint32_t>(from))) return static_cast<int32_t>(from);
