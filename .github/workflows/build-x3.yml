@@ -22,6 +22,25 @@ jobs:
           pip install --upgrade platformio
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
+      - name: Fix missing SCons modules
+        run: |
+          pio pkg install -g -t platformio/tool-scons
+          SCONS_DIR=$(find ~/.platformio/packages/tool-scons -maxdepth 3 -type d -name "SCons" | head -n 1)
+          SCONS_VER=$(basename "$(dirname "$SCONS_DIR")" | sed 's/scons-local-//')
+          pip install "scons==${SCONS_VER}" || pip install scons
+          SCONS_DIR="$SCONS_DIR" python -c "
+          import os, shutil, SCons
+          src = os.path.dirname(SCons.__file__)
+          dst = os.environ['SCONS_DIR']
+          for root, _, files in os.walk(src):
+              rel = os.path.relpath(root, src)
+              os.makedirs(os.path.join(dst, rel), exist_ok=True)
+              for f in files:
+                  d = os.path.join(dst, rel, f)
+                  if not os.path.exists(d):
+                      shutil.copy2(os.path.join(root, f), d)
+          "
+
       - name: Build Xteink X3 firmware
         run: pio run -e gh_release
 
