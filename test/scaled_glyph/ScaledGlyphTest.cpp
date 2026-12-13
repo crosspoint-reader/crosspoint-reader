@@ -72,7 +72,7 @@ TEST(ScaledGlyph, SmallCapsAdvancesForMixedCase) {
   EXPECT_EQ(scaledGlyph::advanceFP(3, false, true, false), 2);
 }
 
-TEST(ScaledGlyph, SuperscriptAdvanceIsHalvedEvenForSmallCaps) {
-  EXPECT_EQ(scaledGlyph::advanceFP(161, true, false, false), 81);
-  EXPECT_EQ(scaledGlyph::advanceFP(161, true, true, false), 81);
+TEST(ScaledGlyph, SuperscriptAdvanceUsesSmallerFontSizeEvenForSmallCaps) {
+  EXPECT_EQ(scaledGlyph::advanceFP(161, true, false, false), 134);
+  EXPECT_EQ(scaledGlyph::advanceFP(161, true, true, false), 134);
 }

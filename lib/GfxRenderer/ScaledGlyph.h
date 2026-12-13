@@ -7,9 +7,9 @@
 // GfxRenderer, so the host tests exercise them directly.
 namespace scaledGlyph {
 
-// SUP/SUB glyphs draw at half size.
-constexpr int SUP_SUB_SCALE_NUM = 1;
-constexpr int SUP_SUB_SCALE_DEN = 2;
+// SUP/SUB glyphs use the next smaller reader font size.
+constexpr int SUP_SUB_SCALE_NUM = 5;
+constexpr int SUP_SUB_SCALE_DEN = 6;
 
 // Synthesized small caps draw the full-size capitals at this scale.
 constexpr int SMALL_CAPS_SCALE_NUM = 3;
@@ -21,7 +21,7 @@ constexpr int scaledExtent(const int n, const int scaleNum, const int scaleDen) 
   return (n * scaleNum + scaleDen - 1) / scaleDen;
 }
 
-// 12.4 fixed-point advance of one glyph: halved for SUP/SUB, scaled for a small cap
+// 12.4 fixed-point advance of one glyph: smaller for SUP/SUB, scaled for a small cap
 // synthesized from the full-size capital. A small cap from the smaller companion font
 // already has its own size, so its advance is kept.
 constexpr int32_t advanceFP(const int32_t advance, const bool supSub, const bool smallCap,

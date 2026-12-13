@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "../../../../src/fontIds.h"
+#include "../../../GfxRenderer/ScaledGlyph.h"
 #include "../CjkBreaks.h"
 
 size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const uint16_t textBytes,
@@ -389,7 +390,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
     const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
 
-    // SUP/SUB shift the baseline passed to drawText; the glyph is also scaled 50% inside
+    // SUP/SUB shift the baseline passed to drawText; the glyph is also scaled inside
     // drawText, so these offsets are chosen relative to the full-size ascender:
     //   SUP: raise by 40% of ascender — sits clearly above the cap-height
     //   SUB: lower by 25% of ascender — descends below baseline without clashing with ascenders below
@@ -496,7 +497,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
             height = wordAscender * 2 / 3;
           }
           if ((currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
-            height = (height + 1) / 2;
+            height = scaledGlyph::scaledExtent(height, scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
           } else if (smallCaps) {
             height = (height * 3 + 3) / 4;
           }
