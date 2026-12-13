@@ -1,7 +1,12 @@
 name: Build Xteink X3
 
 on:
+  push:
   workflow_dispatch:
+
+concurrency:
+  group: build-x3-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
