@@ -521,4 +521,6 @@ STR_KOREADER_SETUP_HINT: "ใส่บัญชีซิงก์ได้ใน
 STR_PROGRESS_FOUND: "พบข้อมูลตำแหน่งหน้าที่อ่าน!"
 STR_REMOTE_LABEL: "บนเซิร์ฟเวอร์:"
 STR_LOCAL_LABEL: "ในเครื่อง:"
-STR_PAGE_OVERALL_FORMAT: "หน้า 
+STR_PAGE_OVERALL_FORMAT: "หน้า %d, รวม %.2f%%"
+STR_PAGE_TOTAL_OVERALL_FORMAT: "หน้า %d/%d, รวม %.2f%%"
+
