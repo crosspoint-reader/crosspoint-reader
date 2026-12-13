@@ -98,15 +98,21 @@ struct IndexTable {
 
 // Reads bytes into out; returns the count, 0 at EOF, negative on an I/O error.
 using ReadFn = int (*)(void* ctx, char* out, size_t cap);
-// Allocates `bytes` and returns it, or nullptr when it cannot.
+// Allocates `bytes` and returns it, or nullptr when it cannot. `release`
+// frees a pointer from `allocate` with the same ctx; both are required and
+// the pair must match (malloc/free, new[]/delete[], a counting allocator).
 using AllocateFn = void* (*)(void* ctx, size_t bytes);
+using ReleaseFn = void (*)(void* ctx, void* ptr);
 
 enum class IndexResult : uint8_t { Ok, NotAnIndex, ReadError, OOM };
 
 // Builds the offset table of a series.idx from `read`. Pure bookkeeping over
-// the reader: no storage, no platform headers. On failure table.offsets stays
-// null (nothing to release).
-IndexResult buildIndex(ReadFn read, void* readCtx, AllocateFn allocate, void* allocCtx, IndexTable& table);
+// the reader: no storage, no platform headers. The scratch block is owned
+// locally while building and released through `release` on every failure
+// path, leaving `table` empty. Only on success does ownership move to
+// `table.block`, to be released through the same `release`/ctx pair.
+IndexResult buildIndex(ReadFn read, void* readCtx, AllocateFn allocate, ReleaseFn release, void* allocCtx,
+                       IndexTable& table);
 
 // Position-changing decision for a page turn inside a series.
 struct Turn {

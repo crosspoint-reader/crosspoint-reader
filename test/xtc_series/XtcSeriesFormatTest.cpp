@@ -237,42 +237,119 @@ TEST(XtcSeriesProgress, RejectsTruncatedOrForeignData) {
   buf[0] = 99;
   EXPECT_FALSE(decodeProgress(buf, n, p));
   EXPECT_EQ(encodeProgress({0, 0, "a.xtc"sv}, buf, PROGRESS_HEADER_BYTES), 0u);
+  const std::string tooLong(256, 'a');
+  EXPECT_EQ(encodeProgress({0, 0, tooLong}, buf, sizeof(buf)), 0u);
 }
 
-TEST(XtcSeriesBuildIndex, OOMFailsCleanly) {
-  const std::string content = "XSERIES 1\nch1.xtch\t10\tOne\n";
-  auto readFn = [](void* ctx, char* out, size_t cap) -> int {
-    auto* s = static_cast<std::string*>(ctx);
-    if (s->empty()) return 0;
-    size_t n = std::min(cap, s->size());
-    memcpy(out, s->data(), n);
-    s->erase(0, n);
-    return static_cast<int>(n);
-  };
-  auto allocFn = [](void* /*ctx*/, size_t /*bytes*/) -> void* { return nullptr; };
-  std::string s = content;
-  IndexTable table;
-  EXPECT_EQ(buildIndex(readFn, &s, allocFn, nullptr, table), IndexResult::OOM);
+struct BuildIndexReader {
+  std::string content;
+  size_t pos = 0;
+  bool failAtEnd = false;  // report an I/O error instead of EOF once drained
+};
+
+int readBuildIndex(void* ctx, char* out, size_t cap) {
+  auto* reader = static_cast<BuildIndexReader*>(ctx);
+  if (reader->pos >= reader->content.size()) return reader->failAtEnd ? -1 : 0;
+  const size_t n = std::min(cap, reader->content.size() - reader->pos);
+  memcpy(out, reader->content.data() + reader->pos, n);
+  reader->pos += n;
+  return static_cast<int>(n);
+}
+
+// malloc/free pair with a live-allocation ledger: the release callback is
+// the matching half of the allocate callback, so any block buildIndex leaks
+// or double-releases shows up here.
+struct CountingAllocator {
+  int live = 0;
+  size_t liveBytes = 0;
+  size_t peakLiveBytes = 0;
+  void* ptr = nullptr;
+  size_t bytes = 0;
+  bool fail = false;
+};
+
+void* countingAllocate(void* ctx, size_t bytes) {
+  auto* alloc = static_cast<CountingAllocator*>(ctx);
+  if (alloc->fail) return nullptr;
+  void* ptr = malloc(bytes);
+  alloc->ptr = ptr;
+  alloc->bytes = bytes;
+  ++alloc->live;
+  alloc->liveBytes += bytes;
+  alloc->peakLiveBytes = std::max(alloc->peakLiveBytes, alloc->liveBytes);
+  return ptr;
+}
+
+void countingRelease(void* ctx, void* ptr) {
+  auto* alloc = static_cast<CountingAllocator*>(ctx);
+  if (!ptr) return;
+  EXPECT_EQ(ptr, alloc->ptr);
+  --alloc->live;
+  alloc->liveBytes -= alloc->bytes;
+  alloc->ptr = nullptr;
+  alloc->bytes = 0;
+  free(ptr);
+}
+
+void expectEmptyTable(const IndexTable& table) {
   EXPECT_EQ(table.block, nullptr);
+  EXPECT_EQ(table.offsets, nullptr);
+  EXPECT_EQ(table.count, 0u);
+  EXPECT_EQ(table.skipped, 0u);
+  EXPECT_FALSE(table.headerOnly);
 }
 
-TEST(XtcSeriesBuildIndex, SuccessHappyPath) {
-  const std::string content = "XSERIES 1\nch1.xtch\t10\tOne\nch2.xtch\t20\tTwo\n";
-  auto readFn = [](void* ctx, char* out, size_t cap) -> int {
-    auto* s = static_cast<std::string*>(ctx);
-    if (s->empty()) return 0;
-    size_t n = std::min(cap, s->size());
-    memcpy(out, s->data(), n);
-    s->erase(0, n);
-    return static_cast<int>(n);
-  };
-  std::string s = content;
+TEST(XtcSeriesBuildIndex, OOMLeavesEmptyTableAndNoLiveBlock) {
+  BuildIndexReader reader{"XSERIES 1\nch1.xtch\t10\tOne\n"};
+  CountingAllocator alloc;
+  alloc.fail = true;
   IndexTable table;
-  EXPECT_EQ(buildIndex(readFn, &s, [](void*, size_t b) { return malloc(b); }, nullptr, table), IndexResult::Ok);
+  EXPECT_EQ(buildIndex(&readBuildIndex, &reader, &countingAllocate, &countingRelease, &alloc, table), IndexResult::OOM);
+  expectEmptyTable(table);
+  EXPECT_EQ(alloc.live, 0);
+}
+
+TEST(XtcSeriesBuildIndex, InvalidHeaderReleasesScratchAndLeavesEmptyTable) {
+  BuildIndexReader reader{"XSERIES 2\nch1.xtch\t10\tOne\n"};
+  CountingAllocator alloc;
+  IndexTable table;
+  EXPECT_EQ(buildIndex(&readBuildIndex, &reader, &countingAllocate, &countingRelease, &alloc, table),
+            IndexResult::NotAnIndex);
+  expectEmptyTable(table);
+  EXPECT_EQ(alloc.live, 0);
+  EXPECT_EQ(alloc.liveBytes, 0u);
+}
+
+TEST(XtcSeriesBuildIndex, ReadErrorAfterPrefixReleasesScratchAndLeavesEmptyTable) {
+  BuildIndexReader reader{"XSERIES 1\nch1.xtch\t10\tOne\nch2.xtch\t20\tTwo\n", 0, true};
+  CountingAllocator alloc;
+  IndexTable table;
+  EXPECT_EQ(buildIndex(&readBuildIndex, &reader, &countingAllocate, &countingRelease, &alloc, table),
+            IndexResult::ReadError);
+  expectEmptyTable(table);
+  EXPECT_EQ(alloc.live, 0);
+  EXPECT_EQ(alloc.liveBytes, 0u);
+}
+
+TEST(XtcSeriesBuildIndex, SuccessTransfersTheOnlyBlockToTheTable) {
+  const std::string content = "XSERIES 1\nch1.xtch\t10\tOne\nch2.xtch\t20\tTwo\n";
+  BuildIndexReader reader{content};
+  CountingAllocator alloc;
+  IndexTable table;
+  EXPECT_EQ(buildIndex(&readBuildIndex, &reader, &countingAllocate, &countingRelease, &alloc, table), IndexResult::Ok);
   ASSERT_NE(table.block, nullptr);
+  ASSERT_NE(table.offsets, nullptr);
   EXPECT_EQ(table.count, 2u);
   EXPECT_FALSE(table.headerOnly);
-  free(table.block);
+  EXPECT_EQ(table.offsets[0], static_cast<uint32_t>(content.find("ch1.xtch")));
+  EXPECT_EQ(table.offsets[1], static_cast<uint32_t>(content.find("ch2.xtch")));
+  // Exactly one block, transferred not copied: it stays live under the table
+  // and the matching release returns the ledger to zero.
+  EXPECT_EQ(alloc.live, 1);
+  EXPECT_EQ(table.block, alloc.ptr);
+  countingRelease(&alloc, table.block);
+  EXPECT_EQ(alloc.live, 0);
+  EXPECT_EQ(alloc.liveBytes, 0u);
 }
 
 }  // namespace

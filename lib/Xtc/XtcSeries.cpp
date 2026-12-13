@@ -23,9 +23,12 @@ void copyTruncated(char* out, const size_t cap, std::string_view in) {
   out[n] = '\0';
 }
 
-// Checked allocation for buildIndex(): makeUniqueNoThrow semantics (nullptr
-// on OOM) behind the plain function pointer the pure code takes.
+// Checked allocation for buildIndex(): nullptr on OOM behind the plain
+// function pointer the pure code takes. indexRelease is its matching free:
+// a successful block moves into lineOffsets (free deleter), failures never
+// reach it because buildIndex released them through indexRelease.
 void* indexAllocate(void*, const size_t bytes) { return malloc(bytes); }
+void indexRelease(void*, void* ptr) { free(ptr); }
 
 struct FileReader {
   HalFile* file;
@@ -61,7 +64,7 @@ void XtcSeries::setupCacheDir() const {
 bool XtcSeries::indexList(HalFile& file, bool& headerOnly) {
   FileReader reader{&file};
   series::IndexTable table;
-  switch (series::buildIndex(&indexRead, &reader, &indexAllocate, nullptr, table)) {
+  switch (series::buildIndex(&indexRead, &reader, &indexAllocate, &indexRelease, nullptr, table)) {
     case series::IndexResult::Ok:
       break;
     case series::IndexResult::OOM:

@@ -134,6 +134,23 @@ struct IndexBuildState {
   bool headerOk = false;
 };
 
+// Owns the scratch block until buildIndex() transfers it to the caller on
+// success; every failure path releases it through the injected `release`
+// that matches the injected `allocate`.
+struct ScratchGuard {
+  IndexScratch* ptr = nullptr;
+  ReleaseFn release;
+  void* ctx;
+  ~ScratchGuard() {
+    if (ptr) release(ctx, ptr);
+  }
+  IndexScratch* take() {
+    IndexScratch* const taken = ptr;
+    ptr = nullptr;
+    return taken;
+  }
+};
+
 void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, bool /*truncated*/) {
   auto* state = static_cast<IndexBuildState*>(ctx);
   if (!state->sawHeader) {
@@ -156,26 +173,28 @@ void onIndexLine(void* ctx, const uint32_t offset, const std::string_view line, 
 
 }  // namespace
 
-IndexResult buildIndex(const ReadFn read, void* const readCtx, const AllocateFn allocate, void* const allocCtx,
-                       IndexTable& table) {
+IndexResult buildIndex(const ReadFn read, void* const readCtx, const AllocateFn allocate, const ReleaseFn release,
+                       void* const allocCtx, IndexTable& table) {
   table = IndexTable{};
-  auto* const scratch = static_cast<IndexScratch*>(allocate(allocCtx, sizeof(IndexScratch)));
-  if (!scratch) return IndexResult::OOM;
-  table.block = scratch;
-  table.offsets = scratch->offsets;
+  ScratchGuard scratch{static_cast<IndexScratch*>(allocate(allocCtx, sizeof(IndexScratch))), release, allocCtx};
+  if (!scratch.ptr) return IndexResult::OOM;
 
-  IndexBuildState state{&table};
-  LineSplitter splitter(scratch->line, &onIndexLine, &state);
+  IndexTable built;
+  built.offsets = scratch.ptr->offsets;
+  IndexBuildState state{&built};
+  LineSplitter splitter(scratch.ptr->line, &onIndexLine, &state);
   for (;;) {
-    const int n = read(readCtx, scratch->chunk, INDEX_READ_CHUNK);
+    const int n = read(readCtx, scratch.ptr->chunk, INDEX_READ_CHUNK);
     if (n < 0) return IndexResult::ReadError;
     if (n == 0) break;
-    splitter.feed(scratch->chunk, static_cast<size_t>(n));
+    splitter.feed(scratch.ptr->chunk, static_cast<size_t>(n));
     if (state.sawHeader && !state.headerOk) break;
   }
   splitter.finish();
   if (!state.headerOk) return IndexResult::NotAnIndex;
-  table.headerOnly = table.count == 0;
+  built.headerOnly = built.count == 0;
+  built.block = scratch.take();
+  table = built;
   return IndexResult::Ok;
 }
 
