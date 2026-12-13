@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <BitmapHelpers.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
@@ -25,12 +26,53 @@
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 
-Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cachePathFor(this->filepath, cacheDir);
+namespace {
+std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
+  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+}
+}  // namespace
+
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                const std::string& identitySourcePath, bool* identityRead) {
+  uint64_t fileSize = 0;
+  uint32_t modificationTime = 0;
+  HalFile source = Storage.open(identitySourcePath.c_str());
+  if (source) {
+    fileSize = source.fileSize64();
+    modificationTime = source.modificationTime();
+  } else {
+    LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
+  }
+  if (identityRead) *identityRead = static_cast<bool>(source);
+
+  return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
+         std::to_string(modificationTime);
 }
 
-std::string Epub::cachePathFor(const std::string& filepath, const std::string& cacheDir) {
-  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
+  bool identityRead = false;
+  const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
+  const std::string legacy = pathOnlyCachePath(filepath, cacheDir);
+  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
+  // An unread book gives a "_0_0" key; keep the old cache until it can be read.
+  if (!identityRead) return legacy;
+  // Sections store image paths inside the old folder, so drop them before the
+  // move. Rebuilt sections restore the position from the text offset in progress.bin.
+  const std::string sections = legacy + "/sections";
+  if (Storage.exists(sections.c_str()) && !Storage.removeDir(sections.c_str())) {
+    LOG_ERR("EBP", "Failed to clear old sections: %s", sections.c_str());
+    return legacy;
+  }
+  if (!Storage.rename(legacy.c_str(), path.c_str())) {
+    LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
+    return legacy;
+  }
+  LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
+  return path;
+}
+
+Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
+  cachePath = findCachePath(this->filepath, cacheDir);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
@@ -70,7 +112,8 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
 }
 
 bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const bool writeSpineEntries,
-                           const bool metadataOnly, ZipFile* sharedZip, const bool normalizeLookup) {
+                           const bool metadataOnly, ZipFile* sharedZip, const bool normalizeLookup,
+                           bool* noCoverPathFound) {
   std::string contentOpfFilePath;
   if (!findContentOpfFile(&contentOpfFilePath, sharedZip)) {
     LOG_ERR("EBP", "Could not find content.opf in zip");
@@ -118,6 +161,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   }
 
   bookMetadata.coverItemHref = opfParser.coverItemHref;
+  if (noCoverPathFound) *noCoverPathFound = opfParser.coverItemHref.empty() && opfParser.guideCoverPageHref.empty();
 
   // Guide-based cover fallback: if no cover found via metadata/properties,
   // try extracting the image reference from the guide's cover page XHTML
@@ -804,8 +848,9 @@ const std::string& Epub::getLanguage() const {
 }
 
 std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
-  const auto coverFileName =
-      std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") + (cropped ? "_crop" : "");
+  const auto coverFileName = std::string("cover") +
+                             (originalThresholds ? std::string("_original") + panelGrayLevelsTag() : "_legacy_v2") +
+                             (cropped ? "_crop" : "");
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
@@ -1008,11 +1053,21 @@ bool Epub::generateThumbBmpFromSource(int height) {
     LOG_ERR("EBP", "Could not open EPUB for cover metadata");
     return false;
   }
-  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, zip.get())) return false;
+  bool noCoverPathFound = false;
+  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, zip.get(),
+                       /*normalizeLookup=*/false, &noCoverPathFound)) {
+    return false;
+  }
   zip.reset();
   // The cover of a protected book is encrypted like everything else.
   if (!decryptor && !openProtection()) return false;
   setupCacheDir();
+  // A guide path can exist even if its image could not be resolved.
+  if (noCoverPathFound) {
+    auto marker = Storage.open(getThumbBmpPath(height).c_str(), O_WRONLY | O_CREAT);
+    if (!marker) LOG_ERR("EBP", "Could not cache missing thumbnail");
+    return false;
+  }
   return generateThumbBmpForCover(height, metadata->coverItemHref);
 }
 

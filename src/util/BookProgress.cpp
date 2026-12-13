@@ -19,7 +19,7 @@ uint32_t readLe32(const uint8_t* p) {
 int loadBookProgress(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    const auto cache = Epub::cachePathFor(path, "/.crosspoint");
+    const auto cache = Epub::findCachePath(path, "/.crosspoint");
     HalFile file;
     if (!Storage.exists(path.c_str()) || !Storage.openFileForRead("HOME", cache + "/progress.bin", file)) return -1;
     const auto size = file.size();
