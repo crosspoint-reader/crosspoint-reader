@@ -22,8 +22,8 @@ const EpdFont* EpdFontFamily::getFont(const Style style) const {
 void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const Style style) const {
   const auto* font = getFont(style);
   const auto* fallback = fallbackFont(style);
-  font->getTextDimensions(string, w, h, fallback);
-  if (font != fallback && useFallbackOnly()) fallback->getTextDimensions(string, w, h, fallback);
+  font->getTextDimensions(string, w, h, fallback, omitMissingGlyphs);
+  if (font != fallback && useFallbackOnly()) fallback->getTextDimensions(string, w, h, fallback, omitMissingGlyphs);
 }
 
 const EpdFontData* EpdFontFamily::getData(const Style style) const { return getFont(style)->data; }
@@ -61,7 +61,7 @@ const EpdFont* EpdFontFamily::fallbackFont(const Style style) const {
 }
 
 const EpdFont* EpdFontFamily::glyphFont(const uint32_t cp, const Style style) const {
-  return getFont(style)->fontForCodepoint(cp, fallbackFont(style));
+  return getFont(style)->fontForCodepoint(cp, fallbackFont(style), omitMissingGlyphs);
 }
 
 const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, EpdGlyph& scratch, const Style style,

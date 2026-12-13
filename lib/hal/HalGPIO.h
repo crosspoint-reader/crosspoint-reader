@@ -103,6 +103,9 @@ class HalGPIO {
   // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // True once since the last call if the touch controller signalled a report
+  // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
+  bool consumeTouchEdge();
   bool hasTouch() const;
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
@@ -152,10 +155,10 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-  // Verify that the physical power button remains held through input debounce.
+  // Verify that the physical power button remains held until minimumHoldMs after boot.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs);
 
   // Check if USB is connected
   bool isUsbConnected() const;
