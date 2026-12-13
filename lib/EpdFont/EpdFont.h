@@ -2,20 +2,26 @@
 #include "EpdFontData.h"
 
 class EpdFont {
-  void getTextBounds(const char* string, int startX, int startY, int* minX, int* minY, int* maxX, int* maxY) const;
+  void getTextBounds(const char* string, int startX, int startY, int* minX, int* minY, int* maxX, int* maxY,
+                     const EpdFont* fallback, bool omitMissing = true) const;
 
  public:
   const EpdFontData* data;
   explicit EpdFont(const EpdFontData* data) : data(data) {}
   ~EpdFont() = default;
-  void getTextDimensions(const char* string, int* w, int* h) const;
+  void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
+                         bool omitMissing = true) const;
 
-  const EpdGlyph* getGlyph(uint32_t cp) const;
+  // Compact built-ins expand into scratch. SD and TTF retain their cache pointer identity.
+  const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
+
+  // Picks the face for cp. When neither font covers cp, omits it if omitMissing is true,
+  // otherwise routes to the face that can draw the replacement glyph.
+  const EpdFont* fontForCodepoint(uint32_t cp, const EpdFont* fallback, bool omitMissing = true) const;
 
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
-  /// If the returned pointer is &solidFallback, draw a filled rectangle;
-  /// it has no bitmap. The caller owns the fallback storage.
-  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback) const;
+  /// Synthetic solids return GlyphBitmapSource::SOLID through index.
+  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
 
   /// Returns true if this font covers `cp`: either via its in-RAM interval
   /// table or, for SD card fonts, via the coverageHandler that consults the

@@ -8,13 +8,13 @@
 #include <string>
 
 #include "KOReaderCredentialStore.h"
+#include "KOReaderXPath.h"
 
 int KOReaderSyncClient::lastHttpCode = 0;
 
 namespace {
 // Device identifier for CrossPoint reader
 constexpr char DEVICE_NAME[] = "CrossPoint";
-constexpr char DEVICE_ID[] = "crosspoint-reader";
 
 // wolfSSL uses the default allocator, which can use PSRAM on supported builds.
 // Keep a free-space floor and room for a full TLS record when the server does
@@ -178,6 +178,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 
     outProgress.document = documentHash;
     outProgress.progress = doc["progress"].as<std::string>();
+    normalizeEpubBodies(outProgress.progress);
     outProgress.percentage = doc["percentage"].as<float>();
     outProgress.device = doc["device"].as<std::string>();
     outProgress.deviceId = doc["device_id"].as<std::string>();
@@ -196,6 +197,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
         const uint16_t para = pos["para"].as<uint16_t>();
         if (para > 0) rich.paragraphIndex = para;
         rich.xpath = pos["xpath"].as<const char*>() ? pos["xpath"].as<const char*>() : "";
+        normalizeEpubBodies(rich.xpath);
         LOG_DBG("KOSync", "Got rich position: spine=%u page=%u/%u para=%u", rich.spineIndex, rich.pageNumber,
                 rich.totalPages, para);
         outProgress.position = std::move(rich);

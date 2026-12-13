@@ -47,6 +47,15 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
+  float tapNx = 0.0f;
+  float tapNy = 0.0f;
+  uint8_t tapPhase = 0;
+  unsigned long tapDownMs = 0;
+  unsigned long tapHoldMs = 0;
+  bool tapPressEdge = false;
+#endif
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };
@@ -89,10 +98,14 @@ class HalGPIO {
   unsigned long getHeldTime() const;
   unsigned long getPowerButtonHeldTime() const;
   // True when any button contact is closed right now, read straight from the
-  // hardware (ADC ladder off its idle rail, the power GPIO asserted, or the T5S3
-  // expander key, one I2C read), without going through the debounced state.
+  // hardware (ADC ladder off its idle rail, the power GPIO asserted, a button
+  // GPIO low on non-ladder boards, or the T5S3 expander key, one I2C read),
+  // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // True once since the last call if the touch controller signalled a report
+  // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
+  bool consumeTouchEdge();
   bool hasTouch() const;
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
@@ -126,12 +139,26 @@ class HalGPIO {
   unsigned long lastTouchHeldMs() const;
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
   bool wasTouchActivity() const;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Serial test hook: touch down at normalized panel coordinates, held for
+  // holdMs (at least this loop pass), then lifted as a tap.
+  bool injectTap(float nx, float ny, unsigned long holdMs) {
+    if (tapPhase != 0) return false;
+    tapNx = nx;
+    tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+    return true;
+  }
+#endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-  // Verify that the physical power button remains held through input debounce.
+  // Verify that the physical power button remains held until minimumHoldMs after boot.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs);
 
   // Check if USB is connected
   bool isUsbConnected() const;

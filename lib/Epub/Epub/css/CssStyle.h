@@ -15,9 +15,6 @@ struct CssLength {
   CssLength() = default;
   CssLength(const float v, const CssUnit u) : value(v), unit(u) {}
 
-  // Convenience constructor for pixel values (most common case)
-  explicit CssLength(const float pixels) : value(pixels) {}
-
   // Returns true if this length can be resolved to pixels with the given context.
   // Percentage units require a non-zero containerWidth to resolve.
   [[nodiscard]] bool isResolvable(const float containerWidth = 0) const {
@@ -75,6 +72,9 @@ enum class CssVerticalAlign : uint8_t { Baseline = 0, Super = 1, Sub = 2 };
 // list-style-type — only None and Disc (bullet) are relevant for rendering
 enum class CssListStyleType : uint8_t { Disc = 0, None = 1 };
 
+// Unset: no declaration (CssPropertyFlags has no bit left for a defined flag).
+enum class CssTextTransform : uint8_t { None = 0, Uppercase = 1, Lowercase = 2, Capitalize = 3, Unset = 4 };
+
 enum class CssBorderStyle : uint8_t { None = 0, Solid = 1, Double = 2, Dotted = 3, Dashed = 4 };
 
 // One box edge. Width is in CSS pixels; a side draws only when both width and style are set.
@@ -118,6 +118,7 @@ struct CssPropertyFlags {
   uint16_t floatLeft : 1;
   uint16_t initialLetter : 1;
   uint16_t whiteSpace : 1;
+  uint16_t fontFamily : 1;
 
   CssPropertyFlags()
       : textAlign(0),
@@ -150,21 +151,22 @@ struct CssPropertyFlags {
         shaded(0),
         floatLeft(0),
         initialLetter(0),
-        whiteSpace(0) {}
+        whiteSpace(0),
+        fontFamily(0) {}
 
   [[nodiscard]] bool anySet() const {
     return textAlign || fontStyle || fontWeight || textDecoration || textIndent || marginTop || marginBottom ||
            marginLeft || marginRight || paddingTop || paddingBottom || paddingLeft || paddingRight || imageHeight ||
            imageWidth || display || direction || verticalAlign || listStyleType || fontSize || smallCaps ||
            pageBreakBefore || pageBreakAfter || borderTop || borderRight || borderBottom || borderLeft || shaded ||
-           floatLeft || initialLetter || whiteSpace;
+           floatLeft || initialLetter || whiteSpace || fontFamily;
   }
 };
 
-// Cache serializes defined flags as uint32_t with bit indices 0..30.
+// Cache serializes defined flags as uint32_t with bit indices 0..31.
 static_assert(sizeof(CssPropertyFlags) <= sizeof(uint32_t),
               "CssPropertyFlags exceeds 32 bits; update cache read/write in CssParser.cpp");
-static_assert(sizeof(CssPropertyFlags) * 8 >= 31,
+static_assert(sizeof(CssPropertyFlags) * 8 >= 32,
               "CssPropertyFlags has fewer bits than properties; update bitfield widths");
 
 // Represents a collection of CSS style properties
@@ -193,6 +195,7 @@ struct CssStyle {
   CssVerticalAlign verticalAlign = CssVerticalAlign::Baseline;  // vertical-align (super/sub positioning)
   CssListStyleType listStyleType = CssListStyleType::Disc;      // list-style-type (Disc or None)
   bool smallCaps = false;                                       // font-variant(-caps): small-caps
+  CssTextTransform textTransform = CssTextTransform::Unset;     // text-transform
   bool pageBreakBefore = false;                                 // (page-)break-before forces a new page
   bool pageBreakAfter = false;                                  // (page-)break-after forces a new page
   CssBorderSide borderTop, borderRight, borderBottom, borderLeft;
@@ -203,6 +206,9 @@ struct CssStyle {
   uint8_t initialLetter = 0;  // initial-letter: lines a drop cap spans, 0 = normal
 
   bool preserveWhitespace = false;  // white-space: pre, pre-wrap or break-spaces
+  // First font-family name, hashed case-insensitively (CssParser::hashFontFamily); 0 for a
+  // generic family, which selects the reader font.
+  uint32_t fontFamily = 0;
 
   CssPropertyFlags defined;  // Tracks which properties were explicitly set
 
@@ -293,6 +299,7 @@ struct CssStyle {
       smallCaps = base.smallCaps;
       defined.smallCaps = 1;
     }
+    if (base.hasTextTransform()) textTransform = base.textTransform;
     if (base.hasPageBreakBefore()) {
       pageBreakBefore = base.pageBreakBefore;
       defined.pageBreakBefore = 1;
@@ -339,6 +346,10 @@ struct CssStyle {
       initialLetter = base.initialLetter;
       defined.initialLetter = 1;
     }
+    if (base.defined.fontFamily) {
+      fontFamily = base.fontFamily;
+      defined.fontFamily = 1;
+    }
   }
 
   [[nodiscard]] bool hasTextAlign() const { return defined.textAlign; }
@@ -362,6 +373,7 @@ struct CssStyle {
   [[nodiscard]] bool hasListStyleType() const { return defined.listStyleType; }
   [[nodiscard]] bool hasFontSize() const { return defined.fontSize; }
   [[nodiscard]] bool hasSmallCaps() const { return defined.smallCaps; }
+  [[nodiscard]] bool hasTextTransform() const { return textTransform != CssTextTransform::Unset; }
   [[nodiscard]] bool hasPageBreakBefore() const { return defined.pageBreakBefore; }
   [[nodiscard]] bool hasPageBreakAfter() const { return defined.pageBreakAfter; }
   [[nodiscard]] bool hasVisibleBorder() const {

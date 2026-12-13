@@ -1,3 +1,4 @@
+#include <Epub/CjkBreaks.h>
 #include <Epub/ParsedText.h>
 #include <Epub/blocks/TextBlock.h>
 #include <Epub/hyphenation/Hyphenator.h>
@@ -99,6 +100,47 @@ TEST(EmDashLineBreaking, MixedCjkMultiEmDashStaysTogether) {
   // "漢" (8 px), "字——" (24 px), "bar" (24 px). Width 35 px fits "漢字——", but wraps "bar".
   const auto lines = layout({"漢字——bar"}, /*hyphenation=*/false, 35);
   const std::vector<std::vector<std::string>> expected{{"漢", "字——"}, {"bar"}};
+  EXPECT_EQ(wordsOf(lines), expected);
+}
+
+TEST(EmDashLineBreaking, ClosingEmDashBeforePunctuationDoesNotSplit) {
+  // "hola" (32 px) + space (4 px) + "foo—." (40 px) = 76 px.
+  // Width 70 px fits "hola" + " " + "foo—" (68 px), but not ".".
+  // The period must stay attached to "foo—", wrapping "foo—." as one unit.
+  for (const char* token : {"foo—.", "foo—,", "foo—!", "foo—?", "foo—»", "foo—›"}) {
+    const auto lines = layout({"hola", token}, /*hyphenation=*/false, 70);
+    const std::vector<std::vector<std::string>> expected{{"hola"}, {token}};
+    EXPECT_EQ(wordsOf(lines), expected);
+  }
+  EXPECT_FALSE(CjkBreaks::boundaryAllowsBreak(0x4E2D, 0x203A));  // › (no-break-before)
+  EXPECT_FALSE(CjkBreaks::boundaryAllowsBreak(0x2039, 0x4E2D));  // ‹ (no-break-after)
+}
+
+TEST(EmDashLineBreaking, ClosingEmDashBeforePeriodAcrossInlineTagDoesNotSplit) {
+  GfxRenderer renderer;
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(false, false, style, 0);
+  text.addWord("hola", EpdFontFamily::REGULAR);
+  text.addWord("foo—", EpdFontFamily::ITALIC);
+  text.addWord(".", EpdFontFamily::REGULAR, /*underline=*/false, /*attachToPrevious=*/true);
+
+  std::vector<std::vector<std::string>> actual;
+  text.layoutAndExtractLines(renderer, 0, 70, [&](std::unique_ptr<TextBlock> block, auto) {
+    auto& line = actual.emplace_back();
+    for (uint16_t i = 0; i < block->wordCount(); ++i) {
+      line.emplace_back(block->wordText(i));
+    }
+  });
+  const std::vector<std::vector<std::string>> expected{{"hola"}, {"foo—", "."}};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(EmDashLineBreaking, SpanishParentheticalEmDashBreaksBeforeWordNotBeforePeriod) {
+  // "hola—" (40 px), "dijo—." (48 px). Width 50 px splits after "hola—", keeping "dijo—." together.
+  const auto lines = layout({"hola—dijo—."}, /*hyphenation=*/false, 50);
+  const std::vector<std::vector<std::string>> expected{{"hola—"}, {"dijo—."}};
   EXPECT_EQ(wordsOf(lines), expected);
 }
 

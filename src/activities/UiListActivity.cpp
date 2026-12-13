@@ -262,5 +262,5 @@ void UiListActivity::render(RenderLock&&) {
   }
   drawFooter();
   renderOverlay();
-  renderer.displayBuffer();
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

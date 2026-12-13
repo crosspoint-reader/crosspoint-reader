@@ -52,11 +52,11 @@ class HttpDownloader {
   static bool lastAnswerRedirected();
 
   /**
-   * Fetch text content from a URL with optional credentials. `headers` are
-   * added to the request, as for downloadToFile().
+   * Content-Disposition header of the last downloadToFile() response whose
+   * body arrived, or "" when the server sent none. Like lastStatus(), valid
+   * until the next request.
    */
-  static bool fetchUrl(const std::string& url, Stream& stream, const std::string& username = "",
-                       const std::string& password = "", const std::vector<Header>& headers = {});
+  static const std::string& lastContentDisposition();
 
   /**
    * Stream the response body to onData as it arrives, without buffering it.

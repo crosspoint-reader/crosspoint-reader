@@ -46,12 +46,21 @@ class ParsedText {
   // Zero means plain text; non-zero indexes linkTargets. Kept at one byte per
   // token and discarded after layout, never added to the page-cache TextBlock.
   std::vector<uint8_t> wordLinkIds;
-  // Words sized by an inline font-size span: a slot per word into sizeSlotScales (absolute
-  // multiples of the reader's body size). Slot 0 follows the block's own size; the parser
-  // resolves each slot's font before layout.
+  // Words set apart from the block's font by an inline font-size span or an embedded
+  // font-family: a slot per word into sizeSlotScales (absolute multiples of the reader's body
+  // size) and sizeSlotFamilies (0 = reader font). Slot 0 follows the block's own font; the
+  // parser resolves each slot's font before layout.
   std::vector<uint8_t> wordSizeSlots;
+  // ::first-line small caps ride in their own slot bit, so a word that ends up past the
+  // first line can drop them without losing small caps set by its own CSS.
+  static constexpr uint8_t FIRST_LINE_SMALL_CAPS_FLAG = 0x40;
+  static constexpr uint8_t SLOT_FLAGS = TextBlock::SMALL_CAPS_SLOT_FLAG | FIRST_LINE_SMALL_CAPS_FLAG;
+  bool firstLineSmallCaps = false;
+  void markFirstLineCandidates(const GfxRenderer& renderer, int fontId, int pageWidth);
+  void clearFirstLineMarksFrom(size_t firstLineEnd);
   static constexpr uint8_t MAX_SIZE_SLOTS = TextBlock::MAX_WORD_FONTS + 1;
   float sizeSlotScales[MAX_SIZE_SLOTS] = {1.0f};
+  uint32_t sizeSlotFamilies[MAX_SIZE_SLOTS] = {};
   int32_t sizeSlotFontIds[MAX_SIZE_SLOTS] = {};
   uint8_t sizeSlotCount = 1;
   int wordFontId(size_t wordIndex, int blockFontId) const;
@@ -93,6 +102,7 @@ class ParsedText {
   bool focusReadingEnabled;
   bool isNaturalAlign;
   bool hasRtlWord;
+  bool hasComplexWord = false;
   bool droppedWords = false;
   int linesAfterCurrent = -1;
   bool firstLineConsumed = false;
@@ -156,13 +166,15 @@ class ParsedText {
   // The word's renderer style: stored flags removed, small caps restored from its size slot.
   EpdFontFamily::Style getWordStyleAt(size_t index) const {
     if (index >= wordStyles.size()) return EpdFontFamily::REGULAR;
-    const bool smallCaps = index < wordSizeSlots.size() && (wordSizeSlots[index] & TextBlock::SMALL_CAPS_SLOT_FLAG);
+    const bool smallCaps = index < wordSizeSlots.size() && (wordSizeSlots[index] & SLOT_FLAGS);
     return static_cast<EpdFontFamily::Style>((wordStyles[index] & ~TextBlock::DISCRETIONARY_HYPHEN_FLAG) |
                                              (smallCaps ? EpdFontFamily::SMALL_CAPS : 0));
   }
   std::string getRubyTextAt(size_t index) const { return index < rubyTexts.size() ? rubyTexts[index] : std::string(); }
   void ensureRubyCapacity();
   void suppressFirstLineIndent() { firstLineConsumed = true; }
+  // CSS ::first-line font-variant: small-caps for this paragraph.
+  void setFirstLineSmallCaps(const bool on) { firstLineSmallCaps = on; }
   void resetFirstLineIndent() { firstLineConsumed = paragraphStartEmitted = false; }
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }
@@ -177,9 +189,10 @@ class ParsedText {
   // paragraph follow it, or -1 when the rest of the paragraph is not laid out yet.
   int linesAfterCurrentLine() const { return linesAfterCurrent; }
   // Slot for words at an absolute size; reuses a matching slot, or the nearest once all are taken.
-  uint8_t sizeSlotFor(float scale);
+  uint8_t sizeSlotFor(float scale, uint32_t family = 0);
   uint8_t sizeSlotsInUse() const { return sizeSlotCount; }
   float sizeSlotScale(uint8_t slot) const { return sizeSlotScales[slot]; }
+  uint32_t sizeSlotFamily(uint8_t slot) const { return sizeSlotFamilies[slot]; }
   void setSizeSlotFontId(uint8_t slot, int32_t fontId) { sizeSlotFontIds[slot] = fontId; }
   // A set stop flag abandons extraction; the caller must discard this block.
   void layoutAndExtractLines(const GfxRenderer& renderer, int fontId, uint16_t viewportWidth,

@@ -18,6 +18,8 @@
 #include <Util.h>
 #include <WolfsslCrypto.h>
 
+#include <algorithm>
+#include <cstring>
 #include <iterator>
 
 #include "BookKey.h"
@@ -29,6 +31,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/icons/opdsIcons.h"
+#include "fontIds.h"
 #include "network/HttpDownloader.h"
 #include "network/LcpDevice.h"
 #include "util/BookCacheUtils.h"
@@ -39,6 +42,10 @@
 namespace fui = freeink::ui;
 
 namespace {
+// Staging path for the "Server Filename" format (one download runs at a time).
+constexpr char OPDS_STAGING_DIR[] = "/.crosspoint/tmp";
+constexpr char OPDS_STAGING_FILE[] = "/.crosspoint/tmp/opds-download.epub";
+
 constexpr unsigned long GO_HOME_MS = 1000;
 // ACTION_PAGE values: which pagination link a tab follows.
 constexpr int16_t PAGE_FIRST = 0;
@@ -89,7 +96,8 @@ void OpdsBookBrowserActivity::onEnter() {
   // Configure the OPDS client for this server, restore any persisted token, and
   // reset the per-session auth latches. Accept-Language localizes the catalog
   // (both request header and language-map title resolution).
-  opdsClient.setServer(server.url, server.username, server.password, server.activeCustomHeaders());
+  const std::string normalizedServerUrl = server.url.empty() ? std::string() : UrlUtils::ensureProtocol(server.url);
+  opdsClient.setServer(normalizedServerUrl, server.username, server.password, server.activeCustomHeaders());
   {
     const OpdsTokens t = OPDS_TOKENS.get(tokenKey());
     opdsClient.setTokens(t.accessToken, t.refreshToken, t.refreshUrl);
@@ -256,6 +264,7 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
   if (!pageNextHref.empty() || !pagePrevHref.empty() || !pageFirstHref.empty() || !pageLastHref.empty()) {
     buildPaginationBar(screen);
   }
+  buildTruncationNotice(screen);
 
   if (entries.empty()) {
     screen.centeredText(tr(STR_NO_ENTRIES), screen.theme().bodyText);
@@ -272,6 +281,40 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
   props.valueInset = 8;               // air between the nav chevron and the row edge
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void OpdsBookBrowserActivity::buildTruncationNotice(UiScreen& screen) {
+  char countText[80];
+  const char* message = truncationNotice.text(countText, sizeof(countText), tr(STR_OPDS_FEED_ENTRY_LIMIT_FORMAT),
+                                              tr(STR_OPDS_FEED_ITEMS_TRUNCATED));
+  if (!message) return;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  // Menu font slots can point to SD fonts that allocate scratch memory on every draw.
+#ifdef OMIT_FONTS
+  constexpr int noticeFont = NOTOSANS_14_FONT_ID;
+#else
+  constexpr int noticeFont = NOTOSANS_12_FONT_ID;
+#endif
+  const int lineHeight = renderer.getLineHeight(noticeFont);
+  const fui::Rect band = screen.takeBottom(static_cast<int16_t>(lineHeight + metrics.verticalSpacing));
+  int textWidth = renderer.getTextWidth(noticeFont, message);
+  if (textWidth > band.width) {
+    constexpr char ellipsis[] = "\xE2\x80\xA6";
+    size_t end = std::min(strlen(message), sizeof(countText) - sizeof(ellipsis));
+    while ((message[end] & 0xC0) == 0x80) --end;
+    memmove(countText, message, end);
+    for (;;) {
+      memcpy(countText + end, ellipsis, sizeof(ellipsis));
+      textWidth = renderer.getTextWidth(noticeFont, countText);
+      if (textWidth <= band.width) break;
+      if (end == 0) return;
+      do {
+        --end;
+      } while ((countText[end] & 0xC0) == 0x80);
+    }
+    message = countText;
+  }
+  renderer.drawText(noticeFont, band.x + (band.width - textWidth) / 2, band.y + metrics.verticalSpacing / 2, message);
 }
 
 void OpdsBookBrowserActivity::drawFooter() {
@@ -333,7 +376,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
         fail(StrId::STR_SET_CREDENTIALS_FIRST);
         break;
       case freeink::opds::OpdsClient::FetchStatus::AuthFailed:
-        fail(StrId::STR_OPDS_AUTH_FAILED);
+        fail(HttpDownloader::lastAnswerRedirected() ? StrId::STR_FEED_REDIRECTED : StrId::STR_OPDS_AUTH_FAILED);
         break;
       case freeink::opds::OpdsClient::FetchStatus::ParseFailed:
         fail(StrId::STR_PARSE_FEED_FAILED);
@@ -366,12 +409,12 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
                      : "";
   pageCurrent = parser.currentPage();
   pageTotal = parser.pageCount();
-  const bool feedTruncated = parser.truncated();
   // Reset the selection before the swap: the render task reads the selected
   // entry under only an empty() guard, and the new feed can be shorter than
   // the old selection.
   nav.reset();
   entries = parser.takeEntries();
+  truncationNotice = {parser.truncated(), entries.size(), parser.truncatedEntryTotal()};
 
   // Pagination is a bottom tab bar (buildPaginationBar), not list rows.
   auto facetRows = parser.takeFacetEntries();
@@ -409,7 +452,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
       entries.push_back(std::move(entry));
     }
   }
-  if (feedTruncated) {
+  if (truncationNotice.truncated) {
     LOG_INF("OPDS", "Feed truncated to fit memory");
   }
 
@@ -448,6 +491,7 @@ void OpdsBookBrowserActivity::releaseEntries() {
   // The app's interaction table holds row indices (and hit rects) for the old
   // entries; stop routing touches against it until the next render.
   closeRouting();
+  truncationNotice.clear();
   std::vector<OpdsEntry>().swap(entries);
   std::vector<fui::ListItem>().swap(rowItems);
 }
@@ -551,8 +595,14 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     }
     downloadUrl = resolved;
   }
-  const std::string filename = downloadDestination(book);
-  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), filename.c_str());
+  std::string filename = downloadDestination(book);
+  // The server's file name is known only once the response arrives, so stage
+  // the book in a hidden folder and move it into place afterwards.
+  const bool serverFilename =
+      static_cast<OpdsFilenameFormat>(SETTINGS.opdsFilenameFormat) == OpdsFilenameFormat::ServerFilename &&
+      Storage.ensureDirectoryExists(OPDS_STAGING_DIR);
+  const std::string downloadPath = serverFilename ? std::string(OPDS_STAGING_FILE) : filename;
+  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), downloadPath.c_str());
 
   // The selected book data is now copied into the download URL, filename, and
   // status line. Reclaim the catalog while TLS owns its record buffers; reload
@@ -565,14 +615,16 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   HttpDownloader::DownloadError result;
   for (int attempt = 0; attempt < 2; ++attempt) {
     {
-      const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth();
+      const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth(downloadUrl);
       std::vector<HttpDownloader::Header> headers = dlAuth.headers;
       if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
-      result = downloadFile(downloadUrl, filename, dlAuth.username, dlAuth.password, headers);
+      result = downloadFile(downloadUrl, downloadPath, dlAuth.username, dlAuth.password, headers);
     }
     if (attempt != 0 || result != HttpDownloader::UNAUTHORIZED || HttpDownloader::lastStatus() != 401 ||
         HttpDownloader::lastAnswerRedirected() ||
-        freeink::fetchOrigin(downloadUrl) != freeink::fetchOrigin(server.url) || cancelDownload)
+        freeink::fetchOrigin(downloadUrl) !=
+            freeink::fetchOrigin(server.url.empty() ? std::string() : UrlUtils::ensureProtocol(server.url)) ||
+        cancelDownload)
       break;
     std::string title;
     {
@@ -592,6 +644,15 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     if (!authenticated) break;
   }
 
+  if (result == HttpDownloader::OK && serverFilename) {
+    const std::string name = opdsServerFilename(HttpDownloader::lastContentDisposition(), downloadUrl);
+    if (!name.empty()) filename.replace(filename.rfind('/') + 1, std::string::npos, name);
+    if (!Storage.replaceFile(downloadPath.c_str(), filename.c_str())) {
+      LOG_ERR("OPDS", "Failed to move download to %s", filename.c_str());
+      Storage.remove(downloadPath.c_str());
+      result = HttpDownloader::FILE_ERROR;
+    }
+  }
   if (result == HttpDownloader::OK && !verifyAndRegisterEpub(filename)) return;
   finishDownload(result);
 }
@@ -614,7 +675,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
   {
     int status = 0;
     HttpDownloader::FetchOptions options;
-    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(licenseUrl);
     options.username = auth.username;
     options.password = auth.password;
     options.bearer = auth.bearer;
@@ -949,7 +1010,7 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
     LOG_INF("OPDS", "Skipping cover: low heap");
     return;
   }
-  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(url);
   std::vector<HttpDownloader::Header> headers = auth.headers;
   if (!auth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + auth.bearer});
   const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers);

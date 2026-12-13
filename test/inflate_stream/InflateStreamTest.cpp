@@ -51,6 +51,8 @@ constexpr uint8_t COMPRESSED[] = {
     0x21, 0xc4, 0xdf, 0xf1, 0x01};
 constexpr char LINE[] = "CrossPoint inflate retry\n";
 constexpr size_t OUTPUT_SIZE = (sizeof(LINE) - 1) * 4000;
+constexpr std::array<uint8_t, 18> ZLIB = {0x78, 0x9c, 0x73, 0x2e, 0xca, 0x2f, 0x2e, 0x0e, 0xc8,
+                                          0xcf, 0xcc, 0x2b, 0x01, 0x00, 0x15, 0xd0, 0x04, 0x15};
 
 class InflateStreamTest : public ::testing::Test {
  protected:
@@ -128,5 +130,43 @@ TEST_F(InflateStreamTest, OccupiedScratchIsNotOverwrittenOnHeapFailure) {
   ASSERT_TRUE(stream.init(true));
   verifyOutput(stream);
   EXPECT_EQ(allocationAttempts, 1u);
+}
+
+TEST_F(InflateStreamTest, ZlibChecksumMismatchRequiresExplicitOptOut) {
+  auto corrupt = ZLIB;
+  corrupt.back() ^= 1;
+  InflateStream stream;
+  std::array<uint8_t, 32> output{};
+  size_t produced;
+
+  ASSERT_TRUE(stream.init(true));
+  stream.setZlibWrapped(InflateStream::Adler32::Skip);
+  stream.setSource(corrupt.data(), corrupt.size());
+  ASSERT_EQ(stream.readAtMost(output.data(), output.size(), &produced), InflateStream::Status::Done);
+  ASSERT_EQ(produced, 10u);
+  EXPECT_EQ(std::memcmp(output.data(), "CrossPoint", produced), 0);
+
+  ASSERT_TRUE(stream.init(true));
+  stream.setZlibWrapped();
+  stream.setSource(corrupt.data(), corrupt.size());
+  EXPECT_EQ(stream.readAtMost(output.data(), output.size(), &produced), InflateStream::Status::Error);
+}
+
+TEST_F(InflateStreamTest, SkippingZlibChecksumStillRequiresHeaderAndTrailer) {
+  auto invalidHeader = ZLIB;
+  invalidHeader.front() = 0;
+  InflateStream stream;
+  std::array<uint8_t, 32> output{};
+  size_t produced;
+
+  ASSERT_TRUE(stream.init(true));
+  stream.setZlibWrapped(InflateStream::Adler32::Skip);
+  stream.setSource(invalidHeader.data(), invalidHeader.size());
+  EXPECT_EQ(stream.readAtMost(output.data(), output.size(), &produced), InflateStream::Status::Error);
+
+  ASSERT_TRUE(stream.init(true));
+  stream.setZlibWrapped(InflateStream::Adler32::Skip);
+  stream.setSource(ZLIB.data(), ZLIB.size() - 1);
+  EXPECT_EQ(stream.readAtMost(output.data(), output.size(), &produced), InflateStream::Status::Error);
 }
 }  // namespace

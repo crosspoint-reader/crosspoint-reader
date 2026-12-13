@@ -1,5 +1,7 @@
 #include "LiangHyphenation.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <vector>
 
@@ -82,9 +84,6 @@ struct AugmentedWord {
   int32_t byteToCharIndex[MAX_WORD_BYTES];
   size_t byteLen = 0;
   size_t charCount_ = 0;
-
-  bool empty() const { return byteLen == 0; }
-  size_t charCount() const { return charCount_; }
 };
 
 // Encode a single Unicode codepoint into UTF-8 and append to word.bytes[].
@@ -151,7 +150,7 @@ bool buildAugmentedWord(AugmentedWord& word, const std::vector<CodepointInfo>& c
       return false;  // word too long
     }
     word.charByteOffsets[word.charCount_++] = word.byteLen;
-    if (encodeUtf8(config.toLower(info.value), word) == 0) {
+    if (encodeUtf8(utf8ToLower(info.value), word) == 0) {
       word.byteLen = 0;
       word.charCount_ = 0;
       return false;  // byte buffer overflow
