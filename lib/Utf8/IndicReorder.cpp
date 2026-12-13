@@ -111,7 +111,8 @@ static_assert(sizeof(kRules) / sizeof(kRules[0]) == indic::SCRIPT_COUNT, "one ru
 
 // Every rule codepoint must lie in its own script's block.
 constexpr bool rulesMatchScripts() {
-  for (size_t i = 0; i < indic::SCRIPT_COUNT; i++) {
+  constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
+  for (size_t i = 0; i < kRuleCount; i++) {
     const auto inBlock = [i](const uint32_t cp) {
       return cp == 0 || (cp >= indic::SCRIPTS[i].first && cp <= indic::SCRIPTS[i].last());
     };
