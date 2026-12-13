@@ -25,7 +25,6 @@
 #include <iterator>
 #include <limits>
 
-#include "../../util/BookEnd.h"
 #include "../../util/BookmarkFile.h"
 #include "BookFontSystem.h"
 #include "BookmarkEntry.h"
@@ -46,12 +45,12 @@
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
+#include "QueuedTurns.h"
 #include "ReaderActivity.h"
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
-#include "ReaderViewport.h"
 #include "RecentBooksStore.h"
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
@@ -199,7 +198,7 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     return;
   }
 
-  const std::string newCachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(dstPath));
+  const std::string newCachePath = Epub::makeCachePath(dstPath, "/.crosspoint", dstPath);
   bool cacheMoved = false;
   if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
     cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());
@@ -1080,20 +1079,45 @@ void EpubReaderActivity::loop() {
   }
 
   constexpr unsigned long kMinManualTurnGapMs = 200;
-  const bool turnGuardActive = RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs;
-  if (pendingManualTurn != 0 && !turnGuardActive) {
-    if (!section) {
-      pendingManualTurn = 0;
-      return;
+  bool turnGuardActive = RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs;
+  bool queuedTurnTouch = false;
+  // Taps queued while the panel was busy collapse into one refresh that
+  // lands on the final page. A run pauses at a chapter edge: the next
+  // section has to load before it can be paged through.
+  const auto applyQueuedTurns = [this, &queuedTurnTouch](const int8_t pending) -> int8_t {
+    const bool forward = pending > 0;
+    int queued = forward ? pending : -pending;
+    int held = 0;
+    if (forward) {
+      const auto turns =
+          splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage, section->pageCount);
+      queued = turns.now;
+      held = turns.held;
     }
-    const bool forward = pendingManualTurn > 0;
-    pendingManualTurn = 0;
-    const bool succeeded = pageTurn(forward);
-    notePageTurn(forward, succeeded);
-    if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
+    bool succeeded = false;
+    while (queued > 0 && section && !isAtEndOfBook()) {
+      if (!pageTurnLocked(forward)) break;
+      succeeded = true;
+      --queued;
+    }
+    readerSession.noteTurn(forward, succeeded);
+    queuedTurnTouch = succeeded && pendingManualTurnTouch;
     pendingManualTurnTouch = false;
     requestUpdate();
-    return;
+    // Held turns follow the render that finds where the chapter ends; a run
+    // that crossed into another chapter resumes once that chapter has loaded.
+    const int carried = isAtEndOfBook() ? 0 : queuedTurnsToCarry(queued, held, !section);
+    return static_cast<int8_t>(forward ? carried : -carried);
+  };
+  if (pendingManualTurn != 0 && !turnGuardActive) {
+    RenderLock lock(RenderLock::Mode::Try);
+    turnGuardActive = !lock.ownsLock();
+    if (!turnGuardActive && drainQueuedTurns(pendingManualTurn, section != nullptr, millis() - lastPageTurnTime,
+                                             applyQueuedTurns) == QueuedTurnsPass::Done) {
+      lock.unlock();
+      if (queuedTurnTouch) haptic_feedback::touchAction();
+      return;
+    }
   }
 
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
@@ -1136,14 +1160,15 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  if (!section) {
-    requestUpdate();
+  const bool sectionLoaded = section != nullptr;
+  // While a chapter loads, presses can adjust turns carried over from the previous chapter.
+  if (sectionLoaded ? turnGuardActive : pendingManualTurn != 0) {
+    pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
+    pendingManualTurnTouch = touch.prev || touch.next;
     return;
   }
-
-  if (turnGuardActive) {
-    pendingManualTurn = prevTriggered ? -1 : 1;
-    pendingManualTurnTouch = touch.prev || touch.next;
+  if (!sectionLoaded) {
+    requestUpdate();
     return;
   }
 
@@ -1549,20 +1574,21 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 }
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
+  RenderLock lock;
+  return pageTurnLocked(isForwardTurn);
+}
+
+bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   if (!section) return false;
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
-  {
-    RenderLock lock;
-    clearDeferredReposition();
-  }
+  clearDeferredReposition();
   if (isForwardTurn) {
     if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
       section->currentPage++;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
-      RenderLock lock;
       nextPageNumber = 0;
       currentSpineIndex++;
       section.reset();
@@ -1579,7 +1605,6 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex > 0) {
-      RenderLock lock;
       nextPageNumber = 0;
       pendingPageJump = std::numeric_limits<uint16_t>::max();
       currentSpineIndex--;
@@ -1762,13 +1787,29 @@ void EpubReaderActivity::renderBook() {
     return;
   }
 
-  const ReaderViewport viewport = readerViewport(renderer, automaticPageTurnActive);
-  const int orientedMarginTop = viewport.top;
-  const int orientedMarginRight = viewport.right;
-  const int orientedMarginBottom = viewport.bottom;
-  const int orientedMarginLeft = viewport.left;
-  const uint16_t viewportWidth = viewport.width;
-  const uint16_t viewportHeight = viewport.height;
+  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
+  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
+                                   &orientedMarginLeft);
+  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginLeft += SETTINGS.screenMargin;
+  orientedMarginRight += SETTINGS.screenMargin;
+
+  const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
+
+  if (automaticPageTurnActive &&
+      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
+    orientedMarginBottom +=
+        SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
+  } else {
+    // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
+    const int statusLane = SETTINGS.statusBarSpec().textLaneVisible(true)
+                               ? std::max(0, statusBarHeight - UITheme::getStatusBarOffsetY(renderer))
+                               : statusBarHeight;
+    orientedMarginBottom += SETTINGS.screenMargin + statusLane;
+  }
+
+  const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
+  const uint16_t viewportHeight = renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom;
   buildViewportWidth = viewportWidth;
   buildViewportHeight = viewportHeight;
 
@@ -2609,9 +2650,7 @@ void EpubReaderActivity::renderStatusBar() const {
   const int currentPage = section ? section->currentPage + 1 : 1;
   const float pageCount = section ? section->estimatedTotalPages() : 1;
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
-  const float bookProgress = !epub     ? 0
-                             : section ? static_cast<float>(pageEndPercent())
-                                       : epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100;
+  const float bookProgress = epub ? (epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100) : 0;
 
   std::string title;
   int textYOffset = 0;
@@ -2900,12 +2939,10 @@ void EpubReaderActivity::renderOverlay() {
         pageCount > 0 ? static_cast<float>(section->currentPage + 1) / static_cast<float>(pageCount) : 0.0f;
     const float bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress);
     pageInfo = std::to_string(section->currentPage + 1) + "/" + std::to_string(pageCount) + "   " +
-               std::to_string(pageEndPercent()) + "%";
+               std::to_string(clampPercent(static_cast<int>(bookProgress * 100.0f + 0.5f))) + "%";
     model.chapterTitle = chapterTitle.c_str();
     model.pageInfo = pageInfo.c_str();
-    // A full bar only on the last page, as the percent: a long book must not fill it early.
-    model.progressPermille =
-        onLastPageOfBook() ? 1000 : std::clamp(static_cast<int>(bookProgress * 1000.0f + 0.5f), 0, 999);
+    model.progressPermille = static_cast<int>(bookProgress * 1000.0f + 0.5f);
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -3614,29 +3651,15 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
       info.progressPercent = bookPercentFor(position);
       // 100 only on the last page of a fully laid-out chapter: rounding must not
       // report a long book finished early. Without the section that is unknown.
-      const float chapterEnd =
-          std::clamp(static_cast<float>(position.displayPage()) / static_cast<float>(position.totalPages), 0.0f, 1.0f);
-      info.endProgressPercent =
-          bookPercentAtPageEnd(epub->calculateProgress(currentSpineIndex, chapterEnd), onLastPageOfBook());
+      const bool lastPage = section && currentSpineIndex == epub->getSpineItemsCount() - 1 && !section->isBuilding() &&
+                            !section->isPartial() && position.displayPage() >= position.totalPages;
+      const float chapterEnd = static_cast<float>(position.displayPage()) / static_cast<float>(position.totalPages);
+      const int endPct = static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f);
+      info.endProgressPercent = lastPage ? 100 : std::clamp(endPct, 0, 99);
     }
   }
   if (isAtEndOfBook()) info.endProgressPercent = 100;
   return info;
-}
-
-bool EpubReaderActivity::onLastPageOfBook() const {
-  return epub && section &&
-         isLastPageOfBook(currentSpineIndex, epub->getSpineItemsCount(), section->currentPage,
-                          section->estimatedTotalPages(), !section->isBuilding() && !section->isPartial());
-}
-
-int EpubReaderActivity::pageEndPercent() const {
-  if (!epub || !section) return 0;
-  const int total = section->estimatedTotalPages();
-  const float chapterEnd =
-      total > 0 ? std::clamp(static_cast<float>(section->currentPage + 1) / static_cast<float>(total), 0.0f, 1.0f)
-                : 0.0f;
-  return bookPercentAtPageEnd(epub->calculateProgress(currentSpineIndex, chapterEnd), onLastPageOfBook());
 }
 
 int EpubReaderActivity::getProgressBasisPoints() const {
@@ -3644,11 +3667,10 @@ int EpubReaderActivity::getProgressBasisPoints() const {
   if (!epub || !section || epub->getBookSize() == 0) return getProgressPercent() * 100;
   const int totalPages = section->estimatedTotalPages();
   if (totalPages <= 0) return getProgressPercent() * 100;
-  if (onLastPageOfBook()) return 10000;
   const float chapterProgress = static_cast<float>(section->currentPage) / static_cast<float>(totalPages);
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);
-  return std::clamp(basisPoints, 0, 9999);  // 10000 is the last page's, above
+  return std::clamp(basisPoints, 0, 10000);
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {

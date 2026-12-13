@@ -6,13 +6,13 @@ namespace {
 
 TEST(ReaderSession, UsesOnlyBoundedScalarState) { EXPECT_LE(sizeof(ReaderSession), 48u); }
 
-void anchor(ReaderSession& session, uint32_t ms, int64_t epoch, int progress) {
-  session.onRenderComplete(ms, epoch, progress);
+void anchor(ReaderSession& session, uint32_t ms, int64_t epoch, int progress, bool fromChip = false) {
+  session.onRenderComplete(ms, epoch, fromChip, progress);
 }
 
 void turnAndRender(ReaderSession& session, bool forward, bool succeeded, uint32_t ms, int64_t epoch, int progress) {
   session.noteTurn(forward, succeeded);
-  session.onRenderComplete(ms, epoch, progress);
+  session.onRenderComplete(ms, epoch, false, progress);
 }
 
 TEST(ReaderSession, IgnoresDwellsUnderTwoSeconds) {
@@ -45,41 +45,9 @@ TEST(ReaderSession, ExcludesBackwardSkipAndFailedTurns) {
   turnAndRender(session, false, true, 11000, 110, 900);
   turnAndRender(session, true, false, 21000, 120, 1100);
   session.noteTurn(false, false);  // owner uses this signal for skips
-  session.onRenderComplete(31000, 130, 2000);
+  session.onRenderComplete(31000, 130, false, 2000);
 
   EXPECT_EQ(session.durationSeconds(), 0u);
-}
-
-TEST(ReaderSession, ReachingTheEndCountsAfterAQuickLastTurn) {
-  ReaderSession session;
-  anchor(session, 1000, 100, 7000);
-  turnAndRender(session, true, true, 11000, 110, 7800);   // read the second-to-last page
-  turnAndRender(session, true, true, 11500, 110, 10000);  // flicked onto the last page
-
-  EXPECT_EQ(session.durationSeconds(), 10u);
-  EXPECT_EQ(session.endProgressBp(), 10000);
-  EXPECT_TRUE(session.isEmitWorthy());
-}
-
-TEST(ReaderSession, TheEndAloneStartsNoSession) {
-  ReaderSession session;
-  anchor(session, 1000, 100, 9000);
-  turnAndRender(session, true, true, 1500, 100, 10000);
-
-  EXPECT_EQ(session.durationSeconds(), 0u);
-  EXPECT_EQ(session.endProgressBp(), 0);
-  EXPECT_FALSE(session.isEmitWorthy());
-}
-
-TEST(ReaderSession, AJumpToTheEndIsNotAFinish) {
-  ReaderSession session;
-  anchor(session, 1000, 100, 1000);
-  turnAndRender(session, true, true, 11000, 110, 1100);  // a real read starts the session
-  session.noteTurn(false, false);                        // go-to-percent / contents jump
-  session.onRenderComplete(12000, 111, 10000);
-  turnAndRender(session, false, true, 13000, 112, 10000);  // a backward turn onto the end
-
-  EXPECT_EQ(session.endProgressBp(), 1100);
 }
 
 TEST(ReaderSession, CapsOneDwellAtThirtyMinutes) {
@@ -101,6 +69,21 @@ TEST(ReaderSession, KeepsFirstEpochAndProgressAcrossContributions) {
   EXPECT_EQ(session.startProgressBp(), 3000);
   EXPECT_EQ(session.endProgressBp(), 3300);
   EXPECT_EQ(session.durationSeconds(), 10u);
+}
+
+TEST(ReaderSession, KeepsTheClockSourceOfTheStart) {
+  ReaderSession session;
+  anchor(session, 1000, 1000, 3000, true);
+  turnAndRender(session, true, true, 5000, 1004, 3100);
+  turnAndRender(session, true, true, 11000, 1010, 3300);
+  EXPECT_EQ(session.startTime(), 1000);
+  EXPECT_TRUE(session.startFromChip());
+
+  session.reset();
+  EXPECT_FALSE(session.startFromChip());
+  anchor(session, 1000, 1000, 3000);
+  turnAndRender(session, true, true, 5000, 1004, 3100);
+  EXPECT_FALSE(session.startFromChip());
 }
 
 TEST(ReaderSession, ClampsProgressRangeAndMonotonicEnd) {
@@ -134,7 +117,7 @@ TEST(ReaderSession, ResetClearsSummaryAnchorAndPendingTurn) {
   anchor(session, 1000, 100, 1000);
   session.noteTurn(true, true);
   session.reset();
-  session.onRenderComplete(12000, 111, 2000);
+  session.onRenderComplete(12000, 111, false, 2000);
 
   EXPECT_EQ(session.startTime(), 0);
   EXPECT_EQ(session.durationSeconds(), 0u);

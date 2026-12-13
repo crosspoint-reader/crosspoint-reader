@@ -182,6 +182,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void showBuildPopup(GfxRenderer& renderer, int& pagesUntilFullRefresh);
   bool applyDeferredReposition();
   void clearDeferredReposition();
+  bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
   void jumpToPercent(int percent);
@@ -264,10 +265,6 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
-  // On the book's last page, with its chapter fully laid out (see isLastPageOfBook()).
-  bool onLastPageOfBook() const;
-  // The book percent at the end of the current page: what the status bar, toolbar and Home show.
-  int pageEndPercent() const;
   void renderBook() override;
   void onEndOfBookRendered() override;
 

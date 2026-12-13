@@ -37,6 +37,8 @@ void applyCommonClientSetup(freeink::SecureHttpClient& http) {
 int g_lastStatus = 0;
 // Whether the last answer came from another origin than the request started at.
 bool g_lastRedirected = false;
+// Content-Disposition of the last successful GET response ("" when absent).
+std::string g_lastContentDisposition;
 
 // All HTTP(S) fetches go through wolfSSL (the firmware's only TLS stack: it
 // speaks TLS 1.3 and reads large bodies reliably). Plain-http URLs still use a
@@ -46,7 +48,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
                                            const std::string& password,
                                            const std::vector<HttpDownloader::Header>& headers,
                                            const freeink::FetchSink& sink, const bool* cancelFlag = nullptr,
-                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false) {
+                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false,
+                                           freeink::SecureHttpClient** clientOut = nullptr) {
   WifiPowerSaveGuard psGuard;
   freeink::FetchOptions options;
   options.redirectToHttp = downgradeRedirectsToHttp;
@@ -54,6 +57,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
   const freeink::FetchResult result = freeink::fetchResumable(
       url, options,
       [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
+        if (clientOut) *clientOut = &http;
         answeredBySameOrigin = sameOrigin;
         applyCommonClientSetup(http);
         // Credentials and caller headers stay with the starting origin; a
@@ -93,6 +97,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
 int HttpDownloader::lastStatus() { return g_lastStatus; }
 
 bool HttpDownloader::lastAnswerRedirected() { return g_lastRedirected; }
+
+const std::string& HttpDownloader::lastContentDisposition() { return g_lastContentDisposition; }
 
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username,
                               const std::string& password, const std::vector<Header>& headers) {
@@ -270,8 +276,20 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     return FILE_ERROR;
   }
 
+  // fetchResumable hides response headers, but the client it configures is
+  // alive while its body reaches the sink, so read Content-Disposition there.
+  g_lastContentDisposition.clear();
+  freeink::SecureHttpClient* client = nullptr;
   freeink::FetchSink sink;
-  sink.write = [&file](const uint8_t* data, size_t len) { return file.write(data, len) == len; };
+  sink.write = [&file, &client](const uint8_t* data, size_t len) {
+    if (client) {
+      std::string value = client->getCombinedHeader("content-disposition");
+      // A resumed 206 may omit it; a 200 restart replaces the discarded response.
+      if (!value.empty() || client->getStatus() != 206) g_lastContentDisposition = std::move(value);
+      client = nullptr;
+    }
+    return file.write(data, len) == len;
+  };
   // Reopening for write truncates: the server restarted the body from byte 0.
   sink.rewind = [&file, &partPath] {
     file.close();
@@ -281,7 +299,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   size_t downloaded = 0;
   const DownloadError result =
-      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp);
+      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp, &client);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   if (file.isOpen()) file.close();

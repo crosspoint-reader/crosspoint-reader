@@ -1,7 +1,6 @@
 #include "BookProgress.h"
 
 #include <Epub.h>
-#include <Epub/Section.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -10,17 +9,13 @@
 
 #include <algorithm>
 
-#include "BookEnd.h"
-#include "CrossPointSettings.h"
-#include "activities/reader/ReaderViewport.h"
-
 namespace {
 uint32_t readLe32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 }  // namespace
 
-int loadBookProgress(const std::string& path, GfxRenderer& renderer) {
+int loadBookProgress(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
     // Metadata objects exceed the stack budget; only the featured book is loaded, once per entry.
@@ -41,17 +36,8 @@ int loadBookProgress(const std::string& path, GfxRenderer& renderer) {
     if (epub->getSpineItemsCount() <= 0 || epub->getBookSize() == 0) return -1;
     if (spine == epub->getSpineItemsCount()) return 100;
     if (spine > epub->getSpineItemsCount()) return -1;
-    const bool pageKnown = total > 0 && page != UINT16_MAX;
-    // Measured at the end of the saved page, like the reader's status bar.
-    const float fraction = pageKnown ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
-    bool atEnd = pageKnown && isLastPageOfBook(spine, epub->getSpineItemsCount(), page, total, true);
-    if (atEnd) {
-      // The reader rebuilds a layout made for another orientation, margin or status bar.
-      const ReaderViewport viewport = readerViewportForSettings(renderer);
-      atEnd = Section::hasFinalFile(epub->getCachePath(), spine, static_cast<uint16_t>(total),
-                                    SETTINGS.readerRenderSpec(viewport.width, viewport.height));
-    }
-    return bookPercentAtPageEnd(epub->calculateProgress(spine, fraction), atEnd);
+    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page) / total, 0.0f, 1.0f) : 0;
+    return std::clamp(static_cast<int>(epub->calculateProgress(spine, fraction) * 100 + 0.5f), 0, 100);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");

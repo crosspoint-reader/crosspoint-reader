@@ -693,6 +693,18 @@ TEST(SdCardFontTest, ACorruptGlyphEntryDrawsAsMissing) {
   }
 }
 
+TEST(SdCardFontTest, MetadataOnlyPrewarmClearsExposedBitmapPointerWhenRetainingArena) {
+  makeFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  ASSERT_EQ(0, font.prewarm(page(FIRST, 4).c_str(), 1, false, false, false));
+  ASSERT_NE(nullptr, font.getEpdFont()->data->bitmap);
+  // A non-accumulating metadata-only rebuild retains the arena buffer but must not expose
+  // it alongside un-remapped file offsets.
+  ASSERT_EQ(0, font.prewarm(page(FIRST + 10, 4).c_str(), 1, true, false, false));
+  EXPECT_EQ(nullptr, font.getEpdFont()->data->bitmap);
+}
+
 #ifdef BOARD_HAS_PSRAM
 TEST(SdCardFontTest, BitmapBatchesReduceReadsAndKeepTheSamePixels) {
   makeFont();

@@ -13,7 +13,6 @@
 
 #include "Epub/css/CssParser.h"
 #include "Page.h"
-#include "SectionHeader.h"
 #include "hyphenation/Hyphenator.h"
 #include "parsers/ChapterHtmlSlimParser.h"
 
@@ -90,7 +89,10 @@ namespace {
 //      data), and TextBlocks store each complex-script word's drawn form so page turns
 //      never shape.
 // v77: Book-embedded @font-face fonts (publisherFonts joins the header).
-constexpr uint8_t SECTION_FILE_VERSION = 77;
+// v78: text-transform changes the stored text.
+// v79: Keep closing punctuation attached after explicit hyphens and em dashes.
+// v80: Small caps measure with a smaller font size when one exists.
+constexpr uint8_t SECTION_FILE_VERSION = 80;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -167,27 +169,26 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   // Written as the incomplete sentinel; finalizeBuild() patches it to
   // SECTION_FILE_VERSION as the last step, committing the file.
   serialization::writePod(file, SECTION_FILE_INCOMPLETE_VERSION);
-  sectionheader::writeSpec(file, spec);
+  serialization::writePod(file, spec.fontId);
+  serialization::writePod(file, spec.lineCompression);
+  serialization::writePod(file, spec.extraParagraphSpacing);
+  serialization::writePod(file, spec.paragraphIndentSpaces);
+  serialization::writePod(file, spec.paragraphAlignment);
+  serialization::writePod(file, spec.viewportWidth);
+  serialization::writePod(file, spec.viewportHeight);
+  serialization::writePod(file, spec.hyphenationEnabled);
+  serialization::writePod(file, spec.embeddedStyle);
+  serialization::writePod(file, spec.imageRendering);
+  serialization::writePod(file, spec.focusReadingEnabled);
+  serialization::writePod(file, spec.characterSpacing);
+  serialization::writePod(file, spec.wordSpacingPercent);
+  serialization::writePod(file, spec.publisherFonts);
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for anchor map offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for paragraph LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for li LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for visible-offset LUT (patched later)
-}
-
-bool Section::hasFinalFile(const std::string& cachePath, const int spineIndex, const uint16_t pageCount,
-                           const ReaderRenderSpec& settings) {
-  HalFile f;
-  const std::string path = cachePath + "/sections/" + std::to_string(spineIndex) + ".bin";
-  if (!Storage.exists(path.c_str()) || !Storage.openFileForRead("SCT", path, f)) return false;
-  uint8_t version = 0;
-  ReaderRenderSpec fileSpec;
-  uint16_t filePageCount = 0;
-  serialization::readPod(f, version);
-  sectionheader::readSpec(f, fileSpec);
-  serialization::readPod(f, filePageCount);
-  return sectionheader::finalLayoutFor(version == SECTION_FILE_VERSION, fileSpec, filePageCount, settings, pageCount);
 }
 
 bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
@@ -209,10 +210,42 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     }
     filePartial = (version == SECTION_FILE_PARTIAL_VERSION);
 
-    ReaderRenderSpec fileSpec;
-    sectionheader::readSpec(file, fileSpec);
+    int fileFontId;
+    uint16_t fileViewportWidth, fileViewportHeight;
+    float fileLineCompression;
+    bool fileExtraParagraphSpacing;
+    uint8_t fileParagraphIndentSpaces;
+    uint8_t fileParagraphAlignment;
+    bool fileHyphenationEnabled;
+    bool fileEmbeddedStyle;
+    uint8_t fileImageRendering;
+    bool fileFocusReadingEnabled;
+    int8_t fileCharacterSpacing;
+    uint8_t fileWordSpacingPercent;
+    PublisherFonts filePublisherFonts;
+    serialization::readPod(file, fileFontId);
+    serialization::readPod(file, fileLineCompression);
+    serialization::readPod(file, fileExtraParagraphSpacing);
+    serialization::readPod(file, fileParagraphIndentSpaces);
+    serialization::readPod(file, fileParagraphAlignment);
+    serialization::readPod(file, fileViewportWidth);
+    serialization::readPod(file, fileViewportHeight);
+    serialization::readPod(file, fileHyphenationEnabled);
+    serialization::readPod(file, fileEmbeddedStyle);
+    serialization::readPod(file, fileImageRendering);
+    serialization::readPod(file, fileFocusReadingEnabled);
+    serialization::readPod(file, fileCharacterSpacing);
+    serialization::readPod(file, fileWordSpacingPercent);
+    serialization::readPod(file, filePublisherFonts);
 
-    if (!sameLayout(spec, fileSpec)) {
+    if (spec.fontId != fileFontId || spec.lineCompression != fileLineCompression ||
+        spec.extraParagraphSpacing != fileExtraParagraphSpacing ||
+        spec.paragraphIndentSpaces != fileParagraphIndentSpaces || spec.paragraphAlignment != fileParagraphAlignment ||
+        spec.viewportWidth != fileViewportWidth || spec.viewportHeight != fileViewportHeight ||
+        spec.hyphenationEnabled != fileHyphenationEnabled || spec.embeddedStyle != fileEmbeddedStyle ||
+        spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
+        spec.characterSpacing != fileCharacterSpacing || spec.wordSpacingPercent != fileWordSpacingPercent ||
+        spec.publisherFonts != filePublisherFonts) {
       file.close();
       LOG_ERR("SCT", "Deserialization failed: Parameters do not match");
       clearCache();
