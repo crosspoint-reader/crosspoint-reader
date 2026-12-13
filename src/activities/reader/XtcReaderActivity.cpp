@@ -511,7 +511,11 @@ ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {
     const uint32_t pageCount = xtc->getPageCount();
     info.totalPages = pageCount;
     uint32_t clampedPage = (pageCount > 0 && currentPage >= pageCount) ? pageCount - 1 : currentPage;
-    info.progressPercent = pageCount > 0 ? xtc->calculateProgress(clampedPage) : 0;
+    if (series) {
+      info.progressPercent = xtc::series::seriesPercent(seriesChapter, series->chapterCount(), clampedPage, pageCount);
+    } else {
+      info.progressPercent = pageCount > 0 ? xtc->calculateProgress(clampedPage) : 0;
+    }
     // XTC progress already counts the visible page as read.
     info.endProgressPercent = info.progressPercent;
     info.currentPage = static_cast<int>(clampedPage) + 1;
