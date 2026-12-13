@@ -1,0 +1,32 @@
+name: Build Xteink X3
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO and dependencies
+        run: |
+          pip install --upgrade platformio
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Build Xteink X3 firmware
+        run: pio run -e gh_release
+
+      - name: Upload firmware.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: xteink-x3-firmware
+          path: .pio/build/gh_release/firmware.bin
