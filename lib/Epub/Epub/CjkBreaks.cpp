@@ -20,6 +20,12 @@ bool isNoBreakBeforeCjkPunctuation(const uint32_t cp) {
     case ')':
     case ']':
     case '}':
+    case 0x0E2F:  // ฯ
+    case 0x0E30:  // ะ
+    case 0x0E32:  // า
+    case 0x0E33:  // ำ
+    case 0x0E45:  // ๅ
+    case 0x0E46:  // ๆ
     case 0x00BB:  // »
     case 0x2019:  // ’
     case 0x201D:  // ”
@@ -55,6 +61,11 @@ bool isNoBreakAfterCjkPunctuation(const uint32_t cp) {
     case '(':
     case '[':
     case '{':
+    case 0x0E40:  // เ
+    case 0x0E41:  // แ
+    case 0x0E42:  // โ
+    case 0x0E43:  // ใ
+    case 0x0E44:  // ไ
     case 0x00AB:  // «
     case 0x2018:  // ‘
     case 0x201C:  // “
