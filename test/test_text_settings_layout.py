@@ -14,6 +14,12 @@ lists = (ROOT / "src/activities/UiListActivity.cpp").read_text()
 renderer = (ROOT / "lib/GfxRenderer/GfxRenderer.cpp").read_text()
 theme = (ROOT / "src/components/UITheme.cpp").read_text()
 tokens = (ROOT / "src/components/UIThemeTokens.h").read_text()
+tab_header = (ROOT / "src/activities/UiTabListActivity.h").read_text()
+tab_pad = re.search(r"constexpr int kTabLabelPad = (-?\d+);", tabs).group(1)
+tab_window_fields = re.findall(
+    r"int (\w+) = (-?\d+);", tab_header.split("struct TabWindow {", 1)[1].split("} tabWindow;", 1)[0]
+)
+tab_window_decl = "\n".join(f"    int {name} = {value};" for name, value in tab_window_fields)
 
 
 def method(source, signature):
@@ -120,13 +126,17 @@ struct UiTabListActivity {
     int slotWidth = 0, visibleCount = 0, totalCount = 0;
   } tabWindow;
   int tabPillMaxPad = 0, selected = 0;
+  const char* const* tabLabels = nullptr;
+  fui::TabIndicator activeIndicator = fui::TabIndicator::None;
   int tabCount() const { return 4; }
   const char* tabLabel(int index) const {
     static const char* labels[] = {"Font", "Size", "Layout", "Style"};
-    return labels[index];
+    return tabLabels ? tabLabels[index] : labels[index];
   }
   virtual int activeTab() const = 0;
-  fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
+  fui::TabIndicator tabIndicator(int index) const {
+    return index == activeTab() ? activeIndicator : fui::TabIndicator::None;
+  }
   int ringPos() const { return selected; }
   void buildTabBar(UiScreen&);
 };
@@ -360,6 +370,46 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
     }
   }
 }
+void checkTabLabelsFit() {
+  const char* labels[] = {"Recently Added", "Collections", "Favourites", "All Books"};
+  for (const auto& metrics : {LyraMetrics::values, RoundedRaffMetrics::values}) {
+    UITheme::getInstance().metrics = metrics;
+    for (int width = 600; width <= 960; width += 8) {
+      for (int padding : {0, 16}) {
+        for (auto indicator : {fui::TabIndicator::None, fui::TabIndicator::Up, fui::TabIndicator::Down}) {
+          for (auto active : {TextSettingsActivity::Tab::Family, TextSettingsActivity::Tab::Size,
+                              TextSettingsActivity::Tab::Layout, TextSettingsActivity::Tab::Style}) {
+            TextSettingsActivity activity;
+            activity.tabLabels = labels;
+            activity.tabPillMaxPad = padding;
+            activity.activeIndicator = indicator;
+            activity.tab_ = active;
+            Target target;
+            fui::DeviceContext device;
+            device.width = width;
+            device.height = 800;
+            fui::InputSnapshot input;
+            fui::InteractionBuffer<32> interactions;
+            fui::Frame<32> frame(target, device, input, interactions);
+            auto theme = uiThemeTokens(target);
+            UiScreen screen(frame, theme);
+            activity.buildTabBar(screen);
+            for (size_t i = 0; i < target.textRects.size(); ++i) {
+              const auto textStyle = metrics.tabPillFullSlot ? theme.bodyText : theme.smallText;
+              const int measured = target.measureText(textStyle.font, target.textStrings[i].c_str(), textStyle).width;
+              if (measured > target.textRects[i].width) {
+                std::fprintf(stderr, "tab width %d pad %d indicator %d full %d label %s: measured %d rect %d\n",
+                             width, padding, static_cast<int>(indicator), metrics.tabPillFullSlot,
+                             target.textStrings[i].c_str(), measured, target.textRects[i].width);
+              }
+              assert(measured <= target.textRects[i].width);
+            }
+          }
+        }
+      }
+    }
+  }
+}
 void checkSharedPartialRows() {
   Target target;
   fui::DeviceContext device;
@@ -413,8 +463,21 @@ int main() {
         for (Tab tab : {Tab::Family, Tab::Size, Tab::Layout, Tab::Style})
           checkLayout(profile, orientation, metrics, tab);
   checkSharedPartialRows();
+  checkTabLabelsFit();
 }
 """
+pad_decl = "constexpr int kTabLabelPad = 12;"
+window_decl = (
+    "  struct TabWindow {\n"
+    "    int first = 0, manualFor = -1, bandTop = 0, bandBottom = 0;\n"
+    "    int slotWidth = 0, visibleCount = 0, totalCount = 0;\n"
+    "  } tabWindow;"
+)
+assert harness.count(pad_decl) == 1 and harness.count(window_decl) == 1
+harness = harness.replace(pad_decl, f"constexpr int kTabLabelPad = {tab_pad};").replace(
+    window_decl,
+    f"  struct TabWindow {{\n{tab_window_decl}\n  }} tabWindow;",
+)
 with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "layout.cpp"
     executable = Path(directory) / "layout"
