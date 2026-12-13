@@ -47,7 +47,8 @@ int utf8SafeTruncateBuffer(const char* buf, int len);
 // word boundaries per character; Hangul is space-delimited, so layout keeps Hangul words whole
 // (see utf8IsHangul) and splits one without a hyphen only through the hyphenation path.
 inline bool utf8IsCjkBreakable(const uint32_t cp) {
-  return (cp >= 0x1100 && cp <= 0x11FF)        // Hangul Jamo
+  return (cp >= 0x0E01 && cp <= 0x0E5B)        // Thai
+         || (cp >= 0x1100 && cp <= 0x11FF)     // Hangul Jamo
          || (cp >= 0x3000 && cp <= 0x303F)     // CJK Symbols and Punctuation
          || (cp >= 0x3040 && cp <= 0x309F)     // Hiragana
          || (cp >= 0x30A0 && cp <= 0x30FF)     // Katakana
@@ -165,6 +166,9 @@ inline bool isArabicVowelMark(const uint32_t cp) {
 // Returns true for Unicode combining diacritical marks that should not advance the cursor.
 inline bool utf8IsCombiningMark(const uint32_t cp) {
   return (cp >= 0x0300 && cp <= 0x036F)      // Combining Diacritical Marks
+         || cp == 0x0E31                     // Thai Mai Han-Akat
+         || (cp >= 0x0E34 && cp <= 0x0E3A)   // Thai above/below vowels & Phinthu
+         || (cp >= 0x0E47 && cp <= 0x0E4E)   // Thai tone marks & signs
          || (cp >= 0x1DC0 && cp <= 0x1DFF)   // Combining Diacritical Marks Supplement
          || (cp >= 0x20D0 && cp <= 0x20FF)   // Combining Diacritical Marks for Symbols
          || (cp >= 0xFE20 && cp <= 0xFE2F);  // Combining Half Marks
