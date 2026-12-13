@@ -7,7 +7,7 @@ namespace http_resume {
 
 namespace {
 
-constexpr char META_MAGIC[] = "CPRESUME1";
+constexpr char META_MAGIC[] = "CPRESUME2";
 
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
@@ -71,7 +71,7 @@ size_t formatMeta(const Meta& meta, char* out, size_t outSize) {
     total /= 10;
   } while (total != 0);
   const int n = snprintf(out, outSize, "%s %08lx %s\n%s\n%s\n", META_MAGIC, static_cast<unsigned long>(meta.urlHash),
-                         totalText + pos, meta.validator, meta.contentDisposition);
+                         totalText + pos, meta.validator, meta.serverFilename);
   if (n < 0 || static_cast<size_t>(n) >= outSize) {
     out[0] = '\0';
     return 0;
@@ -106,14 +106,16 @@ bool parseMeta(const char* data, size_t len, Meta& out) {
   meta.validator[validatorLen] = '\0';
   p = validatorEnd + 1;
 
-  // Optional third line (absent in sidecars written before it existed).
+  // Optional third line: the normalized server filename.
   if (p < end) {
-    const char* cdEnd = static_cast<const char*>(memchr(p, '\n', end - p));
-    const size_t cdLen = static_cast<size_t>((cdEnd != nullptr ? cdEnd : end) - p);
-    if (cdLen > MAX_CONTENT_DISPOSITION_LEN || memchr(p, '\0', cdLen) != nullptr || memchr(p, '\r', cdLen) != nullptr)
+    const char* nameEnd = static_cast<const char*>(memchr(p, '\n', end - p));
+    const size_t nameLen = static_cast<size_t>((nameEnd != nullptr ? nameEnd : end) - p);
+    if (nameLen > MAX_SERVER_FILENAME_LEN || memchr(p, '\0', nameLen) != nullptr ||
+        memchr(p, '\r', nameLen) != nullptr || memchr(p, '/', nameLen) != nullptr ||
+        memchr(p, '\\', nameLen) != nullptr)
       return false;
-    memcpy(meta.contentDisposition, p, cdLen);
-    meta.contentDisposition[cdLen] = '\0';
+    memcpy(meta.serverFilename, p, nameLen);
+    meta.serverFilename[nameLen] = '\0';
   }
 
   out = meta;
@@ -134,6 +136,16 @@ void selectValidator(const char* etag, const char* lastModified, char* out, size
     chosen = lastModified;
   }
   if (chosen != nullptr) memcpy(out, chosen, strlen(chosen) + 1);
+}
+
+void copyServerFilename(char* out, size_t outSize, const char* value) {
+  if (out == nullptr || outSize == 0) return;
+  size_t len = 0;
+  if (value != nullptr) {
+    while (value[len] != '\0' && value[len] != '\r' && value[len] != '\n' && len + 1 < outSize) ++len;
+  }
+  if (len > 0) memcpy(out, value, len);
+  out[len] = '\0';
 }
 
 RequestPlan planRequest(const LocalState& local) {

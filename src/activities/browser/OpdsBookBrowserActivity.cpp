@@ -645,7 +645,11 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   }
 
   if (result == HttpDownloader::OK && serverFilename) {
-    const std::string name = opdsServerFilename(HttpDownloader::lastContentDisposition(), downloadUrl);
+    // lastServerFilename carries the sidecar-persisted name across a resumed
+    // transfer whose 206 omitted Content-Disposition; the raw header is the
+    // fallback for paths that do not persist one.
+    std::string name = HttpDownloader::lastServerFilename();
+    if (name.empty()) name = opdsServerFilename(HttpDownloader::lastContentDisposition(), downloadUrl);
     if (!name.empty()) filename.replace(filename.rfind('/') + 1, std::string::npos, name);
     if (!Storage.replaceFile(downloadPath.c_str(), filename.c_str())) {
       LOG_ERR("OPDS", "Failed to move download to %s", filename.c_str());

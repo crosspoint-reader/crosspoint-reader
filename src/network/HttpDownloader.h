@@ -69,6 +69,17 @@ class HttpDownloader {
   static const std::string& lastContentDisposition();
 
   /**
+   * Normalized server-provided filename of the last download: the final name
+   * opdsServerFilename() selects from the response (filename* preferred over
+   * filename, else an ".epub" URL segment), or "" when neither names a usable
+   * file. downloadToFileResumable() persists it in the ".part" sidecar, so a
+   * resumed transfer whose 206 omits Content-Disposition reports the same
+   * name as the uninterrupted download would have. Valid until the next
+   * request, like lastContentDisposition().
+   */
+  static const std::string& lastServerFilename();
+
+  /**
    * Stream the response body to onData as it arrives, without buffering it.
    */
   static bool fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username = "",
@@ -144,7 +155,11 @@ class HttpDownloader {
    * a changed entity comes back as a full 200 and restarts the file); a ".part"
    * without a matching sidecar is discarded, as is one whose sidecar has no
    * validator — without one, saved bytes cannot be tied to the entity the
-   * server answers with now. The finished file is checked
+   * server answers with now. The sidecar also records the normalized server
+   * filename (see lastServerFilename()). A resume that reaches its body only
+   * through a redirect is restarted from zero: the redirect target may be a
+   * different resource than the one the prefix came from, even at the same
+   * validator and length. The finished file is checked
    * against the optional expected size and CRC-32 before it replaces destPath.
    * Progress reports absolute bytes, including the resumed prefix.
    *

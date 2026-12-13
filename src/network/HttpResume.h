@@ -14,10 +14,12 @@ namespace http_resume {
 // ETags are 20-40 chars and an HTTP-date is 29; longer ones are not stored and
 // the resume then goes without If-Range.
 constexpr size_t MAX_VALIDATOR_LEN = 63;
-// Longest Content-Disposition value kept in the sidecar, so a resumed transfer
-// whose 206 omits the header still knows the server-provided filename.
-constexpr size_t MAX_CONTENT_DISPOSITION_LEN = 191;
-// Upper bound for the serialized sidecar (header, validator and disposition lines).
+// Longest normalized server filename kept in the sidecar, so a resumed
+// transfer whose 206 omits Content-Disposition still knows the name the
+// original response selected. The raw header is not stored: a long plain
+// filename parameter could push a later filename* past any fixed cap.
+constexpr size_t MAX_SERVER_FILENAME_LEN = 191;
+// Upper bound for the serialized sidecar (header, validator and filename lines).
 constexpr size_t MAX_META_LEN = 320;
 
 // Contents of the "<dest>.part.meta" sidecar. It is what makes a ".part"
@@ -26,8 +28,12 @@ struct Meta {
   uint32_t urlHash = 0;
   uint64_t total = 0;  // full entity length, 0 = unknown
   char validator[MAX_VALIDATOR_LEN + 1] = {};
-  char contentDisposition[MAX_CONTENT_DISPOSITION_LEN + 1] = {};
+  char serverFilename[MAX_SERVER_FILENAME_LEN + 1] = {};
 };
+
+// Copies a normalized server filename into a sidecar field, stopping at any
+// CR/LF so a stray control character can never forge extra sidecar lines.
+void copyServerFilename(char* out, size_t outSize, const char* value);
 
 // FNV-1a over the request URL; ties a ".part" to the URL that produced it.
 uint32_t urlHash(const char* url);

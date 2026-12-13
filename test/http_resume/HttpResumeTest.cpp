@@ -29,7 +29,7 @@ TEST(HttpResumeMeta, RoundTrips) {
   meta.urlHash = 0x0badf00d;
   meta.total = 123456789012ull;
   strcpy(meta.validator, "Wed, 21 Oct 2015 07:28:00 GMT");
-  strcpy(meta.contentDisposition, "attachment; filename=\"Real.epub\"");
+  strcpy(meta.serverFilename, "Real.epub");
   char buf[MAX_META_LEN];
   const size_t n = formatMeta(meta, buf, sizeof(buf));
   ASSERT_GT(n, 0u);
@@ -38,7 +38,7 @@ TEST(HttpResumeMeta, RoundTrips) {
   EXPECT_EQ(parsed.urlHash, meta.urlHash);
   EXPECT_EQ(parsed.total, meta.total);
   EXPECT_STREQ(parsed.validator, meta.validator);
-  EXPECT_STREQ(parsed.contentDisposition, meta.contentDisposition);
+  EXPECT_STREQ(parsed.serverFilename, meta.serverFilename);
 }
 
 TEST(HttpResumeMeta, MaxValidatorFitsBuffer) {
@@ -61,14 +61,14 @@ TEST(HttpResumeMeta, MaxFieldsFitBuffer) {
   meta.total = UINT64_MAX;
   memset(meta.validator, 'x', MAX_VALIDATOR_LEN);
   meta.validator[MAX_VALIDATOR_LEN] = '\0';
-  memset(meta.contentDisposition, 'y', MAX_CONTENT_DISPOSITION_LEN);
-  meta.contentDisposition[MAX_CONTENT_DISPOSITION_LEN] = '\0';
+  memset(meta.serverFilename, 'y', MAX_SERVER_FILENAME_LEN);
+  meta.serverFilename[MAX_SERVER_FILENAME_LEN] = '\0';
   char buf[MAX_META_LEN];
   const size_t n = formatMeta(meta, buf, sizeof(buf));
   ASSERT_GT(n, 0u);
   Meta parsed;
   ASSERT_TRUE(parseMeta(buf, n, parsed));
-  EXPECT_STREQ(parsed.contentDisposition, meta.contentDisposition);
+  EXPECT_STREQ(parsed.serverFilename, meta.serverFilename);
 }
 
 TEST(HttpResumeMeta, EmptyValidatorRoundTrips) {
@@ -84,20 +84,30 @@ TEST(HttpResumeMeta, EmptyValidatorRoundTrips) {
 
 TEST(HttpResumeMeta, RejectsCorruptOrTruncated) {
   Meta parsed;
-  const std::string good = "CPRESUME1 0000abcd 42\n\"etag\"\n";
+  const std::string good = "CPRESUME2 0000abcd 42\n\"etag\"\n";
   ASSERT_TRUE(parseMeta(good.data(), good.size(), parsed));
-  EXPECT_STREQ(parsed.contentDisposition, "");  // two-line sidecars predate the disposition line
+  EXPECT_STREQ(parsed.serverFilename, "");  // filename line optional
   for (size_t cut = 0; cut < good.size(); ++cut) {
     EXPECT_FALSE(parseMeta(good.data(), cut, parsed)) << "cut at " << cut;
   }
-  const std::string badMagic = "CPRESUME2 0000abcd 42\n\n";
+  // The previous magic stored a raw Content-Disposition header in the third
+  // line; its sidecars must not be read as normalized filenames.
+  const std::string oldMagic = "CPRESUME1 0000abcd 42\n\"etag\"\nReal.epub\n";
+  EXPECT_FALSE(parseMeta(oldMagic.data(), oldMagic.size(), parsed));
+  const std::string badMagic = "CPRESUME9 0000abcd 42\n\n";
   EXPECT_FALSE(parseMeta(badMagic.data(), badMagic.size(), parsed));
-  const std::string badHash = "CPRESUME1 0000ABCD 42\n\n";
+  const std::string badHash = "CPRESUME2 0000ABCD 42\n\n";
   EXPECT_FALSE(parseMeta(badHash.data(), badHash.size(), parsed));
-  const std::string badTotal = "CPRESUME1 0000abcd -4\n\n";
+  const std::string badTotal = "CPRESUME2 0000abcd -4\n\n";
   EXPECT_FALSE(parseMeta(badTotal.data(), badTotal.size(), parsed));
-  const std::string embeddedNul("CPRESUME1 0000abcd 42\n\"a\0b\"\n", 29);
+  const std::string embeddedNul("CPRESUME2 0000abcd 42\n\"a\0b\"\n", 29);
   EXPECT_FALSE(parseMeta(embeddedNul.data(), embeddedNul.size(), parsed));
+  // A normalized filename never carries path separators; a crafted sidecar
+  // naming "../x.epub" must not reach the download path joining.
+  const std::string traversal = "CPRESUME2 0000abcd 42\n\"etag\"\n../x.epub\n";
+  EXPECT_FALSE(parseMeta(traversal.data(), traversal.size(), parsed));
+  const std::string backslash = "CPRESUME2 0000abcd 42\n\"etag\"\na\\b.epub\n";
+  EXPECT_FALSE(parseMeta(backslash.data(), backslash.size(), parsed));
   EXPECT_FALSE(parseMeta(nullptr, 0, parsed));
 }
 
@@ -120,6 +130,41 @@ TEST(HttpResumeMeta, SelectsStrongEtagThenLastModified) {
   EXPECT_STREQ(out, "");
   selectValidator("\"a\nb\"", nullptr, out, sizeof(out));
   EXPECT_STREQ(out, "");
+}
+
+TEST(HttpResumeCopyFilename, CopiesAndStopsAtLineBreaks) {
+  char out[MAX_SERVER_FILENAME_LEN + 1];
+  copyServerFilename(out, sizeof(out), "Real.epub");
+  EXPECT_STREQ(out, "Real.epub");
+  copyServerFilename(out, sizeof(out), "a\rb\nc");
+  EXPECT_STREQ(out, "a");
+  copyServerFilename(out, sizeof(out), nullptr);
+  EXPECT_STREQ(out, "");
+  copyServerFilename(nullptr, 0, "Real.epub");  // must not crash
+}
+
+TEST(HttpResumeCopyFilename, TruncatesToField) {
+  char out[8];
+  copyServerFilename(out, sizeof(out), "123456789012.epub");
+  EXPECT_STREQ(out, "1234567");
+}
+
+// A persisted normalized name survives the sidecar round-trip, so a resumed
+// transfer whose 206 omits Content-Disposition reports the original name.
+TEST(HttpResumeMeta, PersistedServerFilenameRoundTrips) {
+  Meta meta;
+  meta.urlHash = 7;
+  meta.total = 10;
+  strcpy(meta.validator, "\"v1\"");
+  // The longest name opdsServerFilename can produce: 100-byte stem + extension.
+  const std::string longest = std::string(100, 'a') + ".epub";
+  copyServerFilename(meta.serverFilename, sizeof(meta.serverFilename), longest.c_str());
+  char buf[MAX_META_LEN];
+  const size_t n = formatMeta(meta, buf, sizeof(buf));
+  ASSERT_GT(n, 0u);
+  Meta parsed;
+  ASSERT_TRUE(parseMeta(buf, n, parsed));
+  EXPECT_STREQ(parsed.serverFilename, longest.c_str());
 }
 
 // --- Request planning ---

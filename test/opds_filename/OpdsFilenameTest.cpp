@@ -69,6 +69,20 @@ TEST(OpdsServerFilename, ExtendedFilenameWinsAndIsDecoded) {
   EXPECT_EQ(opdsServerFilename("attachment; filename*=UTF-8'en'Caf%C3%A9.epub", ""), "Caf\xC3\xA9.epub");
 }
 
+// Regression: a plain filename longer than the old 191-byte sidecar cap must
+// not hide the filename* the resumable path persists. The persisted value is
+// this function's result, so it has to prefer filename* here.
+TEST(OpdsServerFilename, LongPlainFilenameDoesNotHideExtendedFilename) {
+  const std::string cd = "attachment; filename=\"" + std::string(250, 'a') + ".epub\"; filename*=UTF-8''Real.epub";
+  EXPECT_EQ(opdsServerFilename(cd, "https://example.com/other.epub"), "Real.epub");
+}
+
+TEST(OpdsServerFilename, LongPlainFilenameDoesNotHidePercentEncodedExtended) {
+  const std::string cd =
+      "attachment; filename=\"" + std::string(250, 'b') + ".epub\"; filename*=UTF-8''%E2%82%AC%20rates.epub";
+  EXPECT_EQ(opdsServerFilename(cd, ""), "\xE2\x82\xAC rates.epub");
+}
+
 TEST(OpdsServerFilename, PlainFilenameIsNotPercentDecoded) {
   EXPECT_EQ(opdsServerFilename("attachment; filename=\"100%25 done.epub\"", ""), "100%25 done.epub");
 }

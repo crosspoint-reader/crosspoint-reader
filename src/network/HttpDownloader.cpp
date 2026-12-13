@@ -13,6 +13,7 @@
 
 #include "HttpResume.h"
 #include "WifiPowerSaveGuard.h"
+#include "util/OpdsFilename.h"
 
 extern "C" void wolfSSL_Arduino_Serial_Print(const char* const msg) { LOG_DBG("WOLFSSL", "%s", msg); }
 
@@ -43,6 +44,8 @@ int g_lastStatus = 0;
 bool g_lastRedirected = false;
 // Content-Disposition of the last successful GET response ("" when absent).
 std::string g_lastContentDisposition;
+// Normalized server filename of the last download ("" when none was usable).
+std::string g_lastServerFilename;
 
 // What a resumable download adds to a single runGetSecure() call.
 struct Transfer {
@@ -126,6 +129,8 @@ int HttpDownloader::lastStatus() { return g_lastStatus; }
 bool HttpDownloader::lastAnswerRedirected() { return g_lastRedirected; }
 
 const std::string& HttpDownloader::lastContentDisposition() { return g_lastContentDisposition; }
+
+const std::string& HttpDownloader::lastServerFilename() { return g_lastServerFilename; }
 
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username,
                               const std::string& password, const std::vector<Header>& headers) {
@@ -295,6 +300,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   // Stage in <dest>.part: a failed or cancelled download never replaces an
   // existing copy, and a partial file never sits under the real name.
+  g_lastContentDisposition.clear();
+  g_lastServerFilename.clear();
   const std::string partPath = destPath + ".part";
   Storage.remove(partPath.c_str());
   HalFile file;
@@ -305,14 +312,14 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   // fetchResumable hides response headers, but the client it configures is
   // alive while its body reaches the sink, so read Content-Disposition there.
-  g_lastContentDisposition.clear();
   freeink::SecureHttpClient* client = nullptr;
   freeink::FetchSink sink;
-  sink.write = [&file, &client](const uint8_t* data, size_t len) {
+  sink.write = [&file, &client, &url](const uint8_t* data, size_t len) {
     if (client) {
       std::string value = client->getCombinedHeader("content-disposition");
       // A resumed 206 may omit it; a 200 restart replaces the discarded response.
       if (!value.empty() || client->getStatus() != 206) g_lastContentDisposition = std::move(value);
+      g_lastServerFilename = opdsServerFilename(g_lastContentDisposition, url);
       client = nullptr;
     }
     return file.write(data, len) == len;
@@ -381,15 +388,6 @@ void closeFile(HalFile& file) {
   if (file.isOpen()) file.close();
 }
 
-// Header values are line-split by the client parser already; cut defensively
-// so a stray CR/LF can never forge extra sidecar lines.
-void copyContentDisposition(char* out, size_t outSize, const std::string& value) {
-  size_t len = 0;
-  while (len < value.size() && len + 1 < outSize && value[len] != '\r' && value[len] != '\n') ++len;
-  memcpy(out, value.data(), len);
-  out[len] = '\0';
-}
-
 bool loadMeta(ResumeContext& ctx) {
   HalFile f;
   if (!Storage.exists(ctx.metaPath.c_str()) || !Storage.openFileForRead("HTTP", ctx.metaPath.c_str(), f)) return false;
@@ -448,6 +446,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
     const bool* cancelFlag, const std::string& username, const std::string& password,
     const std::vector<Header>& headers) {
   LOG_DBG("HTTP", "Downloading (resumable): %s -> %s", url.c_str(), destPath.c_str());
+  g_lastContentDisposition.clear();
+  g_lastServerFilename.clear();
 
   auto ctx = makeUniqueNoThrow<ResumeContext>();
   if (!ctx) {
@@ -469,21 +469,26 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   local.metaValid = loadMeta(*c);
   local.hasValidator = local.metaValid && c->meta.validator[0] != '\0';
   local.metaTotal = c->meta.total;
-  // A resumed transfer may get no Content-Disposition on its 206s; the sidecar
-  // copy from the original response covers that (OPDS ServerFilename).
-  g_lastContentDisposition = local.metaValid ? c->meta.contentDisposition : "";
+  // A resumed transfer may get no Content-Disposition on its 206s; the
+  // normalized filename persisted in the sidecar covers that. The raw header
+  // is never stored: truncating it could cut off the filename* parameter
+  // opdsServerFilename() prefers, behind a long plain filename.
+  g_lastContentDisposition.clear();
+  g_lastServerFilename = local.metaValid ? c->meta.serverFilename : "";
   c->cdCapturePending = local.partSize > 0 && local.metaValid;
 
   Transfer transfer;
   freeink::FetchSink sink;
-  sink.write = [c, &transfer, &options](const uint8_t* data, size_t len) {
+  sink.write = [c, &transfer, &options, &url](const uint8_t* data, size_t len) {
     if (c->cdCapturePending) {
       c->cdCapturePending = false;
       if (transfer.client) {
         std::string cd = transfer.client->getCombinedHeader("content-disposition");
         if (!cd.empty()) {
           g_lastContentDisposition = cd;
-          copyContentDisposition(c->meta.contentDisposition, sizeof(c->meta.contentDisposition), cd);
+          g_lastServerFilename = opdsServerFilename(cd, url);
+          http_resume::copyServerFilename(c->meta.serverFilename, sizeof(c->meta.serverFilename),
+                                          g_lastServerFilename.c_str());
           writeMeta(*c);  // best effort: the filename is chrome, not integrity
         }
       }
@@ -500,11 +505,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
         if (transfer.client->hasContentLength()) total = transfer.client->getContentLength();
         g_lastContentDisposition = transfer.client->getCombinedHeader("content-disposition");
       }
+      g_lastServerFilename = opdsServerFilename(g_lastContentDisposition, url);
       c->meta = http_resume::Meta{};
       c->meta.urlHash = c->urlHash;
       c->meta.total = total;
       http_resume::selectValidator(etag.c_str(), lastModified.c_str(), c->meta.validator, sizeof(c->meta.validator));
-      copyContentDisposition(c->meta.contentDisposition, sizeof(c->meta.contentDisposition), g_lastContentDisposition);
+      http_resume::copyServerFilename(c->meta.serverFilename, sizeof(c->meta.serverFilename),
+                                      g_lastServerFilename.c_str());
       transfer.ifRange = c->meta.validator;
       if (!writeMeta(*c)) {
         c->fileError = true;
@@ -534,6 +541,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
     c->crc = 0;
     c->sinceSync = 0;
     c->metaPending = true;
+    c->cdCapturePending = false;
     return true;
   };
   sink.progress = progress;
@@ -561,6 +569,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
         return FILE_ERROR;
       }
       c->metaPending = true;
+      c->cdCapturePending = false;
     } else {
       c->metaPending = false;
       LOG_DBG("HTTP", "Resuming at %lu", static_cast<unsigned long>(plan.offset));
