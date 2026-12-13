@@ -24,27 +24,34 @@ jobs:
 
       - name: Install PlatformIO and dependencies
         run: |
-          pip install --upgrade platformio
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          which pio || pip install platformio
+          pip install scons
 
-      - name: Fix missing SCons modules
+      - name: Prepare and patch SCons
         run: |
-          pio pkg install -g -t platformio/tool-scons
-          SCONS_DIR=$(find ~/.platformio/packages/tool-scons -maxdepth 3 -type d -name "SCons" | head -n 1)
-          SCONS_VER=$(basename "$(dirname "$SCONS_DIR")" | sed 's/scons-local-//')
-          pip install "scons==${SCONS_VER}" || pip install scons
-          SCONS_DIR="$SCONS_DIR" python -c "
-          import os, shutil, SCons
+          pio pkg install -g -t platformio/tool-scons || true
+          pio run -e gh_release --list-targets || true
+          python - << 'EOF'
+          import os, shutil, glob, SCons
           src = os.path.dirname(SCons.__file__)
-          dst = os.environ['SCONS_DIR']
-          for root, _, files in os.walk(src):
-              rel = os.path.relpath(root, src)
-              os.makedirs(os.path.join(dst, rel), exist_ok=True)
-              for f in files:
-                  d = os.path.join(dst, rel, f)
-                  if not os.path.exists(d):
-                      shutil.copy2(os.path.join(root, f), d)
-          "
+          core_dir = os.environ.get("PLATFORMIO_CORE_DIR", os.path.expanduser("~/.platformio"))
+          targets = glob.glob(os.path.join(core_dir, "packages", "tool-scons*", "**", "SCons"), recursive=True)
+          print("Found SCons dirs:", targets)
+          for dst in targets:
+              if not os.path.isdir(dst):
+                  continue
+              copied = 0
+              for root, _, files in os.walk(src):
+                  rel = os.path.relpath(root, src)
+                  os.makedirs(os.path.join(dst, rel), exist_ok=True)
+                  for f in files:
+                      d = os.path.join(dst, rel, f)
+                      if not os.path.exists(d):
+                          shutil.copy2(os.path.join(root, f), d)
+                          copied += 1
+              print(f"Patched {dst}: copied {copied} files")
+          EOF
 
       - name: Build Xteink X3 firmware
         run: pio run -e gh_release
