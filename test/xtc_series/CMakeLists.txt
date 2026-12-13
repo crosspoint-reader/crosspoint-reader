@@ -21,14 +21,13 @@ gtest_discover_tests(XtcSeriesFormatTest)
 
 # XtcSeriesLoadTest counts live index tables through wrapped malloc/free;
 # probe the linker flag instead of assuming the platform supports it.
-# check_linker_flag needs CMake 3.18; older versions fall back to the
-# platform heuristic.
+# check_linker_flag needs CMake 3.18; on older versions the probe is
+# unavailable, so the test is skipped rather than risking a link failure on
+# a linker without --wrap support.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18")
   include(CheckLinkerFlag)
   check_linker_flag(CXX "-Wl,--wrap,malloc" XTCSERIES_WRAP_MALLOC)
   set(XTCSERIES_LOAD_TEST ${XTCSERIES_WRAP_MALLOC})
-elseif(UNIX AND NOT APPLE)
-  set(XTCSERIES_LOAD_TEST ON)
 else()
   set(XTCSERIES_LOAD_TEST OFF)
 endif()
