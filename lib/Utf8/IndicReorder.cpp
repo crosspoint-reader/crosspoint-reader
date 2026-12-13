@@ -113,7 +113,6 @@ static_assert(sizeof(kRules) / sizeof(kRules[0]) == indic::SCRIPT_COUNT, "one ru
 constexpr bool rulesMatchScripts() {
   constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
   for (size_t i = 0; i < kRuleCount; i++) {
-    const auto inBlock = [i](const uint32_t cp) {
       return cp == 0 || (cp >= indic::SCRIPTS[i].first && cp <= indic::SCRIPTS[i].last());
     };
     if (!inBlock(kRules[i].ra)) return false;
