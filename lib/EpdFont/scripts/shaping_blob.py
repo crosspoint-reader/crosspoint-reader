@@ -58,6 +58,7 @@ SCRIPTS = {
     "kannada":    Script(0x0C80, ("knda", "knd2"), 0x0C95),
     "malayalam":  Script(0x0D00, ("mlym", "mlm2"), 0x0D15),
     "sinhala":    Script(0x0D80, ("sinh",), 0x0D9A),
+    "thai":       Script(0x0E00, ("thai",), 0x0E01),
 }
 
 # Codepoints every Indic script shares (indic::isShared): dandas, ZWNJ/ZWJ
@@ -333,6 +334,7 @@ _PLAN_SCRIPT_TAGS = {
     "oriya": ("ory3", "ory2", "orya"), "tamil": ("tml3", "tml2", "taml"),
     "telugu": ("tel3", "tel2", "telu"), "kannada": ("knd3", "knd2", "knda"),
     "malayalam": ("mlm3", "mlm2", "mlym"), "sinhala": ("sinh",),
+    "thai": ("thai",),
 }
 
 # ot::MASKED_FEATURE_TAGS and the would-substitute features, in order.
@@ -562,7 +564,7 @@ def _plan(layouts, script, language_tags):
         required_tag = 0 if required == _NOT_FOUND else _feature_tag(layout, required)
         systems.append((chosen, lang_sys, required, required_tag))
     chosen = systems[_GSUB][0]
-    if chosen in (_tag("DFLT"), _tag("latn")):
+    if chosen in (_tag("DFLT"), _tag("latn")) or script == "thai":
         shaper = _SHAPER_DEFAULT
     elif script == "sinhala" or (chosen & 0xFF) == ord("3"):
         shaper = _SHAPER_USE
