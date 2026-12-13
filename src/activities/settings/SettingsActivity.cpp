@@ -54,14 +54,8 @@ bool showOnDevice(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
-  if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES &&
-      !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
-    return false;
-  }
   return true;
 }
-
 // End = not a row here: other categories (KOReader Sync, Status Bar, ...)
 // only group the web UI; their rows live on their own sub-screens.
 SettingsSection sectionFor(const SettingInfo& setting) {
@@ -88,7 +82,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power || field == &CrossPointSettings::pwrBtnFootnoteBack;
+      return power;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
@@ -141,6 +135,8 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
+    // Remapping assigns four roles to four distinct physical front keys.
+    const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
     if (controlsGroup == ControlsGroup::Root) {
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
@@ -151,7 +147,7 @@ void SettingsActivity::rebuildSettings() {
                           return sectionFor(setting) == section && showOnDevice(setting) &&
                                  belongsToControlsGroup(setting, group);
                         }) ||
-            (group == ControlsGroup::Front && !BoardConfig::hasTouch())) {
+            (group == ControlsGroup::Front && canRemapFront)) {
           addAction(section, title, action);
         }
       };
@@ -161,7 +157,7 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
-    } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
+    } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
   }

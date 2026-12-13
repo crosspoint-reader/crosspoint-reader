@@ -35,7 +35,42 @@ struct UiSliderDialogSpec {
   // Step hints for button boards (small step, large step); skipped on touch.
   const char* hintLine1 = nullptr;
   const char* hintLine2 = nullptr;
+  const char* hintLine3 = nullptr;
 };
+
+// Used only by the serialized UI renderer. Share the scratch props instead of
+// keeping another StyleSet resident for each popup or putting it on the stack.
+inline freeink::ui::OptionDialogProps& sliderDialogChrome(const UiAppHost::UiScreen& screen, const char* title,
+                                                          const char* readout) {
+  namespace fui = freeink::ui;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto& theme = screen.theme();
+  static fui::OptionDialogProps props;
+  props.title = title;
+  props.headline = readout;
+  props.options = nullptr;
+  props.optionCount = 0;
+  props.contentHeight = 0;
+  props.inputMask = fui::InputTouch;
+  props.titleText = theme.smallText;
+  props.titleText.bold = true;
+  props.titleText.align = fui::TextAlign::Center;
+  props.headlineText = theme.titleText;
+  props.headlineText.bold = true;
+  props.headlineText.align = fui::TextAlign::Center;
+  const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
+  props.padding = {innerPadding, innerPadding, innerPadding, innerPadding};
+  props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
+  props.styles = fui::defaultPopupStyles();
+  props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
+  props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
+  props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
+  props.styles.selected = props.styles.normal;
+  props.styles.focused = props.styles.normal;
+  props.styles.active = props.styles.normal;
+  props.styles.disabled = props.styles.normal;
+  return props;
+}
 
 inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::GfxRendererTarget& uiTarget,
                                     const MappedInputManager& mappedInput, const UiSliderDialogSpec& spec) {
@@ -54,14 +89,14 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   const int16_t bandHeight = touch ? 56 : 24;
   const int16_t capLh = screen.target().lineHeight(theme.smallText.font);
   const int16_t sliderH = static_cast<int16_t>(capLh + theme.spaceMd + bandHeight);
-  const int16_t hintsH = touch ? 0 : static_cast<int16_t>(capLh * 2 + theme.spaceSm + theme.spaceMd);
+  const int16_t hintsH = touch ? 0
+                               : static_cast<int16_t>(capLh * 2 + theme.spaceSm + theme.spaceMd +
+                                                      (spec.hintLine3 ? capLh + theme.spaceSm : 0));
 
   // Dialog chrome and slots, styled exactly like OptionPopup: bordered popup
   // panel per theme frame metrics, body-font caption, [-] [+] [Confirm] as
   // one bottom row of dialog buttons ("-"/"+" fire stepAction with -/+1, so
-  // the slider itself stays a bare capsule). Static because the props embed
-  // StyleSets, well past the 256-byte local stack budget; every field is
-  // reassigned each build.
+  // the slider itself stays a bare capsule).
   fui::DialogOption options[3];
   options[0].label = "-";
   options[0].action = spec.stepAction;
@@ -72,31 +107,10 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   options[2].label = tr(STR_CONFIRM);
   options[2].action = spec.okAction;
 
-  static fui::OptionDialogProps props;
-  props.title = spec.title;
-  props.headline = spec.readout;
+  auto& props = sliderDialogChrome(screen, spec.title, spec.readout);
   props.options = touch ? options : nullptr;
   props.optionCount = touch ? 3 : 0;
-  props.inputMask = fui::InputTouch;
-  props.titleText = theme.smallText;
-  props.titleText.bold = true;
-  props.titleText.align = fui::TextAlign::Center;
-  props.headlineText = theme.titleText;
-  props.headlineText.bold = true;
-  props.headlineText.align = fui::TextAlign::Center;
   props.buttonText = theme.bodyText;
-  const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
-  props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};
-  props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
-  // defaultPopupStyles() has no border, so opt in using the per-theme frame metrics.
-  props.styles = fui::defaultPopupStyles();
-  props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-  props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
-  props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
-  props.styles.selected = props.styles.normal;
-  props.styles.focused = props.styles.normal;
-  props.styles.active = props.styles.normal;
-  props.styles.disabled = props.styles.normal;
   props.buttonHeight =
       fui::clampI16(screen.target().lineHeight(theme.bodyText.font) + metrics.optionPopupSelectionVPadding * 2);
   // Square -/+ buttons; Confirm flexes into the remaining row width so its
@@ -133,6 +147,11 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
     if (spec.hintLine2) {
       screen.target().text(fui::Rect{band.x, static_cast<int16_t>(hintY + capLh + theme.spaceSm), band.width, capLh},
                            spec.hintLine2, hint);
+    }
+    if (spec.hintLine3) {
+      screen.target().text(
+          fui::Rect{band.x, static_cast<int16_t>(hintY + (capLh + theme.spaceSm) * 2), band.width, capLh},
+          spec.hintLine3, hint);
     }
   }
 
