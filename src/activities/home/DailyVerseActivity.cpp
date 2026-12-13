@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -31,16 +33,65 @@ constexpr const char* BUILTIN_VERSES[] = {
 
 constexpr int BUILTIN_VERSE_COUNT = static_cast<int>(sizeof(BUILTIN_VERSES) / sizeof(BUILTIN_VERSES[0]));
 
-bool readLineFromFile(HalFile& file, std::string& outLine) {
+template <typename T, typename = void>
+struct HasFileSize : std::false_type {};
+template <typename T>
+struct HasFileSize<T, std::void_t<decltype(std::declval<T&>().fileSize())>> : std::true_type {};
+
+template <typename T, typename = void>
+struct HasSize : std::false_type {};
+template <typename T>
+struct HasSize<T, std::void_t<decltype(std::declval<T&>().size())>> : std::true_type {};
+
+template <typename T>
+uint32_t getHalFileSize(T& file) {
+  if constexpr (HasFileSize<T>::value) {
+    return static_cast<uint32_t>(file.fileSize());
+  } else if constexpr (HasSize<T>::value) {
+    return static_cast<uint32_t>(file.size());
+  } else {
+    if (!file.seek(0) || file.read() < 0) return 0;
+    uint32_t lo = 0;
+    uint32_t hi = 1;
+    constexpr uint32_t MAX_SCAN = 32u * 1024u * 1024u;
+    while (hi < MAX_SCAN) {
+      if (!file.seek(hi) || file.read() < 0) break;
+      lo = hi;
+      hi <<= 1;
+    }
+    while (lo + 1 < hi) {
+      const uint32_t mid = lo + (hi - lo) / 2;
+      if (file.seek(mid) && file.read() >= 0) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    file.seek(0);
+    return lo + 1;
+  }
+}
+
+uint32_t hashUint32(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+bool readLineTracked(HalFile& file, uint32_t& pos, std::string& outLine) {
   outLine.clear();
   bool gotAny = false;
   while (true) {
     const int c = file.read();
     if (c < 0) break;
+    pos++;
     gotAny = true;
     if (c == '\n') break;
     if (c == '\r') continue;
-    if (outLine.size() < 768) {
+    if (outLine.size() < 2560) {
       outLine.push_back(static_cast<char>(c));
     }
   }
@@ -68,28 +119,19 @@ std::string trimStr(const std::string& s) {
 }
 }  // namespace
 
-void DailyVerseActivity::scanSdFile() {
+void DailyVerseActivity::initSource() {
   usingSdFile = false;
-  verseCount = 0;
+  sdFileSize = 0;
+  currentOffset = 0;
+  nextOffset = 0;
 
   HalFile file;
-  if (!Storage.openFileForRead("VRS", BIBLE_FILE_PATH, file)) {
-    verseCount = BUILTIN_VERSE_COUNT;
-    return;
-  }
-
-  std::string line;
-  while (readLineFromFile(file, line)) {
-    if (isVerseLine(line)) {
-      verseCount++;
+  if (Storage.openFileForRead("VRS", BIBLE_FILE_PATH, file)) {
+    sdFileSize = getHalFileSize(file);
+    file.close();
+    if (sdFileSize > 0) {
+      usingSdFile = true;
     }
-  }
-  file.close();
-
-  if (verseCount > 0) {
-    usingSdFile = true;
-  } else {
-    verseCount = BUILTIN_VERSE_COUNT;
   }
 }
 
@@ -114,53 +156,162 @@ void DailyVerseActivity::parseLine(const std::string& line) {
   }
 }
 
-void DailyVerseActivity::loadVerse(int index) {
-  if (verseCount <= 0) return;
-  currentIndex = ((index % verseCount) + verseCount) % verseCount;
+void DailyVerseActivity::loadBuiltinVerse(int index) {
+  builtinIndex = ((index % BUILTIN_VERSE_COUNT) + BUILTIN_VERSE_COUNT) % BUILTIN_VERSE_COUNT;
+  parseLine(BUILTIN_VERSES[builtinIndex]);
+}
 
-  if (!usingSdFile) {
-    parseLine(BUILTIN_VERSES[currentIndex]);
-    return;
-  }
+bool DailyVerseActivity::loadSdVerseAt(uint32_t offset, bool alignToNextLine) {
+  if (!usingSdFile || sdFileSize == 0) return false;
 
   HalFile file;
   if (!Storage.openFileForRead("VRS", BIBLE_FILE_PATH, file)) {
     usingSdFile = false;
-    verseCount = BUILTIN_VERSE_COUNT;
-    currentIndex = currentIndex % verseCount;
-    parseLine(BUILTIN_VERSES[currentIndex]);
+    loadBuiltinVerse(builtinIndex);
+    return false;
+  }
+
+  if (offset >= sdFileSize) {
+    offset = 0;
+    alignToNextLine = false;
+  }
+
+  bool wrapped = false;
+  std::string line;
+
+  for (int pass = 0; pass < 2; ++pass) {
+    uint32_t pos = offset;
+    if (!file.seek(pos)) {
+      file.close();
+      return false;
+    }
+
+    if (alignToNextLine && pos > 0) {
+      while (true) {
+        const int c = file.read();
+        if (c < 0) {
+          pos = sdFileSize;
+          break;
+        }
+        pos++;
+        if (c == '\n') break;
+      }
+    }
+
+    while (true) {
+      const uint32_t lineStart = pos;
+      if (!readLineTracked(file, pos, line)) break;
+      if (isVerseLine(line)) {
+        currentOffset = lineStart;
+        nextOffset = (pos < sdFileSize) ? pos : 0;
+        parseLine(line);
+        file.close();
+        return true;
+      }
+    }
+
+    if (wrapped || offset == 0) break;
+    wrapped = true;
+    offset = 0;
+    alignToNextLine = false;
+  }
+
+  file.close();
+  return false;
+}
+
+void DailyVerseActivity::loadSdPrevVerse() {
+  if (!usingSdFile || sdFileSize == 0) return;
+
+  HalFile file;
+  if (!Storage.openFileForRead("VRS", BIBLE_FILE_PATH, file)) {
+    usingSdFile = false;
+    loadBuiltinVerse(builtinIndex);
     return;
   }
 
+  const uint32_t targetEnd = (currentOffset > 0) ? currentOffset : sdFileSize;
+  constexpr uint32_t WINDOW_STEPS[] = {3072, 8192, 16384};
+
+  uint32_t foundStart = 0;
+  bool found = false;
   std::string line;
-  int seen = 0;
-  while (readLineFromFile(file, line)) {
-    if (!isVerseLine(line)) continue;
-    if (seen == currentIndex) {
-      parseLine(line);
-      break;
+
+  for (uint32_t window : WINDOW_STEPS) {
+    const uint32_t start = (targetEnd > window) ? (targetEnd - window) : 0;
+    uint32_t pos = start;
+    if (!file.seek(pos)) break;
+
+    if (start > 0) {
+      while (pos < targetEnd) {
+        const int c = file.read();
+        if (c < 0) break;
+        pos++;
+        if (c == '\n') break;
+      }
     }
-    seen++;
+
+    while (pos < targetEnd) {
+      const uint32_t lineStart = pos;
+      if (!readLineTracked(file, pos, line)) break;
+      if (lineStart < targetEnd && isVerseLine(line)) {
+        foundStart = lineStart;
+        found = true;
+      }
+    }
+
+    if (found || start == 0) break;
   }
+
   file.close();
+
+  if (found) {
+    loadSdVerseAt(foundStart, false);
+  } else {
+    loadSdVerseAt(0, false);
+  }
+}
+
+void DailyVerseActivity::loadSdRandomVerse() {
+  if (!usingSdFile || sdFileSize == 0) return;
+  const uint32_t rnd = esp_random() % sdFileSize;
+  if (!loadSdVerseAt(rnd, rnd > 0)) {
+    usingSdFile = false;
+    loadBuiltinVerse(builtinIndex);
+  }
 }
 
 void DailyVerseActivity::selectInitialVerse() {
-  if (verseCount <= 0) return;
   time_t now = time(nullptr);
   struct tm timeinfo{};
   localtime_r(&now, &timeinfo);
+  const bool hasValidDate = (timeinfo.tm_year + 1900 >= 2024);
 
-  if (timeinfo.tm_year + 1900 >= 2024) {
-    loadVerse(timeinfo.tm_yday % verseCount);
+  if (usingSdFile && sdFileSize > 0) {
+    uint32_t offset = 0;
+    if (hasValidDate) {
+      const uint32_t daySeed =
+          static_cast<uint32_t>(timeinfo.tm_year + 1900) * 512u + static_cast<uint32_t>(timeinfo.tm_yday);
+      offset = hashUint32(daySeed) % sdFileSize;
+    } else {
+      offset = esp_random() % sdFileSize;
+    }
+    if (loadSdVerseAt(offset, offset > 0)) {
+      return;
+    }
+    usingSdFile = false;
+  }
+
+  if (hasValidDate) {
+    loadBuiltinVerse(timeinfo.tm_yday % BUILTIN_VERSE_COUNT);
   } else {
-    loadVerse(static_cast<int>(esp_random() % static_cast<uint32_t>(verseCount)));
+    loadBuiltinVerse(static_cast<int>(esp_random() % static_cast<uint32_t>(BUILTIN_VERSE_COUNT)));
   }
 }
 
 void DailyVerseActivity::onEnter() {
   Activity::onEnter();
-  scanSdFile();
+  initSource();
   selectInitialVerse();
   requestUpdate();
 }
@@ -171,28 +322,38 @@ void DailyVerseActivity::loop() {
     return;
   }
 
-  if (verseCount <= 1) return;
-
   if (mappedInput.wasReleased(MappedInputManager::Button::Left) ||
       mappedInput.wasReleased(MappedInputManager::Button::Up)) {
-    loadVerse(currentIndex - 1);
+    if (usingSdFile) {
+      loadSdPrevVerse();
+    } else {
+      loadBuiltinVerse(builtinIndex - 1);
+    }
     requestUpdate();
     return;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Right) ||
       mappedInput.wasReleased(MappedInputManager::Button::Down)) {
-    loadVerse(currentIndex + 1);
+    if (usingSdFile) {
+      loadSdVerseAt(nextOffset, false);
+    } else {
+      loadBuiltinVerse(builtinIndex + 1);
+    }
     requestUpdate();
     return;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    int nextIdx = static_cast<int>(esp_random() % static_cast<uint32_t>(verseCount));
-    if (nextIdx == currentIndex) {
-      nextIdx = (currentIndex + 1) % verseCount;
+    if (usingSdFile) {
+      loadSdRandomVerse();
+    } else {
+      int nextIdx = static_cast<int>(esp_random() % static_cast<uint32_t>(BUILTIN_VERSE_COUNT));
+      if (nextIdx == builtinIndex) {
+        nextIdx = (builtinIndex + 1) % BUILTIN_VERSE_COUNT;
+      }
+      loadBuiltinVerse(nextIdx);
     }
-    loadVerse(nextIdx);
     requestUpdate();
   }
 }
@@ -213,15 +374,22 @@ void DailyVerseActivity::render(RenderLock&&) {
   int y = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing * 2;
   const int maxY = pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing;
 
+  const bool isLongVerse = (currentText1.size() + currentText2.size()) > 550;
+  const int primaryFont = isLongVerse ? UI_10_FONT_ID : UI_12_FONT_ID;
   const int smallLineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-  const int bodyLineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const int bodyLineHeight = renderer.getLineHeight(primaryFont);
 
-  char headerBuf[32];
-  snprintf(headerBuf, sizeof(headerBuf), "%d / %d", currentIndex + 1, verseCount);
-  std::string refLine = headerBuf;
-  if (!currentRef.empty()) {
-    refLine += "  |  ";
-    refLine += currentRef;
+  std::string refLine;
+  if (usingSdFile) {
+    refLine = currentRef.empty() ? "Bible" : currentRef;
+  } else {
+    char headerBuf[32];
+    snprintf(headerBuf, sizeof(headerBuf), "%d / %d", builtinIndex + 1, BUILTIN_VERSE_COUNT);
+    refLine = headerBuf;
+    if (!currentRef.empty()) {
+      refLine += "  |  ";
+      refLine += currentRef;
+    }
   }
 
   auto refLines = renderer.wrappedText(UI_10_FONT_ID, refLine.c_str(), contentWidth, 2);
@@ -234,17 +402,17 @@ void DailyVerseActivity::render(RenderLock&&) {
   y += metrics.verticalSpacing * 2;
 
   if (!currentText1.empty()) {
-    auto lines1 = renderer.wrappedText(UI_12_FONT_ID, currentText1.c_str(), contentWidth, 14);
+    auto lines1 = renderer.wrappedText(primaryFont, currentText1.c_str(), contentWidth, 16);
     for (const auto& line : lines1) {
       if (y + bodyLineHeight > maxY) break;
-      renderer.drawText(UI_12_FONT_ID, x, y, line.c_str());
+      renderer.drawText(primaryFont, x, y, line.c_str());
       y += bodyLineHeight;
     }
   }
 
   if (!currentText2.empty()) {
     y += metrics.verticalSpacing * 2;
-    auto lines2 = renderer.wrappedText(UI_10_FONT_ID, currentText2.c_str(), contentWidth, 10);
+    auto lines2 = renderer.wrappedText(UI_10_FONT_ID, currentText2.c_str(), contentWidth, 12);
     for (const auto& line : lines2) {
       if (y + smallLineHeight > maxY) break;
       renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
