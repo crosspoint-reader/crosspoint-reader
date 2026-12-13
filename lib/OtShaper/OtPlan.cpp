@@ -14,6 +14,7 @@ constexpr uint32_t SCRIPT_TAGS[][3] = {
     {tag("ory3"), tag("ory2"), tag("orya")}, {tag("tml3"), tag("tml2"), tag("taml")},
     {tag("tel3"), tag("tel2"), tag("telu")}, {tag("knd3"), tag("knd2"), tag("knda")},
     {tag("mlm3"), tag("mlm2"), tag("mlym")}, {tag("sinh"), 0, 0},
+    {tag("thai"), 0, 0},
 };
 
 // Binary search in a RecordList (count, then tag + offset records), as
