@@ -9,6 +9,8 @@
 
 #include <algorithm>
 
+#include "BookEnd.h"
+
 namespace {
 uint32_t readLe32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
@@ -36,8 +38,11 @@ int loadBookProgress(const std::string& path) {
     if (epub->getSpineItemsCount() <= 0 || epub->getBookSize() == 0) return -1;
     if (spine == epub->getSpineItemsCount()) return 100;
     if (spine > epub->getSpineItemsCount()) return -1;
-    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page) / total, 0.0f, 1.0f) : 0;
-    return std::clamp(static_cast<int>(epub->calculateProgress(spine, fraction) * 100 + 0.5f), 0, 100);
+    const bool pageKnown = total > 0 && page != UINT16_MAX;
+    // Measured at the end of the saved page, like the reader's status bar. 100 only from the
+    // end-of-book position (spine == spine count): the cached layout may no longer match the reader's.
+    const float fraction = pageKnown ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
+    return bookPercentAtPageEnd(epub->calculateProgress(spine, fraction), false);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
