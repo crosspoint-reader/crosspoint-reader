@@ -63,6 +63,7 @@ scriptGroups:
   - {tag: chinese, label: Chinese}
   - {tag: cherokee, label: Cherokee}
   - {tag: tifinagh, label: Tifinagh}
+  - {tag: thai, label: Thai}
 
 families:
   # ── Serif ──────────────────────────────────────────────────────────────
@@ -776,3 +777,25 @@ families:
     styles:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf"}
       bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf"}
+
+# ── Thai ───────────────────────────────────────────────────────────────
+
+  - name: Sarabun
+    description: "Thai looped sans-serif for comfortable book reading (Thai, Latin)"
+    scripts: [thai, latin]
+    intervals: (0x0E00-0x0E7F),latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Regular.ttf"}
+      bold:       {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Bold.ttf"}
+      italic:     {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Italic.ttf"}
+      bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-BoldItalic.ttf"}
+
+  - name: NotoSansThai
+    description: "Clean loopless Thai sans-serif for UI and reading (Thai, Latin)"
+    scripts: [thai, latin]
+    intervals: (0x0E00-0x0E7F),latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Bold.ttf"}
