@@ -53,44 +53,41 @@ void UiTabListActivity::tabActionTrampoline(const fui::ActionEvent& event, void*
   self->onTabAction(event.value);
 }
 
-void UiTabListActivity::loop() {
-  if (handleTabBarSwipe()) return;
-  // Buttons re-follow the active tab after a manual swipe scroll of the tab window.
-  // Done here rather than in navigateButtons() so overrides (Library) get it too.
-  // Under the render lock: buildTabBar() computes and stores the window there,
-  // and an interleaved store from either side would lose the other's update.
-  {
-    RenderLock lock;
-    if (tabWindowManualFor >= 0 && (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
-                                    mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
-      tabWindowManualFor = -1;
-    }
-  }
-  UiListActivity::loop();
-}
+void UiTabListActivity::loop() { UiListActivity::loop(); }
 
-bool UiTabListActivity::handleTabBarSwipe() {
-  // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
+bool UiTabListActivity::handleBandInput() {
+  // A modal popup owns the input until it closes; the bar underneath must not move.
+  if (modalInputActive()) return false;
   // An edge (back) gesture belongs to navigation, not to tab scrolling.
   if (mappedInput.wasBackGesture()) return false;
-  // Geometry and window state are written by buildTabBar() on the render task;
-  // read and update them under the render lock so neither side can act on (or
-  // overwrite) the other's half-updated view.
-  RenderLock lock;
-  if (tabBandBottom <= tabBandTop || tabVisibleCount >= tabTotalCount) return false;
-  const auto swipe = mappedInput.wasSwipe();
-  if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
-  int sx = 0;
-  int sy = 0;
+  // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
+  // Geometry and window state are shared with buildTabBar() on the render task
+  // (see TabWindow): every read-modify-write runs under the render lock.
+  TabWindow window;
   int ex = 0;
-  int ey = 0;
-  if (!mappedInput.decodeSwipe(sx, sy, ex, ey) || sy < tabBandTop || sy >= tabBandBottom) return false;
-  const int next =
-      tabwindow::swipeScroll(tabFirstVisible.load(), ex - sx, tabSlotWidth, tabVisibleCount, tabTotalCount);
-  if (next != tabFirstVisible.load()) {
-    tabFirstVisible.store(next);
-    tabWindowManualFor.store(activeTab());
-    requestUpdate();
+  int sx = 0;
+  {
+    RenderLock lock;
+    window = tabWindow;
+    if (window.bandBottom <= window.bandTop || window.visibleCount >= window.totalCount) return false;
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
+    int sy = 0;
+    int ey = 0;
+    if (!mappedInput.decodeSwipe(sx, sy, ex, ey) || sy < window.bandTop || sy >= window.bandBottom) return false;
+  }
+  // The touch-down that began the swipe reached a tab pill; route its release
+  // as off-target so no pill keeps the pressed style once the window moves.
+  routeListTouch();
+  {
+    RenderLock lock;
+    const int next = tabwindow::swipeScroll(tabWindow.first, ex - sx, tabWindow.slotWidth, tabWindow.visibleCount,
+                                            tabWindow.totalCount);
+    if (next != tabWindow.first) {
+      tabWindow.first = next;
+      tabWindow.manualFor = activeTab();
+      requestUpdate();
+    }
   }
   return true;
 }
@@ -193,15 +190,17 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     // hint gutter in landscape), so capacity must be measured there too.
     const int slotsWidth = screen.contentRect().width - 2 * side;
     count = visibleTabCount(total, slotMin, slotsWidth);
-    // A swipe-scrolled window stays put (even with the active tab out of view) until the active tab changes or a
-    // button moves the selection.
-    if (tabWindowManualFor >= 0 && tabWindowManualFor != activeTab()) tabWindowManualFor = -1;
-    tabFirstVisible = tabWindowManualFor >= 0 ? tabwindow::clampFirst(tabFirstVisible, count, total)
-                                              : scrollTabWindow(tabFirstVisible, count, total, activeTab());
-    tabTotalCount = total;
-    tabVisibleCount = count;
-    tabSlotWidth = count > 0 ? slotsWidth / count : 0;
-    first = tabFirstVisible;
+    // The one place the manual window ends: when the active tab moved since
+    // the swipe placed the window, follow the active tab again. Buttons,
+    // taps and programmatic switches all change activeTab(), so none of them
+    // needs its own reset.
+    if (tabWindow.manualFor >= 0 && tabWindow.manualFor != activeTab()) tabWindow.manualFor = -1;
+    tabWindow.first = tabWindow.manualFor >= 0 ? tabwindow::clampFirst(tabWindow.first, count, total)
+                                               : scrollTabWindow(tabWindow.first, count, total, activeTab());
+    tabWindow.totalCount = total;
+    tabWindow.visibleCount = count;
+    tabWindow.slotWidth = count > 0 ? slotsWidth / count : 0;
+    first = tabWindow.first;
   }
   for (int i = 0; i < count; i++) {
     const int tab = first + i;
@@ -257,8 +256,8 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   tabProps.tabStyles = tabStyles;
   const fui::Rect contentTabRect = screen.takeTop(tabBand);
   const fui::Rect frameRect = screen.frame().screen();
-  tabBandTop = contentTabRect.y;
-  tabBandBottom = contentTabRect.y + contentTabRect.height;
+  tabWindow.bandTop = contentTabRect.y;
+  tabWindow.bandBottom = contentTabRect.y + contentTabRect.height;
   const fui::Rect safeRect = screen.frame().safeRect();
   // The tab background reaches the display edges, but stops before the button labels.
   const fui::Rect tabRect{static_cast<int16_t>(contentTabRect.x - safeRect.x), contentTabRect.y,

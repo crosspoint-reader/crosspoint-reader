@@ -44,6 +44,13 @@ class UiTabListActivity : public UiListActivity {
   // The two tab screens disagree on press-vs-release and Back semantics, so
   // there is no shared default.
   bool handleButtons() override = 0;
+  // True while a modal (option popup) owns the input; a tab-band swipe must
+  // not scroll the bar underneath it.
+  virtual bool modalInputActive() const { return false; }
+  // A horizontal swipe that starts on the tab band scrolls the visible tab
+  // window; true when consumed. Runs after modal input and before button and
+  // list-touch routing, so it never takes input away from them.
+  bool handleBandInput() override;
 
   // --- ring plumbing ---------------------------------------------------------
   freeink::ui::ListNav& activeNav() override;
@@ -77,21 +84,22 @@ class UiTabListActivity : public UiListActivity {
   // with more tabs (Settings) keep the default of 0 (fill the slot).
   int16_t tabPillMaxPad = 0;
 
-  // Written by the loop task (swipes, button navigation) and read/written by the
-  // render task (buildTabBar), so they are atomic like the reader overlay state.
-  // First tab shown while the tab bar scrolls horizontally (labels wider than the screen).
-  std::atomic<int> tabFirstVisible{0};
-  // Active tab when the window was last scrolled by a swipe (-1 = follow the active tab).
-  std::atomic<int> tabWindowManualFor{-1};
-  // Geometry of the last tab-bar build, for swipe hit-testing.
-  int tabBandTop = 0;
-  int tabBandBottom = 0;
-  int tabSlotWidth = 0;
-  int tabVisibleCount = 0;
-  int tabTotalCount = 0;
+  // Horizontal window of the tab bar while the labels do not fit.
+  //
+  // Shared between the loop task (swipe scrolling) and the render task
+  // (buildTabBar lays the band out). Access is serialized with the render
+  // mutex: the render task holds it while it builds, the loop task takes a
+  // RenderLock for every read-modify-write. Nothing else may touch these.
+  struct TabWindow {
+    int first = 0;       // first tab shown
+    int manualFor = -1;  // active tab when a swipe placed the window; -1 = follow the active tab
+    int bandTop = 0;     // geometry of the last build, for swipe hit-testing
+    int bandBottom = 0;
+    int slotWidth = 0;
+    int visibleCount = 0;
+    int totalCount = 0;
+  } tabWindow;
 
  private:
-  // A horizontal swipe starting on the tab band scrolls the visible tab window; true when consumed.
-  bool handleTabBarSwipe();
   static void tabActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 };
