@@ -56,6 +56,10 @@ struct Transfer {
   const freeink::SecureHttpClient* client = nullptr;
   int status = 0;    // last HTTP status
   size_t total = 0;  // whole-resource size when the server reported it
+  // Counts requests so the sink can refuse a body that arrived through a
+  // redirect while a prefix is held (see http_resume::PrefixTracker).
+  http_resume::PrefixTracker* tracker = nullptr;
+  bool redirectRestart = false;  // sink refused a redirected chunk; restart from zero
 };
 
 // All HTTP(S) fetches go through wolfSSL (the firmware's only TLS stack: it
@@ -79,6 +83,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
       [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
         if (clientOut) *clientOut = &http;
         answeredBySameOrigin = sameOrigin;
+        if (transfer && transfer->tracker) http_resume::noteRequest(*transfer->tracker);
         applyCommonClientSetup(http);
         if (transfer) {
           // The validator belongs to the entity, not the origin: it goes to
@@ -312,9 +317,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   // fetchResumable hides response headers, but the client it configures is
   // alive while its body reaches the sink, so read Content-Disposition there.
+  http_resume::PrefixTracker tracker;
+  Transfer transfer;
+  transfer.tracker = &tracker;
   freeink::SecureHttpClient* client = nullptr;
   freeink::FetchSink sink;
-  sink.write = [&file, &client, &url](const uint8_t* data, size_t len) {
+  sink.write = [&file, &client, &url, &tracker](const uint8_t* data, size_t len) {
+    if (!http_resume::acceptChunk(tracker)) return false;
     if (client) {
       std::string value = client->getCombinedHeader("content-disposition");
       // A resumed 206 may omit it; a 200 restart replaces the discarded response.
@@ -325,7 +334,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     return file.write(data, len) == len;
   };
   // Reopening for write truncates: the server restarted the body from byte 0.
-  sink.rewind = [&file, &partPath] {
+  sink.rewind = [&file, &partPath, &tracker] {
+    http_resume::noteRewind(tracker);
     file.close();
     return Storage.openFileForWrite("HTTP", partPath.c_str(), file);
   };
@@ -333,7 +343,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 
   size_t downloaded = 0;
   const DownloadError result = runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded,
-                                            downgradeRedirectsToHttp, nullptr, &client);
+                                            downgradeRedirectsToHttp, &transfer, &client);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   if (file.isOpen()) file.close();
@@ -373,6 +383,7 @@ struct ResumeContext {
   std::string metaPath;
   HalFile file;
   http_resume::Meta meta;
+  http_resume::PrefixTracker tracker;
   uint32_t urlHash = 0;
   uint32_t crc = 0;
   size_t sinceSync = 0;
@@ -480,6 +491,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   Transfer transfer;
   freeink::FetchSink sink;
   sink.write = [c, &transfer, &options, &url](const uint8_t* data, size_t len) {
+    if (!http_resume::acceptChunk(c->tracker)) {
+      transfer.redirectRestart = true;
+      return false;
+    }
     if (c->cdCapturePending) {
       c->cdCapturePending = false;
       if (transfer.client) {
@@ -533,6 +548,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   // The server ignored Range (or the If-Range validator no longer matches) and
   // sends the whole body: truncate and describe the new entity before byte 0.
   sink.rewind = [c] {
+    http_resume::noteRewind(c->tracker);
     closeFile(c->file);
     if (!Storage.openFileForWrite("HTTP", c->partPath.c_str(), c->file)) {
       c->fileError = true;
@@ -546,12 +562,13 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
   };
   sink.progress = progress;
 
-  // At most two requests: a ranged one and, if the server cannot satisfy it, a
-  // full one.
+  // At most three requests: a ranged one, a full restart when the server
+  // cannot satisfy it (416) or the body arrived through a redirect, and one
+  // more should that restart itself need the same treatment.
   DownloadError result = HTTP_ERROR;
   size_t size = 0;
   bool alreadyComplete = false;
-  for (int attempt = 0; attempt < 2; ++attempt) {
+  for (int attempt = 0; attempt < 3; ++attempt) {
     const http_resume::RequestPlan plan = http_resume::planRequest(local);
     c->crc = 0;
     c->sinceSync = 0;
@@ -577,6 +594,9 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
     transfer = Transfer{};
     transfer.startOffset = resuming ? static_cast<size_t>(plan.offset) : 0;
     transfer.ifRange = resuming ? c->meta.validator : "";
+    c->tracker = http_resume::PrefixTracker{};
+    c->tracker.prefixHeld = resuming;
+    transfer.tracker = &c->tracker;
 
     size_t downloaded = 0;
     result = runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded,
@@ -585,6 +605,16 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFileResumable(
     closeFile(c->file);
     size = downloaded;
 
+    if (transfer.redirectRestart) {
+      // The body arrived through a redirect while a prefix was held: it may be
+      // a different resource spliced onto those bytes. Discard everything and
+      // take the whole body from whichever resource answers now.
+      LOG_INF("HTTP", "Redirect while resuming, restarting from zero");
+      discardPartial(*c);
+      local.partSize = 0;
+      local.metaValid = false;
+      continue;
+    }
     if (resuming && transfer.status == 416) {
       // Range not satisfiable. If the sidecar says the part is the whole entity
       // (a rename failed last time) finish it; otherwise start over.

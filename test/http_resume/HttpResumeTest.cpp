@@ -167,6 +167,57 @@ TEST(HttpResumeMeta, PersistedServerFilenameRoundTrips) {
   EXPECT_STREQ(parsed.serverFilename, longest.c_str());
 }
 
+// --- Prefix tracker (redirect binding) ---
+
+TEST(HttpResumePrefix, DirectResumeAcceptsChunks) {
+  PrefixTracker tracker;
+  tracker.prefixHeld = true;  // cross-session prefix
+  noteRequest(tracker);
+  EXPECT_TRUE(acceptChunk(tracker));
+  EXPECT_TRUE(acceptChunk(tracker));
+}
+
+TEST(HttpResumePrefix, RedirectBeforeResumedBodyRejects) {
+  // The start URL now redirects to a different same-length resource carrying
+  // the same validator: its tail must not be spliced onto the saved prefix.
+  PrefixTracker tracker;
+  tracker.prefixHeld = true;
+  noteRequest(tracker);  // request to the start URL (answered with a redirect)
+  noteRequest(tracker);  // request to the redirect target (206 from the new resource)
+  EXPECT_FALSE(acceptChunk(tracker));
+}
+
+TEST(HttpResumePrefix, FreshBodyThroughRedirectAccepts) {
+  PrefixTracker tracker;
+  noteRequest(tracker);
+  noteRequest(tracker);  // redirect, but nothing held yet
+  EXPECT_TRUE(acceptChunk(tracker));
+}
+
+TEST(HttpResumePrefix, DropRetryAcceptsButRedirectRetryRejects) {
+  PrefixTracker tracker;
+  noteRequest(tracker);
+  noteRequest(tracker);  // fresh body via redirect
+  EXPECT_TRUE(acceptChunk(tracker));
+  noteRequest(tracker);  // drop-retry goes straight to the answering URL
+  EXPECT_TRUE(acceptChunk(tracker));
+  // The answering URL now redirects elsewhere mid-transfer: refuse the tail.
+  noteRequest(tracker);
+  noteRequest(tracker);
+  EXPECT_FALSE(acceptChunk(tracker));
+}
+
+TEST(HttpResumePrefix, RewindAcceptsWholeBodyAfterRedirect) {
+  // A 200 restart discards the prefix, so its body is accepted even when it
+  // arrived through a redirect.
+  PrefixTracker tracker;
+  tracker.prefixHeld = true;
+  noteRequest(tracker);
+  noteRequest(tracker);
+  noteRewind(tracker);
+  EXPECT_TRUE(acceptChunk(tracker));
+}
+
 // --- Request planning ---
 
 TEST(HttpResumePlan, NoPartFileStartsFresh) {

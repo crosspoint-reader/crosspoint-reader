@@ -72,6 +72,32 @@ RequestPlan planRequest(const LocalState& local);
 // if any). With If-Range sent, a changed entity would have answered 200, not 416.
 bool partIsComplete(uint64_t partSize, uint64_t metaTotal, uint64_t expectedSize);
 
+// Tracks requests vs. response bodies within one transfer so HttpDownloader
+// can refuse a body that followed a redirect while a prefix is held.
+// fetchResumable keeps sending Range across redirects, so a 206 arriving
+// after a redirect may belong to a different resource than the prefix already
+// held, even when the validator and total coincide. The configure callback
+// cannot see the client URL, but it runs once per request: a redirect shows
+// up as more than one new request since the last accepted chunk. A retry
+// whose previous attempt dropped before any body byte looks the same, so it
+// also triggers a restart from zero — wasteful, but never a splice.
+struct PrefixTracker {
+  int requests = 0;             // requests issued (one per configure call)
+  int requestsAtLastChunk = 0;  // request count when the last chunk was accepted
+  bool prefixHeld = false;      // sink holds bytes from an earlier response/transfer
+};
+
+void noteRequest(PrefixTracker& tracker);
+
+// True when a chunk may be appended to the held bytes. False means a redirect
+// intervened since those bytes arrived: the caller must discard the prefix
+// and restart from zero rather than splice two resources together.
+bool acceptChunk(PrefixTracker& tracker);
+
+// The sink was rewound (server sent a whole 200): held bytes are gone, so the
+// next chunk starts a fresh entity regardless of intervening redirects.
+void noteRewind(PrefixTracker& tracker);
+
 enum class Verdict : uint8_t {
   Ok,
   Empty,         // nothing received

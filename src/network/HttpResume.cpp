@@ -148,6 +148,23 @@ void copyServerFilename(char* out, size_t outSize, const char* value) {
   out[len] = '\0';
 }
 
+void noteRequest(PrefixTracker& tracker) { ++tracker.requests; }
+
+bool acceptChunk(PrefixTracker& tracker) {
+  // More than one new request since the last accepted chunk means at least one
+  // request in between ended without a body (a redirect hop): the response
+  // this chunk belongs to may be a different resource than the held prefix.
+  if (tracker.prefixHeld && tracker.requests > tracker.requestsAtLastChunk + 1) return false;
+  tracker.requestsAtLastChunk = tracker.requests;
+  tracker.prefixHeld = true;
+  return true;
+}
+
+void noteRewind(PrefixTracker& tracker) {
+  tracker.requestsAtLastChunk = tracker.requests;
+  tracker.prefixHeld = false;
+}
+
 RequestPlan planRequest(const LocalState& local) {
   RequestPlan plan;
   plan.knownTotal = local.expectedSize;
