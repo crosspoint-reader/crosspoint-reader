@@ -1,0 +1,47 @@
+name: Build Thai SD Card Fonts
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-thai-fonts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install font tools
+        run: pip install freetype-py fonttools pyyaml
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfreetype6-dev
+
+      - name: Filter config to Thai fonts only
+        run: |
+          python3 -c '
+          import yaml
+          p = "lib/EpdFont/scripts/sd-fonts.yaml"
+          data = yaml.safe_load(open(p, encoding="utf-8"))
+          data["families"] = [f for f in data["families"] if f["name"] in ("Sarabun", "NotoSansThai")]
+          yaml.safe_dump(data, open(p, "w", encoding="utf-8"), sort_keys=False, allow_unicode=True)
+          '
+
+      - name: Build Thai SD card fonts
+        run: python3 lib/EpdFont/scripts/build-sd-fonts.py --clean --verbose -j 1
+
+      - name: Collect .cpfont files
+        run: |
+          mkdir -p dist
+          find lib/EpdFont/scripts/output -name '*.cpfont' -exec cp {} dist/ \;
+
+      - name: Upload Thai fonts
+        uses: actions/upload-artifact@v4
+        with:
+          name: thai-sd-fonts
+          path: dist/*.cpfont
