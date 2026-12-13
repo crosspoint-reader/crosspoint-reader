@@ -16,7 +16,10 @@ class HalFile {
  public:
   HalFile() = default;
   HalFile(HalFile&& other) noexcept
-      : mode_(other.mode_), content_(other.content_), pos_(other.pos_), entries_(std::move(other.entries_)),
+      : mode_(other.mode_),
+        content_(other.content_),
+        pos_(other.pos_),
+        entries_(std::move(other.entries_)),
         name_(std::move(other.name_)) {
     other.mode_ = Mode::None;
     other.content_ = nullptr;
