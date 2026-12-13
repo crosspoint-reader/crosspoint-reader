@@ -63,12 +63,11 @@ bool UiTabListActivity::handleBandInput() {
   // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
   // Geometry and window state are shared with buildTabBar() on the render task
   // (see TabWindow): every read-modify-write runs under the render lock.
-  TabWindow window;
   int ex = 0;
   int sx = 0;
   {
     RenderLock lock;
-    window = tabWindow;
+    const TabWindow window = tabWindow;
     if (window.bandBottom <= window.bandTop || window.visibleCount >= window.totalCount) return false;
     const auto swipe = mappedInput.wasSwipe();
     if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
@@ -153,7 +152,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   fui::TabItem tabs[MAX_TABS];
   fui::TabBarProps tabProps;
   int first = 0;  // first tab of the window that fits, set below
-  int count = total;
+  int count;
   tabProps.action = ACTION_TAB;
   tabProps.inputMask = fui::InputTouch;
   // Pill shape and label size are theme-driven. Lyra uses equal-width slots
