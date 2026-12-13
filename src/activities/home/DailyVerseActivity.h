@@ -1,19 +1,25 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "activities/Activity.h"
 
 class DailyVerseActivity final : public Activity {
-  int verseCount = 0;
-  int currentIndex = 0;
+  uint32_t sdFileSize = 0;
+  uint32_t currentOffset = 0;
+  uint32_t nextOffset = 0;
+  int builtinIndex = 0;
   bool usingSdFile = false;
   std::string currentRef;
   std::string currentText1;
   std::string currentText2;
 
-  void scanSdFile();
-  void loadVerse(int index);
+  void initSource();
+  void loadBuiltinVerse(int index);
+  bool loadSdVerseAt(uint32_t offset, bool alignToNextLine);
+  void loadSdPrevVerse();
+  void loadSdRandomVerse();
   void parseLine(const std::string& line);
   void selectInitialVerse();
 
