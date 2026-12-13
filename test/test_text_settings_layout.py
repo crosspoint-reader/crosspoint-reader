@@ -58,6 +58,7 @@ harness = r"""
 #include <builtinFonts/ubuntu_10_regular.h>
 #include <builtinFonts/ubuntu_12_regular.h>
 #include <components/themes/lyra/LyraTheme.h>
+#include <activities/TabWindow.h>
 #include <components/themes/roundedraff/RoundedRaffTheme.h>
 #include <algorithm>
 #include <array>
@@ -108,8 +109,16 @@ namespace textsettings {
   struct PreviewLayout {};
 """ + preview_caption + r"""
 }
+using tabwindow::clampFirst;
+using tabwindow::scrollTabWindow;
+using tabwindow::visibleTabCount;
+constexpr int kTabLabelPad = 12;
 struct UiTabListActivity {
   struct { bool touch = false; bool hasTouch() const { return touch; } } mappedInput;
+  struct TabWindow {
+    int first = 0, manualFor = -1, bandTop = 0, bandBottom = 0;
+    int slotWidth = 0, visibleCount = 0, totalCount = 0;
+  } tabWindow;
   int tabPillMaxPad = 0, selected = 0;
   int tabCount() const { return 4; }
   const char* tabLabel(int index) const {
