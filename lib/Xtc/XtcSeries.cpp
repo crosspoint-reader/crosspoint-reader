@@ -165,6 +165,12 @@ bool XtcSeries::load() {
   }
 
   if (headerOnly) {
+    // The header-only table holds no offsets and nothing reads it before the
+    // fallback replaces it; release it first so the fallback pool and the
+    // second table never coexist with it.
+    lineOffsets.reset();
+    lineOffsetTable = nullptr;
+    lineOffsetCount = 0;
     HalFile file;
     if (!writeNaturalOrderList() || !Storage.openFileForRead("XTS", listPath, file) || !indexList(file, headerOnly)) {
       return false;
