@@ -33,6 +33,9 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#if FREEINK_CAP_TOUCH
+#include "TapZonesSettingsActivity.h"
+#endif
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
@@ -134,6 +137,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
+#if FREEINK_CAP_TOUCH
+  if (BoardConfig::hasTouch()) addAction(SettingsSection::Reader, StrId::STR_TAP_ZONES, SettingAction::TapZones);
+#endif
   if (section == SettingsSection::Controls) {
     // Remapping assigns four roles to four distinct physical front keys.
     const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
@@ -401,6 +407,17 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#if FREEINK_CAP_TOUCH
+      case SettingAction::TapZones: {
+        auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput);
+        if (!activity) {
+          LOG_ERR("SET", "OOM: Tap zones settings");
+          return;
+        }
+        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        return;
+      }
+#endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
         break;

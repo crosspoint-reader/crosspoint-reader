@@ -132,6 +132,14 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     doc["keyboardLayouts"] = keyboardLayouts;
   }
 
+#if FREEINK_CAP_TOUCH
+  // Not in SettingsList: edited by TapZonesSettingsActivity. Omitted while default.
+  if (!tap_zones::isDefault(tapZones.data())) {
+    JsonArray zones = doc["tapZones"].to<JsonArray>();
+    for (const uint8_t cell : tapZones) zones.add(cell);
+  }
+#endif
+
   bleturner::writeJson(ble, doc);
 }
 
@@ -322,6 +330,25 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (doc["keyboardLayouts"].is<uint16_t>()) {
     keyboardLayouts = doc["keyboardLayouts"].as<uint16_t>();
   }
+
+#if FREEINK_CAP_TOUCH
+  tap_zones::reset(tapZones.data());
+  if (doc["tapZones"].is<JsonArrayConst>()) {
+    const JsonArrayConst zones = doc["tapZones"].as<JsonArrayConst>();
+    uint8_t loaded[tap_zones::CELL_COUNT];
+    bool ok = zones.size() == tap_zones::CELL_COUNT;
+    for (int i = 0; ok && i < tap_zones::CELL_COUNT; i++) {
+      const JsonVariantConst cell = zones[i];
+      ok = cell.is<uint8_t>();
+      if (ok) loaded[i] = cell.as<uint8_t>();
+    }
+    if (ok && tap_zones::isValid(loaded)) {
+      std::copy(loaded, loaded + tap_zones::CELL_COUNT, tapZones.begin());
+    } else {
+      needsResave = true;
+    }
+  }
+#endif
 
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;

@@ -94,6 +94,25 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   return {prev, next, tiltPrev || tiltNext};
 }
 
+#if FREEINK_CAP_TOUCH
+// A customised grid replaces the built-in tap layout and its gesture
+// settings (page-turn gestures, Reader Menu tap, RTL/inverted swap); the
+// default grid leaves the built-in behavior untouched. Restoring the default
+// grid therefore also restores the gesture-controlled behavior.
+inline bool customTapZonesActive() { return !tap_zones::isDefault(SETTINGS.tapZones.data()); }
+
+// Action of the tapped grid cell, or None when the grid is not customised or
+// nothing was tapped.
+inline tap_zones::Action tappedZoneAction(const GfxRenderer& renderer, const MappedInputManager& input) {
+  if (!customTapZonesActive() || !SETTINGS.touchReaderControls || !input.hasTouch()) return tap_zones::Action::None;
+  int x = 0;
+  int y = 0;
+  if (!input.wasScreenTapped(x, y)) return tap_zones::Action::None;
+  const int cell = tap_zones::hit(x, y, renderer.getScreenWidth(), renderer.getScreenHeight());
+  return static_cast<tap_zones::Action>(SETTINGS.tapZones[cell]);
+}
+#endif
+
 struct TouchPageTurn {
   bool prev;
   bool next;
@@ -116,6 +135,16 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
                   gestureAllowsSwipe(SETTINGS.previousPageGesture);
     return result;
   }
+
+#if FREEINK_CAP_TOUCH
+  if (reserveReaderMenuTap && customTapZonesActive()) {
+    const auto action = tappedZoneAction(renderer, input);
+    result.next = action == tap_zones::Action::Next;
+    result.prev = action == tap_zones::Action::Prev;
+    if (result.next || result.prev) result.heldMs = gpio.lastTouchHeldMs();
+    return result;
+  }
+#endif
 
   const bool nextTaps = gestureAllowsTap(SETTINGS.pageTurnGesture);
   const bool prevTaps = gestureAllowsTap(SETTINGS.previousPageGesture);
@@ -159,6 +188,9 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
   if (!input.hasTouch()) return false;
   if (!SETTINGS.touchReaderControls) return false;
+#if FREEINK_CAP_TOUCH
+  if (customTapZonesActive()) return tappedZoneAction(renderer, input) == tap_zones::Action::Menu;
+#endif
   if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_TAP) return false;
   int x = 0;
   int y = 0;
