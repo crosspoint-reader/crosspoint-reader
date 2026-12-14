@@ -678,3 +678,6 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
 STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
 
 STR_POWER_DOUBLE_CLICK: "Double click"
+STR_TAP_ZONES: "Tap Zones"
+STR_TAP_ZONES_RESET: "Reset to Defaults"
+STR_TAP_ZONES_NEED_MENU: "At least one zone must open the reader menu."

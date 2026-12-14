@@ -926,6 +926,25 @@ void EpubReaderActivity::loop() {
       break;
   }
 
+  // Link taps take priority over the reader-menu and page-turn zones.
+  if (!atEndOfBook && !currentPageLinks.empty() && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
+    int touchX = 0;
+    int touchY = 0;
+    if (mappedInput.wasScreenTapped(touchX, touchY)) {
+      const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
+                                                      currentPageLinkMarginTop);
+      if (link) {
+        navigateToHref(link->href, true);
+        haptic_feedback::touchAction();
+        return;
+      }
+    }
+  }
+
+#if FREEINK_CAP_TOUCH
+  if (!atEndOfBook && handleTapZone()) return;
+#endif
+
   if (automaticPageTurnActive) {
     const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
@@ -1035,21 +1054,6 @@ void EpubReaderActivity::loop() {
         return;
       default:
         break;
-    }
-  }
-
-  // Link taps take priority over the reader-menu and page-turn zones.
-  if (!atEndOfBook && !currentPageLinks.empty() && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
-    int touchX = 0;
-    int touchY = 0;
-    if (mappedInput.wasScreenTapped(touchX, touchY)) {
-      const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
-                                                      currentPageLinkMarginTop);
-      if (link) {
-        navigateToHref(link->href, true);
-        haptic_feedback::touchAction();
-        return;
-      }
     }
   }
 
@@ -1293,18 +1297,71 @@ int EpubReaderActivity::currentTocIndex() const {
   return std::max(0, cachedSection.getTocIndexForPage(nextPageNumber));
 }
 
+void EpubReaderActivity::openTextSettings(const bool reopenMenu) {
+  startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                                                TextSettingsActivity::Tab::Family),
+                         [this, reopenMenu](const ActivityResult&) {
+                           {
+                             RenderLock lock;
+                             if (section) {
+                               rememberCurrentContentOffset();
+                               cachedSpineIndex = currentSpineIndex;
+                               cachedChapterTotalPageCount = section->pageCount;
+                               nextPageNumber = section->currentPage;
+                             }
+                             section.reset();
+                           }
+                           if (reopenMenu) {
+                             openReaderMenu();
+                           } else {
+                             requestUpdate();
+                           }
+                         });
+}
+
+void EpubReaderActivity::openBookmarks(const bool reopenMenuOnCancel) {
+  startActivityForResult(std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath()),
+                         [this, reopenMenuOnCancel](const ActivityResult& result) {
+                           loadCachedBookmarks();
+                           if (!result.isCancelled) {
+                             applyProgressChange(std::get<ProgressChangeResult>(result.data));
+                           } else if (reopenMenuOnCancel) {
+                             openReaderMenu();
+                           } else {
+                             requestUpdate();
+                           }
+                         });
+}
+
+#if FREEINK_CAP_TOUCH
+bool EpubReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  switch (action) {
+    case tap_zones::Action::Back:
+      if (footnoteDepth > 0) {
+        haptic_feedback::touchAction();
+        restoreSavedPosition();
+        return true;
+      }
+      return ReaderActivity::onTapZoneAction(action);
+    case tap_zones::Action::Bookmarks:
+      haptic_feedback::touchAction();
+      automaticPageTurnActive = false;
+      pendingManualTurn = 0;
+      openBookmarks(false);
+      return true;
+    case tap_zones::Action::FontSettings:
+      haptic_feedback::touchAction();
+      automaticPageTurnActive = false;
+      pendingManualTurn = 0;
+      openTextSettings(false);
+      return true;
+    default:
+      return ReaderActivity::onTapZoneAction(action);
+  }
+}
+#endif
+
 void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action) {
-  auto progressChangeResultHandler = [this](const ActivityResult& result) {
-    loadCachedBookmarks();
-    if (result.isCancelled) {
-      openReaderMenu();
-    } else {
-      const auto& sync = std::get<ProgressChangeResult>(result.data);
-
-      applyProgressChange(sync);
-    }
-  };
-
   switch (action) {
     case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {
       int tocIndex;
@@ -1348,21 +1405,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::TEXT_SETTINGS: {
-      startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                                    TextSettingsActivity::Tab::Family),
-                             [this](const ActivityResult&) {
-                               {
-                                 RenderLock lock;
-                                 if (section) {
-                                   rememberCurrentContentOffset();
-                                   cachedSpineIndex = currentSpineIndex;
-                                   cachedChapterTotalPageCount = section->pageCount;
-                                   nextPageNumber = section->currentPage;
-                                 }
-                                 section.reset();
-                               }
-                               openReaderMenu();
-                             });
+      openTextSettings(true);
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BLUETOOTH:
@@ -1438,9 +1481,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
-      startActivityForResult(
-          std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath()),
-          progressChangeResultHandler);
+      openBookmarks(true);
       break;
     }
     case EpubReaderMenuActivity::MenuAction::SAVE_CLIPPING: {

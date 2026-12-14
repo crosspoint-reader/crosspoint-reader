@@ -368,6 +368,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **OPDS Servers**: Manage one or more OPDS [(Open Publication Distribution System)](https://en.wikipedia.org/wiki/Open_Publication_Distribution_System) libraries for browsing and downloading books. See [OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries) below.
 
+- **Tap Zones** (**Settings → Reader**, touch devices only): Choose what a tap does in each cell of a 3×3 grid laid over the reading page. Tap a cell, then pick **None**, **Previous Page**, **Next Page**, **Reader Menu**, **« Exit** (leave the book), **Refresh Screen**, **Bookmarks**, or **Text Settings**. At least one cell must open the **Reader Menu**. **Reset to Defaults** restores the built-in layout (left column previous, center cell menu, everything else next). While the grid is unchanged, the usual page-turn gesture settings apply. Once you change a cell, the grid decides every tap in a book: the page-turn gesture and Reader Menu settings no longer change tap behavior, and right-to-left books and Inverted Tap do not swap cells. Swipes, link taps, and long-press selection are unchanged, and **Touch controls while reading** must stay on.
+
 - **Clear Reading Cache** (**Settings → Reader**): Clear the internal SD card cache.
 
 - **Use book metadata**: Read the title and author stored inside each book when the Library index is rebuilt. When disabled or unavailable, the Library uses the filename.

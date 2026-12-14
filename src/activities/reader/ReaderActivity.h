@@ -1,5 +1,7 @@
 #pragma once
 
+#include <BoardConfig.h>
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -8,6 +10,7 @@
 #include "EndOfBookOptions.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
+#include "util/TapZones.h"
 
 class ReaderActivity : public Activity {
   friend class ActivityManager;  // turns pages for a Bluetooth remote (ActivityManager::remoteTurn)
@@ -60,6 +63,13 @@ class ReaderActivity : public Activity {
   virtual void onEndOfBookRendered() {}
 
   bool handleBackNavigation();
+#if FREEINK_CAP_TOUCH
+  // Runs the tapped grid cell's action when it is not a page turn or menu open
+  // (those use the regular touch paths). True when the tap was consumed.
+  bool handleTapZone();
+  // Per-reader actions; the base handles Back and Refresh.
+  virtual bool onTapZoneAction(tap_zones::Action action);
+#endif
   /** True while the end-of-book suggestion menu is on screen and owning input. */
   bool endOfBookMenuActive() const;
   /** True while a toolbar, panel or menu over the page owns the device keys: a remote turn is refused. */

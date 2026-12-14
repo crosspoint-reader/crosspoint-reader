@@ -1,0 +1,119 @@
+#include "TapZonesSettingsActivity.h"
+
+#if FREEINK_CAP_TOUCH
+
+#include <algorithm>
+#include <utility>
+
+#include "CrossPointSettings.h"
+#include "components/UITheme.h"
+
+namespace fui = freeink::ui;
+
+namespace {
+using tap_zones::Action;
+
+constexpr StrId ACTION_LABELS[] = {
+    StrId::STR_NONE_OPT,       // None
+    StrId::STR_PREV_PAGE,      // Prev
+    StrId::STR_READER_MENU,    // Menu
+    StrId::STR_NEXT_PAGE,      // Next
+    StrId::STR_EXIT,           // Back
+    StrId::STR_FORCE_REFRESH,  // FullRefresh
+    StrId::STR_BOOKMARKS,      // Bookmarks
+    StrId::STR_TEXT_SETTINGS,  // FontSettings
+};
+static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<unsigned>(Action::Count));
+}  // namespace
+
+bool TapZonesSettingsActivity::handleCustomInput() {
+  return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+}
+
+void TapZonesSettingsActivity::navigateButtons() {
+  using Button = MappedInputManager::Button;
+  if (mappedInput.wasPressed(Button::NavNext) || mappedInput.wasPressed(Button::NavPrevious)) showSelection = true;
+  UiListActivity::navigateButtons();
+}
+
+void TapZonesSettingsActivity::showNeedMenuMessage() {
+  const char* const ok[] = {I18N.get(StrId::STR_OK_BUTTON)};
+  optionPopup.showMessage(I18N.get(StrId::STR_TAP_ZONES), I18N.get(StrId::STR_TAP_ZONES_NEED_MENU), ok, 1, 0,
+                          [](int) {});
+  redrawPopupBackground = true;
+}
+
+void TapZonesSettingsActivity::activateIndex(const int index) {
+  if (index < 0 || index >= listCount() || optionPopup.isActive()) return;
+  app.clearTapFlash();
+  nav.selected = index;
+
+  if (index == RESET_INDEX) {
+    if (!tap_zones::isDefault(SETTINGS.tapZones.data())) {
+      tap_zones::reset(SETTINGS.tapZones.data());
+      SETTINGS.saveToFile();
+    }
+    requestUpdate();
+    return;
+  }
+
+  optionPopup.show(StrId::STR_TAP_ZONES, ACTION_LABELS, static_cast<int>(Action::Count), SETTINGS.tapZones[index],
+                   [this, index](const int selected) {
+                     if (!tap_zones::set(SETTINGS.tapZones.data(), index, static_cast<Action>(selected))) {
+                       showNeedMenuMessage();
+                       return;
+                     }
+                     SETTINGS.saveToFile();
+                   });
+  requestUpdate();
+}
+
+void TapZonesSettingsActivity::render(RenderLock&& lock) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
+    renderer.clearScreen();
+    drawChrome();
+    renderUi();
+  }
+  if (optionPopup.processRender(renderer, mappedInput)) return;
+  UiListActivity::render(std::move(lock));
+}
+
+void TapZonesSettingsActivity::buildScreen(UiScreen& screen) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  screen.setContentMarginFromScreen(fui::Insets{
+      static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), static_cast<int16_t>(metrics.contentSidePadding),
+      static_cast<int16_t>(metrics.buttonHintsHeight), static_cast<int16_t>(metrics.contentSidePadding)});
+  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+
+  screen.button(I18N.get(StrId::STR_TAP_ZONES_RESET), ACTION_ROW, RESET_INDEX,
+                showSelection && nav.selected == RESET_INDEX ? fui::StateSelected : fui::StateNormal,
+                fui::LayoutAnchor::Bottom);
+
+  for (int i = 0; i < tap_zones::CELL_COUNT; ++i) {
+    tiles[i].label = I18N.get(ACTION_LABELS[std::min<int>(SETTINGS.tapZones[i], static_cast<int>(Action::Count) - 1)]);
+    tiles[i].value = static_cast<int16_t>(i);
+    tiles[i].state = showSelection && nav.selected == i ? fui::StateSelected : fui::StateNormal;
+  }
+
+  const auto& theme = screen.theme();
+  const fui::Rect body = screen.body();
+  const int16_t gap = theme.spaceSm;
+  // Cells mirror the page's proportions, shrunk to fit the space left.
+  const int tileWidth = (body.width - 2 * gap) / tap_zones::COLUMNS;
+  const int pageHeight = renderer.getScreenHeight();
+  const int pageWidth = std::max(1, renderer.getScreenWidth());
+  const int fitHeight = (body.height - 2 * gap) / tap_zones::COLUMNS;
+
+  fui::TileGridProps grid;
+  grid.items = tiles;
+  grid.count = tap_zones::CELL_COUNT;
+  grid.action = ACTION_ROW;
+  grid.columns = tap_zones::COLUMNS;
+  grid.gap = gap;
+  grid.tileHeight = static_cast<int16_t>(std::max(1, std::min(fitHeight, tileWidth * pageHeight / pageWidth)));
+  grid.text = theme.smallText;
+  grid.text.maxLines = 2;
+  screen.tileGrid(grid);
+}
+
+#endif

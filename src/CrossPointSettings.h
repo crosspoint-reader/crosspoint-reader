@@ -12,6 +12,7 @@
 
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
+#include "util/TapZones.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
  private:
@@ -403,6 +404,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
   uint8_t pageTurnGesture = SWIPE_ONLY;
   uint8_t previousPageGesture = SWIPE_ONLY;
+#if FREEINK_CAP_TOUCH
+  // Reader tap-zone grid (tap_zones::Action per cell, row-major). While it
+  // equals the default, the built-in tap layout and gesture settings apply.
+  tap_zones::Grid tapZones = tap_zones::DEFAULTS;
+#endif
   // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
   // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
   // key and the bottom edge is free; elsewhere it stays at the Tap default.
