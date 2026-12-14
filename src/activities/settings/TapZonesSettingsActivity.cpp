@@ -6,7 +6,9 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#include "components/CatalogScreens.h"
 #include "components/UITheme.h"
+#include "components/icons/headerIcons.h"
 
 namespace fui = freeink::ui;
 
@@ -25,6 +27,22 @@ constexpr StrId ACTION_LABELS[] = {
 };
 static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<unsigned>(Action::Count));
 }  // namespace
+
+void TapZonesSettingsActivity::onEnter() {
+  UiListActivity::onEnter();
+  app.on(ACTION_RESET, &TapZonesSettingsActivity::resetActionTrampoline, this);
+}
+
+void TapZonesSettingsActivity::resetActionTrampoline(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<TapZonesSettingsActivity*>(user);
+  if (self->optionPopup.isActive()) return;
+  self->app.clearTapFlash();
+  if (!tap_zones::isDefault(SETTINGS.tapZones.data())) {
+    tap_zones::reset(SETTINGS.tapZones.data());
+    SETTINGS.saveToFile();
+  }
+  self->requestUpdate();
+}
 
 bool TapZonesSettingsActivity::handleCustomInput() {
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
@@ -48,15 +66,6 @@ void TapZonesSettingsActivity::activateIndex(const int index) {
   app.clearTapFlash();
   nav.selected = index;
 
-  if (index == RESET_INDEX) {
-    if (!tap_zones::isDefault(SETTINGS.tapZones.data())) {
-      tap_zones::reset(SETTINGS.tapZones.data());
-      SETTINGS.saveToFile();
-    }
-    requestUpdate();
-    return;
-  }
-
   optionPopup.show(StrId::STR_TAP_ZONES, ACTION_LABELS, static_cast<int>(Action::Count), SETTINGS.tapZones[index],
                    [this, index](const int selected) {
                      if (!tap_zones::set(SETTINGS.tapZones.data(), index, static_cast<Action>(selected))) {
@@ -79,15 +88,10 @@ void TapZonesSettingsActivity::render(RenderLock&& lock) {
 }
 
 void TapZonesSettingsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), static_cast<int16_t>(metrics.contentSidePadding),
-      static_cast<int16_t>(metrics.buttonHintsHeight), static_cast<int16_t>(metrics.contentSidePadding)});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-
-  screen.button(I18N.get(StrId::STR_TAP_ZONES_RESET), ACTION_ROW, RESET_INDEX,
-                showSelection && nav.selected == RESET_INDEX ? fui::StateSelected : fui::StateNormal,
-                fui::LayoutAnchor::Bottom);
+  catalogScreenHeader(screen, renderer, headerTitle(), {fui::bitmapFromIcon(icon_rotate_ccw_32), ACTION_RESET});
+  auto margin = fullWidthContentMargin();
+  margin.left = margin.right = static_cast<int16_t>(UITheme::getInstance().getMetrics().contentSidePadding);
+  screen.setContentMarginFromScreen(margin);
 
   for (int i = 0; i < tap_zones::CELL_COUNT; ++i) {
     tiles[i].label = I18N.get(ACTION_LABELS[std::min<int>(SETTINGS.tapZones[i], static_cast<int>(Action::Count) - 1)]);
