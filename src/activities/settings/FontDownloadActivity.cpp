@@ -1040,28 +1040,41 @@ void FontDownloadActivity::render(RenderLock&& lock) {
   const auto pageHeight = renderer.getScreenHeight();
   const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
   const auto centerY = (pageHeight - lineHeight) / 2;
-  renderer.clearScreen();
-  drawChrome();
+  // Each file starts with a synchronous zero-progress frame containing its name and controls.
+  const bool progressOnly = state_ == DOWNLOADING && fileProgress_ > 0;
+  const int barY = centerY + metrics.verticalSpacing;
+  const int barHeight = metrics.progressBarHeight + BaseTheme::PROGRESS_LABEL_GAP + lineHeight;
+  if (progressOnly) {
+    renderer.fillRect(0, barY, pageWidth, barHeight, false);
+  } else {
+    renderer.clearScreen();
+    drawChrome();
+  }
 
   if (state_ == LOADING_MANIFEST) {
     renderer.drawCenteredText(UI_10_FONT_ID, centerY, tr(STR_LOADING_FONT_LIST));
   } else if (state_ == DOWNLOADING) {
-    const auto& family = families_[downloadingFamilyIndex_];
+    if (!progressOnly) {
+      const auto& family = families_[downloadingFamilyIndex_];
 
-    std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + str(family.name) + " (" +
-                             std::to_string(currentFileIndex_ + 1) + "/" + std::to_string(currentFileTotal_) + ")";
-    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, statusText.c_str());
+      std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + str(family.name) + " (" +
+                               std::to_string(currentFileIndex_ + 1) + "/" + std::to_string(currentFileTotal_) + ")";
+      renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, statusText.c_str());
+    }
 
     float progress = 0;
     if (fileTotal_ > 0) {
       progress = static_cast<float>(fileProgress_) / static_cast<float>(fileTotal_);
     }
 
-    int barY = centerY + metrics.verticalSpacing;
     GUI.drawProgressBar(
         renderer,
         Rect{metrics.contentSidePadding, barY, pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
         static_cast<int>(progress * 100), 100);
+    if (progressOnly) {
+      renderer.displayWindow(0, barY, pageWidth, barHeight);
+      return;
+    }
 
     const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
