@@ -201,6 +201,7 @@ constexpr int FP_SHIFT = 16;
 constexpr int32_t FP_ONE = 1 << FP_SHIFT;
 constexpr int32_t FP_MASK = FP_ONE - 1;
 
+// One multiply gives the same rounded result as the weighted sum of two 8-bit samples.
 inline int interpolate(int a, int b, int fraction) { return a + (((b - a) * fraction) >> FP_SHIFT); }
 
 int jpegDrawCallback(JPEGDRAW* pDraw) {
@@ -337,7 +338,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       if (ly1 >= blockH) ly1 = blockH - 1;
 
       const uint8_t* row0 = &pixels[ly0 * stride];
-      // Clamped rows and exact source rows need only horizontal interpolation.
+      // Skip vertical interpolation when both rows coincide or the second has zero weight.
       const uint8_t* row1 = ly0 == ly1 || fy == 0 ? nullptr : &pixels[ly1 * stride];
 
       // Left edge (with X boundary clamping)
