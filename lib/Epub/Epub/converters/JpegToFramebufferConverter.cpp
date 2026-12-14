@@ -337,7 +337,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       if (ly1 >= blockH) ly1 = blockH - 1;
 
       const uint8_t* row0 = &pixels[ly0 * stride];
-      const uint8_t* row1 = &pixels[ly1 * stride];
+      // Clamped rows and exact source rows need only horizontal interpolation.
+      const uint8_t* row1 = ly0 == ly1 || fy == 0 ? nullptr : &pixels[ly1 * stride];
 
       // Left edge (with X boundary clamping)
       for (int dstX = dstXStart; dstX < safeXStart; dstX++) {
@@ -352,8 +353,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         if (lx1 >= validW) lx1 = validW - 1;
 
         const int top = interpolate(row0[lx0], row0[lx1], fx);
-        const int bot = interpolate(row1[lx0], row1[lx1], fx);
-        const uint8_t gray = interpolate(top, bot, fy);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
@@ -380,8 +380,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         const int lx0 = (srcFxFP >> FP_SHIFT) - blockX;
 
         const int top = interpolate(row0[lx0], row0[lx0 + 1], fx);
-        const int bot = interpolate(row1[lx0], row1[lx0 + 1], fx);
-        const uint8_t gray = interpolate(top, bot, fy);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx0 + 1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
@@ -411,8 +410,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         if (lx1 >= validW) lx1 = validW - 1;
 
         const int top = interpolate(row0[lx0], row0[lx1], fx);
-        const int bot = interpolate(row1[lx0], row1[lx1], fx);
-        const uint8_t gray = interpolate(top, bot, fy);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
