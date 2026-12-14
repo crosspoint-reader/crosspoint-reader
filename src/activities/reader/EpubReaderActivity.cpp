@@ -3573,7 +3573,7 @@ void EpubReaderActivity::prepareForSleep() {
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.
   CrossPointPosition position = getCurrentPosition();
-  if ((isAtEndOfBook() || lastSavedAtEnd) && epub->getSpineItemsCount() > 0) {
+  if ((isAtEndOfBook() || onLastPageOfBook() || lastSavedAtEnd) && epub->getSpineItemsCount() > 0) {
     // The finished screen sits one past the last chapter, which has no size or XPath, and a
     // one-page last chapter would sync as its start. Hand over the end of the last chapter instead.
     // lastSavedAtEnd also covers a section released for the chapter list.
