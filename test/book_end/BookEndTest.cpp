@@ -47,4 +47,25 @@ TEST(BookEnd, PercentReachesHundredOnlyAtTheEnd) {
 
 TEST(BookEnd, PercentClampsOutOfRangeFractions) { EXPECT_EQ(bookPercentAtPageEnd(-0.2f, false), 0); }
 
+// A 1000-byte book: chapters of 600 and 400 bytes; the last one has 5 pages.
+TEST(BookEnd, SavedPercentCountsTheSavedPage) {
+  EXPECT_EQ(savedBookPercent(0, 600, 1000, 0, 3), 20);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 3, 5), 92);
+}
+
+TEST(BookEnd, SavedLastPageStopsAtNinetyNine) {
+  // The saved page alone cannot confirm the end: its page total may be an estimate.
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 4, 5), 99);
+}
+
+TEST(BookEnd, EndOfBookPositionReadsHundred) {
+  // spine == spine count: the text before it is the whole book.
+  EXPECT_EQ(savedBookPercent(1000, 1000, 1000, 0, 0), 100);
+}
+
+TEST(BookEnd, UnknownSavedPageCountsFromTheChapterStart) {
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, UINT16_MAX, 5), 60);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 2, 0), 60);
+}
+
 }  // namespace

@@ -294,4 +294,6 @@ class EpubReaderActivity final : public ReaderActivity {
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
+  // The current position for KOReader sync: a finished book reads as the end of its last chapter.
+  CrossPointPosition syncPosition() const;
 };

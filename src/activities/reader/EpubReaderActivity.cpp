@@ -1487,7 +1487,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
   const int currentPage = section ? section->currentPage : nextPageNumber;
   const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
 
-  CrossPointPosition localPos = getCurrentPosition();
+  CrossPointPosition localPos = syncPosition();
   SavedProgressPosition localKoPos;
   const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
@@ -3572,15 +3572,7 @@ void EpubReaderActivity::prepareForSleep() {
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.
-  CrossPointPosition position = getCurrentPosition();
-  if ((isAtEndOfBook() || onLastPageOfBook() || lastSavedAtEnd) && epub->getSpineItemsCount() > 0) {
-    // The finished screen sits one past the last chapter, which has no size or XPath, and a
-    // one-page last chapter would sync as its start. Hand over the end of the last chapter instead.
-    // lastSavedAtEnd also covers a section released for the chapter list.
-    position = {epub->getSpineItemsCount() - 1, 1, 2};
-    position.hasResolvedSpineIndex = true;
-  }
-  syncEngine::noteSleepBook(epub->getPath(), position);
+  syncEngine::noteSleepBook(epub->getPath(), syncPosition());
 }
 
 void EpubReaderActivity::loadCachedBookmarks() {
@@ -3713,6 +3705,18 @@ int EpubReaderActivity::getProgressBasisPoints() const {
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);
   return std::clamp(basisPoints, 0, 10000);
+}
+
+CrossPointPosition EpubReaderActivity::syncPosition() const {
+  CrossPointPosition position = getCurrentPosition();
+  if ((isAtEndOfBook() || onLastPageOfBook() || lastSavedAtEnd) && epub && epub->getSpineItemsCount() > 0) {
+    // The finished screen sits one past the last chapter, which has no size or XPath, and a
+    // one-page last chapter would sync as its start. Hand over the end of the last chapter instead.
+    // lastSavedAtEnd also covers a section released for the chapter list.
+    position = {epub->getSpineItemsCount() - 1, 1, 2};
+    position.hasResolvedSpineIndex = true;
+  }
+  return position;
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {

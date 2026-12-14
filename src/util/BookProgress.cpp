@@ -33,11 +33,7 @@ int loadBookProgress(const std::string& path) {
     uint32_t before, through, bookSize, first;
     if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first)) return -1;
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
-    // Measured at the end of the saved page, like the reader's status bar. 100 only from the
-    // end-of-book position (spine == spine count, where the text before it is the whole book).
-    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
-    const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);
-    return bookPercentAtPageEnd(progress, before == bookSize);
+    return savedBookPercent(before, through, bookSize, page, total);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
