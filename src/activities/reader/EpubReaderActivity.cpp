@@ -1487,7 +1487,9 @@ bool EpubReaderActivity::launchKOReaderSync() {
   const int currentPage = section ? section->currentPage : nextPageNumber;
   const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
 
-  CrossPointPosition localPos = syncPosition();
+  // The real position maps remote progress; only the uploaded percent reads a finished book as its end.
+  CrossPointPosition localPos = getCurrentPosition();
+  const CrossPointPosition uploadPos = syncPosition();
   SavedProgressPosition localKoPos;
   const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
@@ -1515,7 +1517,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
     // No rendering may run while the chapter mapper borrows the framebuffer.
     {
       GfxRenderer::FrameBufferLoan loan(renderer);
-      localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
+      localKoPos = ProgressMapper::toSavedProgress(epub, uploadPos);
     }
     // The destructor can no longer save the back-stack once epub is gone.
     if (footnoteDepth > 0) saveLinkStack();
