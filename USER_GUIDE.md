@@ -747,11 +747,18 @@ Press **Back** at any time to close the menu and return to your current page.
 
 ### 5.1 Chapter Selection
 
-Accessible by selecting **Chapters** from the Reader Menu.
+Accessible by selecting **Select Chapter** from the Reader Menu.
 
 1. Use **Left** (or **Side Up**), or **Right** (or **Side Down**) to highlight the desired chapter.
 2. Press **Confirm** to jump to that chapter.
 3. *Alternatively, press **Back** to cancel and return to your current page.*
+
+When an EPUB has a nested table of contents, the list opens showing only the top-level entries, with the one that holds your current chapter highlighted:
+
+- Press **Confirm** on an entry with nested entries to show the full list at that entry. An entry without nested entries jumps straight to it.
+- Hold **Confirm** for about 0.7 seconds to switch between the top-level entries and the full list.
+
+Books with a flat table of contents show the full list as before.
 
 ---
 

@@ -97,6 +97,8 @@ class Epub {
   BookMetadataCache::TocEntry getTocItem(int tocIndex) const;
   int getSpineItemsCount() const;
   int getTocItemsCount() const;
+  // Visits the nesting level of every TOC entry without loading titles or hrefs.
+  bool forEachTocLevel(void (*visit)(void* ctx, int index, uint8_t level), void* ctx) const;
   int getTocIndexForSpineIndex(int spineIndex) const;
   size_t getCumulativeSpineItemSize(int spineIndex) const;
   // First spine index whose cumulative size reaches `bytes`, or -1 past the end.
