@@ -31,9 +31,10 @@ int loadBookProgress(const std::string& path) {
     const int page = data[2] | (data[3] << 8);
     const int total = size >= 6 ? data[4] | (data[5] << 8) : 0;
     uint32_t before, through, bookSize, first;
-    if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first)) return -1;
+    uint16_t spineCount = 0;
+    if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first, &spineCount)) return -1;
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
-    return savedBookPercent(before, through, bookSize, page, total);
+    return savedBookPercent(before, through, bookSize, page, total, spine == spineCount);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");

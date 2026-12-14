@@ -20,12 +20,12 @@ inline int bookPercentAtPageEnd(const float bookFraction, const bool atEnd) {
 
 // Home's percent for a saved page. before, through and bookSize are the text sizes before the
 // saved chapter, through it and of the whole book. Only the end-of-book position (spine == spine
-// count, where the text before it is the whole book) reads 100%.
+// count) reads 100%.
 inline int savedBookPercent(const uint32_t before, const uint32_t through, const uint32_t bookSize, const int page,
-                            const int totalPages) {
+                            const int totalPages, const bool atEnd) {
   if (bookSize == 0) return 0;
   float fraction = totalPages > 0 && page != UINT16_MAX ? float(page + 1) / float(totalPages) : 0.0f;
   fraction = fraction < 0.0f ? 0.0f : fraction > 1.0f ? 1.0f : fraction;
   const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);
-  return bookPercentAtPageEnd(progress, before == bookSize);
+  return bookPercentAtPageEnd(progress, atEnd);
 }

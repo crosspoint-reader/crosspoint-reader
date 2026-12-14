@@ -467,7 +467,7 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
 /* ============= READING / LOADING FUNCTIONS ================ */
 
 bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before,
-                                          uint32_t& through, uint32_t& total, uint32_t& first) {
+                                          uint32_t& through, uint32_t& total, uint32_t& first, uint16_t* spineCount) {
   HalFile file;
   if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return false;
   const uint64_t size = file.size();
@@ -506,6 +506,7 @@ bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t
     return file.seek(uint64_t(pos) + sizeof(length) + length) && serialization::tryReadPod(file, value);
   };
   if (!readSize(0, first) || !readSize(count - 1, total) || !total || first > total) return false;
+  if (spineCount) *spineCount = count;
   if (spine == count) {
     before = through = total;
     return true;

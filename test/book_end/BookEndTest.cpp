@@ -49,23 +49,28 @@ TEST(BookEnd, PercentClampsOutOfRangeFractions) { EXPECT_EQ(bookPercentAtPageEnd
 
 // A 1000-byte book: chapters of 600 and 400 bytes; the last one has 5 pages.
 TEST(BookEnd, SavedPercentCountsTheSavedPage) {
-  EXPECT_EQ(savedBookPercent(0, 600, 1000, 0, 3), 20);
-  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 3, 5), 92);
+  EXPECT_EQ(savedBookPercent(0, 600, 1000, 0, 3, false), 20);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 3, 5, false), 92);
 }
 
 TEST(BookEnd, SavedLastPageStopsAtNinetyNine) {
   // The saved page alone cannot confirm the end: its page total may be an estimate.
-  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 4, 5), 99);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 4, 5, false), 99);
 }
 
 TEST(BookEnd, EndOfBookPositionReadsHundred) {
   // spine == spine count: the text before it is the whole book.
-  EXPECT_EQ(savedBookPercent(1000, 1000, 1000, 0, 0), 100);
+  EXPECT_EQ(savedBookPercent(1000, 1000, 1000, 0, 0, true), 100);
+}
+
+TEST(BookEnd, EmptyTrailingChapterIsNotTheEnd) {
+  // Cumulative sizes [100, 100]: spine 1 has no text, but only spine 2 (the spine count) is the end.
+  EXPECT_EQ(savedBookPercent(100, 100, 100, 0, 1, false), 99);
 }
 
 TEST(BookEnd, UnknownSavedPageCountsFromTheChapterStart) {
-  EXPECT_EQ(savedBookPercent(600, 1000, 1000, UINT16_MAX, 5), 60);
-  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 2, 0), 60);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, UINT16_MAX, 5, false), 60);
+  EXPECT_EQ(savedBookPercent(600, 1000, 1000, 2, 0, false), 60);
 }
 
 }  // namespace
