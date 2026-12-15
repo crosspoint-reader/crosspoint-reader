@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
 
 // Configurable 3x3 reader tap grid. Cells are row-major (top-left first).
 // Action ids are persisted: append new actions, never renumber.
@@ -61,10 +62,17 @@ inline bool set(uint8_t* cells, const int index, const Action action) {
   return true;
 }
 
-// Grid cell index for a tap at (x, y) on a w x h page. Out-of-range points clamp.
-inline int hit(const int x, const int y, const int w, const int h) {
+// Swaps the left and right columns in place.
+inline void mirror(uint8_t* cells) {
+  for (int row = 0; row < COLUMNS; row++) std::swap(cells[row * COLUMNS], cells[row * COLUMNS + COLUMNS - 1]);
+}
+
+// Grid cell index for a tap at (x, y) on a w x h page. Out-of-range points
+// clamp. Mirrored reads the grid with left and right swapped (RTL books).
+inline int hit(const int x, const int y, const int w, const int h, const bool mirrored = false) {
   if (w <= 0 || h <= 0) return 0;
-  const int col = std::clamp(x * COLUMNS / w, 0, COLUMNS - 1);
+  int col = std::clamp(x * COLUMNS / w, 0, COLUMNS - 1);
+  if (mirrored) col = COLUMNS - 1 - col;
   const int row = std::clamp(y * COLUMNS / h, 0, COLUMNS - 1);
   return row * COLUMNS + col;
 }
