@@ -71,7 +71,7 @@ void showBars(const uint8_t upper[16], const uint8_t lower[16], const bool fast)
   HalPowerManager::Lock powerLock;
   if (!fast) {
     memset(image.get(), 0, stride * height);
-    if (!display.displayGray16Image(image.get(), true)) {
+    if (!display.displayGray16Image(image.get(), false)) {
       logSerial.println("GRAY16: white pass failed");
       return;
     }
@@ -85,7 +85,7 @@ void showBars(const uint8_t upper[16], const uint8_t lower[16], const bool fast)
       row[x / 2] = static_cast<uint8_t>((level << 4) | level);
     }
   }
-  const bool shown = display.displayGray16Image(image.get(), true);
+  const bool shown = display.displayGray16Image(image.get(), fast);
   logSerial.printf("GRAY16: %s\n", shown ? "shown" : "not shown");
 }
 
