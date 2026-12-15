@@ -367,7 +367,15 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **OPDS Servers**: Manage one or more OPDS [(Open Publication Distribution System)](https://en.wikipedia.org/wiki/Open_Publication_Distribution_System) libraries for browsing and downloading books. See [OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries) below.
 
-- **Tap Zones** (**Settings → Controls → Taps and gestures**, touch devices only): Choose what a tap does in each cell of a 3×3 grid laid over the reading page. Tap a cell, then pick **None**, **Previous Page**, **Next Page**, **Reader Menu**, **« Exit** (leave the book), **Refresh Screen**, **Bookmarks**, **Text Settings**, or **Toggle Bookmark**. At least one cell must open the **Reader Menu**. The reset icon (top right) restores the built-in layout (left column previous, center cell menu, everything else next). While the grid is unchanged, the usual page-turn gesture settings apply. Once you change a cell, the grid decides every tap in a book: the page-turn gesture and Reader Menu settings no longer change tap behavior. In right-to-left books (Hebrew, Arabic, Persian) the grid is mirrored left to right, so the default layout's previous-page column moves to the right. To put previous page on the right in left-to-right books, assign the cells yourself (right-to-left books mirror it back to the left). This replaces the old **Inverted Tap** gesture option, and saved Inverted Tap settings are converted automatically. Swipes, link taps, and long-press selection are unchanged, and **Touch controls while reading** must stay on.
+**Tap Zones** (Settings → Controls → Taps and gestures, touch devices only)
+
+A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Exit (leaves the book), Refresh Screen, Bookmarks, Text Settings, or Toggle Bookmark. The last three only work in EPUBs. At least one cell must open the Reader Menu, so you can't lock yourself out.
+
+The reset button brings back the default layout.
+
+If you never change the grid, your normal page-turn gesture settings keep working. After you change even one cell, the grid takes over all taps in books, and the page-turn gesture and Reader Menu settings no longer affect them.
+
+Right-to-left books (Hebrew, Arabic, Persian) mirror the grid, so the default previous-page column ends up on the right. To get previous page on the right in a left-to-right book, set those cells yourself. A right-to-left book will flip your layout back to the left.
 
 - **Clear Reading Cache** (**Settings → Reader**): Clear the internal SD card cache.
 
