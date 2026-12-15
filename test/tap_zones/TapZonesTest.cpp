@@ -42,7 +42,7 @@ TEST(TapZones, HitMapsRowMajorAndClamps) {
 }
 
 TEST(TapZones, ToggleBookmarkActionIdIsPersistedAndValid) {
-  EXPECT_EQ(static_cast<uint8_t>(Action::ToggleBookmark), 8);
+  EXPECT_EQ(static_cast<uint8_t>(Action::ToggleBookmark), 5);
   uint8_t cells[CELL_COUNT];
   reset(cells);
   EXPECT_TRUE(set(cells, 0, Action::ToggleBookmark));

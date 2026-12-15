@@ -5,20 +5,21 @@
 #include <cstdint>
 
 // Configurable 3x3 reader tap grid, the only source of reader tap behavior.
-// Cells are row-major (top-left first). Action ids are persisted: append new
-// actions, never renumber.
+// Cells are row-major (top-left first). Action ids are persisted and double as
+// the option order in the tap-zone popup (see TapZonesSettingsActivity), so
+// keep both in sync; changing an id changes saved settings.
 namespace tap_zones {
 
 enum class Action : uint8_t {
   None = 0,
   Prev = 1,
-  Menu = 2,
-  Next = 3,
-  Back = 4,
-  FullRefresh = 5,
+  Next = 2,
+  Menu = 3,
+  FontSettings = 4,
+  ToggleBookmark = 5,
   Bookmarks = 6,
-  FontSettings = 7,
-  ToggleBookmark = 8,
+  FullRefresh = 7,
+  Back = 8,
   Count
 };
 
