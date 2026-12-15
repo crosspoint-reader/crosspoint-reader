@@ -24,7 +24,7 @@ constexpr StrId ACTION_LABELS[] = {
     StrId::STR_TOGGLE_BOOKMARK,  // ToggleBookmark
     StrId::STR_BOOKMARKS,        // Bookmarks
     StrId::STR_FORCE_REFRESH,    // FullRefresh
-    StrId::STR_EXIT,             // Back
+    StrId::STR_BACK,             // Back
 };
 static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<unsigned>(Action::Count));
 }  // namespace
