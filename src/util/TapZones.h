@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <utility>
 
-// Configurable 3x3 reader tap grid. Cells are row-major (top-left first).
-// Action ids are persisted: append new actions, never renumber.
+// Configurable 3x3 reader tap grid, the only source of reader tap behavior.
+// Cells are row-major (top-left first). Action ids are persisted: append new
+// actions, never renumber.
 namespace tap_zones {
 
 enum class Action : uint8_t {
@@ -25,14 +25,16 @@ enum class Action : uint8_t {
 constexpr int COLUMNS = 3;
 constexpr int CELL_COUNT = COLUMNS * COLUMNS;
 
-// Matches the built-in tap layout: left column previous, center cell menu,
-// everything else next.
+constexpr int CENTER = CELL_COUNT / 2;
+
 using Grid = std::array<uint8_t, CELL_COUNT>;
 
-inline constexpr Grid DEFAULTS = {
-    static_cast<uint8_t>(Action::Prev), static_cast<uint8_t>(Action::Next), static_cast<uint8_t>(Action::Next),
-    static_cast<uint8_t>(Action::Prev), static_cast<uint8_t>(Action::Menu), static_cast<uint8_t>(Action::Next),
-    static_cast<uint8_t>(Action::Prev), static_cast<uint8_t>(Action::Next), static_cast<uint8_t>(Action::Next)};
+// Only the center cell does anything: it opens the menu. Pages turn by swipe.
+inline constexpr Grid DEFAULTS = [] {
+  Grid cells{};
+  cells[CENTER] = static_cast<uint8_t>(Action::Menu);
+  return cells;
+}();
 
 inline bool isValidAction(const uint8_t value) { return value < static_cast<uint8_t>(Action::Count); }
 
@@ -62,9 +64,19 @@ inline bool set(uint8_t* cells, const int index, const Action action) {
   return true;
 }
 
-// Swaps the left and right columns in place.
-inline void mirror(uint8_t* cells) {
-  for (int row = 0; row < COLUMNS; row++) std::swap(cells[row * COLUMNS], cells[row * COLUMNS + COLUMNS - 1]);
+// Grid equivalent to the old page-turn tap settings. Two tap-enabled
+// directions split the page at the thirds (left column previous); one gave
+// that direction the whole page. Inverted Tap swapped the two sides. The
+// center cell stays the menu.
+inline void fromLegacyTaps(uint8_t* cells, const bool nextTaps, const bool prevTaps, const bool inverted) {
+  reset(cells);
+  if (!nextTaps && !prevTaps) return;
+  for (int i = 0; i < CELL_COUNT; i++) {
+    if (i == CENTER) continue;
+    const bool prevSide = i % COLUMNS == (inverted ? COLUMNS - 1 : 0);
+    const bool prev = nextTaps && prevTaps ? prevSide : prevTaps;
+    cells[i] = static_cast<uint8_t>(prev ? Action::Prev : Action::Next);
+  }
 }
 
 // Grid cell index for a tap at (x, y) on a w x h page. Out-of-range points

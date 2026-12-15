@@ -22,14 +22,6 @@ constexpr unsigned long SKIP_HOLD_MS = 700;
 constexpr unsigned long BOOKMARK_HOLD_MS = 400;
 constexpr unsigned long BOOKMARK_MESSAGE_DURATION_MS = 2500;
 
-inline bool gestureAllowsSwipe(const uint8_t gesture) {
-  return gesture == CrossPointSettings::TAP_AND_SWIPE || gesture == CrossPointSettings::SWIPE_ONLY;
-}
-
-inline bool gestureAllowsTap(const uint8_t gesture) {
-  return gesture == CrossPointSettings::TAP_AND_SWIPE || gesture == CrossPointSettings::TAP_ONLY;
-}
-
 inline bool isRtlBookLanguage(std::string_view tag) {
   if (tag.size() < 2 || (tag.size() > 2 && tag[2] != '-' && tag[2] != '_')) return false;
   const auto first = std::tolower(static_cast<unsigned char>(tag[0]));
@@ -93,25 +85,24 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   return {prev, next, tiltPrev || tiltNext};
 }
 
+// Action of the tapped grid cell, or None when nothing was tapped. Touch off
+// disables every tap, so the menu then needs Confirm or a power-button
+// shortcut; the control center can turn touch back on. RTL books mirror the
+// grid.
+inline tap_zones::Action tappedZoneAction([[maybe_unused]] const GfxRenderer& renderer,
+                                          [[maybe_unused]] const MappedInputManager& input,
+                                          [[maybe_unused]] const bool rtlBook) {
 #if FREEINK_CAP_TOUCH
-// A customised grid replaces the built-in tap layout and its gesture
-// settings (page-turn gesture taps, Reader Menu tap); the default grid leaves
-// the built-in behavior untouched. Restoring the default grid therefore also
-// restores the gesture-controlled behavior. RTL books mirror either layout.
-inline bool customTapZonesActive() { return !tap_zones::isDefault(SETTINGS.tapZones.data()); }
-
-// Action of the tapped grid cell, or None when the grid is not customised or
-// nothing was tapped.
-inline tap_zones::Action tappedZoneAction(const GfxRenderer& renderer, const MappedInputManager& input,
-                                          const bool rtlBook) {
-  if (!customTapZonesActive() || !SETTINGS.touchReaderControls || !input.hasTouch()) return tap_zones::Action::None;
+  if (!SETTINGS.touchReaderControls || !input.hasTouch()) return tap_zones::Action::None;
   int x = 0;
   int y = 0;
   if (!input.wasScreenTapped(x, y)) return tap_zones::Action::None;
   const int cell = tap_zones::hit(x, y, renderer.getScreenWidth(), renderer.getScreenHeight(), rtlBook);
   return static_cast<tap_zones::Action>(SETTINGS.tapZones[cell]);
-}
+#else
+  return tap_zones::Action::None;
 #endif
+}
 
 struct TouchPageTurn {
   bool prev;
@@ -120,7 +111,7 @@ struct TouchPageTurn {
 };
 
 inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const MappedInputManager& input,
-                                         const bool rtlBook = false, const bool reserveReaderMenuTap = true) {
+                                         const bool rtlBook = false) {
   TouchPageTurn result{false, false, 0};
   if (!SETTINGS.touchReaderControls || !input.hasTouch()) {
     return result;
@@ -130,89 +121,36 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
   const auto dir = input.wasSwipe();
   if (dir != MappedInputManager::SwipeDir::None) {
     result.next = dir == (rtlBook ? MappedInputManager::SwipeDir::Right : MappedInputManager::SwipeDir::Left) &&
-                  gestureAllowsSwipe(SETTINGS.pageTurnGesture);
+                  SETTINGS.nextPageSwipe;
     result.prev = dir == (rtlBook ? MappedInputManager::SwipeDir::Left : MappedInputManager::SwipeDir::Right) &&
-                  gestureAllowsSwipe(SETTINGS.previousPageGesture);
+                  SETTINGS.prevPageSwipe;
     return result;
   }
 
-#if FREEINK_CAP_TOUCH
-  if (reserveReaderMenuTap && customTapZonesActive()) {
-    const auto action = tappedZoneAction(renderer, input, rtlBook);
-    result.next = action == tap_zones::Action::Next;
-    result.prev = action == tap_zones::Action::Prev;
-    if (result.next || result.prev) result.heldMs = gpio.lastTouchHeldMs();
-    return result;
-  }
-#endif
-
-  const bool nextTaps = gestureAllowsTap(SETTINGS.pageTurnGesture);
-  const bool prevTaps = gestureAllowsTap(SETTINGS.previousPageGesture);
-  if (!nextTaps && !prevTaps) {
-    return result;
-  }
-
-  int x = 0;
-  int y = 0;
-  if (!input.wasScreenTapped(x, y)) {
-    return result;
-  }
-
-  const int width = renderer.getScreenWidth();
-  const int height = renderer.getScreenHeight();
-  // Reserve the centered reader-menu tap target when this view has a menu.
-  if (reserveReaderMenuTap && SETTINGS.showReaderMenu == CrossPointSettings::READER_MENU_TAP && x >= width / 3 &&
-      x < width - width / 3 && y >= height / 3 && y < height - height / 3) {
-    return result;
-  }
-
-  // Give the whole page to the sole tap-enabled direction. When both accept
-  // taps, split at the left third. RTL books reverse the shared zones.
-  const bool nextZone = rtlBook ? x < (width * 2) / 3 : x >= width / 3;
-  result.next = nextTaps && (!prevTaps || nextZone);
-  result.prev = prevTaps && (!nextTaps || !nextZone);
-  result.heldMs = gpio.lastTouchHeldMs();
+  const auto action = tappedZoneAction(renderer, input, rtlBook);
+  result.next = action == tap_zones::Action::Next;
+  result.prev = action == tap_zones::Action::Prev;
+  if (result.next || result.prev) result.heldMs = gpio.lastTouchHeldMs();
   return result;
 }
 
-// Tap in the center third of the screen: the tap path into the reader menu on
-// every touch board. Reader pages reserve this rectangle for the menu,
-// so it stays free in tap mode. The Off/Swipe Up
-// alternatives are only surfaced on home-key boards (SettingsList), where the
-// menu stays reachable through the key's long-press function.
-// Touch off disables the tap like other page taps. The menu then needs Confirm
-// or a power-button shortcut; the control center can turn touch back on.
-inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input,
-                           [[maybe_unused]] const bool rtlBook = false) {
-  if (!input.hasTouch()) return false;
-  if (!SETTINGS.touchReaderControls) return false;
-#if FREEINK_CAP_TOUCH
-  if (customTapZonesActive()) return tappedZoneAction(renderer, input, rtlBook) == tap_zones::Action::Menu;
-#endif
-  if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_TAP) return false;
-  int x = 0;
-  int y = 0;
-  if (!input.wasScreenTapped(x, y)) return false;
-  const int width = renderer.getScreenWidth();
-  const int height = renderer.getScreenHeight();
-  const int zoneWidth = width / 3;
-  const int zoneHeight = height / 3;
-  return x >= zoneWidth && x < width - zoneWidth && y >= zoneHeight && y < height - zoneHeight;
+// Tap on a tap-zone cell set to Reader Menu (the center cell by default), the
+// tap path into the reader menu on every touch board.
+inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input, const bool rtlBook = false) {
+  return tappedZoneAction(renderer, input, rtlBook) == tap_zones::Action::Menu;
 }
 
-// Reader menu opens on the menu edge-swipe or a center-third tap. Home-key
+// Reader menu opens on the menu edge-swipe or a Reader Menu cell tap. Home-key
 // actions are configured separately from screen gestures.
 // ActivityManager takes the top-edge swipe for the control center first.
-// Swipe Up still opens the menu with touch off; the center tap does not.
+// Swipe Up still opens the menu with touch off; the tap does not.
 inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputManager& input,
                                const bool rtlBook = false) {
   if (!input.hasTouch()) return false;
   if (input.wasMenuGesture()) return true;
   // Bottom-edge up-swipe variant: only selectable on home-key boards, where
   // Home is the capacitive key and the bottom edge is otherwise unused.
-  if (SETTINGS.showReaderMenu == CrossPointSettings::READER_MENU_SWIPE_UP && input.wasReaderMenuSwipeUp()) {
-    return true;
-  }
+  if (SETTINGS.menuSwipeUp && input.wasReaderMenuSwipeUp()) return true;
   return isTouchMenuTap(renderer, input, rtlBook);
 }
 

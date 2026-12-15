@@ -231,35 +231,57 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
   if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
 
-  // Saves before the tap-zone grid stored the gestures as "pageTurnGesture" /
-  // "previousPageGesture", where 3 was Inverted Tap (tap only, sides swapped)
-  // and 4 was Disabled. Even older files stored one combined touch mode under
+  // Saves before the tap-zone grid kept page turns in "pageTurnGesture" /
+  // "previousPageGesture": 0 tap + swipe, 1 tap, 2 swipe, 3 inverted tap, 4
+  // off. Even older files stored one combined touch mode under
   // "touchReaderControls": 0=off, 1=tap, 2=swipe, 3=inverted tap (the generic
   // loop above already folded out-of-range toggle values back to On).
-  [[maybe_unused]] bool legacyInvertedTap = false;
-  if (doc["nextPageGesture"].isNull() && doc["prevPageGesture"].isNull()) {
-    const auto migrateGesture = [&](const char* key, uint8_t& gesture) {
+  // Swipes carry over as toggles and taps become a tap-zone grid.
+  [[maybe_unused]] bool migratedTapGrid = false;
+  [[maybe_unused]] tap_zones::Grid legacyTapGrid = tap_zones::DEFAULTS;
+  if (doc["nextPageSwipe"].isNull() && doc["prevPageSwipe"].isNull()) {
+    constexpr uint8_t LEGACY_TAP_AND_SWIPE = 0;
+    constexpr uint8_t LEGACY_TAP_ONLY = 1;
+    constexpr uint8_t LEGACY_SWIPE_ONLY = 2;
+    constexpr uint8_t LEGACY_INVERTED_TAP = 3;
+    uint8_t nextGesture = LEGACY_SWIPE_ONLY;
+    uint8_t prevGesture = LEGACY_SWIPE_ONLY;
+    bool found = false;
+    const auto readGesture = [&](const char* key, uint8_t& gesture) {
       if (!doc[key].is<uint8_t>()) return;
-      const uint8_t legacy = doc[key].as<uint8_t>();
-      if (legacy < 3) gesture = legacy;
-      if (legacy == 3) gesture = TAP_ONLY;
-      if (legacy == 4) gesture = PAGE_TURN_GESTURE_DISABLED;
-      legacyInvertedTap = legacyInvertedTap || legacy == 3;
-      needsResave = true;
+      gesture = doc[key].as<uint8_t>();
+      found = true;
     };
-    migrateGesture("pageTurnGesture", pageTurnGesture);
-    migrateGesture("previousPageGesture", previousPageGesture);
-    if (doc["pageTurnGesture"].isNull() && doc["previousPageGesture"].isNull() &&
-        doc["touchReaderControls"].is<uint8_t>()) {
+    readGesture("pageTurnGesture", nextGesture);
+    readGesture("previousPageGesture", prevGesture);
+    if (!found && doc["touchReaderControls"].is<uint8_t>()) {
       const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
       if (mode >= 1 && mode <= 3) {
         touchReaderControls = TOUCH_READER_ON;
-        pageTurnGesture = mode == 2 ? SWIPE_ONLY : TAP_ONLY;
-        previousPageGesture = pageTurnGesture;
-        legacyInvertedTap = mode == 3;
-        needsResave = true;
+        nextGesture = prevGesture = mode == 2 ? LEGACY_SWIPE_ONLY : mode == 3 ? LEGACY_INVERTED_TAP : LEGACY_TAP_ONLY;
+        found = true;
       }
     }
+    if (found) {
+      const auto takesTaps = [](const uint8_t gesture) {
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_TAP_ONLY || gesture == LEGACY_INVERTED_TAP;
+      };
+      const auto takesSwipes = [](const uint8_t gesture) {
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_SWIPE_ONLY;
+      };
+      nextPageSwipe = takesSwipes(nextGesture);
+      prevPageSwipe = takesSwipes(prevGesture);
+      tap_zones::fromLegacyTaps(legacyTapGrid.data(), takesTaps(nextGesture), takesTaps(prevGesture),
+                                nextGesture == LEGACY_INVERTED_TAP || prevGesture == LEGACY_INVERTED_TAP);
+      migratedTapGrid = true;
+      needsResave = true;
+    }
+  }
+  // "tapForReaderMenu" was 0 off, 1 center tap, 2 bottom-edge swipe up. The
+  // tap is now a grid cell, so only Swipe Up carries over; Off is dropped.
+  if (doc["menuSwipeUp"].isNull() && doc["tapForReaderMenu"].is<uint8_t>()) {
+    menuSwipeUp = doc["tapForReaderMenu"].as<uint8_t>() == 2;
+    needsResave = true;
   }
 
   if (doc["sleepTimeoutMinutes"].isNull() && !doc["sleepTimeout"].isNull()) {
@@ -364,13 +386,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
       needsResave = true;
     }
   }
-  // Inverted Tap swapped the built-in layout's sides only when both directions
-  // took taps; the mirrored default grid keeps that layout.
-  const auto takesTaps = [](const uint8_t gesture) { return gesture == TAP_AND_SWIPE || gesture == TAP_ONLY; };
-  if (legacyInvertedTap && takesTaps(pageTurnGesture) && takesTaps(previousPageGesture) &&
-      tap_zones::isDefault(tapZones.data())) {
-    tap_zones::mirror(tapZones.data());
-  }
+  if (migratedTapGrid && tap_zones::isDefault(tapZones.data())) tapZones = legacyTapGrid;
 #endif
 
   if (!bleturner::readJson(ble, doc)) {
