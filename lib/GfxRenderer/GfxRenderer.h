@@ -79,11 +79,11 @@ class GfxRenderer {
 #else
   static constexpr bool uiScaleActive_ = false;
 #endif
-  int sp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) * uiScale_)); }
-  int lp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) / uiScale_)); }
+  static int sp(const int v) { return static_cast<int>(lroundf(static_cast<float>(v) * uiScale_)); }
+  static int lp(const int v) { return static_cast<int>(lroundf(static_cast<float>(v) / uiScale_)); }
   // Line widths never scale below one physical pixel.
-  int spw(const int v) const { return v <= 0 ? v : std::max(1, sp(v)); }
-  void spRect(int& x, int& y, int& w, int& h) const {
+  static int spw(const int v) { return v <= 0 ? v : std::max(1, sp(v)); }
+  static void spRect(int& x, int& y, int& w, int& h) {
     const int x1 = sp(x + w), y1 = sp(y + h);
     x = sp(x);
     y = sp(y);
@@ -439,9 +439,11 @@ class GfxRenderer {
   // and measure call takes and returns logical coordinates, multiplied by the
   // scale on the way to the panel; glyphs, icons and bitmaps are drawn at
   // physical resolution. 1.0 (every board but the dense ones) is the identity.
-  float uiScale() const { return uiScale_; }
+  static float uiScale() { return uiScale_; }
   // Converts a rect in the caller's units to physical pixels (unchanged when
   // no UI scale is active).
+  // Plus changes uiScaleActive_ per instance.
+  // cppcheck-suppress functionStatic
   void physicalRect(int& x, int& y, int& width, int& height) const {
     if (uiScaleActive_) spRect(x, y, width, height);
   }
@@ -461,7 +463,10 @@ class GfxRenderer {
   };
   // A bitmap's size in the caller's units: its pixels are physical, so under
   // UI scale it covers fewer logical units.
+  // Plus changes uiScaleActive_ per instance.
+  // cppcheck-suppress functionStatic
   int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
+  // cppcheck-suppress functionStatic
   int bitmapHeight(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getHeight()) : bitmap.getHeight(); }
   bool drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0, float cropY = 0,
                   bool whiteAsTransparent = false) const;
