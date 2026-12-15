@@ -223,21 +223,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   enum TOUCH_READER_CONTROLS { TOUCH_READER_OFF = 0, TOUCH_READER_ON = 1, TOUCH_READER_CONTROLS_COUNT };
 
-  // Per-direction reader page-turn gestures, saved as "nextPageGesture" /
-  // "prevPageGesture". Older saves used "pageTurnGesture" /
-  // "previousPageGesture" with 3 = Inverted Tap and 4 = Disabled; fromJson
-  // migrates them, turning Inverted Tap into a mirrored tap-zone grid.
-  enum PAGE_TURN_GESTURE {
-    TAP_AND_SWIPE = 0,
-    TAP_ONLY = 1,
-    SWIPE_ONLY = 2,
-    PAGE_TURN_GESTURE_DISABLED = 3,
-    PAGE_TURN_GESTURE_COUNT
-  };
-
-  // How the reader menu opens on touch boards. Persisted under the legacy
-  // "tapForReaderMenu" key: 0/1 keep their old Off/Tap meaning.
-  enum SHOW_READER_MENU { READER_MENU_OFF = 0, READER_MENU_TAP = 1, READER_MENU_SWIPE_UP = 2, SHOW_READER_MENU_COUNT };
+  // Reader taps live in the tap-zone grid (tapZones). Saves before it kept page
+  // turns in "pageTurnGesture" / "previousPageGesture" (tap, swipe, inverted
+  // tap) and the menu in "tapForReaderMenu"; fromJson migrates them.
 
   enum QUICK_RESUME_SLEEP_SCREEN {
     QUICK_RESUME_NEVER = 0,
@@ -401,18 +389,17 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t tiltPageTurn = TILT_OFF;
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
-  // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
-  uint8_t pageTurnGesture = SWIPE_ONLY;
-  uint8_t previousPageGesture = SWIPE_ONLY;
+  // Horizontal swipes that turn the page in each direction.
+  uint8_t nextPageSwipe = 1;
+  uint8_t prevPageSwipe = 1;
 #if FREEINK_CAP_TOUCH
-  // Reader tap-zone grid (tap_zones::Action per cell, row-major). While it
-  // equals the default, the built-in tap layout and gesture settings apply.
+  // Reader tap-zone grid (tap_zones::Action per cell, row-major).
   tap_zones::Grid tapZones = tap_zones::DEFAULTS;
 #endif
-  // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
-  // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
-  // key and the bottom edge is free; elsewhere it stays at the Tap default.
-  uint8_t showReaderMenu = READER_MENU_TAP;
+  // Bottom-edge up-swipe opens the reader menu. Only surfaced on home-key
+  // boards, where Home is the capacitive key and the bottom edge is free;
+  // elsewhere it stays off.
+  uint8_t menuSwipeUp = 0;
   // Frontlight quick-panel state. Category-less SettingsList entries persist
   // these without adding them to the regular Settings screen.
   uint8_t frontlightBrightness = 60;

@@ -372,11 +372,16 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Exit (leaves the book), Refresh Screen, Bookmarks, Text Settings, or Toggle Bookmark. The last three only work in EPUBs. At least one cell must open the Reader Menu, so you can't lock yourself out.
 
-The reset button brings back the default layout.
+By default only the center cell is set, to Reader Menu. Set the other cells to Previous Page or Next Page to turn pages by tapping. The reset button brings back the default layout.
 
-If you never change the grid, your normal page-turn gesture settings keep working. After you change even one cell, the grid takes over all taps in books, and the page-turn gesture and Reader Menu settings no longer affect them.
+**Taps and gestures** also holds the swipe options, which are separate from the grid:
 
-Right-to-left books (Hebrew, Arabic, Persian) mirror the grid, so the default previous-page column ends up on the right. To get previous page on the right in a left-to-right book, set those cells yourself. A right-to-left book will flip your layout back to the left.
+- **Swipe for Next Page** and **Swipe for Previous Page** (both on by default): Swipe left or right to turn the page.
+- **Swipe Up for Reader Menu** (home-key devices only, off by default): Swipe up from the bottom edge to open the reader menu.
+
+Right-to-left books (Hebrew, Arabic, Persian) mirror the grid and the page-turn swipes. A layout with Previous Page on the left therefore has it on the right in those books.
+
+Older settings carry over when you update: your old tap page-turn choices become grid cells, and swipe choices become the swipe options. Swipe Up for the reader menu carries over too. The old "Menu: Off" choice is dropped, so the center cell opens the reader menu. Set that cell to None and another cell to Reader Menu to move it.
 
 - **Clear Reading Cache** (**Settings → Reader**): Clear the internal SD card cache.
 
