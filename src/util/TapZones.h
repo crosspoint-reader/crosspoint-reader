@@ -17,6 +17,7 @@ enum class Action : uint8_t {
   FullRefresh = 5,
   Bookmarks = 6,
   FontSettings = 7,
+  ToggleBookmark = 8,
   Count
 };
 

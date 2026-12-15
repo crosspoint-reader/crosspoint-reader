@@ -1338,6 +1338,15 @@ bool EpubReaderActivity::onTapZoneAction(const tap_zones::Action action) {
       pendingManualTurn = 0;
       openTextSettings(false);
       return true;
+    case tap_zones::Action::ToggleBookmark:
+      if (!section || !epub) return false;
+      haptic_feedback::touchAction();
+      automaticPageTurnActive = false;
+      pendingManualTurn = 0;
+      addBookmark();
+      showBookmarkMessage = true;
+      bookmarkMessageTime = millis();
+      return true;
     default:
       return ReaderActivity::onTapZoneAction(action);
   }
