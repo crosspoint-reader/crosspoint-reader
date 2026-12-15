@@ -57,6 +57,7 @@ class ChapterHtmlSlimParser {
   float lineCompression;
   bool extraParagraphSpacing;
   uint8_t paragraphIndentSpaces = 2;
+  uint8_t cjkIndentCells = 2;
   int8_t characterSpacing = 0;
   uint8_t wordSpacingPercent = 100;
   PublisherFonts publisherFonts = PublisherFonts::Off;
@@ -347,6 +348,7 @@ class ChapterHtmlSlimParser {
     wordSpacingPercent = wordPercent;
   }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setCjkIndentCells(const uint8_t cells) { cjkIndentCells = cells; }
   void setPublisherFonts(const PublisherFonts mode) { publisherFonts = mode; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
