@@ -13,9 +13,7 @@ own driver support in the SDK and its own session.
 ## Where 16 levels are used
 
 - **UI screens** use two edge grays by default (text, icon and corner edges),
-  drawn with `kGrayUiLevels`. Flat gray fills and gray covers in the UI are
-  behind `CROSSPOINT_GRAY_UI_FULL_TONE`; their screen changes looked bad on the
-  Plus, because every gray area passes through black on its way in.
+  drawn with `kGrayUiLevels`. Flat fills and cover thumbnails use dithering.
 - **The sleep cover** is shown in all 16 levels
   (`GfxRenderer::displayGray16Bitmap`). It is a still, so it is drawn in one
   clean frame of the panel's own table, which has the smoothest levels. It needs
@@ -160,3 +158,15 @@ Things the agent must be told or must keep to:
 - What the change between two screens looks like can only be judged by a
   person. Ask, and ask whether a leftover is lighter or darker than its
   surroundings: the two mean opposite corrections.
+
+The experimental full-area UI ramp gave smooth still images but flashed through black on transitions. Its measured recipes are retained here for calibration.
+
+```cpp
+static constexpr uint8_t kGrayUiLevels[16][3] = {
+    {1, 2, 1},                                          // 0
+    {10, 4, 8},  {8, 3, 8},   {4, 2, 8},   {10, 3, 8},  // 1..4
+    {6, 2, 9},   {6, 2, 9},   {8, 2, 9},   {8, 2, 9},   // 5..8
+    {10, 2, 10}, {10, 2, 10}, {6, 1, 10},  {8, 1, 10},  // 9..12
+    {10, 1, 11}, {12, 1, 11}, {10, 0, 11},              // 13..15
+};
+```

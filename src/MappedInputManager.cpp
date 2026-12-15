@@ -57,7 +57,8 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, true, SETTINGS.hapticIntensity);
     }
   }
-  if (BoardConfig::isMetalioEInk4Plus()) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  {
     // The shortcut key runs the actions chosen for it, like the Home key.
     const bool down = gpio.isPressed(HalGPIO::BTN_CONFIRM);
     const bool held = down && !shortcutLongFired && gpio.getHeldTime() >= SHORTCUT_BUTTON_LONG_PRESS_MS;
@@ -71,6 +72,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
                                    static_cast<HomeButtonAction>(SETTINGS.shortcutButtonLongPressAction));
     if (homeAction == HomeButtonAction::Ignore) homeAction = shortcutAction;
   }
+#endif
   powerSleepFrame = false;
   powerSingleClickFrame = false;
   const bool classifyPower =

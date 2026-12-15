@@ -241,8 +241,13 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
                                                      int targetHeight, bool oneBit, bool crop, bool originalThresholds,
                                                      bool gray8Requested) {
-  // 8-bit output is used only for the gray copies stored after covers and thumbnails, on gray-UI builds.
-  const bool gray8 = CROSSPOINT_GRAY_UI && gray8Requested;
+  // 8-bit output is used only for the gray copies stored after sleep covers, on gray-UI builds.
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -382,10 +387,4 @@ bool JpegToBmpConverter::jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpO
   const int targetWidth = display.getDisplayHeight();
   const int targetHeight = display.getDisplayWidth();
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, false, true);
-}
-
-// Convert to an 8-bit grayscale BMP of the same size and crop as the 1-bit thumbnail
-bool JpegToBmpConverter::jpegFileToGray8BmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
-                                                          int targetMaxHeight) {
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, false, true, false, true);
 }

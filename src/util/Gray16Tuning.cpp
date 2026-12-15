@@ -67,6 +67,15 @@ void showBars(const uint8_t upper[16], const uint8_t lower[16], const bool fast)
     logSerial.printf("GRAY16: no memory for the pattern\n");
     return;
   }
+  RenderLock lock;
+  HalPowerManager::Lock powerLock;
+  if (!fast) {
+    memset(image.get(), 0, stride * height);
+    if (!display.displayGray16Image(image.get(), true)) {
+      logSerial.println("GRAY16: white pass failed");
+      return;
+    }
+  }
   const int barWidth = width / 16;
   for (int y = 0; y < height; ++y) {
     uint8_t* row = image.get() + static_cast<size_t>(y) * stride;
@@ -74,18 +83,6 @@ void showBars(const uint8_t upper[16], const uint8_t lower[16], const bool fast)
     for (int x = 0; x < width; x += 2) {
       const int level = levels[x / barWidth > 15 ? 15 : x / barWidth] & 0x0F;
       row[x / 2] = static_cast<uint8_t>((level << 4) | level);
-    }
-  }
-  RenderLock lock;
-  // As for a render: the panel's line feed cannot keep up at the idle clock.
-  HalPowerManager::Lock powerLock;
-  if (!fast) {
-    // "Clean" is the pattern drawn from white: a white frame first, so every
-    // bar is reached by its from-white numbers alone.
-    auto white = HalMemory::allocatePsram(stride * height);
-    if (white) {
-      memset(white.get(), 0, stride * height);
-      display.displayGray16Image(white.get(), true);
     }
   }
   const bool shown = display.displayGray16Image(image.get(), true);

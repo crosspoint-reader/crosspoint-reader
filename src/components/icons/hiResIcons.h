@@ -13,7 +13,7 @@
 // three times its --sizes (24,32 becomes 72,96). The *_96.h headers come from
 // scripts/convert_icon.py with a 96 px PNG of the SVG on a white background.
 // Cover and Bookmark use the filled SVGs kept in this folder (book-open-filled,
-// bookmark-filled), at both 32 and 96 px.
+// bookmark-filled), for the 96 px variants.
 // The keyboard icons are the one exception: their artwork is generated at
 // the size this board's keyboard requests (42/36 px, 1.5x the SDK icons'
 // 28/24 px size), so the panel draw is 1:1 instead of resampling. A
