@@ -22,6 +22,8 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   int boldGlyphAdvance = 8;
+  // Regular-style hiragana and katakana advance, standing in for a proportional Japanese font.
+  int kanaGlyphAdvance = 8;
   mutable size_t fontPreparations = 0;
   std::function<void()> onFontPrepare;
   enum class TextMeasureMode { Layout, Rendered };
@@ -150,7 +152,11 @@ class GfxRenderer {
       if (sdFont && !preparedAdvances.count({measuredFont, static_cast<uint8_t>(style) & 3, measured})) {
         ++coldMeasurements;
       }
-      const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
+      const bool kana = cp >= 0x3040 && cp <= 0x30FF;
+      const int advance = fromCompanion                   ? smallCapsAdvance
+                          : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance
+                          : kana                          ? kanaGlyphAdvance
+                                                          : 8;
       width += advance + trackingBetween(previous, cp, tracking);
       previous = cp;
     }

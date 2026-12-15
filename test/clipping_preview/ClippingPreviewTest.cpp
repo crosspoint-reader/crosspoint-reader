@@ -309,6 +309,21 @@ TEST(ClippingHighlight, LegacySignatureIncludesCharacterAndWordSpacing) {
   EXPECT_NE(readerRenderSpecSignature(spec), original);
 }
 
+TEST(ClippingHighlight, LegacySignatureIncludesCjkIndent) {
+  ReaderRenderSpec spec;
+  const auto original = readerRenderSpecSignature(spec);
+  spec.cjkIndentCells = 1;
+  EXPECT_NE(readerRenderSpecSignature(spec), original);
+}
+
+TEST(ClippingHighlight, LegacySignatureIncludesCjkGrid) {
+  ReaderRenderSpec spec;
+  spec.cjkGrid = false;
+  const auto off = readerRenderSpecSignature(spec);
+  spec.cjkGrid = true;
+  EXPECT_NE(readerRenderSpecSignature(spec), off);
+}
+
 TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
   ReaderRenderSpec spec;
   const auto off = readerRenderSpecSignature(spec);

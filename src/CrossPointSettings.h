@@ -293,6 +293,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Text rendering settings
   uint8_t extraParagraphSpacing = 1;
   uint8_t paragraphIndentSpaces = 2;
+  // First-line indent, in characters, of a mostly-CJK paragraph.
+  uint8_t cjkIndentCells = 2;
+  // Lays mostly-CJK paragraphs out on a character grid.
+  uint8_t cjkGrid = 0;
   static constexpr uint8_t WORD_SPACING_MIN = 50;
   static constexpr uint8_t WORD_SPACING_MAX = 200;
   static constexpr uint8_t WORD_SPACING_STEP = 25;

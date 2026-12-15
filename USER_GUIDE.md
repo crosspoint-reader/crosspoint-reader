@@ -284,6 +284,10 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Paragraph Alignment**: Set the alignment of paragraphs; options are "Justified" (default), "Left", "Center", or "Right".
 
+  When a paragraph is justified or left-aligned and its first words are mostly Chinese characters or Japanese kana, its first-line indent comes from **CJK Indent** (**Text Settings → Layout**), counted in characters: Off, 1, 2 (default), 3, or 4. Table columns and Korean text do not use **CJK Indent**; they use **Paragraph Indentation**, like all other paragraphs.
+
+  Turn on **CJK Grid** (**Text Settings → Layout**, off by default) to set these paragraphs on a character grid centered between the page margins. A line of only these characters and full-width punctuation is not stretched to fill the width, so its characters line up in columns down the page. A justified line with spaces or other text, such as an English word or a number, may still be stretched. The grid needs a font that draws every Chinese character, kana and punctuation mark at the same full width, such as Noto Sans CJK. A proportional font, such as BIZ UDPGothic, draws punctuation and kana narrower, so lines that contain them are stretched and drift off the columns. **Character Spacing** widens or narrows every column. Table columns, centered or right-aligned text, and Korean text are not set on the grid.
+
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
 
 - **Publisher Fonts**: On devices with external RAM, open **Text Settings → Style** to choose how fonts embedded in an EPUB are used. **Embedded Style** must be on, and the book must contain supported font files.
