@@ -223,15 +223,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   enum TOUCH_READER_CONTROLS { TOUCH_READER_OFF = 0, TOUCH_READER_ON = 1, TOUCH_READER_CONTROLS_COUNT };
 
-  // Per-direction reader page-turn gestures. INVERTED_TAP is tap-only; either
-  // direction set to it swaps both directions' shared tap zones (see
-  // ReaderUtils::detectTouchPageTurn).
+  // Per-direction reader page-turn gestures, saved as "nextPageGesture" /
+  // "prevPageGesture". Older saves used "pageTurnGesture" /
+  // "previousPageGesture" with 3 = Inverted Tap and 4 = Disabled; fromJson
+  // migrates them, turning Inverted Tap into a mirrored tap-zone grid.
   enum PAGE_TURN_GESTURE {
     TAP_AND_SWIPE = 0,
     TAP_ONLY = 1,
     SWIPE_ONLY = 2,
-    INVERTED_TAP = 3,
-    PAGE_TURN_GESTURE_DISABLED = 4,
+    PAGE_TURN_GESTURE_DISABLED = 3,
     PAGE_TURN_GESTURE_COUNT
   };
 

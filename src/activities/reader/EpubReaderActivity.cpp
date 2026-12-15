@@ -864,8 +864,8 @@ void EpubReaderActivity::loop() {
     pendingReadFolderMove = false;
   }
 
-  const auto touch =
-      ReaderUtils::detectTouchPageTurn(renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()));
+  const bool rtlBook = ReaderUtils::isRtlBookLanguage(epub->getLanguage());
+  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, rtlBook);
 
   if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showBookmarkMessage = false;
@@ -940,11 +940,11 @@ void EpubReaderActivity::loop() {
   }
 
 #if FREEINK_CAP_TOUCH
-  if (!atEndOfBook && handleTapZone()) return;
+  if (!atEndOfBook && handleTapZone(rtlBook)) return;
 #endif
 
   if (automaticPageTurnActive) {
-    const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+    const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
         mappedInput.wasReleased(MappedInputManager::Button::Back) || touchStopsAutoTurn) {
       automaticPageTurnActive = false;
@@ -1047,7 +1047,7 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
     if (touchMenu) haptic_feedback::touchAction();
     // Toolbar style: the page is on screen and in the framebuffer, so paint the

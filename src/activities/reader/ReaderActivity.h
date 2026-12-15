@@ -66,7 +66,7 @@ class ReaderActivity : public Activity {
 #if FREEINK_CAP_TOUCH
   // Runs the tapped grid cell's action when it is not a page turn or menu open
   // (those use the regular touch paths). True when the tap was consumed.
-  bool handleTapZone();
+  bool handleTapZone(bool rtlBook = false);
   // Per-reader actions; the base handles Back and Refresh.
   virtual bool onTapZoneAction(tap_zones::Action action);
 #endif

@@ -229,13 +229,11 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     toggle(StrId::STR_TOUCH_READER_CONTROLS, &S::touchReaderControls, "touchReaderControls", StrId::STR_CAT_CONTROLS,
            TOUCH_ONLY),
     choice(StrId::STR_NEXT_PAGE_GESTURE, &S::pageTurnGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "pageTurnGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_DISABLED>,
+           "nextPageGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
     choice(StrId::STR_PREV_PAGE_GESTURE, &S::previousPageGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "previousPageGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_DISABLED>,
+           "prevPageGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
     toggle(StrId::STR_EDGE_LIGHT_SWIPES, &S::edgeLightSwipes, "edgeLightSwipes", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #endif
