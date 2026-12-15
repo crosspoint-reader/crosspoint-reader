@@ -2916,7 +2916,10 @@ void EpubReaderActivity::closeOverlayToPage() {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
-  discardOverlayPage();
+  {
+    RenderLock lock;
+    discardOverlayPage();
+  }
   requestUpdate();  // redraw the clean page
 }
 
