@@ -369,7 +369,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 **Tap Zones** (Settings → Controls → Taps and gestures, touch devices only)
 
-A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Exit (leaves the book), Refresh Screen, Bookmarks, Text Settings, or Toggle Bookmark. The last three only work in EPUBs. At least one cell must open the Reader Menu, so you can't lock yourself out.
+A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Text Settings, Toggle Bookmark, Bookmarks, Refresh Screen, or Exit (leaves the book). Text Settings, Toggle Bookmark, and Bookmarks only work in EPUBs. At least one cell must open the Reader Menu, so you can't lock yourself out.
 
 By default only the center cell is set, to Reader Menu. Set the other cells to Previous Page or Next Page to turn pages by tapping. The reset button brings back the default layout.
 

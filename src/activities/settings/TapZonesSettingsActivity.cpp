@@ -18,13 +18,13 @@ using tap_zones::Action;
 constexpr StrId ACTION_LABELS[] = {
     StrId::STR_NONE_OPT,         // None
     StrId::STR_PREV_PAGE,        // Prev
-    StrId::STR_READER_MENU,      // Menu
     StrId::STR_NEXT_PAGE,        // Next
-    StrId::STR_EXIT,             // Back
-    StrId::STR_FORCE_REFRESH,    // FullRefresh
-    StrId::STR_BOOKMARKS,        // Bookmarks
+    StrId::STR_READER_MENU,      // Menu
     StrId::STR_TEXT_SETTINGS,    // FontSettings
     StrId::STR_TOGGLE_BOOKMARK,  // ToggleBookmark
+    StrId::STR_BOOKMARKS,        // Bookmarks
+    StrId::STR_FORCE_REFRESH,    // FullRefresh
+    StrId::STR_EXIT,             // Back
 };
 static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<unsigned>(Action::Count));
 }  // namespace
