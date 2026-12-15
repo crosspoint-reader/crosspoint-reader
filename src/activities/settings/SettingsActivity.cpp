@@ -137,9 +137,6 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
-#if FREEINK_CAP_TOUCH
-  if (BoardConfig::hasTouch()) addAction(SettingsSection::Reader, StrId::STR_TAP_ZONES, SettingAction::TapZones);
-#endif
   if (section == SettingsSection::Controls) {
     // Remapping assigns four roles to four distinct physical front keys.
     const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
@@ -168,6 +165,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_CAP_TOUCH
+    if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
+      addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
+    }
+#endif
   }
 
   for (auto& setting : all) {
