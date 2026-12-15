@@ -92,7 +92,8 @@ namespace {
 // v78: text-transform changes the stored text.
 // v79: Keep closing punctuation attached after explicit hyphens and em dashes.
 // v80: Small caps measure with a smaller font size when one exists.
-constexpr uint8_t SECTION_FILE_VERSION = 80;
+// v81: TextBlock flags preserve HTML heading status for reading-guideline filtering.
+constexpr uint8_t SECTION_FILE_VERSION = 81;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

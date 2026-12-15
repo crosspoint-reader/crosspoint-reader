@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -2930,4 +2931,255 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
     const bool indic = std::strstr(word, "कि") != nullptr;
     EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
   }
+}
+
+namespace {
+
+std::unique_ptr<TextBlock> makeGuidelineTestLine(const char* text, const bool heading = false) {
+  BlockStyle style;
+  style.keepWithNext = heading;
+  return std::make_unique<TextBlock>(std::vector<std::string>{text}, std::vector<int16_t>{0},
+                                     std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR}, std::vector<uint8_t>{},
+                                     std::vector<uint16_t>{}, style);
+}
+
+}  // namespace
+
+TEST(ReadingGuidelines, IncludesPartiallyVisibleFirstAndLastBodyLines) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("first"), 0, -10));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("title", true), 0, 10));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine(" "), 0, 20));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("last"), 0, 35));
+
+  page.prepareGuidelines(renderer, 0, 20, 20, 100, 50).render(renderer);
+
+  ASSERT_EQ(renderer.rectFills.size(), 2u);
+  EXPECT_EQ(renderer.rectFills[0].x, 19);
+  EXPECT_EQ(renderer.rectFills[0].width, 102);
+  EXPECT_EQ(renderer.rectFills[0].height, 1);
+  EXPECT_EQ(renderer.rectFills[0].y, 26);
+  EXPECT_EQ(renderer.rectFills[1].x, 19);
+  EXPECT_EQ(renderer.rectFills[1].width, 102);
+  EXPECT_EQ(renderer.rectFills[1].height, 1);
+  EXPECT_EQ(renderer.rectFills[1].y, 69);
+}
+
+TEST(ReadingGuidelines, InkBoundsIncludeBoldFocusReadingGlyphs) {
+  GfxRenderer renderer;
+  renderer.boldGlyphTop = 18;
+  auto focusedLine = std::make_unique<TextBlock>(std::vector<std::string>{"abc"}, std::vector<int16_t>{0},
+                                                 std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR},
+                                                 std::vector<uint8_t>{1}, std::vector<uint16_t>{4});
+  int top, bottom;
+  focusedLine->inkBounds(renderer, 0, 10, top, bottom);
+  EXPECT_EQ(top, 3);
+}
+
+TEST(ReadingGuidelines, InkBoundsKeepExistingUppercaseSmallCapsAtFullSize) {
+  GfxRenderer renderer;
+  renderer.uppercaseGlyphTop = 20;
+  auto smallCapsLine = std::make_unique<TextBlock>(std::vector<std::string>{"aA"}, std::vector<int16_t>{0},
+                                                   std::vector<EpdFontFamily::Style>{EpdFontFamily::SMALL_CAPS},
+                                                   std::vector<uint8_t>{}, std::vector<uint16_t>{});
+  int top, bottom;
+  smallCapsLine->inkBounds(renderer, 0, 10, top, bottom);
+  EXPECT_EQ(top, 1);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, PreservesHtmlHeadingMarkersForReadingGuidelines) {
+  constexpr const char* path = "reading-guideline-headings.xhtml";
+  constexpr const char* html =
+      "<html><body><h1>H1</h1><h2>H2</h2><h3>H3</h3><h4>H4</h4><h5>H5</h5><h6>H6</h6><p>Body</p></body></html>";
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path, "wb"));
+    ASSERT_EQ(file.write(html, strlen(html)), strlen(html));
+  }
+  filepath = path;
+  parser.paragraphIndentSpaces = 0;
+  std::vector<bool> headingRows;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      headingRows.push_back(static_cast<const PageLine&>(*element).getBlock()->isHeading());
+    }
+  };
+
+  EXPECT_TRUE(parser.parseAndBuildPages());
+  ASSERT_EQ(headingRows.size(), 7u);
+  for (size_t i = 0; i < 6; ++i) EXPECT_TRUE(headingRows[i]) << "h" << i + 1;
+  EXPECT_FALSE(headingRows.back());
+  EXPECT_EQ(std::remove(path), 0);
+}
+
+TEST(ReadingGuidelines, LeavesTheDropCapInkAreaClear) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("body"), 0, 10));
+  page.elements.emplace_back(std::make_unique<PageDropCap>(0, 512, EpdFontFamily::REGULAR, "W", 30, 47));
+
+  page.prepareGuidelines(renderer, 0, 20, 0, 100, 60).render(renderer);
+
+  ASSERT_EQ(renderer.rectFills.size(), 2u);
+  EXPECT_EQ(renderer.rectFills[0].x, 19);
+  EXPECT_EQ(renderer.rectFills[0].y, 27);
+  EXPECT_EQ(renderer.rectFills[0].width, 30);
+  EXPECT_EQ(renderer.rectFills[1].x, 67);
+  EXPECT_EQ(renderer.rectFills[1].y, 27);
+  EXPECT_EQ(renderer.rectFills[1].width, 54);
+}
+
+TEST(ReadingGuidelines, DoesNotPlaceAGuidelineAcrossAdjacentHeadingInk) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("body"), 0, 10));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("title", true), 0, 22));
+
+  page.prepareGuidelines(renderer, 0, 20, 0, 100, 60).render(renderer);
+
+  EXPECT_TRUE(renderer.rectFills.empty());
+}
+
+TEST(ReadingGuidelines, KeepsGuidesOutOfImagesAndParagraphGaps) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("body"), 0, 0));
+  page.elements.emplace_back(
+      std::make_unique<PageImage>(std::make_unique<ImageBlock>("image.bmp", "image", 20, 12), 25, 13));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine(" "), 0, 35));
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("last"), 0, 50));
+  page.prepareGuidelines(renderer, 0, 0, 0, 100, 80).render(renderer);
+  ASSERT_EQ(renderer.rectFills.size(), 1u);
+  EXPECT_GT(renderer.rectFills.front().y, 50);
+}
+
+TEST(ReadingGuidelines, ClearsRaisedBengaliMarkFromThePreviousGuide) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("body"), 0, 0));
+  // Glyph 295 in kBengaliGlyphs21 rises by six pixels.
+  std::string shifted;
+  utf8AppendCodepoint(shaping::advanceToken(0), shifted);
+  utf8AppendCodepoint(shaping::offsetToken(-9, -6), shifted);
+  utf8AppendCodepoint(shaping::glyphToken(295), shifted);
+  const std::vector<std::string> display{shifted};
+  auto shaped = std::make_unique<TextBlock>(std::vector<std::string>{"\xe0\xa6\xbe"}, std::vector<int16_t>{0},
+                                            std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR},
+                                            std::vector<uint8_t>{}, std::vector<uint16_t>{}, BlockStyle{},
+                                            std::vector<std::string>{}, std::vector<TextBlock::LinkSpan>{},
+                                            std::vector<TextBlock::SourceRange>{}, UINT16_MAX, display);
+  int top, bottom;
+  shaped->inkBounds(renderer, 0, 22, top, bottom);
+  EXPECT_EQ(top, 17);
+  page.elements.emplace_back(std::make_unique<PageLine>(std::move(shaped), 0, 22));
+  page.prepareGuidelines(renderer, 0, 0, 0, 100, 60).render(renderer);
+  ASSERT_EQ(renderer.rectFills.size(), 2u);
+  EXPECT_LT(renderer.rectFills.front().y, top);
+}
+
+TEST(ReadingGuidelines, CombinesPaddedTableCellsAndReusesGuidesAcrossStrips) {
+  GfxRenderer renderer;
+  Page page;
+  const auto addCell = [&](const char* text, const int column, const int rowY, const int padding) {
+    auto line = makeGuidelineTestLine(text);
+    auto style = line->getBlockStyle();
+    style.marginLeft = column;
+    style.paddingTop = padding;
+    line->setBlockStyle(style);
+    page.elements.emplace_back(std::make_unique<PageLine>(std::move(line), column, rowY + padding));
+  };
+  addCell("a", 0, 0, 2);
+  addCell("g", 50, 0, 0);
+  addCell("aa", 0, 22, 2);
+  addCell("gg", 50, 22, 0);
+  addCell("body", 0, 44, 0);
+  const auto guides = page.prepareGuidelines(renderer, 0, 0, 0, 100, 70);
+  const size_t measurements = renderer.inkMeasurements;
+  ASSERT_EQ(measurements, 5u);
+  guides.render(renderer);
+  ASSERT_EQ(renderer.rectFills.size(), 3u);
+  const int expectedY[] = {renderer.rectFills[0].y, renderer.rectFills[1].y, renderer.rectFills[2].y};
+  EXPECT_GT(expectedY[0], 15);
+  EXPECT_GT(expectedY[1], 37);
+
+  for (const auto mode : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+    renderer.renderMode = mode;
+    renderer.rectFills.clear();
+    for (int strip = 0; strip < 70; strip += 10) {
+      renderer.strip = GfxRenderer::StripBand{0, strip, 100, strip + 10};
+      guides.render(renderer);
+    }
+    ASSERT_EQ(renderer.rectFills.size(), 3u);
+    for (size_t i = 0; i < 3; ++i) EXPECT_EQ(renderer.rectFills[i].y, expectedY[i]);
+  }
+  EXPECT_EQ(renderer.inkMeasurements, measurements);
+}
+
+TEST_F(ChapterTableBorderTest, GuidesGroupSerializedRowsFromTheTableParser) {
+  renderer.fontLineHeights[0] = 24;
+  const XML_Char* attributes[] = {"border", "1", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "table", attributes);
+  parser.tableColumnWidths = {100, 100};
+  parser.tableColumnCount = 2;
+  open("tr", nullptr);
+  open("td", "padding-top: 2px");
+  text("aaaaaaaaaa aaaaaaaaaa");
+  close("td");
+  open("td", nullptr);
+  text("gggggggggg gggggggggg");
+  close("td");
+  close("tr");
+  close("table");
+  open("p", nullptr);
+  text("body");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 5u);
+  EXPECT_NE(lines[0]->yPos, lines[1]->yPos);
+  EXPECT_NE(lines[0]->yPos, lines[2]->yPos);
+  ASSERT_EQ(pages.size(), 1u);
+
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "reading-guidelines-padded-table.bin";
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "wb"));
+  ASSERT_TRUE(pages.front()->serialize(file));
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  const auto cachedPage = Page::deserialize(file);
+  file.close();
+  ASSERT_TRUE(cachedPage);
+  cachedPage->prepareGuidelines(renderer, 0, 0, 0, 480, 100).render(renderer);
+  ASSERT_EQ(renderer.rectFills.size(), 3u);
+  EXPECT_LT(renderer.rectFills[0].y, renderer.rectFills[1].y);
+  EXPECT_LT(renderer.rectFills[1].y, renderer.rectFills[2].y);
+}
+
+namespace {
+bool failGuidelineAllocation = false;
+}
+
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+  if (failGuidelineAllocation) return nullptr;
+  try {
+    return ::operator new[](size);
+  } catch (const std::bad_alloc&) {
+    return nullptr;
+  }
+}
+
+TEST(ReadingGuidelines, EmptyPlanKeepsBodyRenderingAvailable) {
+  GfxRenderer renderer;
+  Page page;
+  page.elements.emplace_back(std::make_unique<PageLine>(makeGuidelineTestLine("body"), 0, 0));
+  PageGuidelines{}.render(renderer);  // Guides disabled.
+  failGuidelineAllocation = true;
+  const auto guides = page.prepareGuidelines(renderer, 0, 0, 0, 100, 60);
+  failGuidelineAllocation = false;
+  page.render(renderer, 0, 0, 0);
+  guides.render(renderer);
+  EXPECT_TRUE(renderer.rectFills.empty());
+  EXPECT_EQ(renderer.inkMeasurements, 0u);
+  ASSERT_EQ(renderer.textDraws.size(), 1u);
 }

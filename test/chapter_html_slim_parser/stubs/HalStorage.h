@@ -26,6 +26,15 @@ class HalFile {
     file_ = std::fopen(path, mode);
     return file_ != nullptr;
   }
+#if defined(_WIN32)
+  bool open(const wchar_t* path, const char* mode) {
+    close();
+    std::wstring wideMode;
+    while (*mode) wideMode.push_back(static_cast<wchar_t>(*mode++));
+    file_ = _wfopen(path, wideMode.c_str());
+    return file_ != nullptr;
+  }
+#endif
   int available() const { return file_ ? static_cast<int>(size() - position()) : 0; }
   int read() { return file_ ? std::fgetc(file_) : -1; }
   size_t read(void* buffer, size_t count) { return file_ ? std::fread(buffer, 1, count, file_) : 0; }
