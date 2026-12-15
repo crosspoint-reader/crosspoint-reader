@@ -11,6 +11,8 @@ class GfxRenderer;
 // button hints, centered status/message blocks, a download-progress screen,
 // and centered status messages.
 
+freeink::ui::Insets catalogContentMargin();
+
 // Draw the unified themed header (status band, title, rule, and a back button
 // on touch boards) and reserve the button-hint band below the content. A
 // trailing icon (e.g. search) becomes a header button.

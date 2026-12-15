@@ -25,7 +25,7 @@ class EpdFontFamily {
     SUP = 16,            // superscript: glyph scaled 50%, raised ~40% of ascender
     SUB = 32,            // subscript: glyph scaled 50%, lowered ~25% of ascender
     RUBY_CONTINUE = 64,  // Group ruby follower marker (used internally by Epub layout)
-    SMALL_CAPS = 128,    // lowercase letters drawn as uppercase glyphs at 3/4 scale
+    SMALL_CAPS = 128,    // lowercase letters drawn as capitals from a smaller font size
   };
   static constexpr uint8_t TEXT_DECORATION_MASK = static_cast<uint8_t>(UNDERLINE | STRIKETHROUGH);
 
@@ -45,7 +45,10 @@ class EpdFontFamily {
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
                                   GlyphBitmapSource* source = nullptr) const;
-  void setGlyphFallback(const EpdFontFamily* fallback) { glyphFallback = fallback; }
+  void setGlyphFallback(const EpdFontFamily* fallback, const bool omitMissing = true) {
+    glyphFallback = fallback;
+    omitMissingGlyphs = omitMissing;
+  }
 #if CROSSPOINT_VECTOR_FONTS
   void setGlyphLoadFailureFlag(const std::atomic<bool>* failure) { glyphLoadFailed = failure; }
 #endif
@@ -66,6 +69,7 @@ class EpdFontFamily {
   const EpdFont* boldItalic;
   float sizeInPixels;
   const EpdFontFamily* glyphFallback = nullptr;
+  bool omitMissingGlyphs = true;
 #if CROSSPOINT_VECTOR_FONTS
   const std::atomic<bool>* glyphLoadFailed = nullptr;
 #endif

@@ -1,3 +1,4 @@
+#include <Utf8.h>
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -535,6 +536,46 @@ TEST(UiFontFallback, MixesGlyphsAndOmitsUnsupportedCharacters) {
   family.getTextDimensions("T?a", &width, &height);
   EXPECT_EQ(width, fp4::toPixel(kGlyphs[0].advanceX) + kGlyphs[1].width);
   EXPECT_EQ(height, kGlyphs[0].height);
+}
+
+TEST(BookFontFallback, DrawsReplacementGlyphWhenBothFontsMiss) {
+  static constexpr EpdGlyph glyphs[] = {
+      {8, 10, fp4::fromPixel(9), 0, 10, 0, 0},  // 'T'
+      {6, 8, fp4::fromPixel(7), 0, 8, 0, 0},    // 'a'
+      {7, 9, fp4::fromPixel(8), 0, 9, 0, 0},    // U+FFFD
+  };
+  static constexpr EpdUnicodeInterval builtinIntervals[] = {
+      {'T', 'T', 0}, {0x2588, 0x2588, 0}, {REPLACEMENT_GLYPH, REPLACEMENT_GLYPH, 2}};
+  static constexpr EpdUnicodeInterval customIntervals[] = {{'a', 'a', 1}};
+  EpdFontData builtinData = kTestFontData;
+  builtinData.glyph = glyphs;
+  builtinData.intervals = builtinIntervals;
+  builtinData.intervalCount = 3;
+  EpdFontData customData = kTestFontData;
+  customData.glyph = glyphs;
+  customData.intervals = customIntervals;
+  customData.intervalCount = 1;
+
+  EpdFont builtinFace(&builtinData);
+  EpdFont customFace(&customData);
+  EpdFontFamily builtin(10, &builtinFace);
+  EpdFontFamily family(10, &customFace);
+  family.setGlyphFallback(&builtin, /*omitMissing=*/false);
+
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  EXPECT_EQ(family.getGlyphMetrics('?', scratch, EpdFontFamily::REGULAR, &source), &glyphs[2]);
+  EXPECT_EQ(source.font, &builtinData);
+  // A real fallback block wins; a block neither font has is synthesized, not replaced.
+  EXPECT_EQ(family.getGlyphMetrics(0x2588, scratch, EpdFontFamily::REGULAR, &source), &glyphs[0]);
+  ASSERT_EQ(family.getGlyphMetrics(0x25A0, scratch, EpdFontFamily::REGULAR, &source), &scratch);
+  EXPECT_EQ(source.index, GlyphBitmapSource::SOLID);
+  EXPECT_EQ(source.font, &customData);
+  int width = 0;
+  int height = 0;
+  family.getTextDimensions("T?a", &width, &height);
+  EXPECT_EQ(width, fp4::toPixel(glyphs[0].advanceX) + fp4::toPixel(glyphs[2].advanceX) + glyphs[1].width);
+  EXPECT_EQ(height, glyphs[0].height);
 }
 
 TEST(UiFontFallback, SwitchesToBuiltinsWhenGlyphLoadFails) {

@@ -210,6 +210,26 @@ TEST_F(BmpToBmpTest, BitmapDetectsNativeAndNonNativePalettes) {
   EXPECT_FALSE(parse(bmp24));
 }
 
+TEST_F(BmpToBmpTest, ReusedBitmapReadsAWiderImageAfterANarrowOne) {
+  // Home's cover cache parses every cover through one Bitmap: a narrow 1bpp
+  // cover sizes the row window first, then a 24bpp cover has wider rows.
+  Bitmap bitmap(file);
+  for (const auto& bmp : {splitBmp(32, 16, false, true), splitBmp(226, 20, false, false)}) {
+    {
+      std::ofstream out(path, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(bmp.data()), bmp.size());
+    }
+    ASSERT_TRUE(file.open(path.c_str(), "rb"));
+    ASSERT_EQ(bitmap.parseHeaders(), BmpReaderError::Ok);
+    std::vector<uint8_t> rowBuffer(bitmap.getRowBytes());
+    std::vector<uint8_t> data((bitmap.getWidth() + 3) / 4);
+    for (int y = 0; y < bitmap.getHeight(); ++y) {
+      ASSERT_EQ(bitmap.readNextRow(data.data(), rowBuffer.data()), BmpReaderError::Ok) << "row " << y;
+    }
+    file.close();
+  }
+}
+
 TEST_F(BmpToBmpTest, NonNativeFourBitStillDithersWithLegacyThresholds) {
   std::vector<uint8_t> shades16(16);
   for (int i = 0; i < 16; ++i) shades16[i] = static_cast<uint8_t>(i * 17);
