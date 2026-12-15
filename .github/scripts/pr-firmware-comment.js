@@ -48,6 +48,7 @@ module.exports = async ({github, context, core}) => {
     { env: 'picco', name: 'firmware-picco.bin', device: 'BOOX Picco' },
     { env: 'metalio_eink4_plus', name: 'firmware-metalio_eink4_plus.bin', device: 'Metalio E-Ink4-Plus' },
     { env: 'onepage', name: 'firmware-onepage.bin', device: 'OnePage' },
+    { env: 'ws397', name: 'firmware-ws397.bin', device: 'Waveshare 3.97' },
   ];
   const artifactResponse =
     await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {

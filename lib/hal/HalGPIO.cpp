@@ -23,6 +23,7 @@ constexpr char NVS_KEY_DEV_CACHED[] = "dev_det";    // 0=unknown, 1=x4, 2=x3
 
 enum class NvsDeviceValue : uint8_t { Unknown = 0, X4 = 1, X3 = 2 };
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
 // Charger/gauge reads are I2C behind the shared bus lock, which episodically
 // stalls for hundreds of ms while the panel refreshes. Polling them from the
 // main loop stalled input routing, so a background task owns them and
@@ -34,6 +35,7 @@ std::atomic<bool> usbPollRunning{false};
 std::atomic<bool> usbPolledValid{false};
 std::atomic<bool> usbPolledConnected{false};
 
+#endif
 bool readUsbFromBattery() {
   static const BatteryMonitor battery;
   bool known = false;
@@ -42,6 +44,7 @@ bool readUsbFromBattery() {
   return battery.isCharging();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
 void usbPollTaskEntry(void*) {
   unsigned long polledAt = 0;
   while (!usbPollStop.load()) {
@@ -57,6 +60,7 @@ void usbPollTaskEntry(void*) {
   vTaskDelete(nullptr);
 }
 
+#endif
 NvsDeviceValue readNvsDeviceValue(const char* key, NvsDeviceValue defaultValue) {
   Preferences prefs;
   if (!prefs.begin(HW_NAMESPACE, true)) {
@@ -121,6 +125,27 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -151,20 +176,35 @@ void HalGPIO::begin() {
 #if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (!inputMgr.beginBufferedTouch()) LOG_ERR("GPIO", "Touch sampler unavailable; using main-loop polling");
 #endif
-  // Only boards without a digital USB-detect line read it through the battery;
-  // the X3 also detects through the battery path despite declaring a pin.
-  if (deviceIsX3() || BoardConfig::ACTIVE.usbDetect < 0) {
-    usbPollStop = false;
-    usbPollRunning = true;
-    // One cached I2C read per 500ms. Measured peak 1.1KB on the S31; the
-    // traced worst case (charger-read failure falling back to the gauge,
-    // extra I2C transactions but no added depth) runs ~1.5KB. 2KB holds
-    // ~1.4x that worst case. The X3 shares this driver path unmeasured.
-    if (xTaskCreate(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr) != pdPASS) {
-      usbPollRunning = false;
-      LOG_ERR("GPIO", "USB poller unavailable; using main-loop reads");
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  usbPollStop = false;
+  usbPollRunning = true;
+  // One cached I2C read per 500ms. Measured peak 1.1KB on the S31; the
+  // traced worst case (charger-read failure falling back to the gauge,
+  // extra I2C transactions but no added depth) runs ~1.5KB. 2KB holds
+  // ~1.4x that worst case.
+  if (xTaskCreate(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr) != pdPASS) {
+    usbPollRunning = false;
+    LOG_ERR("GPIO", "USB poller unavailable; using main-loop reads");
+  }
+#endif
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Latch the touch INT edge so the idle loop can end its sleep slice on a
+  // touch (consumeTouchEdge), as it does on a button.
+  {
+    const auto controller = BoardConfig::ACTIVE.touch.controller;
+    bool latch = false;
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+    latch |= controller == BoardConfig::TouchController::Gt911;
+#endif
+#if FREEINK_TOUCH_TMA525C
+    latch |= controller == BoardConfig::TouchController::Tma525c;
+#endif
+    if (latch && inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.irq >= 0) {
+      attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
     }
   }
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
@@ -199,10 +239,12 @@ bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(buttonIndex); }
 
 void HalGPIO::prepareForDeepSleep() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (usbPollRunning.load()) {
     usbPollStop = true;
     while (usbPollRunning.load()) vTaskDelay(pdMS_TO_TICKS(1));
   }
+#endif
   if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
@@ -348,12 +390,13 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
-bool HalGPIO::verifyPowerButtonWakeup() {
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
   // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0) {
+  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+      BoardConfig::isMetalioEInk4Plus() || BoardConfig::ACTIVE.input.power < 0) {
     return true;
   }
 
@@ -365,14 +408,19 @@ bool HalGPIO::verifyPowerButtonWakeup() {
     delay(1);
     inputMgr.update();
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 bool HalGPIO::isUsbConnected() const {
   if (!deviceIsX3() && BoardConfig::ACTIVE.usbDetect >= 0) {
     return digitalRead(BoardConfig::ACTIVE.usbDetect) == (BoardConfig::ACTIVE.usbDetectActiveHigh ? HIGH : LOW);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (usbPolledValid.load()) return usbPolledConnected.load();
+#endif
   // X3 uses GPIO20 for I2C, not USB detection. Boards without a digital
   // USB-detect line (e.g. Sticky, whose PWR_IN_VOLT is an analog
   // divider): infer external power from charging state instead. BatteryMonitor

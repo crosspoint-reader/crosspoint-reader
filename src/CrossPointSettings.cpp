@@ -1,6 +1,7 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <BoardConfig.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
@@ -37,16 +38,22 @@ void copyToField(char* dest, const char* src, const size_t maxLen) {
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
                              settings.frontButtonRight};
-  for (size_t i = 0; i < 4; i++) {
+  // Without Left/Right keys the remap screen is hidden, so a mapping carried over
+  // on the SD card from another device could not be undone on this one.
+  bool valid = BoardConfig::hasHorizontalKeys();
+  for (size_t i = 0; valid && i < 4; i++) {
     for (size_t j = i + 1; j < 4; j++) {
       if (mapping[i] == mapping[j]) {
-        settings.frontButtonBack = FRONT_HW_BACK;
-        settings.frontButtonConfirm = FRONT_HW_CONFIRM;
-        settings.frontButtonLeft = FRONT_HW_LEFT;
-        settings.frontButtonRight = FRONT_HW_RIGHT;
-        return;
+        valid = false;
+        break;
       }
     }
+  }
+  if (!valid) {
+    settings.frontButtonBack = FRONT_HW_BACK;
+    settings.frontButtonConfirm = FRONT_HW_CONFIRM;
+    settings.frontButtonLeft = FRONT_HW_LEFT;
+    settings.frontButtonRight = FRONT_HW_RIGHT;
   }
 }
 

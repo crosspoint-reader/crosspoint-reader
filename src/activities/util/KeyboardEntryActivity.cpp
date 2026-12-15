@@ -1,6 +1,7 @@
 #include "KeyboardEntryActivity.h"
 
 #include <BidiUtils.h>
+#include <BoardConfig.h>
 #include <HalGPIO.h>
 #include <I18n.h>
 
@@ -156,10 +157,15 @@ void KeyboardEntryActivity::onEnter() {
   savedCursorPos = 0;
   rightStartCursorPos = 0;
   touchRouter.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   touchRouter.holdMs = TOUCH_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
   touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
+#else
+  touchRouter.holdMs = 350;
+  touchRouter.overrideHoldMs = 900;
+#endif
   interactionsReady = false;
-  requestFullUpdate();
+  requestUpdate();
 }
 
 void KeyboardEntryActivity::onExit() { Activity::onExit(); }
@@ -224,6 +230,26 @@ void KeyboardEntryActivity::moveSelectionCol(const int delta) {
   const int cols = layout.rows[selRow].count;
   if (cols <= 0) return;
   selCol = (selCol + delta + cols) % cols;
+}
+
+// Walk the whole grid in reading order: step along the row, and roll into the
+// neighbouring row's near edge at either end. Keeps every key reachable from one
+// button pair. Traversal is linear, so a far key costs proportionally many
+// presses — add auto-repeat here if that becomes the complaint.
+void KeyboardEntryActivity::moveSelectionLinear(const int delta) {
+  const fui::KeyboardLayout& layout = currentLayout();
+  if (layout.rowCount == 0 || selRow < 0 || selRow >= layout.rowCount) return;
+  const int cols = layout.rows[selRow].count;
+  if (cols <= 0) return;
+  const int next = selCol + delta;
+  if (next >= 0 && next < cols) {
+    selCol = next;
+    return;
+  }
+  selRow = (selRow + delta + layout.rowCount) % layout.rowCount;
+  const int newCols = layout.rows[selRow].count;
+  selCol = delta > 0 ? 0 : (newCols > 0 ? newCols - 1 : 0);
+  clampSelection();
 }
 
 bool KeyboardEntryActivity::syncSelectionToValue(const int16_t value) {
@@ -527,43 +553,15 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
                    static_cast<int16_t>(hasTouch ? pageHeight - y : height)};
 }
 
-uint32_t KeyboardEntryActivity::gridSignature() const {
-  return (static_cast<uint32_t>(layoutId) << 3) | (static_cast<uint32_t>(symbols) << 2) |
-         (static_cast<uint32_t>(urlPanel) << 1) | static_cast<uint32_t>(shifted);
-}
-
-bool KeyboardEntryActivity::findPublishedRect(const freeink::ui::ActionId action, const int16_t value,
-                                              fui::Rect& out) const {
-  // The published generation is the one the previous render built; a small
-  // edit never changes the grid, so the rect it holds is still current.
-  const freeink::ui::Interaction* published = interactions.publishedData();
-  const int count = static_cast<int>(interactions.publishedCount());
-  for (int i = 0; i < count; ++i) {
-    if (published[i].action == action && published[i].value == value) {
-      out = published[i].rect;
-      return true;
-    }
-  }
-  return false;
-}
-
-void KeyboardEntryActivity::requestFullUpdate() {
-  clearKeyPending = false;  // the full pass repaints the pending key clear too
-  requestUpdate();
-}
-
 void KeyboardEntryActivity::loop() {
-  // An expired flash: drop it and repaint the whole screen through a full
-  // pass. The row-windowed scan under-drives its window on this panel — a
-  // windowed clear left the key resting gray while the front buffer believed
-  // it white, so nothing ever re-drove it — so the windowed key clear stays
-  // dormant until that scan is calibrated.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (flashArmed && millis() - flashArmedAt > FLASH_HOLD_MS) {
     interactions.clearFlash();
     flashArmed = false;
-    requestFullUpdate();
+    requestUpdate();
   }
 
+#endif
   int tx = 0;
   int ty = 0;
 
@@ -580,7 +578,7 @@ void KeyboardEntryActivity::loop() {
     togglePos = false;
     hintVisible = false;
     touchRouter.reset();
-    requestFullUpdate();
+    requestUpdate();
     return;
   }
 
@@ -598,9 +596,9 @@ void KeyboardEntryActivity::loop() {
                            static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, millis());
     if (result.event) {
       syncSelectionToValue(result.event.value);
-      const uint32_t gridBefore = gridSignature();
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
         // Arm the buffer's tap flash so the full repaint showing the typed
         // character also flashes the key it came from. A frame countdown
         // would clear it before a fast second tap's repaint ever paints (see
@@ -608,22 +606,13 @@ void KeyboardEntryActivity::loop() {
         interactions.setFlash(result.event.action, result.event.value);
         flashArmed = true;
         flashArmedAt = millis();
-        fui::Rect rect;
-        const bool foundRect = findPublishedRect(result.event.action, result.event.value, rect);
-        // The dormant windowed clear would repaint this rect; it only may if
-        // this tap kept the grid stable (a layer-switching tap leaves it
-        // unset). Kept armed for when the windowed scan is calibrated.
-        flashRectValid = foundRect && gridSignature() == gridBefore;
-        if (flashRectValid) flashRect = rect;
-        // This tap owes the screen a full pass; render() only takes the
-        // window path once that debt is paid.
-        fullPassPending = true;
-        requestFullUpdate();
+#endif
+        requestUpdate();
       }
       return;
     }
     if (result.activeChanged) {
-      requestFullUpdate();
+      requestUpdate();
     }
     if (pressedDown || tapped) {
       return;
@@ -641,13 +630,13 @@ void KeyboardEntryActivity::loop() {
     upLongHandled = true;
     hintVisible = true;
     hintShowTime = millis();
-    requestFullUpdate();
+    requestUpdate();
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
     if (upHeld && !upLongHandled && !cursorMode) {
-      moveSelectionRow(-1);
-      requestFullUpdate();
+      BoardConfig::hasHorizontalKeys() ? moveSelectionRow(-1) : moveSelectionLinear(-1);
+      requestUpdate();
     }
     upHeld = false;
     upLongHandled = false;
@@ -661,7 +650,7 @@ void KeyboardEntryActivity::loop() {
       cursorMode = false;
       hintVisible = false;
       downLongHandled = true;
-      requestFullUpdate();
+      requestUpdate();
     } else {
       downLongHandled = false;
     }
@@ -669,8 +658,8 @@ void KeyboardEntryActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     if (downHeld && !downLongHandled && !cursorMode) {
-      moveSelectionRow(1);
-      requestFullUpdate();
+      BoardConfig::hasHorizontalKeys() ? moveSelectionRow(1) : moveSelectionLinear(1);
+      requestUpdate();
     }
     downHeld = false;
     downLongHandled = false;
@@ -679,7 +668,7 @@ void KeyboardEntryActivity::loop() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
     if (cursorMode) return;
     moveSelectionCol(-1);
-    requestFullUpdate();
+    requestUpdate();
   });
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
@@ -687,10 +676,10 @@ void KeyboardEntryActivity::loop() {
       if (togglePos) {
         cursorPos = savedCursorPos;
         togglePos = false;
-        requestFullUpdate();
+        requestUpdate();
       } else if (cursorPos > 0) {
         cursorPos = utf8Prev(text, cursorPos);
-        requestFullUpdate();
+        requestUpdate();
       }
     }
   }
@@ -706,7 +695,7 @@ void KeyboardEntryActivity::loop() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
     if (cursorMode) return;
     moveSelectionCol(1);
-    requestFullUpdate();
+    requestUpdate();
   });
 
   if (rightHeld && !rightLongHandled && mappedInput.isPressed(MappedInputManager::Button::Right) &&
@@ -715,7 +704,7 @@ void KeyboardEntryActivity::loop() {
       savedCursorPos = rightStartCursorPos;
       togglePos = true;
       rightLongHandled = true;
-      requestFullUpdate();
+      requestUpdate();
     }
   }
 
@@ -726,7 +715,7 @@ void KeyboardEntryActivity::loop() {
     }
     if (cursorMode && !togglePos && cursorPos < text.length()) {
       cursorPos = utf8Next(text, cursorPos);
-      requestFullUpdate();
+      requestUpdate();
     }
     if (cursorMode) return;
     rightHeld = false;
@@ -745,13 +734,13 @@ void KeyboardEntryActivity::loop() {
       mappedInput.getHeldTime() > DEL_LONG_PRESS_MS && selectedDel) {
     clearAllOrAltOnSelected();
     confirmLongHandled = true;
-    requestFullUpdate();
+    requestUpdate();
   }
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
       mappedInput.getHeldTime() > LONG_PRESS_MS) {
     if (!selectedDel && clearAllOrAltOnSelected()) {
-      requestFullUpdate();
+      requestUpdate();
       confirmLongHandled = true;
     }
   }
@@ -759,11 +748,11 @@ void KeyboardEntryActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (confirmHeld && !confirmLongHandled && !cursorMode) {
       if (selKey && activateValue(selKey->value, false)) {
-        requestFullUpdate();
+        requestUpdate();
       }
     } else if (confirmHeld && !confirmLongHandled && cursorMode && inputType == InputType::Password && togglePos) {
       passwordVisible = !passwordVisible;
-      requestFullUpdate();
+      requestUpdate();
     }
     confirmHeld = false;
     confirmLongHandled = false;
@@ -775,7 +764,7 @@ void KeyboardEntryActivity::loop() {
 
   if (hintVisible && !cursorMode && millis() - hintShowTime > 4000) {
     hintVisible = false;
-    requestFullUpdate();
+    requestUpdate();
   }
 }
 
@@ -1046,20 +1035,17 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
   props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
   if (urlPanel) props.uniformKeyWidth = false;  // Shortcut rows stretch independently.
-  // The SDK's default panel fill is a light-gray dither behind the keys. This
-  // panel's fast refresh paths cannot drive gray ink back to full white, so a
-  // gray field in the keyboard band rests as visible speckle. Keys carry
-  // their own borders, so leave the band on the screen's white.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Solid black and white let DU clear the flashed key completely.
   props.background = fui::Paint::none();
-  // Same reason for the tap flash: the default focused-style dither leaves gray
-  // pixels behind, so flash solid black instead. The whole flash cycle then
-  // drives only black/white pixels, which the fast DU pass converges cleanly
-  // in both directions.
-  props.flashStyle = fui::KeyFlashStyle::BlackFill;
+#else
+  if (!mappedInput.hasTouch()) props.background = fui::Paint::none();
+  frame.target().fill(kbRect, props.background);
+#endif
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
-  fui::keyboard(frame, keysRect, props);
+  fui::keyboard(frame, keysRect, props, std::integral_constant<bool, FREEINK_DEVICE_METALIO_EINK4_PLUS>{});
   interactions.publish();
   interactionsReady = true;
 
@@ -1068,28 +1054,11 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
-  // Repaint accounting (see the header): the window path runs only for a
-  // flash clear that owes nothing else — the tap's full pass must have
-  // painted first, or a tap coalesced with its expiry would submit only the
-  // key window with the typed character still off the glass. The full path
-  // deliberately leaves a pending clear armed: a clear landing mid-compose
-  // can still paint this pass's key gray, and the follow-up window repaints
-  // it at rest (an empty diff costs no pass).
-  const bool clearPending = clearKeyPending.load();
-  const bool fullOwed = fullPassPending.exchange(false);
-  if (!clearPending || fullOwed) {
-    // Deferred: the pass runs off the input loop, so touch and haptics stay
-    // responsive while the panel drives the frame.
-    renderer.displayBufferAsync();
-    return;
-  }
-  clearKeyPending.store(false);
-  static constexpr int kPad = 2;  // cover the key's border stroke
-  const int x = static_cast<int>(clearKeyRect.x) - kPad;
-  const int y = static_cast<int>(clearKeyRect.y) - kPad;
-  if (!renderer.displayGrayFrameLogicalRect(x, y, clearKeyRect.width + 2 * kPad, clearKeyRect.height + 2 * kPad)) {
-    renderer.displayBufferAsync();
-  }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  renderer.displayBufferAsync();
+#else
+  renderer.displayBuffer();
+#endif
 }
 
 void KeyboardEntryActivity::onComplete(std::string text) {

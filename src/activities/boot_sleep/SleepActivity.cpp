@@ -57,10 +57,12 @@ HalDisplay::GrayscaleMode sleepGrayscaleMode(const GfxRenderer& renderer) {
              : HalDisplay::GrayscaleMode::Absolute;
 }
 
-// SSD absolute images use the new thresholds; other panels retain legacy tuning.
+// Sleep images dither to the panel's own four gray levels (from its display
+// driver, see setPanelGrayLevels), unless a cover filter is set. The legacy
+// tuning they replace mapped mid grays, such as colored cover titles, to light
+// gray.
 bool useOriginalCoverThresholds(const GfxRenderer& renderer) {
   return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-         display.getController() == HalDisplay::Controller::SSD1677 &&
          SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
 }
 
@@ -768,6 +770,10 @@ void SleepActivity::onEnter() {
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     }
+    // Under the popup, before the sleep screen replaces it: the measurement
+    // lightens dark areas of whatever is shown. Only on USB power: it adds
+    // about 9 s to every sleep.
+    if (gpio.isUsbConnected()) display.refreshVcom();
     releaseSdFontCachesForDecode(renderer);
     if (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       return renderCoverSleepScreen();
@@ -783,6 +789,9 @@ void SleepActivity::onEnter() {
   } else {
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
   }
+  // Under the popup, before the sleep screen replaces it (see above). Quick
+  // Resume keeps its frame, so it never measures.
+  if (gpio.isUsbConnected()) display.refreshVcom();
 
   switch (SETTINGS.sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
@@ -832,7 +841,8 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   // |g marks the 8-bit gray cache.
   const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
                           '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
+                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
+                          (thresholds ? std::string("|t") + panelGrayLevelsTag() : "") +
                           (source.hasNativePalette() ? "|n" : "") + (gray8 ? "|g" : "");
   const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
   if (!Storage.exists(cachePath.c_str())) {
@@ -934,7 +944,10 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   // 16 levels. Otherwise it is drawn in the four tones below.
   if (!preserveBackground && overlayCover != &bitmap &&
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) {
-    if (renderer.displayGray16Bitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY)) return;
+    if (renderer.displayGray16Bitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY)) {
+      drewGray16Image = true;
+      return;
+    }
     if (bitmap.rewindToData() != BmpReaderError::Ok) {
       renderer.displayBuffer(kSleepClean);
       return;
@@ -1168,12 +1181,11 @@ void SleepActivity::renderCoverSleepScreen() const {
       return (this->*renderNoCoverSleepScreen)();
     }
 
-    if (!lastEpub.generateCoverBmp(cropped, originalThresholds)) {
+    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
+    if (!lastEpub.generateCoverBmp(cropped, originalThresholds) && !Storage.exists(coverBmpPath.c_str())) {
       LOG_ERR("SLP", "Failed to generate cover bmp");
       return (this->*renderNoCoverSleepScreen)();
     }
-
-    coverBmpPath = lastEpub.getCoverBmpPath(cropped, originalThresholds);
   } else {
     return (this->*renderNoCoverSleepScreen)();
   }

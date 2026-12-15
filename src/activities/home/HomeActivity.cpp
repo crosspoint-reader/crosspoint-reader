@@ -134,26 +134,13 @@ void HomeActivity::resolveGridCoverPaths() {
   }
 }
 
-#if CROSSPOINT_GRAY_UI_FULL_TONE
-// A book's thumbnail from before it carried a gray copy: made again once, and
-// kept if that fails.
-static bool thumbWantsGrayCopy(const RecentBook& book, const std::string& thumbPath) {
-  return (FsHelpers::hasReflowableBookExtension(book.path) || FsHelpers::hasXtcExtension(book.path)) &&
-         Bitmap::lacksGrayCopy(thumbPath);
-}
-#else
-static bool thumbWantsGrayCopy(const RecentBook&, const std::string&) { return false; }
-#endif
-
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
   if (gridCoverFailed(book.path)) {
     book.coverBmpPath.clear();
     return;
   }
-  const bool hadThumb =
-      !book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str());
-  // cppcheck-suppress knownConditionTrueFalse // constant only in builds without gray copies
-  if (hadThumb && !thumbWantsGrayCopy(book, UITheme::getCoverThumbPath(book.coverBmpPath, height))) return;
+  if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
+    return;
 
   const auto showLoadingOnce = [&] {
     if (showingLoading) return;
@@ -171,11 +158,9 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = epub->getThumbBmpPath();
     const auto thumbPath = epub->getThumbBmpPath(UITheme::coverThumbPixels(height));
-    if (!hadThumb && Storage.exists(thumbPath.c_str())) return;
+    if (Storage.exists(thumbPath.c_str())) return;
 
     const bool isTextBook = Txt::isTxtOrMd(book.path);
-    // A companion cover carries no gray copy, so an existing one is kept.
-    if (isTextBook && hadThumb) return;
     const auto companionCover = isTextBook ? Txt::findCompanionCoverImage(book.path) : std::string();
     if (isTextBook && companionCover.empty()) {
       gridCoverFailures.push_back(book.path);
@@ -187,7 +172,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     if (isTextBook) {
       epub->setupCacheDir();
       if (Txt::convertCoverImageToBmp(companionCover, thumbPath, UITheme::coverThumbPixels(height))) return;
-    } else if (epub->generateThumbBmpFromSource(UITheme::coverThumbPixels(height)) || hadThumb) {
+    } else if (epub->generateThumbBmpFromSource(UITheme::coverThumbPixels(height))) {
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -197,12 +182,11 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
-    if (!hadThumb && Storage.exists(xtc->getThumbBmpPath(UITheme::coverThumbPixels(height)).c_str())) return;
+    if (Storage.exists(xtc->getThumbBmpPath(UITheme::coverThumbPixels(height)).c_str())) return;
     if (xtc->load()) {
       showLoadingOnce();
       if (xtc->generateThumbBmp(UITheme::coverThumbPixels(height))) return;
     }
-    if (hadThumb) return;
   }
   gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
@@ -229,8 +213,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
     }
     if (!book.coverBmpPath.empty()) {
       std::string coverPath = UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight);
-      const bool hadThumb = Storage.exists(coverPath.c_str());
-      if (!hadThumb || thumbWantsGrayCopy(book, coverPath)) {
+      if (!Storage.exists(coverPath.c_str())) {
         // If epub/txt/md, try to load the metadata for title/author and cover
         if (FsHelpers::hasReflowableBookExtension(book.path)) {
           Epub epub(book.path, "/.crosspoint");
@@ -247,10 +230,9 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // so read the cover location straight from the EPUB.
           bool success = cacheLoaded ? epub.generateThumbBmp(UITheme::coverThumbPixels(thumbHeight))
                                      : epub.generateThumbBmpFromSource(UITheme::coverThumbPixels(thumbHeight));
-          if (!success && !hadThumb) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
-          }
+          // A cache moved from older firmware leaves the stored path stale.
+          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -264,7 +246,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
             }
             GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
             bool success = xtc.generateThumbBmp(UITheme::coverThumbPixels(thumbHeight));
-            if (!success && !hadThumb) {
+            if (!success) {
               RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
               book.coverBmpPath = "";
             }
@@ -488,12 +470,9 @@ void HomeActivity::loop() {
                                                recentCount, metrics.homeTopPadding,
                                                metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
-    if (coverTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedBook) {
-        selectorIndex = touchedBook;
-        requestUpdate();
-      }
-    } else {
+    // No touch-down highlight: repainting it cost a full panel refresh before
+    // the tap's own. The tap selects and activates in one refresh.
+    if (coverTouch != MappedInputManager::RowTouch::Down) {
       selectorIndex = touchedBook;
       haptic_feedback::touchAction();
       activateSelection();
@@ -513,12 +492,7 @@ void HomeActivity::loop() {
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
-    if (menuTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedIndex) {
-        selectorIndex = touchedIndex;
-        requestUpdate();
-      }
-    } else {
+    if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
       selectorIndex = touchedIndex;
       haptic_feedback::touchAction();
       activateSelection();

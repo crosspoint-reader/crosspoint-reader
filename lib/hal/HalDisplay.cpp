@@ -62,6 +62,18 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
   einkDisplay.displayBuffer(convertRefreshMode(mode), turnOffScreen);
 }
 
+void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen) {
+  // X4 UC8279 limits the scan. UC8179 Pro/Classic and A4 hold unchanged pixels.
+  const auto controller = getController();
+  if ((controller == Controller::UC8279 && !gpio.deviceIsX3()) ||
+      (controller == Controller::UC8179 && (BoardConfig::isX4Pro() || BoardConfig::isX4Classic())) ||
+      BoardConfig::isEegoA4()) {
+    einkDisplay.displayWindow(x, y, w, h, turnOffScreen);
+    return;
+  }
+  displayBuffer(FAST_REFRESH, turnOffScreen);
+}
+
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);

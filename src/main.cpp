@@ -127,37 +127,35 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
 
 #endif  // OMIT_FONTS
 
-// Boards with a UI scale draw the UI faces from 2-bit data. A 1.5x board has
-// the faces at their drawn sizes (12, 15 and 18 pt); another scale gets the
-// 8, 10 and 12 pt faces scaled at runtime (GfxRenderer::insertUiFont).
-// Unscaled boards keep the 1-bit faces; the faces a build does not pick are
-// dropped by the linker.
-#include <builtinFonts/ubuntu_10_bold_2bit.h>
-#include <builtinFonts/ubuntu_10_regular_2bit.h>
-#include <builtinFonts/ubuntu_12_bold_2bit.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <builtinFonts/ubuntu_12_regular_2bit.h>
 #include <builtinFonts/ubuntu_15_bold_2bit.h>
 #include <builtinFonts/ubuntu_15_regular_2bit.h>
 #include <builtinFonts/ubuntu_18_bold_2bit.h>
 #include <builtinFonts/ubuntu_18_regular_2bit.h>
-#include <builtinFonts/ubuntu_8_regular_2bit.h>
-constexpr bool kScaledUi = BoardConfig::DEFAULT_DEVICE.uiScale != 1.0f;
-constexpr bool kNativeUiFaces = BoardConfig::DEFAULT_DEVICE.uiScale == 1.5f;
 
-EpdFont smallFont(kNativeUiFaces ? &ubuntu_12_regular_2bit : kScaledUi ? &ubuntu_8_regular_2bit : &ubuntu_8_regular);
-EpdFontFamily smallFontFamily(kNativeUiFaces ? 12 : 8, &smallFont);
+EpdFont smallFont(&ubuntu_12_regular_2bit);
+EpdFontFamily smallFontFamily(12, &smallFont);
 
-EpdFont ui10RegularFont(kNativeUiFaces ? &ubuntu_15_regular_2bit
-                        : kScaledUi    ? &ubuntu_10_regular_2bit
-                                       : &ubuntu_10_regular);
-EpdFont ui10BoldFont(kNativeUiFaces ? &ubuntu_15_bold_2bit : kScaledUi ? &ubuntu_10_bold_2bit : &ubuntu_10_bold);
-EpdFontFamily ui10FontFamily(kNativeUiFaces ? 15 : 10, &ui10RegularFont, &ui10BoldFont);
+EpdFont ui10RegularFont(&ubuntu_15_regular_2bit);
+EpdFont ui10BoldFont(&ubuntu_15_bold_2bit);
+EpdFontFamily ui10FontFamily(15, &ui10RegularFont, &ui10BoldFont);
 
-EpdFont ui12RegularFont(kNativeUiFaces ? &ubuntu_18_regular_2bit
-                        : kScaledUi    ? &ubuntu_12_regular_2bit
-                                       : &ubuntu_12_regular);
-EpdFont ui12BoldFont(kNativeUiFaces ? &ubuntu_18_bold_2bit : kScaledUi ? &ubuntu_12_bold_2bit : &ubuntu_12_bold);
-EpdFontFamily ui12FontFamily(kNativeUiFaces ? 18 : 12, &ui12RegularFont, &ui12BoldFont);
+EpdFont ui12RegularFont(&ubuntu_18_regular_2bit);
+EpdFont ui12BoldFont(&ubuntu_18_bold_2bit);
+EpdFontFamily ui12FontFamily(18, &ui12RegularFont, &ui12BoldFont);
+#else
+EpdFont smallFont(&ubuntu_8_regular);
+EpdFontFamily smallFontFamily(8, &smallFont);
+
+EpdFont ui10RegularFont(&ubuntu_10_regular);
+EpdFont ui10BoldFont(&ubuntu_10_bold);
+EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
+
+EpdFont ui12RegularFont(&ubuntu_12_regular);
+EpdFont ui12BoldFont(&ubuntu_12_bold);
+EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
+#endif
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -642,11 +640,11 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   APP_STATE.saveToFile();
 
-  activityManager.goToSleep(fromTimeout);
+  const bool canSaveSleepFrame = activityManager.goToSleep(fromTimeout);
 
   // The E-Ink4-Plus driver draws the first frame after waking from the sleep
-  // image on the glass, so it keeps the frame for every sleep screen.
-  if (isQuickResumeSleep || BoardConfig::isMetalioEInk4Plus()) {
+  // image on the glass. A direct gray16 draw has no corresponding 1-bit frame.
+  if (canSaveSleepFrame && (isQuickResumeSleep || BoardConfig::isMetalioEInk4Plus())) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
@@ -691,6 +689,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 #endif
 
   display.begin(seamless);
+  {
+    uint8_t levels[4];
+    display.imageGrayLevels(levels);
+    setPanelGrayLevels(levels);
+  }
   renderer.begin();
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
@@ -710,16 +713,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 #if CROSSPOINT_HIRES_UI_ICONS
   renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
 #endif
-  // UI faces follow the board's UI scale; reader fonts keep their own sizes.
-  if (kNativeUiFaces) {
-    renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
-    renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
-    renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
-  } else {
-    renderer.insertUiFont(UI_10_FONT_ID, ui10FontFamily);
-    renderer.insertUiFont(UI_12_FONT_ID, ui12FontFamily);
-    renderer.insertUiFont(SMALL_FONT_ID, smallFontFamily);
-  }
+  renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
+  renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
+  renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
 
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 
@@ -801,18 +797,9 @@ void setup() {
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
-  // The Metalio boards boot after the button is released, so they skip the check.
-  const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                BoardConfig::isMetalioEInk4Plus() || gpio.verifyPowerButtonWakeup();
-  // EEGO A4: a power-button wake needs the button held until 400 ms after boot
-  // unless a click is set to wake. Sampled here, at the deadline; the decision
-  // waits for SETTINGS like the one above. A released button ends the wait.
-  constexpr unsigned long EEGO_WAKE_HOLD_MS = 400;
-  bool eegoWakeHeld = true;
-  if (BoardConfig::isEegoA4() && wakeupReason == HalGPIO::WakeupReason::PowerButton) {
-    while (millis() < EEGO_WAKE_HOLD_MS && gpio.isPowerButtonPhysicallyPressed()) delay(5);
-    eegoWakeHeld = gpio.isPowerButtonPhysicallyPressed();
-  }
+  constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
+  const bool wakeHoldVerified =
+      wakeupReason != HalGPIO::WakeupReason::PowerButton || gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -891,16 +878,11 @@ void setup() {
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
-      // device; otherwise the button must still be held (ghost-wake debounce).
+      // device; otherwise the button must remain held for a long press.
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
-        LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
-        Storage.prepareForDeepSleep();
-        powerManager.startDeepSleep(gpio);
-      }
-      if (!eegoWakeHeld && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP) {
-        LOG_DBG("MAIN", "Power-button wake released before %lu ms, sleeping", EEGO_WAKE_HOLD_MS);
+        LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
         Storage.prepareForDeepSleep();
         powerManager.startDeepSleep(gpio);
       }
@@ -909,14 +891,16 @@ void setup() {
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
       // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
       // (its button is behind the PMIC). Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
-      // USB-power cold boot and sleep. Sleeping any of these here would strand
-      // the device in a USB-replug boot loop (or sleep right after a flash).
+      // USB-power cold boot and sleep. The Waveshare 3.97 reads the same way (its
+      // USB detect is a PMIC register, and charge termination reads as "no USB").
+      // Sleeping any of these here would strand the device in a USB-replug boot
+      // loop (or sleep right after a flash).
       break;
 #else
       Storage.prepareForDeepSleep();
@@ -962,7 +946,7 @@ void setup() {
                             : isPersistedSleepWake ? BootResume::SplashlessWake
                                                    : BootResume::Splash;
   bool allowFastInitialReaderRefresh = false;
-  bool needsWakeRefresh = false;
+  bool cleanInitialHome = false;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
 
@@ -991,17 +975,23 @@ void setup() {
       } else {
         // With the fading fix the X3 wake refresh is not promoted to HALF, and
         // controller RAM is white; clean the retained sleep image on the first Home paint.
-        needsWakeRefresh = true;
+        cleanInitialHome = true;
       }
       break;
     case BootResume::Splash:
       activityManager.goToBoot();
+#if FREEINK_DEVICE_EEGO_A4
+      // The A4 splash logo otherwise shows through the first Home selection.
+      cleanInitialHome = BoardConfig::isEegoA4();
+#endif
       break;
   }
 
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
+  const bool isSharedBackPower = (BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
+                                  BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED);
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
@@ -1025,10 +1015,11 @@ void setup() {
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
+             (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
+             APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
-    activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
+    activityManager.goHome(HomeMenuItem::NONE, cleanInitialHome);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
     const auto path = APP_STATE.openEpubPath;
@@ -1427,13 +1418,14 @@ void loop() {
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
-      // Sleep in short slices and wake the poll as soon as a button contact closes.
+      // Sleep in short slices and wake the poll as soon as a button contact closes
+      // or the touch controller reports a contact.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
         delay(10);
-        if (gpio.rawInputActive()) break;
+        if (gpio.rawInputActive() || gpio.consumeTouchEdge()) break;
       }
     } else {
       // Short delay to prevent tight loop while still being responsive
