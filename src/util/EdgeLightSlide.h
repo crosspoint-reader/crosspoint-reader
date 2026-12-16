@@ -26,7 +26,7 @@ class EdgeLightSlide {
   void cancel(const MappedInputManager& mappedInput);
 
  private:
-  void finish();
+  void finish(bool lightIsFinal);
 
   bool tracking = false;        // a contact is down
   bool eligible = false;        // it started inside an edge band and has not left it

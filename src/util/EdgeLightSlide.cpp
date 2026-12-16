@@ -29,10 +29,12 @@ int levelChange(const int travel, const int screenHeight) {
 }
 }  // namespace
 
-void EdgeLightSlide::finish() {
+void EdgeLightSlide::finish(const bool lightIsFinal) {
   if (active) {
-    // Sleep switches the light off before this runs, so save the state the slide chose.
-    const uint8_t on = lightOn ? 1 : 0;
+    // On a lift the light is final, so a toggle made during the slide wins.
+    // Sleep switches the light off before it cancels the slide, so that path
+    // saves the state the slide chose.
+    const uint8_t on = (lightIsFinal ? Frontlight.isOn() : lightOn) ? 1 : 0;
     if (SETTINGS.frontlightBrightness != Frontlight.brightness() || SETTINGS.frontlightWarmth != Frontlight.warmth() ||
         (lightOnChanged && SETTINGS.frontlightOn != on)) {
       SETTINGS.frontlightBrightness = Frontlight.brightness();
@@ -49,7 +51,7 @@ void EdgeLightSlide::cancel(const MappedInputManager& mappedInput) {
   mappedInput.setTouchTakenOver(false);
   if (!tracking) return;
   if (active) mappedInput.suppressTouchContact();  // the next screen must not see the rest of the contact
-  finish();
+  finish(false);
   *this = {};
 }
 
@@ -64,7 +66,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     const bool wasActive = active;
     if (wasActive) {
       mappedInput.suppressTouchContact();  // the lift is neither a tap nor a swipe
-      finish();
+      finish(true);
     }
     *this = {};
     return wasActive ? State::Active : State::Idle;
@@ -85,7 +87,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     // Drifting inward ends the slide at its last level. The rest of the
     // contact stays suppressed if the slide had already taken it.
     const bool wasActive = active;
-    finish();
+    finish(true);
     if (wasActive) mappedInput.suppressTouchContact();
     return wasActive ? State::Active : State::Idle;
   }
@@ -112,11 +114,10 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
   if (!left) {
     if (target != Frontlight.warmth()) Frontlight.setWarmth(static_cast<uint8_t>(target));
   } else {
-    // Brightness runs 1-100 with a separate on/off state. A slide that starts
-    // above the lowest level stops there, so the light stays on. A slide that
-    // starts at the lowest level switches the light off; sliding back up in
-    // the same contact switches it on again.
-    if ((initialValue > 1 || !canSwitch) && target < 1) target = 1;
+    // Brightness runs 1-100 with a separate on/off state. Sliding below the
+    // lowest level switches the light off; sliding back up in the same
+    // contact switches it on again.
+    if (!canSwitch && target < 1) target = 1;
     if (target <= 0) {
       if (Frontlight.isOn()) {
         Frontlight.setBrightness(1);

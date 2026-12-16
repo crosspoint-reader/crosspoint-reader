@@ -144,11 +144,6 @@ void ActivityManager::loop() {
     return;
   }
 
-#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
-  // A screen change or sleep ends a slide in progress and saves its level.
-  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
-#endif
-
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
@@ -195,6 +190,12 @@ void ActivityManager::loop() {
     mappedInput.setTouchTakenOver(false);
 #endif
   }
+
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // A screen change or sleep ends a slide in progress and saves its level,
+  // including a change the activity requested in this pass.
+  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
+#endif
 
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown

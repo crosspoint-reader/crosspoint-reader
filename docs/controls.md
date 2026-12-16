@@ -13,9 +13,9 @@ options depend on the device.
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
 and, where the light has a warmth control, along the right edge set the warmth.
-Start the slide away from the top and bottom of the screen. Sliding down stops
-at the lowest brightness; slide down again to switch the light off, and slide up
-to switch it back on. While the slide switch controls the light, the slide only
+Start the slide away from the top and bottom of the screen. Sliding down past
+the lowest brightness switches the light off, and sliding up switches it back
+on. While the slide switch controls the light, the slide only
 changes the level. It is off by default.
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
