@@ -7,10 +7,18 @@
 
 using namespace i18n_strings;
 
+namespace {
+bool englishFallback = false;
+}  // namespace
+
 I18n& I18n::getInstance() {
   static I18n instance;
   return instance;
 }
+
+void I18n::setEnglishFallback(const bool enabled) { englishFallback = enabled; }
+
+bool I18n::englishFallbackEnabled() { return englishFallback; }
 
 const char* I18n::get(StrId id) const {
   const auto index = static_cast<size_t>(id);
@@ -19,7 +27,7 @@ const char* I18n::get(StrId id) const {
   }
 
   // Use generated helper function - no hardcoded switch needed!
-  const LangStrings lang = getLanguageStrings(_language);
+  const LangStrings lang = getLanguageStrings(englishFallback ? Language::EN : _language);
 
   // If bit 15 of the offset is set, apply the offset to the English lookup table
   const uint16_t off = lang.offsets[index];

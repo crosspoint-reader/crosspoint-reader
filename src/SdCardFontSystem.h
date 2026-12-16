@@ -57,6 +57,10 @@ class SdCardFontSystem {
   /// The caller holds RenderLock.
   void releaseForStorage(GfxRenderer& renderer);
 
+  /// Re-evaluate whether the selected language's UI text can be drawn with the
+  /// fonts now loaded, and switch tr() output to English if it cannot.
+  void refreshUiLanguageFallback(GfxRenderer& renderer);
+
   /// Resolve an SD card font ID from family name + reader point size.
   /// Returns 0 if not found. Used by CrossPointSettings::getReaderFontId().
   int resolveFontId(const char* familyName, uint8_t pointSize) const;

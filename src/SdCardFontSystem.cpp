@@ -7,9 +7,11 @@
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <IndicScripts.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TtfEpdFont.h>
+#include <Utf8.h>
 #include <esp_heap_caps.h>
 
 #include <algorithm>
@@ -149,6 +151,32 @@ constexpr UiFontSize kUiFontSizes[] = {
     {UI_10_FONT_ID, 10},
     {UI_12_FONT_ID, 12},
 };
+
+// The UI draws with the built-in fonts whenever no SD UI fallback is loaded: at
+// startup, and after releaseForStorage() frees the SD fonts for network and USB
+// screens. A language whose strings need glyphs those fonts lack would then
+// paint a missing-glyph box per character, so switch the whole UI to English
+// for as long as the fallback stays away. Language names and settings survive
+// untouched; only tr() output changes, and only while the fonts are missing.
+void updateUiLanguageFallback(GfxRenderer& renderer) {
+  // Scan the selected language, not a fallback already selected by a previous call.
+  I18n::setEnglishFallback(false);
+  if (I18N.getLanguage() == Language::EN) return;
+
+  for (uint16_t i = 0; i < static_cast<uint16_t>(StrId::_COUNT); ++i) {
+    const char* text = I18N.get(static_cast<StrId>(i));
+    if (text == nullptr) continue;
+    const unsigned char* cursor = reinterpret_cast<const unsigned char*>(text);
+    uint32_t cp;
+    while ((cp = utf8NextCodepoint(&cursor)) != 0) {
+      // ASCII is covered by every registered font; only check the rest.
+      if (cp >= 0x80 && !renderer.canRenderCodepoint(UI_10_FONT_ID, cp)) {
+        I18n::setEnglishFallback(true);
+        return;
+      }
+    }
+  }
+}
 
 }  // namespace
 
@@ -446,6 +474,7 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
       LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, familyName.c_str());
     }
   }
+  updateUiLanguageFallback(renderer);
 }
 
 int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointSize) {
@@ -469,11 +498,16 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
   applyUiFont(renderer, "");
 }
 
+void SdCardFontSystem::refreshUiLanguageFallback(GfxRenderer& renderer) {
+  updateUiLanguageFallback(renderer);
+}
+
 void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {
   renderer.clearFallbackFonts();
   std::fill(std::begin(cpfontUiIds_), std::end(cpfontUiIds_), 0);
   cpfontVariants_.clear();  // the manager owns and frees the fonts themselves
   manager_.unloadAll(renderer);
+  updateUiLanguageFallback(renderer);
 }
 
 void SdCardFontSystem::clearCpfontUiFallbacks(GfxRenderer& renderer) {
@@ -540,6 +574,7 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
 #endif
         snprintf(activeUiFontName_, sizeof(activeUiFontName_), "%s", want);
         LOG_DBG("SDFS", "UI font: %s", want);
+        updateUiLanguageFallback(renderer);
         return true;
       }
     }
@@ -555,6 +590,7 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
 #if CROSSPOINT_VECTOR_FONTS
   setupTtfUiFallbacks(renderer);
 #endif
+  updateUiLanguageFallback(renderer);
   return *want == '\0';
 }
 

@@ -9,6 +9,7 @@
 #include "CrossPointSettings.h"
 #include "I18nKeys.h"
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -53,6 +54,9 @@ void LanguageSelectActivity::activateIndex(const int index) {
   {
     RenderLock lock(*this);
     I18N.setLanguage(static_cast<Language>(langIndex));
+    // A language the loaded fonts cannot draw falls back to English text instead
+    // of missing-glyph boxes (no CJK/Hebrew/Arabic SD font installed yet).
+    sdFontSystem.refreshUiLanguageFallback(renderer);
   }
 
   SETTINGS.language = langIndex;

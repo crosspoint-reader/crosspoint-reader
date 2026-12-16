@@ -184,6 +184,9 @@ class GfxRenderer {
   void prewarmFallbackText(int fontId, TextGetter getter, const void* ctx, uint32_t textCount,
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
+  // True when the chain resolveTextFontId() would pick for this font can draw the
+  // codepoint: the primary's own glyph fallback or its registered SD fallback.
+  bool canRenderCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
   void clearSdCardFonts() { sdCardFonts_.clear(); }

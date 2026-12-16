@@ -20,6 +20,10 @@ class I18n {
 
   Language getLanguage() const { return _language; }
   void setLanguage(Language lang);
+  // When the loaded fonts cannot draw the selected language's text, the whole UI
+  // falls back to English instead of rendering missing-glyph placeholders.
+  static void setEnglishFallback(bool enabled);
+  static bool englishFallbackEnabled();
   const char* getLanguageName(Language lang) const;
   static Language languageFromCode(const char* code);
 

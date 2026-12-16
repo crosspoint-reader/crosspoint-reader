@@ -360,6 +360,17 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   return fontId;
 }
 
+bool GfxRenderer::canRenderCodepoint(const int fontId, const uint32_t cp,
+                                    const EpdFontFamily::Style style) const {
+  const auto primary = fontMap.find(fontId);
+  if (primary == fontMap.end()) return false;
+  if (primary->second.hasCodepoint(cp, style)) return true;
+  const auto fallback = fallbackFontMap_.find(fontId);
+  if (fallback == fallbackFontMap_.end()) return false;
+  const auto fallbackFont = fontMap.find(fallback->second);
+  return fallbackFont != fontMap.end() && fallbackFont->second.hasCodepoint(cp, style);
+}
+
 void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
                                       const uint32_t textCount, const EpdFontFamily::Style style) const {
   if (getter == nullptr || textCount == 0) {
