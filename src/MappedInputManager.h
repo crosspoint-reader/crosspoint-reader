@@ -154,7 +154,7 @@ class MappedInputManager {
   int getPressedFrontButton() const;
 
   // True when the control axis is flipped relative to the physical buttons: always on touch boards,
-  // or when button-only boards opt in, while the screen is currently INVERTED / LANDSCAPE_CCW.
+  // or when button-only boards opt in, while the renderer is PortraitInverted / LandscapeCounterClockwise.
   [[nodiscard]] bool isNavDirectionSwapped() const;
 
  private:

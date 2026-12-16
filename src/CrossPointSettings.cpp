@@ -250,6 +250,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     lineSpacing = legacyValue + 1 < LINE_COMPRESSION_COUNT ? static_cast<uint8_t>(legacyValue + 1) : LINE_SPACING_120;
     needsResave = true;
   }
+  // Older "orientation" saves named landscape by device rotation; swap to text rotation.
+  if (doc["readingOrientation"].isNull() && doc["orientation"].is<uint8_t>()) {
+    const uint8_t legacy = clamp(doc["orientation"].as<uint8_t>(), (uint8_t)ORIENTATION_COUNT, (uint8_t)PORTRAIT);
+    orientation = invertRotation(legacy);
+    needsResave = true;
+  }
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
   frontButtonBack = clamp(doc["frontButtonBack"] | (uint8_t)FRONT_HW_BACK, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_BACK);
   frontButtonConfirm =

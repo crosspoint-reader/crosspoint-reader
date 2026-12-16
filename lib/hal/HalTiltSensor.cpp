@@ -112,11 +112,11 @@ void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const 
     case CrossPointOrientation::INVERTED:
       tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? gx : -gx;
       break;
-    case CrossPointOrientation::LANDSCAPE_CW:
-      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? gy : -gy;
-      break;
-    case CrossPointOrientation::LANDSCAPE_CCW:
+    case CrossPointOrientation::LANDSCAPE_CW:  // text clockwise: device turned counter-clockwise
       tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? -gy : gy;
+      break;
+    case CrossPointOrientation::LANDSCAPE_CCW:  // text counter-clockwise: device turned clockwise
+      tiltAxis = mode == CrossPointTiltPageTurn::TILT_INVERTED ? gy : -gy;
       break;
     default:
       tiltAxis = gx;
