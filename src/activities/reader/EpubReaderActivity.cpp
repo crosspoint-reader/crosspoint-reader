@@ -1388,6 +1388,11 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         {
           RenderLock lock;
           clearDeferredReposition();
+          // A jump left by a failed chapter build would override the last page on the way back.
+          pendingPercentJump = false;
+          pendingOffsetJump.reset();
+          pendingAnchor.clear();
+          pendingPageJump.reset();
           automaticPageTurnActive = false;
           currentSpineIndex = epub->getSpineItemsCount();
           // Frees a chapter build still in progress; reopening a finished book has no section either.
