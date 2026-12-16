@@ -588,6 +588,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
       if (clippingIndex >= 0) {
         const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
+        pagePrerender.valid = false;  // a prerendered page may hold the removed highlight
         if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
         clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
         showClippingMessage = true;
