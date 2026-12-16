@@ -79,6 +79,7 @@ class EpubReaderActivity final : public ReaderActivity {
     int marginLeft = 0;
     int marginTop = 0;
     uint32_t layoutSignature = 0;
+    uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
     uint8_t orientation = 0;
   };
   PagePrerender pagePrerender;

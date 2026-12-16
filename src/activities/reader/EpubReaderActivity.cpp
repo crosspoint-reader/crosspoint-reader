@@ -2231,9 +2231,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
   const bool prerenderHit =
       pagePrerender.valid && section && SETTINGS.textAntiAliasing && pagePrerender.spine == currentSpineIndex &&
-      pagePrerender.page == section->currentPage && pagePrerender.fontId == fontId &&
-      pagePrerender.marginLeft == orientedMarginLeft && pagePrerender.marginTop == orientedMarginTop &&
-      pagePrerender.layoutSignature == prerenderSignature &&
+      pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
+      pagePrerender.fontId == fontId && pagePrerender.marginLeft == orientedMarginLeft &&
+      pagePrerender.marginTop == orientedMarginTop && pagePrerender.layoutSignature == prerenderSignature &&
       pagePrerender.orientation == static_cast<uint8_t>(renderer.getOrientation()) &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
@@ -2655,6 +2655,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 
   pre.spine = currentSpineIndex;
   pre.page = target;
+  pre.pageCount = section->pageCount;
   pre.fontId = fontId;
   pre.marginLeft = marginLeft;
   pre.marginTop = marginTop;
