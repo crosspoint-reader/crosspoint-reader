@@ -348,7 +348,6 @@ static ucschar fallback_shape_form(ucschar c, uchar form) {
     if (c == contextual_fallbacks[i].cp) return contextual_fallbacks[i].final_form;
   return c;
 }
-
 /* SISOLATED/SFINAL/SINITIAL/SMEDIAL equivalent.
    form is one of the SHAPE_* offsets; returns c unchanged when the letter
    has no presentation form allocated for that context. */
@@ -368,7 +367,6 @@ static ucschar shape_form(ucschar c, uchar form) {
     else
       return form < xshapeforms[k].forms ? xshapeforms[k].isolated + form : c;
   }
-  return fallback_shape_form(c, form);
 }
 
 /* CrossPoint deviation 1: NSM marks (harakat) sit between letters in our
