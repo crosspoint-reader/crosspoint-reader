@@ -7,9 +7,11 @@
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <IndicScripts.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TtfEpdFont.h>
+#include <Utf8.h>
 #include <esp_heap_caps.h>
 
 #include <algorithm>
@@ -149,6 +151,14 @@ constexpr UiFontSize kUiFontSizes[] = {
     {UI_10_FONT_ID, 10},
     {UI_12_FONT_ID, 12},
 };
+
+// TextGetter over a plain array, for prewarmFallbackText().
+struct TextListView {
+  const char* const* texts;
+};
+const char* listTextGetter(const void* ctx, uint32_t index) {
+  return static_cast<const TextListView*>(ctx)->texts[index];
+}
 
 }  // namespace
 
@@ -461,12 +471,45 @@ int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointS
   return id != 0 ? id : 1;
 }
 
+bool SdCardFontSystem::languageNeedsSdGlyphs() const {
+  if (I18N.getLanguage() == Language::EN) return false;
+  for (uint16_t i = 0; i < static_cast<uint16_t>(StrId::_COUNT); ++i) {
+    const char* text = I18N.get(static_cast<StrId>(i));
+    if (text == nullptr) continue;
+    const unsigned char* cursor = reinterpret_cast<const unsigned char*>(text);
+    uint32_t cp;
+    while ((cp = utf8NextCodepoint(&cursor)) != 0) {
+      if (cp >= 0x80 && !builtinUiFonts_[1]->hasCodepoint(cp)) return true;
+    }
+  }
+  return false;
+}
+
 void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   unloadTtf(renderer);
 #endif
+  // On boards with PSRAM, a language that needs SD glyphs keeps the loaded SD
+  // fonts: the transfer screens are still UI the user reads, and prewarmUiText()
+  // has already put their glyphs in RAM. Without PSRAM the heap the network
+  // stack needs wins and the screens fall back to the built-in fonts.
+  if (languageNeedsSdGlyphs() && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0) {
+    LOG_DBG("SDFS", "Keeping SD UI fonts for the selected language across storage release");
+    return;
+  }
   unloadCpfonts(renderer);
   applyUiFont(renderer, "");
+}
+
+void SdCardFontSystem::prewarmUiText(GfxRenderer& renderer, const char* const* texts, const size_t count) {
+  if (!languageNeedsSdGlyphs()) return;
+  const TextListView view{texts};
+  for (const auto& ui : kUiFontSizes) {
+    // Both styles: headers and headings draw bold, body text regular.
+    renderer.prewarmFallbackText(ui.fontId, listTextGetter, &view, count, EpdFontFamily::REGULAR);
+    renderer.prewarmFallbackText(ui.fontId, listTextGetter, &view, count, EpdFontFamily::BOLD);
+  }
+  LOG_DBG("SDFS", "Prewarmed UI text for %u strings", static_cast<unsigned>(count));
 }
 
 void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {

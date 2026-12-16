@@ -515,6 +515,19 @@ def generate_keys_header(
     lines.append("};")
     lines.append("")
 
+    # Identity of this key set, in this order. Language packs stored on the SD
+    # card list values by position, so one built against another key set would
+    # show every string under the wrong label; they carry this hash and are
+    # rejected when it does not match.
+    key_set_hash = 2166136261
+    for key in string_keys:
+        for byte in key.encode("ascii") + b"\0":
+            key_set_hash = ((key_set_hash ^ byte) * 16777619) & 0xFFFFFFFF
+    lines.append("// FNV-1a over the key names in enum order (see scripts/build_lang_pack.py)")
+    lines.append(f"constexpr uint32_t I18N_KEY_SET_HASH = 0x{key_set_hash:08X}u;")
+    lines.append(f"constexpr uint16_t I18N_KEY_COUNT = {len(string_keys)};")
+    lines.append("")
+
     # LangStrings struct
     lines.append("// Holds a flat string blob and its offset table for one language")
     lines.append("struct LangStrings {")

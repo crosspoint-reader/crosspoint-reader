@@ -51,6 +51,7 @@
 #include "OpdsTokenStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
+#include "SdTranslation.h"
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
@@ -800,6 +801,15 @@ void setup() {
   timezones::applyToClock();
   RECENT_BOOKS.loadFromFile();
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
+  // A language left out of flash resolves its strings from the SD card; without
+  // a pack there is nothing to show but English, so that is what we select.
+  if (!sdtranslation::refreshForCurrentLanguage()) {
+    LOG_ERR("MAIN", "No language pack for %s on the SD card; using English",
+            I18N.getLanguageName(I18N.getLanguage()));
+    I18N.setLanguage(Language::EN);
+    SETTINGS.language = static_cast<uint8_t>(Language::EN);
+    SETTINGS.saveToFile();
+  }
   KOREADER_STORE.loadFromFile();
   OPDS_STORE.loadFromFile();
   OPDS_TOKENS.loadFromFile();

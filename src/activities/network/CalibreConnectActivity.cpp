@@ -5,7 +5,10 @@
 #include <I18n.h>
 #include <WiFi.h>
 
+#include <iterator>
+
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "components/UITheme.h"
@@ -82,6 +85,19 @@ void CalibreConnectActivity::startWebServer() {
   }
 
   webServer.reset(new CrossPointWebServer());
+  {
+    RenderLock lock;
+    // The screen keeps painting while the server runs, after the SD fonts are
+    // released; load its text into RAM first so the selected language survives.
+    const char* texts[] = {
+        tr(STR_CALIBRE_WIRELESS),        tr(STR_CALIBRE_STARTING),     tr(STR_CONNECTION_FAILED),
+        tr(STR_IP_ADDRESS_PREFIX),       tr(STR_CALIBRE_SETUP),        tr(STR_CALIBRE_INSTRUCTION_1),
+        tr(STR_CALIBRE_INSTRUCTION_2),   tr(STR_CALIBRE_INSTRUCTION_3), tr(STR_CALIBRE_INSTRUCTION_4),
+        tr(STR_CALIBRE_STATUS),          tr(STR_CALIBRE_RECEIVING),     tr(STR_CALIBRE_RECEIVED),
+        tr(STR_EXIT),
+    };
+    sdFontSystem.prewarmUiText(renderer, texts, std::size(texts));
+  }
   webServer->begin(renderer);
 
   if (webServer->isRunning()) {

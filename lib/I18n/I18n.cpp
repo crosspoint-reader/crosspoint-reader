@@ -18,6 +18,12 @@ const char* I18n::get(StrId id) const {
     return "???";
   }
 
+  // A pack loaded from the SD card replaces the compiled table for its language.
+  if (_externalData != nullptr && _externalLang == _language) {
+    const uint16_t externalOffset = _externalOffsets[index];
+    if (externalOffset != 0xFFFF) return _externalData + externalOffset;
+  }
+
   // Use generated helper function - no hardcoded switch needed!
   const LangStrings lang = getLanguageStrings(_language);
 
@@ -25,6 +31,17 @@ const char* I18n::get(StrId id) const {
   const uint16_t off = lang.offsets[index];
   if (off & 0x8000) return STRINGS_EN_DATA + (off & 0x7FFF);
   return lang.data + off;
+}
+
+void I18n::setExternalStrings(const Language lang, const char* data, const uint16_t* offsets) {
+  _externalData = data;
+  _externalOffsets = offsets;
+  _externalLang = lang;
+}
+
+void I18n::clearExternalStrings() {
+  _externalData = nullptr;
+  _externalOffsets = nullptr;
 }
 
 void I18n::setLanguage(Language lang) {

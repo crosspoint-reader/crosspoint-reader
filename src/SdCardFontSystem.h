@@ -57,6 +57,12 @@ class SdCardFontSystem {
   /// The caller holds RenderLock.
   void releaseForStorage(GfxRenderer& renderer);
 
+  /// Load the glyphs of `texts` into the sized UI fallbacks now, so the screen
+  /// keeps drawing after releaseForStorage() has dropped the SD fonts (or, on
+  /// USB Drive, after the card has been handed to the host). A no-op when the
+  /// selected language only needs glyphs the built-in fonts have.
+  void prewarmUiText(GfxRenderer& renderer, const char* const* texts, size_t count);
+
   /// Resolve an SD card font ID from family name + reader point size.
   /// Returns 0 if not found. Used by CrossPointSettings::getReaderFontId().
   int resolveFontId(const char* familyName, uint8_t pointSize) const;
@@ -81,6 +87,9 @@ class SdCardFontSystem {
   void clearCpfontUiFallbacks(GfxRenderer& renderer);
   void handleMissingFamily() const;
   void ensureReaderFontLoaded(GfxRenderer& renderer, bool registryWasDirty);
+
+  // True when the selected language has UI text the built-in fonts cannot draw.
+  bool languageNeedsSdGlyphs() const;
 
   // Load the active SD family at the built-in UI point sizes and register each
   // as a size-matched script fallback for the corresponding UI font, so book

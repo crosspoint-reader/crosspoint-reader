@@ -9,6 +9,7 @@
 #include "CrossPointSettings.h"
 #include "I18nKeys.h"
 #include "MappedInputManager.h"
+#include "SdTranslation.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -19,11 +20,27 @@ LanguageSelectActivity::LanguageSelectActivity(GfxRenderer& renderer, MappedInpu
 void LanguageSelectActivity::onEnter() {
   UiListActivity::onEnter();
 
+  // Build the selectable list: the compiled languages in their usual order,
+  // then any language this build left out but the card supplies a pack for.
+  totalItems = 0;
+  for (const uint8_t lang : SORTED_LANGUAGE_INDICES) {
+    languageOrder[totalItems++] = lang;
+  }
+  for (uint8_t lang = 0; lang < getLanguageCount() && totalItems < kMaxLanguageRows; ++lang) {
+    if (std::find(std::begin(SORTED_LANGUAGE_INDICES), std::end(SORTED_LANGUAGE_INDICES), lang) !=
+        std::end(SORTED_LANGUAGE_INDICES)) {
+      continue;
+    }
+    if (sdtranslation::isAvailable(static_cast<Language>(lang))) {
+      languageOrder[totalItems++] = lang;
+    }
+  }
+
   // Open on the current language, which may sit past the first page; the first
   // screen build pulls the viewport to it (ListNav follow-on-build).
   const auto currentLang = static_cast<uint8_t>(I18N.getLanguage());
-  const auto* begin = std::begin(SORTED_LANGUAGE_INDICES);
-  const auto* end = std::end(SORTED_LANGUAGE_INDICES);
+  const auto* begin = languageOrder;
+  const auto* end = languageOrder + totalItems;
   const auto* it = std::find(begin, end, currentLang);
   nav.selected = (it != end) ? static_cast<int>(std::distance(begin, it)) : 0;
 
@@ -32,8 +49,8 @@ void LanguageSelectActivity::onEnter() {
   // finishes the activity immediately on selection.
   for (int i = 0; i < totalItems; ++i) {
     fui::ListItem item;
-    item.label = I18N.getLanguageName(static_cast<Language>(SORTED_LANGUAGE_INDICES[i]));
-    if (SORTED_LANGUAGE_INDICES[i] == currentLang) {
+    item.label = I18N.getLanguageName(static_cast<Language>(languageOrder[i]));
+    if (languageOrder[i] == currentLang) {
       item.value = tr(STR_SELECTED);
     }
     item.actionValue = static_cast<int16_t>(i);
@@ -48,11 +65,13 @@ void LanguageSelectActivity::activateIndex(const int index) {
   // unrelated element on the next render.
   app.clearTapFlash();
   nav.selected = index;
-  const uint8_t langIndex = SORTED_LANGUAGE_INDICES[index];
+  const uint8_t langIndex = languageOrder[index];
 
   {
     RenderLock lock(*this);
     I18N.setLanguage(static_cast<Language>(langIndex));
+    // Swap in the card's pack, or drop it when the new language is compiled in.
+    sdtranslation::refreshForCurrentLanguage();
   }
 
   SETTINGS.language = langIndex;
