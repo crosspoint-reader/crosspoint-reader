@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 81
+
+Binary layout unchanged from Version 80. Invalidates cached line breaks and word positions where Arabic AE (`U+06D5`) final joining or Uyghur/Kyrgyz/Kazakh Alef Maksura (`U+0649`) dual-joining changes shaped glyph advances.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.

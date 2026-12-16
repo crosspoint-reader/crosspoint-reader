@@ -46,6 +46,7 @@ ARABIC_INTERVALS=(
   --additional-intervals 0xFB88,0xFB95  # ddal, jeh, rreh (Urdu), keheh, gaf (Farsi/Urdu)
   --additional-intervals 0xFB9E,0xFB9F  # noon ghunna isolated/final (Urdu)
   --additional-intervals 0xFBA6,0xFBB1  # heh goal, heh doachashmee, yeh barree(+hamza) (Urdu)
+  --additional-intervals 0xFBE8,0xFBE9  # alef maksura initial/medial (Uyghur/Kyrgyz/Kazakh)
   --additional-intervals 0xFBFC,0xFBFF  # farsi yeh (Farsi/Urdu)
   --additional-intervals 0xFE80,0xFEFC  # Presentation Forms-B: core Arabic + Lam-Alef
 )
