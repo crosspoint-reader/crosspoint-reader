@@ -2303,7 +2303,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     renderer.clearScreen();
   }
 
-  // On a prerender hit the highlights are already in the cached planes. Should the
+  // On a prerender hit the highlights are already in the cached buffers. Should the
   // gray pass below still have to redraw the page, it takes the separate plane passes.
   [[maybe_unused]] bool drewClippingHighlights = prerenderHit;
   if (prerenderHit) {
@@ -2405,22 +2405,29 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       msbPlaneBuf = internalMsb.get();
     }
 
-    // EEGO A4 text pages: the ~0.5 s the Gray3 waveform spends driving the panel
-    // is used to render the neighbouring page into the PSRAM planes, which keep
-    // their contents until the next render.
-    const bool prerenderNext = BoardConfig::isEegoA4() && msbPlaneBuf && !internalLsb && needsTextGrayscale &&
-                               !pageHasImages && section && !page->hasImages() &&
-                               planeBytes == renderer.getBufferSize() && ensurePrerenderBuffer(planeBytes);
+    // Text pages: the waveform time is used to render the neighbouring page into the PSRAM
+    // planes, which keep their contents until the next render. The A4 driver runs the idle
+    // hook; the UC8179/UC8279 X4 drivers return while the waveform runs. SSD1677 does neither.
+    const auto controller = display.getController();
+    const bool prerenderBoard =
+        BoardConfig::isEegoA4() ||
+        ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) &&
+         (controller == HalDisplay::Controller::UC8179 || controller == HalDisplay::Controller::UC8279));
+    const bool prerenderNext = prerenderBoard && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
+                               section && !page->hasImages() && planeBytes == renderer.getBufferSize() &&
+                               ensurePrerenderBuffer(planeBytes);
     // The planes still hold this page from the previous turn's prerender.
     const bool planesHoldPage = prerenderHit && prerenderNext;
 
     if (planesHoldPage) {
-      // The status bar is always drawn fresh.
-      for (const bool lsbPlane : {true, false}) {
-        renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
-        renderer.beginStripTarget(lsbPlane ? lsbPlaneBuf : msbPlaneBuf, 0, gh);
-        renderStatusBar();
-        renderer.endStripTarget();
+      // The status bar is always drawn fresh. Only the A4's planes include it.
+      if (BoardConfig::isEegoA4()) {
+        for (const bool lsbPlane : {true, false}) {
+          renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
+          renderer.beginStripTarget(lsbPlane ? lsbPlaneBuf : msbPlaneBuf, 0, gh);
+          renderStatusBar();
+          renderer.endStripTarget();
+        }
       }
     } else if (lsbPlaneBuf) {
 #ifdef BOARD_HAS_PSRAM
@@ -2457,6 +2464,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         EpubReaderActivity* self;
         int fontId, marginLeft, marginTop, direction;
         uint8_t *lsb, *msb;
+        bool ran = false;
+        void prerender() {
+          ran = true;
+          self->prerenderAdjacentPage(fontId, marginLeft, marginTop, direction, lsb, msb);
+        }
       } hookContext{this, fontId, orientedMarginLeft, orientedMarginTop, 1, lsbPlaneBuf, msbPlaneBuf};
       if (prerenderNext) {
         // The driver copied the planes; the page, the planes and the prerender's
@@ -2468,15 +2480,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         }
         prerenderLastSpine = currentSpineIndex;
         prerenderLastPage = section->currentPage;
-        display.setRefreshIdleHook(
-            [](void* ctx) {
-              const auto* c = static_cast<const HookContext*>(ctx);
-              c->self->prerenderAdjacentPage(c->fontId, c->marginLeft, c->marginTop, c->direction, c->lsb, c->msb);
-            },
-            &hookContext);
+        // A driver that blocks for the waveform runs the prerender from its idle hook.
+        display.setRefreshIdleHook([](void* ctx) { static_cast<HookContext*>(ctx)->prerender(); }, &hookContext);
       }
       renderer.displayGrayBuffer();
-      if (prerenderNext) display.setRefreshIdleHook(nullptr, nullptr);
+      if (prerenderNext) {
+        display.setRefreshIdleHook(nullptr, nullptr);
+        // A driver that returns while the waveform runs leaves that time to us.
+        if (!hookContext.ran && display.isRefreshPending()) hookContext.prerender();
+      }
       renderer.setRenderMode(GfxRenderer::BW);
       const auto tGrayDisplay = millis();
 
@@ -2600,9 +2612,10 @@ bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
   return static_cast<bool>(pre.bw);
 }
 
-// Runs inside the display driver while the Gray3 waveform drives the panel, so
-// it draws only into the PSRAM planes and never touches the display. lsb and
-// msb are the reader's gray planes, which hold the result until the next render.
+// Runs while the page-turn waveform drives the panel (from the driver's idle hook, or
+// after a display call that returns early), so it draws only into the PSRAM planes and
+// never touches the display. lsb and msb are the reader's gray planes, which hold the
+// result until the next render.
 void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int marginLeft, const int marginTop,
                                                const int direction, uint8_t* const lsb, uint8_t* const msb) {
   auto& pre = pagePrerender;
@@ -2627,7 +2640,10 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
     renderer.setRenderMode(mode);
     renderer.beginStripTarget(buf, 0, gh);
     renderer.clearScreen(background);
-    drawClippingHighlights(*p, fontId, marginTop, marginLeft, target);
+    // Gray planes carry the highlights only on the A4 (see renderGrayscalePass).
+    if (mode == GfxRenderer::BW || BoardConfig::isEegoA4()) {
+      drawClippingHighlights(*p, fontId, marginTop, marginLeft, target);
+    }
     p->render(renderer, fontId, marginLeft, marginTop);
     renderer.endStripTarget();
   };

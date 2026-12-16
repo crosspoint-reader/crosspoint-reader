@@ -65,7 +65,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
 
-  // EEGO A4: the page a turn is most likely to land on, rendered into PSRAM
+  // The page a turn is most likely to land on, rendered into PSRAM
   // while the panel runs the current turn's waveform. Trusted only by the
   // render that directly follows a page turn, so anything else that repaints
   // the page (menus, clippings, settings) drops it.
