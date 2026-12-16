@@ -5,6 +5,7 @@
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 
@@ -12,8 +13,12 @@ namespace fui = freeink::ui;
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
@@ -47,6 +52,22 @@ void UsbDriveActivity::loop() {
     }
   }
 
+  // A battery-powered USB device may stay mounted after cable removal. End
+  // sustained suspend sessions too; host sleep intentionally has the same policy.
+  if (state == State::Connected && Storage.usbDriveHostSuspended()) {
+    if (!hostSuspendPending) {
+      hostSuspendPending = true;
+      hostSuspendStartedAt = millis();
+    } else if (millis() - hostSuspendStartedAt >= HOST_SUSPEND_TIMEOUT_MS) {
+      LOG_INF("USB", "USB Drive host suspend timed out; ending session");
+      // endUsbDrive() soft-disconnects before teardown and reboot.
+      restartToHome();
+      return;
+    }
+  } else {
+    hostSuspendPending = false;
+  }
+
   if (state == State::WaitingForHost && millis() - hostWaitStartedAt >= HOST_WAIT_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive host wait timed out");
     restartToHome();
@@ -77,6 +98,7 @@ void UsbDriveActivity::loop() {
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
   if (canExitWithInput && (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
                            mappedInput.wasPressed(MappedInputManager::Button::Power) || mappedInput.wasHomeGesture())) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Power)) mappedInput.consumePowerGesture();
     restartToHome();
     return;
   }

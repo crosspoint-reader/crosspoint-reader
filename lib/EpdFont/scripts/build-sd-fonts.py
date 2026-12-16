@@ -26,6 +26,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -96,7 +97,8 @@ def download_font(url: str, dest: Path, retries: int = 3) -> Path:
 def extract_static_instance(source_path: Path, axes: dict, family_name: str, style_name: str) -> Path:
     """Use fonttools instancer to pin variable font axes, producing a static TTF.
 
-    Caches the result in INSTANCE_DIR/<family>/<style>_<axes>_<mtime>.ttf.
+    Caches the result in INSTANCE_DIR/<family>/<style>_<axes>_<mtime>_<source>.ttf,
+    where <source> is a hash of the source path.
     Returns the path to the static font file.
     """
     from fontTools.varLib.instancer import instantiateVariableFont
@@ -104,7 +106,8 @@ def extract_static_instance(source_path: Path, axes: dict, family_name: str, sty
 
     mtime = int(source_path.stat().st_mtime)
     axis_key = "_".join(f"{k}{v}" for k, v in sorted(axes.items()))
-    cache_name = f"{style_name}_{axis_key}_{mtime}.ttf"
+    source_key = hashlib.sha256(str(source_path.resolve()).encode()).hexdigest()[:12]
+    cache_name = f"{style_name}_{axis_key}_{mtime}_{source_key}.ttf"
     cached = INSTANCE_DIR / family_name / cache_name
 
     if cached.exists():
@@ -162,9 +165,12 @@ def resolve_font_path(style_spec: dict, family_name: str, style_name: str) -> Pa
             raise FileNotFoundError(f"{family_name}/{style_name}: {resolved} not found")
     elif "url" in style_spec:
         url = style_spec["url"]
-        # Derive a stable filename from the URL
+        # Keep the URL's filename, under a folder keyed by the full URL: two
+        # different URLs with the same filename (e.g. a style and its fallback)
+        # must not share a cached file.
         filename = url.rsplit("/", 1)[-1]
-        dest = DOWNLOAD_DIR / family_name / filename
+        url_key = hashlib.sha256(url.encode()).hexdigest()[:12]
+        dest = DOWNLOAD_DIR / family_name / url_key / filename
         resolved = download_font(url, dest)
     else:
         raise ValueError(f"{family_name}/{style_name}: must have 'path' or 'url'")
@@ -176,6 +182,14 @@ def resolve_font_path(style_spec: dict, family_name: str, style_name: str) -> Pa
         )
 
     return resolved
+
+
+def fallback_style_error(family: dict) -> str | None:
+    """Return an error if `fallback` names a style that `styles` lacks."""
+    unknown = set(family.get("fallback", {})) - set(family.get("styles", {}))
+    if unknown:
+        return f"fallback has styles not in styles: {', '.join(sorted(unknown))}"
+    return None
 
 
 def _stream_pipe(pipe, prefix: str, dest: list[str]):
@@ -195,6 +209,10 @@ def build_family(
 
     styles = family.get("styles", {})
     intervals = family["intervals"]
+
+    error = fallback_style_error(family)
+    if error:
+        return name, False, error
     sizes = ",".join(str(s) for s in family["sizes"])
 
     # Resolve all font file paths (downloads as needed)
@@ -202,6 +220,19 @@ def build_family(
         resolved_styles = {}
         for style_name, style_spec in styles.items():
             resolved_styles[style_name] = resolve_font_path(style_spec, name, style_name)
+    except (FileNotFoundError, RuntimeError) as e:
+        return name, False, str(e)
+
+    # Per-style fallback fonts fill the code points the main font lacks. The
+    # default (built-in Noto Sans) has no CJK, so a font with gaps in a large
+    # block can set a fuller font here to keep its interval count down.
+    fallback_specs = family.get("fallback", {})
+    try:
+        resolved_fallbacks = {
+            style_name: resolve_font_path(fallback_specs[style_name], name, f"fallback-{style_name}")
+            if style_name in fallback_specs else DEFAULT_FALLBACK_FONT
+            for style_name in resolved_styles
+        }
     except (FileNotFoundError, RuntimeError) as e:
         return name, False, str(e)
 
@@ -215,14 +246,14 @@ def build_family(
         # Multi-style mode
         for style_name, font_path in resolved_styles.items():
             cmd.extend([f"--{style_name}", str(font_path)])
-            cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+            cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
     else:
         # Single-style mode
         style_name = next(iter(resolved_styles))
         font_path = resolved_styles[style_name]
         cmd.append(str(font_path))
         cmd.extend(["--style", style_name])
-        cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+        cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
 
     cmd.extend(["--intervals", intervals])
     cmd.extend(["--sizes", sizes])
@@ -388,11 +419,19 @@ def main():
         shutil.rmtree(output_base)
 
     output_base.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(EPDFONTS_DIR.parent.parent / "licenses/fonts.txt", output_base / "LICENSE")
 
     # Download phase (sequential — avoids hammering servers)
     print(f"\n=== Resolving {len(families)} font families ===\n")
+    errors = [f"{f['name']}: {e}" for f in families if (e := fallback_style_error(f))]
+    if errors:
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
     for family in families:
-        for style_name, style_spec in family.get("styles", {}).items():
+        specs = list(family.get("styles", {}).items())
+        specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
+        for style_name, style_spec in specs:
             if "url" in style_spec:
                 try:
                     resolve_font_path(style_spec, family["name"], style_name)

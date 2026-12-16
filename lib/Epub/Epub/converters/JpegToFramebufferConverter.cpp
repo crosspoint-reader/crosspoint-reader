@@ -3,13 +3,20 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <ImageOpsConfig.h>
 #include <JPEGDEC.h>
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <new>
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "PortraitImageRows.h"
+#include "PortraitImageWriter.h"
+#endif
 
 #include "DirectPixelWriter.h"
 #include "DitherUtils.h"
@@ -26,9 +33,11 @@ struct JpegContext {
   int screenWidth{0};
   int screenHeight{0};
 
-  // Source dimensions after JPEGDEC's built-in scaling
+  // Visible source dimensions after JPEGDEC's built-in scaling
   int scaledSrcWidth{0};
   int scaledSrcHeight{0};
+  int cropLeft{0};
+  int cropTop{0};
 
   // Final output dimensions
   int dstWidth{0};
@@ -48,12 +57,83 @@ struct JpegContext {
   bool caching{false};
 
   uint32_t lastYieldMs{0};  // throttle state for yieldDuringDecode()
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+  portraitImage::LevelRows levelRows;
+#endif
 };
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+bool canBatchPortrait(const JpegContext& ctx, const DirectPixelWriter& pixels) {
+  // Larger targets retain the scalar writer's existing 16-bit byte-offset behavior.
+  const bool fitsLegacyOffsets = pixels.displayWidthBytes > 0 && pixels.clipRows >= 0 &&
+                                 static_cast<uint64_t>(pixels.clipRows) * pixels.displayWidthBytes <= 65536;
+  return ctx.config->useDithering && !ctx.config->preserveAlpha && !pixels.ditherBw && pixels.fb && fitsLegacyOffsets &&
+         pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
+         (pixels.phyXStepY == 1 || pixels.phyXStepY == -1) && ctx.config->x >= 0 && ctx.config->y >= 0 &&
+         ctx.config->x < ctx.screenWidth && ctx.config->y < ctx.screenHeight && ctx.dstWidth > 0 && ctx.dstHeight > 0;
+}
+
+void allocatePortraitLevels(JpegContext& ctx) {
+  DirectPixelWriter pixels;
+  pixels.init(*ctx.renderer);
+  if (!canBatchPortrait(ctx, pixels)) return;
+  ctx.levelRows.allocate(std::min(ctx.dstWidth, ctx.screenWidth - ctx.config->x), "JPG");
+}
+
+// Only this callback's completed rectangle is pending; never retain MCU pieces.
+struct JpegPortraitBatch {
+  DirectPixelWriter& pixels;
+  DirectCacheWriter* const cache;
+  uint8_t* const levels;
+  const size_t stride;
+  const int x, width;
+  int y{0}, rows{0};
+
+  JpegPortraitBatch(JpegContext& ctx, DirectPixelWriter& pixels, DirectCacheWriter* cache, int x, int width)
+      : pixels(pixels),
+        cache(cache),
+        levels(ctx.levelRows.data() && width <= ctx.levelRows.width() && canBatchPortrait(ctx, pixels)
+                   ? ctx.levelRows.data()
+                   : nullptr),
+        stride(ctx.levelRows.stride()),
+        x(x),
+        width(width) {}
+  JpegPortraitBatch(const JpegPortraitBatch&) = delete;
+  JpegPortraitBatch& operator=(const JpegPortraitBatch&) = delete;
+  ~JpegPortraitBatch() { flush(); }
+
+  uint8_t* beginRow(int outY) {
+    if (!levels) return nullptr;
+    if (rows == 0) y = outY;
+    return levels + rows * stride;
+  }
+
+  void endRow(int outY) {
+    if (!levels) return;
+    auto* row = levels + rows * stride;
+    portraitImage::finishDitheredRow(row, width, x, outY, cache);
+    ++rows;
+    if (rows == portraitImage::batchRows(pixels, y, 8)) flush();
+  }
+
+  void flush() {
+    if (rows == 0) return;
+    portraitImage::writeLevels(pixels, levels, stride, rows, width, x, y);
+    rows = 0;
+  }
+};
+#endif
 
 // File I/O callbacks use pFile->fHandle to access the HalFile*,
 // avoiding the need for global file state.
 void* jpegOpen(const char* filename, int32_t* size) {
-  HalFile* f = new HalFile();
+  // JPEGDEC releases this handle through jpegClose().
+  HalFile* f = new (std::nothrow) HalFile();
+  if (!f) {
+    LOG_ERR("JPG", "OOM: JPEG file handle");
+    return nullptr;
+  }
   if (!Storage.openFileForRead("JPG", std::string(filename), *f)) {
     delete f;
     return nullptr;
@@ -144,8 +224,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
   GfxRenderer& renderer = *ctx->renderer;
   const int cfgX = ctx->config->x;
   const int cfgY = ctx->config->y;
-  const int blockX = pDraw->x;
-  const int blockY = pDraw->y;
+  const int blockX = pDraw->x - ctx->cropLeft;
+  const int blockY = pDraw->y - ctx->cropTop;
 
   // Determine destination pixel range covered by this source block
   const int srcYEnd = blockY + blockH;
@@ -190,16 +270,29 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  JpegPortraitBatch batch(*ctx, pw, caching ? &cw : nullptr, cfgX + dstXStart, dstXEnd - dstXStart);
+#endif
+
   // === 1:1 fast path: no scaling math ===
   if (fineScaleFPX == FP_ONE && fineScaleFPY == FP_ONE) {
     for (int dstY = dstYStart; dstY < dstYEnd; dstY++) {
       const int outY = cfgY + dstY;
       pw.beginRow(outY);
       if (caching) cw.beginRow(outY, cacheOriginY);
+#if CROSSPOINT_ACCELERATED_IMAGES
+      uint8_t* grayRow = batch.beginRow(outY);
+#endif
       const uint8_t* row = &pixels[(dstY - blockY) * stride];
       for (int dstX = dstXStart; dstX < dstXEnd; dstX++) {
         const int outX = cfgX + dstX;
         uint8_t gray = row[dstX - blockX];
+#if CROSSPOINT_ACCELERATED_IMAGES
+        if (grayRow) {
+          grayRow[dstX - dstXStart] = gray;
+          continue;
+        }
+#endif
         uint8_t dithered;
         if (useDithering) {
           dithered = applyBayerDither4Level(gray, outX, outY);
@@ -210,6 +303,9 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
+#if CROSSPOINT_ACCELERATED_IMAGES
+      batch.endRow(outY);
+#endif
     }
     return 1;
   }
@@ -230,6 +326,9 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       const int outY = cfgY + dstY;
       pw.beginRow(outY);
       if (caching) cw.beginRow(outY, cacheOriginY);
+#if CROSSPOINT_ACCELERATED_IMAGES
+      uint8_t* grayRow = batch.beginRow(outY);
+#endif
       const int32_t srcFyFP = dstY * invScaleFPY;
       const int32_t fy = srcFyFP & FP_MASK;
       const int32_t fyInv = FP_ONE - fy;
@@ -259,6 +358,12 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         int bot = ((int)row1[lx0] * fxInv + (int)row1[lx1] * fx) >> FP_SHIFT;
         uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+        if (grayRow) {
+          grayRow[dstX - dstXStart] = gray;
+          continue;
+        }
+#endif
         uint8_t dithered;
         if (useDithering) {
           dithered = applyBayerDither4Level(gray, outX, outY);
@@ -282,6 +387,12 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         int bot = ((int)row1[lx0] * fxInv + (int)row1[lx0 + 1] * fx) >> FP_SHIFT;
         uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+        if (grayRow) {
+          grayRow[dstX - dstXStart] = gray;
+          continue;
+        }
+#endif
         uint8_t dithered;
         if (useDithering) {
           dithered = applyBayerDither4Level(gray, outX, outY);
@@ -308,6 +419,12 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         int bot = ((int)row1[lx0] * fxInv + (int)row1[lx1] * fx) >> FP_SHIFT;
         uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+        if (grayRow) {
+          grayRow[dstX - dstXStart] = gray;
+          continue;
+        }
+#endif
         uint8_t dithered;
         if (useDithering) {
           dithered = applyBayerDither4Level(gray, outX, outY);
@@ -318,6 +435,9 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
+#if CROSSPOINT_ACCELERATED_IMAGES
+      batch.endRow(outY);
+#endif
     }
     return 1;
   }
@@ -327,6 +447,9 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
     const int outY = cfgY + dstY;
     pw.beginRow(outY);
     if (caching) cw.beginRow(outY, cacheOriginY);
+#if CROSSPOINT_ACCELERATED_IMAGES
+    uint8_t* grayRow = batch.beginRow(outY);
+#endif
     const int32_t srcFyFP = dstY * invScaleFPY;
     int ly = (srcFyFP >> FP_SHIFT) - blockY;
     if (ly < 0) ly = 0;
@@ -341,6 +464,12 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       if (lx >= validW) lx = validW - 1;
       uint8_t gray = row[lx];
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (grayRow) {
+        grayRow[dstX - dstXStart] = gray;
+        continue;
+      }
+#endif
       uint8_t dithered;
       if (useDithering) {
         dithered = applyBayerDither4Level(gray, outX, outY);
@@ -351,6 +480,9 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       pw.writePixel(outX, dithered);
       if (caching) cw.writePixel(outX, dithered);
     }
+#if CROSSPOINT_ACCELERATED_IMAGES
+    batch.endRow(outY);
+#endif
   }
 
   return 1;
@@ -388,6 +520,13 @@ bool JpegToFramebufferConverter::getDimensionsStatic(const std::string& imagePat
 
 bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath, GfxRenderer& renderer,
                                                      const RenderConfig& config) {
+  bool cacheWritten;
+  return decodeToFramebuffer(imagePath, renderer, config, cacheWritten);
+}
+
+bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath, GfxRenderer& renderer,
+                                                     const RenderConfig& config, bool& cacheWritten) {
+  cacheWritten = false;
   LOG_DBG("JPG", "Decoding JPEG: %s", imagePath.c_str());
 
   size_t freeHeap = ESP.getFreeHeap();
@@ -419,6 +558,10 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   if (!validateAndStoreDimensions(jpeg->getWidth(), jpeg->getHeight(), sourceDimensions, "JPEG")) return false;
   const int srcWidth = sourceDimensions.width;
   const int srcHeight = sourceDimensions.height;
+  const float cropX = std::clamp(config.sourceCropX, 0.0f, 0.99f);
+  const float cropY = std::clamp(config.sourceCropY, 0.0f, 0.99f);
+  const int visibleWidth = srcWidth - 2 * static_cast<int>(srcWidth * cropX / 2);
+  const int visibleHeight = srcHeight - 2 * static_cast<int>(srcHeight * cropY / 2);
 
   bool isProgressive = jpeg->getJPEGType() == JPEG_MODE_PROGRESSIVE;
   if (isProgressive) {
@@ -432,15 +575,17 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   if (config.useExactDimensions && config.maxWidth > 0 && config.maxHeight > 0) {
     destWidth = config.maxWidth;
     destHeight = config.maxHeight;
-    targetScale = (float)destWidth / srcWidth;
+    targetScale = (float)destWidth / visibleWidth;
   } else {
-    float scaleX = (config.maxWidth > 0 && srcWidth > config.maxWidth) ? (float)config.maxWidth / srcWidth : 1.0f;
-    float scaleY = (config.maxHeight > 0 && srcHeight > config.maxHeight) ? (float)config.maxHeight / srcHeight : 1.0f;
+    float scaleX =
+        (config.maxWidth > 0 && visibleWidth > config.maxWidth) ? (float)config.maxWidth / visibleWidth : 1.0f;
+    float scaleY =
+        (config.maxHeight > 0 && visibleHeight > config.maxHeight) ? (float)config.maxHeight / visibleHeight : 1.0f;
     targetScale = (scaleX < scaleY) ? scaleX : scaleY;
     if (targetScale > 1.0f) targetScale = 1.0f;
 
-    destWidth = (int)(srcWidth * targetScale);
-    destHeight = (int)(srcHeight * targetScale);
+    destWidth = (int)(visibleWidth * targetScale);
+    destHeight = (int)(visibleHeight * targetScale);
   }
 
   // Choose JPEGDEC built-in scaling for coarse downscaling.
@@ -464,6 +609,10 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
 
   ctx.scaledSrcWidth = (srcWidth + jpegScaleDenom - 1) / jpegScaleDenom;
   ctx.scaledSrcHeight = (srcHeight + jpegScaleDenom - 1) / jpegScaleDenom;
+  ctx.cropLeft = static_cast<int>(ctx.scaledSrcWidth * cropX / 2);
+  ctx.cropTop = static_cast<int>(ctx.scaledSrcHeight * cropY / 2);
+  ctx.scaledSrcWidth -= 2 * ctx.cropLeft;
+  ctx.scaledSrcHeight -= 2 * ctx.cropTop;
   ctx.dstWidth = destWidth;
   ctx.dstHeight = destHeight;
   ctx.fineScaleFPX = (int32_t)((int64_t)destWidth * FP_ONE / ctx.scaledSrcWidth);
@@ -491,6 +640,11 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  // Preserve cache allocation priority; this optional tile can always fail safely.
+  allocatePortraitLevels(ctx);
+#endif
+
   unsigned long decodeStart = millis();
   ctx.lastYieldMs = decodeStart;
   rc = jpeg->decode(0, 0, jpegScaleOption);
@@ -507,7 +661,7 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   // Finalize the streamed cache file. Note: a flush failure mid-decode clears
   // ctx.caching (the partial file is dropped), so re-read the flag here.
   if (ctx.caching) {
-    ctx.cache.finalize();
+    cacheWritten = ctx.cache.finalize();
   }
 
   return true;

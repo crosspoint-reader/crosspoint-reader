@@ -1,5 +1,6 @@
 #include "OtaUpdateActivity.h"
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -104,21 +105,25 @@ void OtaUpdateActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
-  renderer.clearScreen();
-
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_UPDATE));
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - height) / 2;
-
-  float updaterProgress = 0;
+  const int barY = top + height + metrics.verticalSpacing;
+  const bool a4 = BoardConfig::isEegoA4();
+  const unsigned step = a4 ? 10 : 2;
+  const bool progressOnly = state == UPDATE_IN_PROGRESS && lastUpdaterPercentage != UNINITIALIZED_PERCENTAGE;
   if (state == UPDATE_IN_PROGRESS) {
-    LOG_DBG("OTA", "Update progress: %d / %d", updater.getProcessedSize(), updater.getTotalSize());
-    updaterProgress = static_cast<float>(updater.getProcessedSize()) / static_cast<float>(updater.getTotalSize());
-    // Only update every 2% at the most
-    if (static_cast<int>(updaterProgress * 50) == lastUpdaterPercentage / 2) {
-      return;
-    }
-    lastUpdaterPercentage = static_cast<int>(updaterProgress * 100);
+    const auto total = updater.getTotalSize();
+    const auto processed = updater.getProcessedSize();
+    const unsigned int percent = total ? static_cast<uint64_t>(processed) * 100 / total : 0;
+    if (progressOnly && percent / step == lastUpdaterPercentage / step) return;
+    lastUpdaterPercentage = percent;
+  }
+
+  if (progressOnly) {
+    renderer.fillRect(0, barY, pageWidth, pageHeight - barY, false);
+  } else {
+    renderer.clearScreen();
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_UPDATE));
   }
 
   if (state == CHECKING_FOR_UPDATE) {
@@ -134,13 +139,13 @@ void OtaUpdateActivity::render(RenderLock&&) {
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
   } else if (state == UPDATE_IN_PROGRESS) {
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING));
+    if (!progressOnly) renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING));
 
-    int y = top + height + metrics.verticalSpacing;
+    int y = barY;
     GUI.drawProgressBar(
         renderer,
         Rect{metrics.contentSidePadding, y, pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
-        static_cast<int>(updaterProgress * 100), 100);
+        lastUpdaterPercentage, 100);
 
     y += metrics.progressBarHeight + metrics.verticalSpacing;
     // Percent label is drawn by BaseTheme::drawProgressBar; this slot is left intentionally empty
@@ -149,6 +154,10 @@ void OtaUpdateActivity::render(RenderLock&&) {
     renderer.drawCenteredText(
         UI_10_FONT_ID, y,
         (std::to_string(updater.getProcessedSize()) + " / " + std::to_string(updater.getTotalSize())).c_str());
+    if (progressOnly) {
+      renderer.displayWindow(0, barY, pageWidth, pageHeight - barY);
+      return;
+    }
   } else if (state == NO_UPDATE) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NO_UPDATE), true, EpdFontFamily::BOLD);
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
@@ -162,16 +171,25 @@ void OtaUpdateActivity::render(RenderLock&&) {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state == FINISHED) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATE_COMPLETE), true, EpdFontFamily::BOLD);
-    renderer.drawCenteredText(UI_10_FONT_ID, top + height + metrics.verticalSpacing, tr(STR_POWER_ON_HINT));
+    const int hintY = top + height + metrics.verticalSpacing;
+    const Rect hintBounds{metrics.contentSidePadding, hintY, pageWidth - metrics.contentSidePadding * 2,
+                          pageHeight - hintY};
+    UITheme::drawCenteredWrappedText(renderer, hintBounds, UI_10_FONT_ID, tr(STR_POWER_ON_HINT), 3, true,
+                                     EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::TOP);
   }
 
-  renderer.displayBuffer();
+  // Clean once when the result replaces a progress bar that advanced on A4.
+  const bool clean =
+      a4 && (state == FINISHED || state == FAILED) && lastUpdaterPercentage >= step && lastUpdaterPercentage <= 100;
+  if (clean) lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
+  renderer.displayBuffer(clean ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
 void OtaUpdateActivity::runUpdateInstall() {
   LOG_DBG("OTA", "New update available, starting download...");
   {
     RenderLock lock(*this);
+    lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
     state = UPDATE_IN_PROGRESS;
   }
   requestUpdateAndWait();

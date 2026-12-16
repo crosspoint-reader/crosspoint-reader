@@ -47,6 +47,11 @@ class ZipFile {
   // Cursor for sequential central-dir scanning optimization
   uint32_t lastCentralDirPos = 0;
   bool lastCentralDirPosValid = false;
+  // Reuse the lookup when extraction follows a size query for the same entry
+  // while the archive stays open
+  std::string lastLookupName;
+  FileStatSlim lastLookup = {};
+  bool lastLookupValid = false;
 
   bool loadFileStatSlim(const char* filename, FileStatSlim* fileStat);
   long getDataOffset(const FileStatSlim& fileStat);
@@ -61,6 +66,11 @@ class ZipFile {
   bool open();
   bool close();
   bool loadAllFileStatSlims();
+  // Start the next lookup at the first archive member, as a fresh open does.
+  void restartMemberSearch() {
+    lastCentralDirPosValid = false;
+    lastLookupValid = false;
+  }
   bool getInflatedFileSize(const char* filename, size_t* size);
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.
   // targets must be sorted by (hash, len). sizes[target.index] receives uncompressedSize.

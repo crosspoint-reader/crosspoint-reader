@@ -17,7 +17,7 @@ class FontInstaller {
     MAX_FAMILIES_REACHED,
   };
 
-  explicit FontInstaller(SdCardFontRegistry& registry);
+  explicit FontInstaller(const SdCardFontRegistry& registry);
 
   /// Validate a family name: alphanumeric + hyphen + underscore only, no path traversal.
   static bool isValidFamilyName(const char* name);
@@ -27,6 +27,10 @@ class FontInstaller {
   /// + dot (only as the extension separator). Rejects "../foo.cpfont" and
   /// "evil/foo.cpfont".
   static bool isValidCpfontFilename(const char* name);
+
+  /// Validate a vector font filename (.ttf/.otf, case-insensitive extension)
+  /// with the same path-traversal and basename rules as isValidCpfontFilename.
+  static bool isValidVectorFontFilename(const char* name);
 
   /// Ensure /<root>/<family>/ exists, where <root> is /.fonts (preferred) or /fonts.
   /// Re-uses the existing root if the family is already installed; otherwise
@@ -45,14 +49,11 @@ class FontInstaller {
   /// If the deleted family is the active reader font, clears the setting.
   Error deleteFamily(const char* familyName);
 
-  /// Re-run registry discovery to pick up new/removed fonts.
-  void refreshRegistry();
-
   /// Check whether a family name already exists in the registry.
   bool isFamilyInstalled(const char* familyName) const;
 
  private:
-  SdCardFontRegistry& registry_;
+  const SdCardFontRegistry& registry_;
 
   static constexpr const char* CPFONT_MAGIC = "CPFONT\0";
   static constexpr size_t CPFONT_MAGIC_LEN = 8;
