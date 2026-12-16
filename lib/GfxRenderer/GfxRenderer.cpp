@@ -360,8 +360,7 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   return fontId;
 }
 
-bool GfxRenderer::canRenderCodepoint(const int fontId, const uint32_t cp,
-                                    const EpdFontFamily::Style style) const {
+bool GfxRenderer::canRenderCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {
   const auto primary = fontMap.find(fontId);
   if (primary == fontMap.end()) return false;
   if (primary->second.hasCodepoint(cp, style)) return true;

@@ -6,8 +6,8 @@
 #include <GfxRenderer.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
-#include <IndicScripts.h>
 #include <I18n.h>
+#include <IndicScripts.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TtfEpdFont.h>
@@ -498,9 +498,7 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
   applyUiFont(renderer, "");
 }
 
-void SdCardFontSystem::refreshUiLanguageFallback(GfxRenderer& renderer) {
-  updateUiLanguageFallback(renderer);
-}
+void SdCardFontSystem::refreshUiLanguageFallback(GfxRenderer& renderer) { updateUiLanguageFallback(renderer); }
 
 void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {
   renderer.clearFallbackFonts();
