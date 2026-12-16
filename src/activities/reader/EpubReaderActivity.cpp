@@ -341,6 +341,9 @@ bool EpubReaderActivity::loadBook() {
     }
   }
 
+  // A finished book reopens on its last page.
+  if (isAtEndOfBook()) onReturnFromEndOfBook();
+
   loadLinkStack();
   loadCachedBookmarks();
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
@@ -484,7 +487,8 @@ bool EpubReaderActivity::backgroundBuildTick() {
     requestUpdate();
     return true;
   }
-  if (section->isBuildComplete() && applyDeferredReposition()) {
+  // A finished layout can confirm the book's last page: redraw to show and save it.
+  if (section->isBuildComplete() && (applyDeferredReposition() || (onLastPageOfBook() && !lastSavedAtEnd))) {
     requestUpdate();
     return true;
   }
@@ -1396,6 +1400,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           uint16_t backupSpine = currentSpineIndex;
           uint16_t backupPage = section->currentPage;
           uint16_t backupPageCount = section->pageCount;
+          if (onLastPageOfBook()) backupSpine = epub->getSpineItemsCount();
           section.reset();
           epub->clearCache();
           epub->setupCacheDir();
@@ -2090,7 +2095,7 @@ void EpubReaderActivity::renderBook() {
 
   const int estimatedTotalPages = section->estimatedTotalPages();
   if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      estimatedTotalPages != lastSavedPageCount) {
+      estimatedTotalPages != lastSavedPageCount || onLastPageOfBook() != lastSavedAtEnd) {
     if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
@@ -2148,6 +2153,10 @@ void EpubReaderActivity::renderBook() {
 
 void EpubReaderActivity::onEndOfBookRendered() {
   automaticPageTurnActive = false;
+  // Home reads this position as a finished book (100%).
+  if (epub && !lastSavedAtEnd && !saveProgress(currentSpineIndex, 0, 0)) {
+    LOG_ERR("ERS", "Failed to save end-of-book progress");
+  }
   if (pendingSyncSaveError) {
     pendingSyncSaveError = false;
     GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
@@ -2191,13 +2200,24 @@ void EpubReaderActivity::clearDeferredReposition() {
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
+  // The book's confirmed last page saves the end-of-book position, which Home shows as 100%.
+  const bool atEnd =
+      spineIndex >= epub->getSpineItemsCount() ||
+      (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && onLastPageOfBook());
+  if (atEnd) {
+    const bool saved = EpubReaderUtils::saveProgress(*epub, epub->getSpineItemsCount(), 0, 0, std::nullopt);
+    if (saved) lastSavedAtEnd = true;
+    return saved;
+  }
   std::optional<uint32_t> offset;
   if (section && spineIndex == currentSpineIndex && currentPage >= 0 && currentPage < section->pageCount) {
     offset = (currentPage == section->currentPage && currentPageVisibleOffset.has_value())
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  return EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  if (saved) lastSavedAtEnd = false;
+  return saved;
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {
@@ -2650,7 +2670,9 @@ void EpubReaderActivity::renderStatusBar() const {
   const int currentPage = section ? section->currentPage + 1 : 1;
   const float pageCount = section ? section->estimatedTotalPages() : 1;
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
-  const float bookProgress = epub ? (epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100) : 0;
+  const float bookProgress = !epub     ? 0
+                             : section ? static_cast<float>(pageEndPercent())
+                                       : epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100;
 
   std::string title;
   int textYOffset = 0;
@@ -2935,14 +2957,12 @@ void EpubReaderActivity::renderOverlay() {
   if (overlay == Overlay::Toolbar) {
     chapterTitle = currentChapterTitle();
     const int pageCount = section->estimatedTotalPages();
-    const float chapterProgress =
-        pageCount > 0 ? static_cast<float>(section->currentPage + 1) / static_cast<float>(pageCount) : 0.0f;
-    const float bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress);
+    const int percent = pageEndPercent();
     pageInfo = std::to_string(section->currentPage + 1) + "/" + std::to_string(pageCount) + "   " +
-               std::to_string(clampPercent(static_cast<int>(bookProgress * 100.0f + 0.5f))) + "%";
+               std::to_string(percent) + "%";
     model.chapterTitle = chapterTitle.c_str();
     model.pageInfo = pageInfo.c_str();
-    model.progressPermille = static_cast<int>(bookProgress * 1000.0f + 0.5f);
+    model.progressPermille = percent * 10;
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -3662,11 +3682,29 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
   return info;
 }
 
+bool EpubReaderActivity::onLastPageOfBook() const {
+  if (!epub || !section || section->isBuilding() || section->isPartial()) return false;
+  const int total = section->estimatedTotalPages();
+  return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 && section->currentPage >= total - 1;
+}
+
+int EpubReaderActivity::pageEndPercent() const {
+  if (!epub || !section) return 0;
+  const int total = section->estimatedTotalPages();
+  const float chapterEnd =
+      total > 0 ? std::clamp(static_cast<float>(section->currentPage + 1) / static_cast<float>(total), 0.0f, 1.0f)
+                : 0.0f;
+  // Rounding must not report a book finished before its last page.
+  if (onLastPageOfBook()) return 100;
+  return std::clamp(static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f + 0.5f), 0, 99);
+}
+
 int EpubReaderActivity::getProgressBasisPoints() const {
   if (isAtEndOfBook()) return 10000;
   if (!epub || !section || epub->getBookSize() == 0) return getProgressPercent() * 100;
   const int totalPages = section->estimatedTotalPages();
   if (totalPages <= 0) return getProgressPercent() * 100;
+  if (onLastPageOfBook()) return 10000;
   const float chapterProgress = static_cast<float>(section->currentPage) / static_cast<float>(totalPages);
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);

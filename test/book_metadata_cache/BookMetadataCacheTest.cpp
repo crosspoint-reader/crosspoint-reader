@@ -159,7 +159,9 @@ TEST(BookMetadataCacheSizes, CachedProgressReadsOnlyRequiredSpines) {
     const auto cumulative = buildBook(dir, count);
     uint32_t before = 0, through = 0, total = 0, first = 0;
     for (const int spine : {0, 5, count - 1, count}) {
-      ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, spine, before, through, total, first));
+      uint16_t spineCount = 0;
+      ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, spine, before, through, total, first, &spineCount));
+      EXPECT_EQ(spineCount, count);
       EXPECT_EQ(first, cumulative.front());
       EXPECT_EQ(total, cumulative.back());
       EXPECT_EQ(before, spine ? cumulative[spine - 1] : 0);
