@@ -29,9 +29,7 @@ class I18n {
   // The caller owns both buffers and must outlive the table.
   void setExternalStrings(Language lang, const char* data, const uint16_t* offsets);
   void clearExternalStrings();
-  bool hasExternalStrings(Language lang) const {
-    return _externalData != nullptr && _externalLang == lang;
-  }
+  bool hasExternalStrings(Language lang) const { return _externalData != nullptr && _externalLang == lang; }
 
  private:
   I18n() : _language(Language::EN) {}

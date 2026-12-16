@@ -6,8 +6,8 @@
 #include <GfxRenderer.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
-#include <IndicScripts.h>
 #include <I18n.h>
+#include <IndicScripts.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TtfEpdFont.h>

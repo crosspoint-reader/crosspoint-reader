@@ -4,12 +4,11 @@
 #include <Logging.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
-
-#include <algorithm>
 
 #include "I18nKeys.h"
 
