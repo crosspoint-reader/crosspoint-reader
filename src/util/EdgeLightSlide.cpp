@@ -12,22 +12,8 @@
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
+#include "util/EdgeLightLevel.h"
 #include "util/SlideSwitch.h"
-
-namespace {
-int bandWidth(const int screenWidth) { return std::max(32, screenWidth * 8 / 100); }
-
-// Shortest vertical travel that counts as a slide.
-int minimumTravel(const int screenHeight) { return std::max(60, screenHeight * 6 / 100); }
-
-// The shortest slide changes the level by one; a slide over 60% of the height covers the whole range.
-int levelChange(const int travel, const int screenHeight) {
-  const int minimum = minimumTravel(screenHeight);
-  if (travel < minimum) return 0;
-  const int maximum = std::max(minimum + 1, screenHeight * 60 / 100);
-  return 1 + (std::min(travel, maximum) - minimum) * 99 / (maximum - minimum);
-}
-}  // namespace
 
 void EdgeLightSlide::finish(const bool lightIsFinal) {
   if (active) {
@@ -59,7 +45,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
   mappedInput.setTouchTakenOver(false);
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
-  const int band = bandWidth(width);
+  const int band = edge_light_level::bandWidth(width);
   int x = 0;
   int y = 0;
   if (!mappedInput.isScreenTouchHeld(x, y)) {
@@ -97,7 +83,9 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
   const bool canSwitch = !slideSwitchOwnsLight();
   bool tookOver = false;
   if (!active) {
-    if (std::abs(dy) < minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) return State::Idle;
+    if (std::abs(dy) < edge_light_level::minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) {
+      return State::Idle;
+    }
     // With the light off, only a brightness slide up does something: it switches the light on.
     const bool usable = left ? (Frontlight.isOn() || (canSwitch && dy < 0)) : Frontlight.hasColorTemperature();
     if (!usable) {
@@ -109,15 +97,13 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     initialValue = left ? std::max<int>(1, Frontlight.brightness()) : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
-  const int change = levelChange(std::abs(dy), height);
-  int target = std::clamp(initialValue + (dy < 0 ? change : -change), 0, 100);
   if (!left) {
+    const int target = edge_light_level::target(initialValue, dy, height);
     if (target != Frontlight.warmth()) Frontlight.setWarmth(static_cast<uint8_t>(target));
   } else {
-    // Brightness runs 1-100 with a separate on/off state. Sliding below the
-    // lowest level switches the light off; sliding back up in the same
-    // contact switches it on again.
-    if (!canSwitch && target < 1) target = 1;
+    // Sliding below the lowest level switches the light off; sliding back up
+    // in the same contact switches it on again.
+    const int target = edge_light_level::brightnessTarget(initialValue, dy, height, canSwitch);
     if (target <= 0) {
       if (Frontlight.isOn()) {
         Frontlight.setBrightness(1);
