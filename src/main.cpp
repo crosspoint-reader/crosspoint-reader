@@ -642,9 +642,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   const bool canSaveSleepFrame = activityManager.goToSleep(fromTimeout);
 
-  // The E-Ink4-Plus driver draws the first frame after waking from the sleep
-  // image on the glass. A direct gray16 draw has no corresponding 1-bit frame.
-  if (canSaveSleepFrame && (isQuickResumeSleep || BoardConfig::isMetalioEInk4Plus())) {
+  if (canSaveSleepFrame && isQuickResumeSleep) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
