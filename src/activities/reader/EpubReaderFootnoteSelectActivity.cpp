@@ -6,6 +6,8 @@
 #include <algorithm>
 
 #include "CrossPointSettings.h"
+#include "EpubReaderUtils.h"
+#include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 
@@ -16,7 +18,7 @@ constexpr unsigned long WORD_REPEAT_INTERVAL_MS = 500;
 
 void EpubReaderFootnoteSelectActivity::onEnter() {
   Activity::onEnter();
-  snapshot = makeUniqueNoThrow<uint8_t[]>(SNAPSHOT_CAPACITY);
+  cursorActive = !mappedInput.hasTouch();
   buildFootnoteLinks();
   requestUpdate();
 }
@@ -37,10 +39,10 @@ void EpubReaderFootnoteSelectActivity::buildFootnoteLinks() {
   }
 }
 
-void EpubReaderFootnoteSelectActivity::performJump() {
-  if (footnoteLinks.empty()) return;
+void EpubReaderFootnoteSelectActivity::performJump(const char* href) {
+  if (!href || href[0] == '\0') return;
   ActivityResult result;
-  result.data = FootnoteResult{footnoteLinks[selected].footnote->href};
+  result.data = FootnoteResult{href};
   setResult(std::move(result));
   finish();
 }
@@ -60,10 +62,25 @@ void EpubReaderFootnoteSelectActivity::loop() {
     return;
   }
 
-  if ((mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasPowerSingleClick()) &&
-      !footnoteLinks.empty()) {
-    performJump();
-    return;
+  if (mappedInput.hasTouch() && page && !page->links.empty()) {
+    int touchX = 0;
+    int touchY = 0;
+    if (mappedInput.wasScreenTapped(touchX, touchY)) {
+      const auto* link = EpubReaderUtils::linkAtPoint(page->links, touchX, touchY, marginLeft, marginTop);
+      if (link) {
+        haptic_feedback::touchAction();
+        performJump(link->href);
+        return;
+      }
+    }
+  }
+
+  if (cursorActive) {
+    if ((mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasPowerSingleClick()) &&
+        !footnoteLinks.empty()) {
+      performJump(footnoteLinks[selected].footnote->href);
+      return;
+    }
   }
 
   if (footnoteLinks.empty()) return;
@@ -76,15 +93,35 @@ void EpubReaderFootnoteSelectActivity::loop() {
                         (repeat && mappedInput.isPressed(MappedInputManager::Button::ScreenLeft));
   const bool moveRight = mappedInput.wasPressed(MappedInputManager::Button::ScreenRight) ||
                          (repeat && mappedInput.isPressed(MappedInputManager::Button::ScreenRight));
-  if ((moveLeft || mappedInput.wasPressed(MappedInputManager::Button::ScreenUp)) && selected > 0) {
-    selected--;
-    if (moveLeft) lastHorizontalMoveTime = now;
-    requestUpdate();
-  } else if ((moveRight || mappedInput.wasPressed(MappedInputManager::Button::ScreenDown)) && hasNext) {
-    selected++;
-    if (moveRight) lastHorizontalMoveTime = now;
-    requestUpdate();
+  const bool movePrev = moveLeft || mappedInput.wasPressed(MappedInputManager::Button::ScreenUp);
+  const bool moveNext = moveRight || mappedInput.wasPressed(MappedInputManager::Button::ScreenDown);
+  if (movePrev || moveNext) {
+    bool needsUpdate = false;
+    {
+      RenderLock lock;
+      if (!cursorActive) {
+        cursorActive = true;
+        if (moveLeft || moveRight) lastHorizontalMoveTime = now;
+        needsUpdate = true;
+      } else if (movePrev && selected > 0) {
+        selected--;
+        if (moveLeft) lastHorizontalMoveTime = now;
+        needsUpdate = true;
+      } else if (moveNext && hasNext) {
+        selected++;
+        if (moveRight) lastHorizontalMoveTime = now;
+        needsUpdate = true;
+      }
+    }
+    if (needsUpdate) requestUpdate();
   }
+}
+
+void EpubReaderFootnoteSelectActivity::drawLinkHighlight(const PageLink& link) const {
+  const int x = link.x + marginLeft;
+  const int y = link.y + marginTop;
+  renderer.fillRectDither(x, y, link.width, link.height, Color::LightGray, GfxRenderer::DitherMode::PreserveInk);
+  renderer.drawRect(x - 2, y - 2, link.width + 4, link.height + 4, true);
 }
 
 bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
@@ -107,6 +144,11 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
     hy = 0;
   }
 
+  if (!snapshot && !snapshotAllocAttempted) {
+    snapshotAllocAttempted = true;
+    snapshot = makeUniqueNoThrow<uint8_t[]>(SNAPSHOT_CAPACITY);
+  }
+
   bool saved = false;
   if (snapshot && hw > 0 && hh > 0) {
     saved = renderer.readFramebufferRegion(hx, hy, hw, hh, snapshot.get(), SNAPSHOT_CAPACITY) > 0;
@@ -117,15 +159,14 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
   snapshotH = static_cast<int16_t>(hh);
   snapshotIdx = saved ? selected : -1;
 
-  renderer.fillRectDither(x, y, link->width, link->height, Color::LightGray, GfxRenderer::DitherMode::PreserveInk);
-  renderer.drawRect(x - 2, y - 2, link->width + 4, link->height + 4, true);
+  drawLinkHighlight(*link);
   return saved;
 }
 
 void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
   // Differential fast path: only the highlight moved and the framebuffer still
   // holds a clean page.
-  if (snapshotIdx >= 0 && !footnoteLinks.empty() && selected != snapshotIdx) {
+  if (cursorActive && snapshotIdx >= 0 && !footnoteLinks.empty() && selected != snapshotIdx) {
     renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
     if (drawHighlightWithSnapshot()) {
       drawHints();
@@ -142,8 +183,14 @@ void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
     page->render(renderer, SETTINGS.getReaderFontId(), marginLeft, marginTop);
   }
 
-  if (!footnoteLinks.empty()) {
-    drawHighlightWithSnapshot();
+  if (cursorActive) {
+    if (!footnoteLinks.empty()) {
+      drawHighlightWithSnapshot();
+    }
+  } else if (page) {
+    for (const auto& link : page->links) {
+      drawLinkHighlight(link);
+    }
   }
 
   drawHints();
