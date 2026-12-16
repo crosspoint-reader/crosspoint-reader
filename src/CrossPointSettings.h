@@ -164,9 +164,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     REFRESH_FREQUENCY_COUNT
   };
 
-  // Short power button press actions. Touch boards get PWR_CONFIRM in place of
-  // CREATE_CLIPPING; touch boards without a home key also get the reader
-  // shortcuts (see SettingsList.h). Persisted by index: append only.
+  // Short power button press actions. Touch boards, and boards where power is
+  // not already Confirm, get PWR_CONFIRM; the latter also get PWR_BACK. Touch
+  // boards drop CREATE_CLIPPING and, without a home key, get the reader
+  // shortcuts (see SettingsList.h).
+  // Persisted by index: append only.
   enum SHORT_PWRBTN {
     IGNORE = 0,
     SLEEP = 1,
@@ -179,6 +181,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_SYNC = 8,
     PWR_READER_MENU = 9,
     PWR_FRONTLIGHT = 10,
+    PWR_BACK = 11,
     SHORT_PWRBTN_COUNT
   };
 
