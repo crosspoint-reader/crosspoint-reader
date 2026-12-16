@@ -241,6 +241,24 @@ TEST(Regression, HebrewUntouchedByShaper) {
 // Pure Latin text passes through unchanged.
 TEST(Regression, LatinPassthrough) { EXPECT_EQ(shapeVisual({'h', 'e', 'l', 'l', 'o'}), (CP{'h', 'e', 'l', 'l', 'o'})); }
 
+/* ── Uyghur / Kurdish AE (U+06D5) and Alef Maksura (U+0649) ──────────── */
+
+TEST(ArabicAe, IsolatedAndConnectedForms) {
+  EXPECT_EQ(shapeVisual({0x06D5}), (CP{0x06D5}));                                  // ە (isolated keeps base)
+  EXPECT_EQ(shapeVisual({0x0628, 0x06D5}), (CP{0xFEEA, 0xFE91}));                  // بە
+  EXPECT_EQ(shapeVisual({0x0628, 0x06D5, 0x062A}), (CP{0xFE95, 0xFEEA, 0xFE91}));  // بەت
+  EXPECT_EQ(shapeVisual({0x0627, 0x06D5}), (CP{0x06D5, 0xFE8D}));                  // اە (after right-joiner)
+  EXPECT_EQ(shapeVisual({0x0628, 0x200C, 0x06D5}), (CP{0x06D5, 0xFE8F}));          // ب‌ە (across ZWNJ)
+}
+
+TEST(UyghurAlefMaksura, DualJoiningForms) {
+  EXPECT_EQ(shapeVisual({0x0649}), (CP{0xFEEF}));                                  // ى (isolated)
+  EXPECT_EQ(shapeVisual({0x0639, 0x0644, 0x0649}), (CP{0xFEF0, 0xFEE0, 0xFECB}));  // على (Arabic final)
+  EXPECT_EQ(shapeVisual({0x0649, 0x0634}), (CP{0xFEB6, 0xFBE8}));                  // ىش (initial)
+  EXPECT_EQ(shapeVisual({0x0628, 0x0649, 0x0631}), (CP{0xFEAE, 0xFBE9, 0xFE91}));  // بىر (medial)
+  EXPECT_EQ(shapeVisual({0x062A, 0x0649, 0x0644}), (CP{0xFEDE, 0xFBE9, 0xFE97}));  // تىل (medial)
+}
+
 /* ── isTransparentMark ───────────────────────────────────────────────── */
 
 TEST(TransparentMark, RtlMarksAreTransparent) {

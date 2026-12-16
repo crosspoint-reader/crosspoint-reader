@@ -215,7 +215,7 @@ static const shape_node shapetypes[] = {/* index, Typ, Iso, Ligature Index */
                                         /* 646 */ {SD, 0xE5},
                                         /* 647 */ {SD, 0xE9},
                                         /* 648 */ {SR, 0xED},
-                                        /* 649 */ {SR, 0xEF},
+                                        /* 649 */ {SD, 0xEF},
                                         /* 64A */ {SD, 0xF1}};
 
 /* ── CrossPoint extension: joining types outside U+0621–U+064A ──────────
@@ -332,6 +332,9 @@ static uchar stype(ucschar c) {
    has no presentation form allocated for that context. */
 static ucschar shape_form(ucschar c, uchar form) {
   if (c >= SHAPE_FIRST && c <= SHAPE_LAST) {
+    /* Alef Maksura (U+0649) is dual-joining in Uyghur/Kyrgyz/Kazakh; its
+       initial/medial forms live in Presentation Forms-A (U+FBE8/U+FBE9). */
+    if (c == 0x0649 && form >= SHAPE_INITIAL) return 0xFBE8 + (form - SHAPE_INITIAL);
     const uchar form_b = shapetypes[c - SHAPE_FIRST].form_b;
     return form_b ? 0xFE00 + form_b + form : c;
   }
@@ -346,6 +349,9 @@ static ucschar shape_form(ucschar c, uchar form) {
     else
       return form < xshapeforms[k].forms ? xshapeforms[k].isolated + form : c;
   }
+  /* AE (U+06D5) has no Unicode presentation form; keep its base codepoint
+     when isolated and borrow Heh final (U+FEEA) when right-joined. */
+  if (c == 0x06D5 && form == SHAPE_FINAL) return 0xFEEA;
   return c;
 }
 
