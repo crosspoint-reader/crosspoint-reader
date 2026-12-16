@@ -25,7 +25,6 @@
 #include <iterator>
 #include <limits>
 
-#include "../../util/BookEnd.h"
 #include "../../util/BookmarkFile.h"
 #include "BookFontSystem.h"
 #include "BookmarkEntry.h"
@@ -343,12 +342,7 @@ bool EpubReaderActivity::loadBook() {
   }
 
   // A finished book reopens on its last page.
-  if (isAtEndOfBook()) {
-    onReturnFromEndOfBook();
-    cachedSpineIndex = currentSpineIndex;
-    cachedChapterTotalPageCount = 0;
-    cachedVisibleTextOffset.reset();
-  }
+  if (isAtEndOfBook()) onReturnFromEndOfBook();
 
   loadLinkStack();
   loadCachedBookmarks();
@@ -1487,9 +1481,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
   const int currentPage = section ? section->currentPage : nextPageNumber;
   const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
 
-  // The real position maps remote progress; only the uploaded percent reads a finished book as its end.
   CrossPointPosition localPos = getCurrentPosition();
-  const CrossPointPosition uploadPos = syncPosition();
   SavedProgressPosition localKoPos;
   const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
@@ -1517,7 +1509,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
     // No rendering may run while the chapter mapper borrows the framebuffer.
     {
       GfxRenderer::FrameBufferLoan loan(renderer);
-      localKoPos = ProgressMapper::toSavedProgress(epub, uploadPos);
+      localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
     }
     // The destructor can no longer save the back-stack once epub is gone.
     if (footnoteDepth > 0) saveLinkStack();
@@ -3574,7 +3566,14 @@ void EpubReaderActivity::prepareForSleep() {
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.
-  syncEngine::noteSleepBook(epub->getPath(), syncPosition());
+  CrossPointPosition position = getCurrentPosition();
+  if (isAtEndOfBook() && epub->getSpineItemsCount() > 0) {
+    // The finished screen sits one past the last chapter, which has no size or XPath.
+    // Hand over the end of the last chapter instead.
+    position = {epub->getSpineItemsCount() - 1, 1, 2};
+    position.hasResolvedSpineIndex = true;
+  }
+  syncEngine::noteSleepBook(epub->getPath(), position);
 }
 
 void EpubReaderActivity::loadCachedBookmarks() {
@@ -3672,7 +3671,8 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
       info.progressPercent = bookPercentFor(position);
       // 100 only on the last page of a fully laid-out chapter: rounding must not
       // report a long book finished early. Without the section that is unknown.
-      const bool lastPage = onLastPageOfBook();
+      const bool lastPage = section && currentSpineIndex == epub->getSpineItemsCount() - 1 && !section->isBuilding() &&
+                            !section->isPartial() && position.displayPage() >= position.totalPages;
       const float chapterEnd = static_cast<float>(position.displayPage()) / static_cast<float>(position.totalPages);
       const int endPct = static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f);
       info.endProgressPercent = lastPage ? 100 : std::clamp(endPct, 0, 99);
@@ -3683,9 +3683,9 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
 }
 
 bool EpubReaderActivity::onLastPageOfBook() const {
-  return epub && section &&
-         isLastPageOfBook(currentSpineIndex, epub->getSpineItemsCount(), section->currentPage,
-                          section->estimatedTotalPages(), !section->isBuilding() && !section->isPartial());
+  if (!epub || !section || section->isBuilding() || section->isPartial()) return false;
+  const int total = section->estimatedTotalPages();
+  return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 && section->currentPage >= total - 1;
 }
 
 int EpubReaderActivity::pageEndPercent() const {
@@ -3694,7 +3694,9 @@ int EpubReaderActivity::pageEndPercent() const {
   const float chapterEnd =
       total > 0 ? std::clamp(static_cast<float>(section->currentPage + 1) / static_cast<float>(total), 0.0f, 1.0f)
                 : 0.0f;
-  return bookPercentAtPageEnd(epub->calculateProgress(currentSpineIndex, chapterEnd), onLastPageOfBook());
+  // Rounding must not report a book finished before its last page.
+  if (onLastPageOfBook()) return 100;
+  return std::clamp(static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f + 0.5f), 0, 99);
 }
 
 int EpubReaderActivity::getProgressBasisPoints() const {
@@ -3707,18 +3709,6 @@ int EpubReaderActivity::getProgressBasisPoints() const {
   const int basisPoints =
       static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterProgress) * 10000.0f + 0.5f);
   return std::clamp(basisPoints, 0, 10000);
-}
-
-CrossPointPosition EpubReaderActivity::syncPosition() const {
-  CrossPointPosition position = getCurrentPosition();
-  if ((isAtEndOfBook() || onLastPageOfBook() || lastSavedAtEnd) && epub && epub->getSpineItemsCount() > 0) {
-    // The finished screen sits one past the last chapter, which has no size or XPath, and a
-    // one-page last chapter would sync as its start. Hand over the end of the last chapter instead.
-    // lastSavedAtEnd also covers a section released for the chapter list.
-    position = {epub->getSpineItemsCount() - 1, 1, 2};
-    position.hasResolvedSpineIndex = true;
-  }
-  return position;
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {

@@ -267,7 +267,7 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
-  // On the book's last page, with its chapter fully laid out (see isLastPageOfBook()).
+  // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
   bool onLastPageOfBook() const;
   // The book percent at the end of the current page: as the status bar and toolbar show it.
   int pageEndPercent() const;
@@ -294,6 +294,4 @@ class EpubReaderActivity final : public ReaderActivity {
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
-  // The current position for KOReader sync: a finished book reads as the end of its last chapter.
-  CrossPointPosition syncPosition() const;
 };

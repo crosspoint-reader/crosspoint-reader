@@ -10,8 +10,6 @@
 
 #include <algorithm>
 
-#include "BookEnd.h"
-
 namespace {
 uint32_t readLe32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
@@ -34,7 +32,10 @@ int loadBookProgress(const std::string& path) {
     uint16_t spineCount = 0;
     if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first, &spineCount)) return -1;
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
-    return savedBookPercent(before, through, bookSize, page, total, spine == spineCount);
+    // Measured at the page end, like the reader. Only the end-of-book position (spine == count) reads 100%.
+    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
+    const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);
+    return spine == spineCount ? 100 : std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 99);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
