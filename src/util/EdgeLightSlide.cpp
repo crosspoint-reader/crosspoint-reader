@@ -98,17 +98,22 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     initialValue = left ? std::max<int>(1, Frontlight.brightness()) : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
-  // A toggle made elsewhere has saved its own state; the slide no longer owns on/off.
-  if (lightOnChanged && Frontlight.isOn() != lightOn) lightOnChanged = false;
+  // A toggle made elsewhere has saved its own state: for the rest of the
+  // contact the slide leaves on/off alone.
+  if (lightOnChanged && Frontlight.isOn() != lightOn) {
+    lightOnChanged = false;
+    switchReleased = true;
+  }
   if (!left) {
     const int target = edge_light_level::target(initialValue, dy, height);
     if (target != Frontlight.warmth()) Frontlight.setWarmth(static_cast<uint8_t>(target));
   } else {
     // Sliding below the lowest level switches the light off; sliding back up
     // in the same contact switches it on again.
-    const int target = edge_light_level::brightnessTarget(initialValue, dy, height, canSwitch);
+    const bool maySwitch = canSwitch && !switchReleased;
+    const int target = edge_light_level::brightnessTarget(initialValue, dy, height, maySwitch);
     if (target <= 0) {
-      if (Frontlight.isOn() && !turnedOff) {
+      if (Frontlight.isOn()) {
         Frontlight.setBrightness(1);
         Frontlight.setOn(false);
         turnedOff = true;
@@ -118,7 +123,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     } else {
       // Only a slide that starts with the light off, or switched it off itself, switches it on.
       // A toggle made elsewhere during the slide stays.
-      const bool turnOn = canSwitch && !Frontlight.isOn() && (turnedOff || tookOver);
+      const bool turnOn = maySwitch && !Frontlight.isOn() && (turnedOff || tookOver);
       if (target != Frontlight.brightness()) Frontlight.setBrightness(static_cast<uint8_t>(target));
       if (turnOn) {
         Frontlight.setOn(true);
