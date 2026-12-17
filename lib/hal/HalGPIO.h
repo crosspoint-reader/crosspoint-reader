@@ -107,7 +107,13 @@ class HalGPIO {
   // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
   bool consumeTouchEdge();
   // Constant false without FREEINK_CAP_TOUCH, so the compiler drops callers' touch branches.
-  bool hasTouch() const { return FREEINK_CAP_TOUCH && inputMgr.hasTouch(); }
+  bool hasTouch() const {
+#if FREEINK_CAP_TOUCH
+    return inputMgr.hasTouch();
+#else
+    return false;
+#endif
+  }
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
   bool hasHomeKey() const;
