@@ -27,6 +27,8 @@ jobs:
             device: papermono
           - pio_env: metalio_eink4-gh_release_rc
             device: metalio_eink4
+          - pio_env: metalio_eink4_plus-gh_release_rc
+            device: metalio_eink4_plus
           - pio_env: eego_a4-gh_release_rc
             device: eego_a4
           - pio_env: picco-gh_release_rc
@@ -35,6 +37,9 @@ jobs:
             device: onepage
           - pio_env: ws397-gh_release_rc
             device: ws397
+    env:
+      # The ESP32-S31 platform needs PlatformIO Core 6.2.
+      PIO_CORE_VERSION: ${{ matrix.device == 'metalio_eink4_plus' && '6.2.0' || '6.1.19' }}
     steps:
       - name: Set artifact name
         id: artifact
@@ -63,7 +68,7 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v${PIO_CORE_VERSION}.zip
           # platform-espressif32's builder/main.py imports these unconditionally; its own
           # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
           # but isn't picking them up reliably in this runner image, so pin them explicitly.
@@ -76,8 +81,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio-v2-${{ runner.os }}-
+          key: pio-v3-${{ runner.os }}-${{ matrix.pio_env }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v3-${{ runner.os }}-${{ matrix.pio_env }}-
 
       - name: Pin pioarduino core inside the platform penv
         run: |
@@ -86,7 +91,7 @@ jobs:
           # ~/.platformio/penv. Keep that core on the same version as the outer core.
           # See https://github.com/pioarduino/platform-espressif32/issues/529
           pio pkg install -e ${{ matrix.pio_env }}
-          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==${PIO_CORE_VERSION}"
           ~/.platformio/penv/bin/pio --version
 
       - name: Build CrossPoint Release Candidate

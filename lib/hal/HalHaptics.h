@@ -10,11 +10,16 @@
 
 // Application-owned feedback policy; the SDK owns motor timing and PWM.
 class HalHaptics {
-  // Persisted option order: Low, Medium, High. This scales motor PWM duty,
-  // not pulse duration; perceived strength depends on the motor and battery.
-  // Metalio's motor did not respond to short pulses at 50% in device testing.
-  // Use approximately 60%, 75%, and 88%; validate the new floor on hardware.
+  // Persisted Low, Medium and High gains also select the Plus software PWM timings.
   static constexpr uint8_t gain(uint8_t level) { return level == 0 ? 153 : level == 1 ? 191 : 224; }
+  // Stock Plus tap durations. Long presses keep their double-pulse pattern.
+  static uint32_t pulseMs(uint8_t level) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (BoardConfig::ACTIVE.haptic.viaExpander) return level == 0 ? 35 : level == 1 ? 50 : 70;
+#endif
+    (void)level;
+    return 35;  // HapticManager::kDefaultPulseMs
+  }
 
  public:
   static void longPress(bool enabled, uint8_t intensity) {
@@ -40,7 +45,7 @@ class HalHaptics {
     // Initialize lazily: Off does not allocate a timer or attach PWM.
     if (enabled && pressed && motor.begin()) {
       motor.setIntensity(gain(intensity));
-      motor.pulse();
+      motor.pulse(pulseMs(intensity));
     }
 #else
     (void)enabled;
