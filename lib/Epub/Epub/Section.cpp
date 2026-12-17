@@ -661,12 +661,16 @@ uint16_t Section::estimatedTotalPages() const {
   }
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
-  if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();
+  if (builtPageCount_ == 0 || consumed == 0 || total <= consumed || (partial_ && builtPageCount_ < partialPageCount_)) {
+    return partialEstimate();
+  }
 
   // Raw extrapolation: scale the pages built so far by the fraction of HTML still unparsed. This
   // re-derives from a growing, non-uniform sample, so it jitters up and down as the build crosses
   // dense vs sparse regions of the chapter.
   const uint64_t raw = static_cast<uint64_t>(builtPageCount_) * total / consumed;
+  // Don't seed the moving average with an unrepresentative first page.
+  if (hasProvisionalPageCount()) return std::clamp<uint64_t>(raw, pageCount, 60000);
 
   // Damp that jitter with an exponential moving average. Step it once per build advance (keyed on
   // bytesConsumed) rather than per status-bar redraw, so the smoothing rate doesn't depend on how
@@ -1152,6 +1156,12 @@ std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex)
   }
 
   return resultPage;
+}
+
+std::optional<uint32_t> Section::pendingPageStart() const {
+  // A rebuild can still be behind the last page available from a partial cache.
+  if (!build_ || builtPageCount_ != pageCount) return std::nullopt;
+  return build_->parser->pendingPageStart();
 }
 
 std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page) const {

@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -373,4 +374,9 @@ class ChapterHtmlSlimParser {
   // between beginParse() and finishParse()/abortParse().
   size_t parseBytesConsumed() { return parseFile_ ? parseFile_.position() : 0; }
   size_t parseTotalBytes() { return parseFile_ ? parseFile_.size() : 0; }
+
+  std::optional<uint32_t> pendingPageStart() const {
+    if (!currentPageVisibleOffsetSet) return std::nullopt;
+    return currentPageVisibleOffset;
+  }
 };
