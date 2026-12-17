@@ -286,7 +286,15 @@ _COND_TOKEN_RE = re.compile(
     r"\s*(?:((?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)|([A-Za-z_]\w*)|(\|\||&&|==|!=|<=|>=|[!<>()+\-]))",
     flags=re.ASCII,
 )
+_RAW_STRING_RE = re.compile(r'(?<![A-Za-z0-9_])(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(', flags=re.ASCII)
 _INT_MAX = 2**63 - 1
+_INT_MIN = -(2**63)
+
+
+def _in_range(value: int) -> Optional[int]:
+    """The value, or None when it overflows intmax_t (the compiler's #if type)."""
+    return value if _INT_MIN <= value <= _INT_MAX else None
+
 
 Tri = Optional[bool]
 
@@ -372,7 +380,7 @@ class _ConditionParser:
             v = self._unary()
             if v is None:
                 return None
-            return int(not v) if tok == "!" else (-v if tok == "-" else v)
+            return int(not v) if tok == "!" else (_in_range(-v) if tok == "-" else v)
         return self._primary()
 
     def _primary(self) -> Optional[int]:
@@ -425,7 +433,7 @@ def _apply_binary(op: str, a: Optional[int], b: Optional[int]) -> Optional[int]:
         "==": lambda: int(a == b), "!=": lambda: int(a != b),
         "<": lambda: int(a < b), ">": lambda: int(a > b),
         "<=": lambda: int(a <= b), ">=": lambda: int(a >= b),
-        "+": lambda: a + b, "-": lambda: a - b,
+        "+": lambda: _in_range(a + b), "-": lambda: _in_range(a - b),
     }[op]()
 
 
@@ -474,15 +482,25 @@ def _blank_comments(text: str) -> str:
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if text.startswith("/*", i):
+        raw = _RAW_STRING_RE.match(text, i) if ch in "uULR" else None
+        if raw:
+            # R"delim( ... )delim" may hold quotes, "//" and newlines.
+            end = text.find(")" + raw.group(1) + '"', raw.end())
+            end = n if end < 0 else end + len(raw.group(1)) + 2
+            out.append(text[i:end])
+            i = end
+        elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             end = n if end < 0 else end + 2
             out.append(re.sub(r"[^\n]", " ", text[i:end]))
             i = end
         elif text.startswith("//", i):
+            # The compiler joins backslash-continued lines first, so the comment goes on.
             end = text.find("\n", i)
+            while 0 < end and text[end - 1] == "\\":
+                end = text.find("\n", end + 1)
             end = n if end < 0 else end
-            out.append(" " * (end - i))
+            out.append(re.sub(r"[^\n]", " ", text[i:end]))
             i = end
         elif ch in "\"'":
             # A literal ends at its closing quote or, if unterminated, at the line end.
