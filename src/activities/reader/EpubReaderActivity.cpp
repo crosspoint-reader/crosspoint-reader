@@ -3457,6 +3457,8 @@ void EpubReaderActivity::applyReaderTextSettings() {
     }
     // Release the old parser and page table before settings serialization needs heap.
     section.reset();  // force re-pagination with the new settings
+    // The layout signature does not cover every text setting (paragraph indent).
+    pagePrerender.valid = false;
   }
   SETTINGS.saveToFile();
   // (Re)load or unload the selected SD-card font for the current family/size.
