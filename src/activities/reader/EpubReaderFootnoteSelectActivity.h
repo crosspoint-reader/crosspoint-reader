@@ -54,7 +54,6 @@ class EpubReaderFootnoteSelectActivity final : public Activity {
   int16_t snapshotW = 0;
   int16_t snapshotH = 0;
   int snapshotIdx = -1;
-  bool snapshotAllocAttempted = false;
   bool cursorActive = true;
 
   unsigned long lastHorizontalMoveTime = 0;

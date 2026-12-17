@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Logging.h>
 
 #include <algorithm>
 
@@ -18,6 +19,10 @@ constexpr unsigned long WORD_REPEAT_INTERVAL_MS = 500;
 
 void EpubReaderFootnoteSelectActivity::onEnter() {
   Activity::onEnter();
+  snapshot = makeUniqueNoThrow<uint8_t[]>(SNAPSHOT_CAPACITY);
+  if (!snapshot) {
+    LOG_ERR("FNS", "OOM: %zu byte highlight snapshot", SNAPSHOT_CAPACITY);
+  }
   cursorActive = !mappedInput.hasTouch();
   buildFootnoteLinks();
   requestUpdate();
@@ -75,12 +80,10 @@ void EpubReaderFootnoteSelectActivity::loop() {
     }
   }
 
-  if (cursorActive) {
-    if ((mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasPowerSingleClick()) &&
-        !footnoteLinks.empty()) {
-      performJump(footnoteLinks[selected].footnote->href);
-      return;
-    }
+  if ((mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasPowerSingleClick()) &&
+      !footnoteLinks.empty()) {
+    performJump(footnoteLinks[selected].footnote->href);
+    return;
   }
 
   if (footnoteLinks.empty()) return;
@@ -142,11 +145,6 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
   if (hy < 0) {
     hh += hy;
     hy = 0;
-  }
-
-  if (!snapshot && !snapshotAllocAttempted) {
-    snapshotAllocAttempted = true;
-    snapshot = makeUniqueNoThrow<uint8_t[]>(SNAPSHOT_CAPACITY);
   }
 
   bool saved = false;
