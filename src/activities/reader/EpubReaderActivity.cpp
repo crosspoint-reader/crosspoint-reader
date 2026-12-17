@@ -1830,6 +1830,8 @@ void EpubReaderActivity::renderBook() {
 
   if (!section) {
     idlePrewarmOffset = 0;
+    // The layout signature does not cover every text setting (paragraph indent).
+    pagePrerender.valid = false;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
     section = std::unique_ptr<Section>(new Section(epub, currentSpineIndex, renderer));
@@ -2422,8 +2424,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                                         (display.getController() == HalDisplay::Controller::UC8179 ||
                                                          display.getController() == HalDisplay::Controller::UC8279)));
     const bool prerenderNext = prerenderBoard && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
-                               section && !page->hasImages() && planeBytes == renderer.getBufferSize() &&
-                               ensurePrerenderBuffer(planeBytes);
+                               section && !page->hasImages() && planeBytes == renderer.getBufferSize();
     // The planes still hold this page from the previous turn's prerender.
     const bool planesHoldPage = prerenderHit && prerenderNext;
 
@@ -2629,7 +2630,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   auto& pre = pagePrerender;
   pre.valid = false;
   // A chapter that is still building shares its file with the build.
-  if (!section || section->isBuilding() || !pre.bw || !lsb || !msb || ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP ||
+  if (!section || section->isBuilding() || !lsb || !msb || ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP ||
       ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
     return;
   }
@@ -2640,6 +2641,9 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   const auto t0 = millis();
   const auto p = section->loadPage(target);
   if (!p || p->hasImages()) return;
+  // Allocated here, after the A4 driver has taken its own gray buffers for this
+  // page, so a short PSRAM never costs the page its gray levels.
+  if (!ensurePrerenderBuffer(renderer.getBufferSize())) return;
 
   // The scope lives until the planes are drawn: ending it drops the warmed
   // glyph cache, as it does in renderContents().
@@ -3457,8 +3461,6 @@ void EpubReaderActivity::applyReaderTextSettings() {
     }
     // Release the old parser and page table before settings serialization needs heap.
     section.reset();  // force re-pagination with the new settings
-    // The layout signature does not cover every text setting (paragraph indent).
-    pagePrerender.valid = false;
   }
   SETTINGS.saveToFile();
   // (Re)load or unload the selected SD-card font for the current family/size.
