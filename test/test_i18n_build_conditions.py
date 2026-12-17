@@ -1,12 +1,21 @@
 """Strings used only inside #if blocks disabled for a build are left out of it."""
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from gen_i18n import eval_condition, find_used_string_keys, load_config_macros, parse_build_defines
+from gen_i18n import (
+    BOARD_CONFIG_HEADER,
+    eval_condition,
+    find_used_string_keys,
+    load_config_macros,
+    parse_build_defines,
+)
 
 
 def evaluate(expr, values):
@@ -35,6 +44,11 @@ class ConditionTest(unittest.TestCase):
         self.assertIsNone(evaluate("A ? 1 : 0", {"A": 1})[0])
         self.assertIsNone(evaluate("-1 < 1u", {})[0])  # unsigned: false for the compiler
         self.assertIsNone(evaluate("0xFFFFFFFFFFFFFFFF > 0", {})[0])
+
+    def test_signed_overflow_is_unknown(self):
+        self.assertIsNone(evaluate("A + 1 > 0", {"A": 2**63 - 1})[0])
+        self.assertIsNone(evaluate("A - 2 < 0", {"A": -(2**63) + 1})[0])
+        self.assertIsNone(evaluate("-A > 0", {"A": -(2**63)})[0])
 
     def test_build_defines(self):
         self.assertEqual(
@@ -155,6 +169,14 @@ class ScanTest(unittest.TestCase):
         text = "/* old code:\n#if 0\n*/\nSTR_AFTER\n#if 0\nSTR_DEAD\n#endif\nauto p = \"/*\";\nSTR_LAST\n"
         self.assertEqual(self.scan(text, {})[1], {"STR_AFTER", "STR_LAST"})
 
+    def test_backslash_continues_a_line_comment(self):
+        text = "// old: \\\n#if 0\nSTR_LIVE\n// \\\nSTR_IN_COMMENT\n"
+        self.assertEqual(self.scan(text, {})[1], {"STR_LIVE"})
+
+    def test_raw_strings_hide_quotes_and_comments(self):
+        text = 'auto a = R"x(" // )x"; tr(STR_SAME_LINE);\nauto b = R"(\n/*\n)";\nSTR_NEXT\n'
+        self.assertEqual(self.scan(text, {})[1], {"STR_SAME_LINE", "STR_NEXT"})
+
     def test_local_redefinition_is_unknown(self):
         text = "#undef CAP_A\n#define CAP_A 1\n#if CAP_A\nSTR_X\n#endif\n"
         self.assertEqual(self.scan(text, {"CAP_A": 0})[1], {"STR_X"})
@@ -162,6 +184,40 @@ class ScanTest(unittest.TestCase):
     def test_without_build_values_only_literal_conditions_resolve(self):
         text = "#if CAP_A\nSTR_A\n#endif\n#if 0\nSTR_DEAD\n#endif\n"
         self.assertEqual(self.scan(text, {})[1], {"STR_A"})
+
+
+@unittest.skipUnless(shutil.which("c++"), "needs a host C++ compiler")
+class SettingsListGuardTest(unittest.TestCase):
+    """Load and save walk forEachBaseSetting, so the keys it compiles are the persisted ones."""
+
+    TOUCH_KEYS = {"touchReaderControls", "pageTurnGesture", "previousPageGesture", "tapForReaderMenu"}
+
+    def compiled(self, *devices):
+        """Setting keys and whether the Home button entries are compiled for these devices."""
+        seeds = {f"FREEINK_DEVICE_{device}": "1" for device in devices}
+        macros = load_config_macros(str(ROOT / BOARD_CONFIG_HEADER), seeds)
+        caps = [f"-D{name}={value}" for name, value in macros.items() if name.startswith("FREEINK_CAP_")]
+        # Includes are dropped: only the #if guards matter, and every FREEINK_CAP_* comes from -D.
+        source = "".join(
+            re.sub(r"^\s*#\s*(include|pragma)\b.*$", "", (ROOT / name).read_text(), flags=re.M)
+            for name in ("src/HomeButtonSettings.h", "src/SettingsList.cpp")
+        )
+        result = subprocess.run(
+            ["c++", "-E", "-P", "-x", "c++", *caps, "-"], input=source, capture_output=True, text=True, check=True
+        )
+        return set(re.findall(r'"(\w+)"', result.stdout)), "home_button::KEYS[i]" in result.stdout
+
+    def test_touch_builds_keep_touch_and_home_button_settings(self):
+        buttons, buttons_home = self.compiled("X4", "X3")
+        self.assertFalse(self.TOUCH_KEYS & buttons)
+        self.assertFalse(buttons_home)
+        self.assertNotIn("frontlightRestoreOnWake", buttons)
+        for devices, frontlight in ((("X4PRO",), True), (("STICKY",), False)):
+            keys, home = self.compiled(*devices)
+            self.assertLessEqual(self.TOUCH_KEYS, keys, devices)
+            self.assertTrue(home, devices)
+            self.assertLessEqual(buttons, keys, devices)  # no button-board setting goes missing
+            self.assertEqual("frontlightRestoreOnWake" in keys, frontlight, devices)
 
 
 if __name__ == "__main__":
