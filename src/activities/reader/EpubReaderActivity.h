@@ -171,6 +171,7 @@ class EpubReaderActivity final : public ReaderActivity {
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
 
+  // Recheck navigation targets after each page. For an immediate turn, aim to build one page ahead.
   static constexpr int FOREGROUND_BUILD_PAGES = 1;
   static constexpr int CATCH_UP_BUILD_PAGES = 2;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
