@@ -312,12 +312,20 @@ bool MappedInputManager::isScreenTouchHeld(int& x, int& y) const {
   // Live contact position while the finger is down (no tap-slop gate) — drag tracking.
   float nx = 0.0f;
   float ny = 0.0f;
-  if (touchTakenOver || !gpio.isTouchHeldAt(nx, ny)) return false;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  if (touchTakenOver) return false;
+#endif
+  if (!gpio.isTouchHeldAt(nx, ny)) return false;
   renderer.tapToLogical(nx, ny, x, y);
   return true;
 }
 
-bool MappedInputManager::wasScreenTouchReleased() const { return touchTakenOver || gpio.wasTouchReleased(); }
+bool MappedInputManager::wasScreenTouchReleased() const {
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  if (touchTakenOver) return true;
+#endif
+  return gpio.wasTouchReleased();
+}
 
 void MappedInputManager::suppressTouchContact() const { gpio.suppressTouchContact(); }
 

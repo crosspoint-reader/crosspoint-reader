@@ -107,10 +107,12 @@ void ActivityManager::renderTaskLoop() {
 
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
 namespace {
-// Screens with their own drags, and screens that must not save settings.
+// Screens with their own drags, screens that must not save settings, and
+// screens whose loop serves network clients and must not pause for a slide.
 bool allowsEdgeLightSlide(const std::string& name) {
   static constexpr const char* const excluded[] = {
-      "FrontlightPanel", "ClipSelection", "KeyboardEntry", "Sleep", "Boot", "SdFirmwareUpdate", "OtaUpdate", "Crash",
+      "FrontlightPanel", "ClipSelection", "KeyboardEntry",       "Sleep",          "Boot", "SdFirmwareUpdate",
+      "OtaUpdate",       "Crash",         "CrossPointWebServer", "CalibreConnect",
   };
   for (const char* const entry : excluded) {
     if (name == entry) return false;

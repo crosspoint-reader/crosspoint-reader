@@ -108,10 +108,12 @@ class MappedInputManager {
   bool wasScreenTouchReleased() const;
   // Ignores the rest of the current contact: its hold, tap, swipe and release.
   void suppressTouchContact() const;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
   // For a global gesture that takes a contact over part-way. While set,
   // activities see the contact as released with no tap. The gesture reads the
   // position first and clears this on the next frame.
   void setTouchTakenOver(bool takenOver) const { touchTakenOver = takenOver; }
+#endif
 
   // Combined touch interaction for a band of equal rows with caller-supplied
   // geometry — the shared hit-test for lists the theme helpers above do not
@@ -190,7 +192,9 @@ class MappedInputManager {
   void suppressNextRelease(Button button) const;
 
   mutable RemoteButtonInput remoteInput;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
   mutable bool touchTakenOver = false;
+#endif
   mutable HomeButtonInput homeButtonInput;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;

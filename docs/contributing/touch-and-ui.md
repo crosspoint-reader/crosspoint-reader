@@ -118,7 +118,7 @@ Four gestures are handled once, for every screen. Activities must not add their 
 | Back | Right-swipe starting in the left 25% of the screen | Folded into `Button::Back`, so the existing `wasPressed(Button::Back)` in your activity already fires |
 | Home | Up-swipe starting in the bottom 14% | `ActivityManager::loop()`; pops to Home (activities can override via `handleHomeGesture()`) |
 | Menu | Down-swipe starting in the top 14% | Activities that have a menu check `wasMenuGesture()` themselves (the reader does this) |
-| Frontlight level | Vertical slide inside the left or right 8%, starting outside the top and bottom 14% (devices with a frontlight) | `ActivityManager::loop()` through `EdgeLightSlide`; screens whose own drags can run along a screen edge are excluded by name in `allowsEdgeLightSlide()`; add a new one there |
+| Frontlight level | Vertical slide inside the left or right 8%, starting outside the top and bottom 14% (devices with a frontlight) | `ActivityManager::loop()` through `EdgeLightSlide`; screens with their own edge drags, or whose loop must keep running (network transfers), are excluded by name in `allowsEdgeLightSlide()`; add a new one there |
 
 Because the back gesture arrives as `Button::Back`, most button-era activities gain back-swipe support with zero changes.
 

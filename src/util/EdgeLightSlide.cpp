@@ -87,7 +87,8 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
       return State::Idle;
     }
     // With the light off, only a brightness slide up does something: it switches the light on.
-    const bool usable = left ? (Frontlight.isOn() || (canSwitch && dy < 0)) : Frontlight.hasColorTemperature();
+    const bool usable =
+        left ? (Frontlight.isOn() || (canSwitch && dy < 0)) : (Frontlight.isOn() && Frontlight.hasColorTemperature());
     if (!usable) {
       eligible = false;
       return State::Idle;
@@ -97,6 +98,8 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     initialValue = left ? std::max<int>(1, Frontlight.brightness()) : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
+  // A toggle made elsewhere has saved its own state; the slide no longer owns on/off.
+  if (lightOnChanged && Frontlight.isOn() != lightOn) lightOnChanged = false;
   if (!left) {
     const int target = edge_light_level::target(initialValue, dy, height);
     if (target != Frontlight.warmth()) Frontlight.setWarmth(static_cast<uint8_t>(target));
@@ -105,7 +108,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     // in the same contact switches it on again.
     const int target = edge_light_level::brightnessTarget(initialValue, dy, height, canSwitch);
     if (target <= 0) {
-      if (Frontlight.isOn()) {
+      if (Frontlight.isOn() && !turnedOff) {
         Frontlight.setBrightness(1);
         Frontlight.setOn(false);
         turnedOff = true;
@@ -113,7 +116,9 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
         lightOn = false;
       }
     } else {
-      const bool turnOn = canSwitch && !Frontlight.isOn() && (turnedOff || dy < 0);
+      // Only a slide that starts with the light off, or switched it off itself, switches it on.
+      // A toggle made elsewhere during the slide stays.
+      const bool turnOn = canSwitch && !Frontlight.isOn() && (turnedOff || tookOver);
       if (target != Frontlight.brightness()) Frontlight.setBrightness(static_cast<uint8_t>(target));
       if (turnOn) {
         Frontlight.setOn(true);
