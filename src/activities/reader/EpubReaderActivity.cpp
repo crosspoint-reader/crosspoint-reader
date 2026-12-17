@@ -145,7 +145,7 @@ ProgressRange getPageProgressRange(const std::shared_ptr<Epub>& epub, const int 
 struct BookmarkPage {
   std::optional<uint32_t> start;
   std::optional<uint32_t> end;
-  bool provisional;
+  bool provisional = false;
   bool uniqueStart = false;
 };
 
@@ -161,7 +161,10 @@ BookmarkPage getBookmarkPage(const Section& section, const int spineIndex, const
   for (const auto& b : bookmarks) {
     if (b.computedSpineIndex != spineIndex || !b.hasVisibleTextOffset || b.visibleTextOffset < *start) continue;
     if (b.visibleTextOffset == *start && b.computedChapterProgress == section.currentPage) continue;
-    if (!result.end && next < section.pageCount) result.end = section.getVisibleTextOffsetForPage(next);
+    if (!result.end && next < section.pageCount) {
+      result.end = section.getVisibleTextOffsetForPage(next);
+      if (!result.end) break;
+    }
     // Image-only pages can share a start. Ignore the old page index only at an unambiguous boundary.
     if (b.visibleTextOffset == *start && result.end && *result.end > *start) {
       result.uniqueStart = section.currentPage == 0 ||
@@ -181,7 +184,11 @@ bool bookmarkMatchesProgress(const BookmarkEntry& bookmark, const int spineIndex
     if (bookmark.visibleTextOffset == *position.start) return samePage || position.uniqueStart;
     return position.end && bookmark.visibleTextOffset > *position.start && bookmark.visibleTextOffset < *position.end;
   }
-  if (position.provisional) return samePage && bookmark.computedChapterPageCount > 0;
+  // Only the first page stays at the chapter start across changes to the layout.
+  if (position.provisional) {
+    return samePage && bookmark.computedChapterPageCount > 0 &&
+           (page == 0 || bookmark.computedChapterPageCount == pageCount);
+  }
   if (samePage && bookmark.computedChapterPageCount == pageCount) return true;
 
   const float bookmarkProgress = std::clamp(bookmark.percentage, 0.0f, 1.0f);
@@ -1302,7 +1309,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     RenderLock lock;
     clearDeferredReposition();
     const auto page = section && currentSpineIndex == sync.spineIndex
-                          ? section->getPageForVisibleTextOffset(sync.visibleTextOffset)
+                          ? section->getPageForVisibleTextOffset(sync.visibleTextOffset, false, sync.page)
                           : std::nullopt;
     if (page) {
       section->currentPage = *page;
@@ -1986,6 +1993,7 @@ void EpubReaderActivity::renderBook() {
         : (pendingPageJump.has_value() || !pendingAnchor.empty() || currentSpineIndex != cachedSpineIndex)
             ? std::nullopt
             : cachedVisibleTextOffset;
+    std::optional<uint16_t> offsetPage;
     if (!cacheComplete) {
       if (section->isPartial()) {
         LOG_DBG("ERS", "Partial cache found (%d pages), resuming build...", section->pageCount);
@@ -2018,10 +2026,15 @@ void EpubReaderActivity::renderBook() {
         const int target = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber < 0 ? 0 : nextPageNumber);
         const bool anchorJump = !pendingAnchor.empty();
 
+        if (section->isPartial() && offsetJump) {
+          offsetPage = section->getPageForVisibleTextOffset(*offsetJump, false, target);
+        }
+        const int partialTarget = offsetJump ? static_cast<int>(offsetPage.value_or(section->pageCount)) : target;
         if (section->isPartial() &&
             (anchorJump ? section->getPageForAnchor(pendingAnchor).has_value()
-                        : target + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
-          LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
+                        : partialTarget + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
+          LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", partialTarget,
+                  section->pageCount);
         } else {
           const size_t spineBytes =
               epub->getCumulativeSpineItemSize(currentSpineIndex) -
@@ -2074,7 +2087,7 @@ void EpubReaderActivity::renderBook() {
           }
           while (!section->isBuildComplete() &&
                  (anchorJump               ? !section->findAnchorDuringBuild(pendingAnchor)
-                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump)
+                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump, target)
                                            : static_cast<int>(section->pageCount) <= target)) {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
@@ -2106,7 +2119,8 @@ void EpubReaderActivity::renderBook() {
     }
 
     if (offsetJump.has_value()) {
-      if (const auto offsetPage = section->getPageForVisibleTextOffset(*offsetJump)) {
+      if (!offsetPage) offsetPage = section->getPageForVisibleTextOffset(*offsetJump, false, section->currentPage);
+      if (offsetPage) {
         section->currentPage = *offsetPage;
         clearDeferredReposition();
       }
@@ -2320,7 +2334,7 @@ bool EpubReaderActivity::applyDeferredReposition() {
     int newPage = section->currentPage;
     bool mappedOffset = false;
     if (cachedVisibleTextOffset.has_value()) {
-      if (const auto offsetPage = section->getPageForVisibleTextOffset(*cachedVisibleTextOffset)) {
+      if (const auto offsetPage = section->getPageForVisibleTextOffset(*cachedVisibleTextOffset, false, newPage)) {
         newPage = *offsetPage;
         mappedOffset = true;
       }
