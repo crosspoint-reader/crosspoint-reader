@@ -35,7 +35,7 @@ class EdgeLightSlide {
   bool turnedOff = false;       // this slide switched the light off
   bool lightOnChanged = false;  // this slide switched the light on or off
   bool switchReleased = false;  // another control toggled the light during this slide
-  bool lightOn = false;         // the on/off state it chose
+  bool lightOn = false;         // the on/off state it last saw or chose
   int startX = 0;
   int startY = 0;
   int initialValue = 0;

@@ -95,12 +95,14 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     }
     active = true;
     tookOver = true;
+    lightOn = Frontlight.isOn();
     initialValue = left ? std::max<int>(1, Frontlight.brightness()) : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
   // A toggle made elsewhere has saved its own state: for the rest of the
   // contact the slide leaves on/off alone.
-  if (lightOnChanged && Frontlight.isOn() != lightOn) {
+  if (Frontlight.isOn() != lightOn) {
+    lightOn = Frontlight.isOn();
     lightOnChanged = false;
     switchReleased = true;
   }
