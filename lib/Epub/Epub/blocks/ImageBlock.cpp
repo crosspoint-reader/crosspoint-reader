@@ -385,7 +385,14 @@ bool ImageBlock::hasValidCache() const {
   }
 
   uint16_t cachedWidth, cachedHeight;
+#if CROSSPOINT_UI_SCALE
+  // The cache holds panel pixels (see render()), the box is in logical units.
+  const float scale = GfxRenderer::uiScale();
+  return readValidCacheHeader(cacheFile, static_cast<int>(lroundf(width * scale)),
+                              static_cast<int>(lroundf(height * scale)), cachedWidth, cachedHeight);
+#else
   return readValidCacheHeader(cacheFile, width, height, cachedWidth, cachedHeight);
+#endif
 }
 
 bool ImageBlock::needsDecode() const { return !imageFailedThisRender(imagePath) && !hasValidCache(); }

@@ -934,6 +934,11 @@ bool generateGifBmp(const Epub& epub, const std::string& href, const std::string
 static bool coverUpToDate(const std::string& path) {
   return Storage.exists(path.c_str()) && !Bitmap::lacksGrayCopy(path);
 }
+// Records that no gray copy will follow, so the cover is not made again.
+static void markCoverWithoutGray(const std::string& path) {
+  HalFile marker;
+  if (Storage.openFileForWrite("EBP", path + ".nogray", marker)) marker.close();
+}
 // Upgrade a usable cover in place. Only the optional second BMP is overwritten.
 static bool appendCoverGray(const std::string& path, HalFile& source, bool cropped,
                             bool (*convert)(HalFile&, Print&, bool)) {
@@ -941,13 +946,8 @@ static bool appendCoverGray(const std::string& path, HalFile& source, bool cropp
   if (!file) return Storage.exists(path.c_str());
   Bitmap base(file);
   if (base.parseHeaders() != BmpReaderError::Ok || file.size() < base.dataEnd()) return false;
-  if (file.seek(base.dataEnd())) convert(source, file, cropped);
+  if (!file.seek(base.dataEnd()) || !convert(source, file, cropped)) markCoverWithoutGray(path);
   return true;  // The original pixels are usable even if the gray write failed.
-}
-// Records that no gray copy will follow, so the cover is not made again.
-static void markCoverWithoutGray(const std::string& path) {
-  HalFile marker;
-  if (Storage.openFileForWrite("EBP", path + ".nogray", marker)) marker.close();
 }
 #else
 static bool coverUpToDate(const std::string& path) { return Storage.exists(path.c_str()); }

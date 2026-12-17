@@ -7,7 +7,7 @@ that change it on a running device, and how to run a tuning session.
 
 It has been done for one device: the Metalio E-Ink4-Plus. The gray UI is
 compiled only for that board, and the numbers in `kGrayUiLevels`
-(`lib/GfxRenderer/GfxRenderer.cpp`) are that panel's. Another panel needs its
+(`lib/GfxRenderer/GfxRendererGray16.cpp`) are that panel's. Another panel needs its
 own driver support in the SDK and its own session.
 
 ## Where 16 levels are used

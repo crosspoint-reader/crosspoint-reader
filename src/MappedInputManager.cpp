@@ -61,7 +61,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   {
     // The shortcut key runs the actions chosen for it, like the Home key.
     const bool down = gpio.isPressed(HalGPIO::BTN_CONFIRM);
-    const bool held = down && !shortcutLongFired && gpio.getHeldTime() >= SHORTCUT_BUTTON_LONG_PRESS_MS;
+    // Timed here: the SDK's held time starts at the first key of a chord.
+    if (gpio.wasPressed(HalGPIO::BTN_CONFIRM)) shortcutPressedAt = millis();
+    const bool held = down && !shortcutLongFired && millis() - shortcutPressedAt >= SHORTCUT_BUTTON_LONG_PRESS_MS;
     if (held) shortcutLongFired = true;
     const bool tapped = gpio.wasReleased(HalGPIO::BTN_CONFIRM) && !shortcutLongFired;
     if (!down) shortcutLongFired = false;

@@ -12,6 +12,7 @@ interface. Every other symbol stays as prebuilt. A firmware that does call one
 of the removed APIs fails to link instead of silently getting a stub.
 """
 
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -93,7 +94,12 @@ def build_trimmed():
     out_dir.mkdir(parents=True, exist_ok=True)
     trimmed = out_dir / "libarduino_tinyusb.a"
     stamp = out_dir / "source.txt"
-    key = f"{prebuilt} {prebuilt.stat().st_size} {prebuilt.stat().st_mtime_ns}"
+    # The lists above and the compiler shape the output too.
+    script = Path(env.subst("$PROJECT_DIR")) / "scripts" / "trim_tinyusb.py"  # noqa: F821
+    key = (
+        f"{prebuilt} {prebuilt.stat().st_size} {prebuilt.stat().st_mtime_ns} "
+        f"{hashlib.sha256(script.read_bytes()).hexdigest()} {env.subst('$CC')}"  # noqa: F821
+    )
     if trimmed.is_file() and stamp.is_file() and stamp.read_text() == key:
         env.Prepend(LIBPATH=[str(out_dir)])  # noqa: F821
         return

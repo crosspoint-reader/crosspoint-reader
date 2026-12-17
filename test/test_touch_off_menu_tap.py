@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
+zone = reader[reader.index("inline bool isInMenuTapZone("):reader.index("inline TouchPageTurn detectTouchPageTurn(")]
 menu = reader[reader.index("inline bool isTouchMenuTap("):reader.index("// One helper, blocking or deferred")]
 
 harness = r"""
@@ -45,7 +46,7 @@ struct CrossPointSettings {
 } SETTINGS;
 
 namespace ReaderUtils {
-""" + menu + r"""
+""" + zone + menu + r"""
 }
 
 int main() {

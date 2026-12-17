@@ -83,6 +83,8 @@ def measure(photo, x0, x1, y0, y1, stripes):
         # Fine texture: what is left after removing shading across the patch.
         grain.append(float(np.std(patch - patch.mean(axis=0, keepdims=True) - patch.mean(axis=1, keepdims=True))))
     darkest, lightest = min(levels), max(levels)
+    if lightest == darkest:
+        raise SystemExit(f"All {stripes} stripes read {darkest:.0f}: no ramp in this photo.")
     print("stripe  rows        level  lightness  grain")
     for index, (top, bottom) in enumerate(zip(bounds, bounds[1:])):
         lightness = 100 * (levels[index] - darkest) / (lightest - darkest)
