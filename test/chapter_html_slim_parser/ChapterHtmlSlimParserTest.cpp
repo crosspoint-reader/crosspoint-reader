@@ -756,6 +756,23 @@ TEST_F(ChapterPageBreakTest, BreakBeforeStartsNewPage) {
   EXPECT_EQ(pages, 1u);
 }
 
+TEST_F(ChapterPageBreakTest, PendingPageStartMatchesCompletedPageOffset) {
+  EXPECT_FALSE(parser.pendingPageStart().has_value());
+  ChapterHtmlSlimParser::startElement(&parser, "body", nullptr);
+  paragraph("one");
+  paragraph("two", "page-break-before: always");
+  ASSERT_EQ(pages, 1u);
+  const auto pending = parser.pendingPageStart();
+  ASSERT_EQ(pending, 3u);
+
+  parser.completePageFn = [&](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t offset) {
+    ++pages;
+    EXPECT_EQ(offset, *pending);
+  };
+  paragraph("three", "page-break-before: always");
+  EXPECT_EQ(pages, 2u);
+}
+
 TEST_F(ChapterPageBreakTest, BreakAfterAppliesToFollowingContent) {
   paragraph("one", "break-after: page");
   EXPECT_EQ(pages, 0u);
@@ -2318,6 +2335,7 @@ TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
     ASSERT_TRUE(parser.canCarry(1));
     parser.breakPageCarryingLines(1, 1, 20);
     ASSERT_EQ(pages.size(), 1u);
+    EXPECT_EQ(parser.pendingPageStart(), 10u);
     ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
     EXPECT_STREQ(parser.currentPage->footnotes[0].href, "#note");
     EXPECT_STREQ(parser.currentPage->footnotes[0].number, "1");
