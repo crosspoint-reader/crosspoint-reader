@@ -3774,11 +3774,6 @@ async function uploadFile() {
     } catch (error) {
       if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
       console.error('Upload error:', error);
-      // Log upload error if conversion succeeded but upload failed
-      if (conversionSucceeded) {
-        logError(`Upload failed: ${error.message}`);
-      }
-
       if (useWebSocket && error.message === 'WebSocket connection failed') {
         // Fall back to HTTP for all subsequent uploads
         console.log('WebSocket failed, falling back to HTTP');
@@ -3788,9 +3783,18 @@ async function uploadFile() {
           await uploadFileHTTP(file, onProgress, null, null);
           onComplete();
         } catch (httpError) {
+          if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
+          // Log upload error if conversion succeeded but upload failed
+          if (conversionSucceeded) {
+            logError(`Upload failed: ${httpError.message}`);
+          }
           onError(httpError.message);
         }
       } else {
+        // Log upload error if conversion succeeded but upload failed
+        if (conversionSucceeded) {
+          logError(`Upload failed: ${error.message}`);
+        }
         onError(error.message);
       }
     }
