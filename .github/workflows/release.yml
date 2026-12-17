@@ -35,6 +35,9 @@ jobs:
           - release_env: metalio_eink4-gh_release
             rc_env: metalio_eink4-gh_release_rc
             device: metalio_eink4
+          - release_env: metalio_eink4_plus-gh_release
+            rc_env: metalio_eink4_plus-gh_release_rc
+            device: metalio_eink4_plus
           - release_env: eego_a4-gh_release
             rc_env: eego_a4-gh_release_rc
             device: eego_a4
@@ -47,6 +50,9 @@ jobs:
           - release_env: ws397-gh_release
             rc_env: ws397-gh_release_rc
             device: ws397
+    env:
+      # The ESP32-S31 platform needs PlatformIO Core 6.2.
+      PIO_CORE_VERSION: ${{ matrix.device == 'metalio_eink4_plus' && '6.2.0' || '6.1.19' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -77,7 +83,7 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v${PIO_CORE_VERSION}.zip
           # platform-espressif32's builder/main.py imports these unconditionally; its own
           # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
           # but isn't picking them up reliably in this runner image, so pin them explicitly.
@@ -95,7 +101,7 @@ jobs:
           # ~/.platformio/penv. Keep that core on the same version as the outer core.
           # See https://github.com/pioarduino/platform-espressif32/issues/529
           pio pkg install -e "$PIO_ENV"
-          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==${PIO_CORE_VERSION}"
           ~/.platformio/penv/bin/pio --version
 
       - name: Build CrossPoint
@@ -172,10 +178,10 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           version="${RELEASE_TAG#v}"
-          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 metalio_eink4_plus eego_a4 picco onepage ws397; do
             test -f "dist/crosspoint-${version}-${device}.bin"
           done
-          test "$(find dist -maxdepth 1 -type f -name 'crosspoint-*.bin' | wc -l)" -eq 10
+          test "$(find dist -maxdepth 1 -type f -name 'crosspoint-*.bin' | wc -l)" -eq 11
           test -s dist/LICENSE
           gh release upload "$RELEASE_TAG" dist/crosspoint-*.bin dist/LICENSE \
             --repo "$GITHUB_REPOSITORY" --clobber
