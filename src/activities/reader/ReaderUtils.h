@@ -100,10 +100,14 @@ struct TouchPageTurn {
   unsigned long heldMs;
 };
 
+inline bool isTouchReaderEnabled(const MappedInputManager& input) {
+  return input.hasTouch() && SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF;
+}
+
 inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const MappedInputManager& input,
                                          const bool rtlBook = false, const bool reserveReaderMenuTap = true) {
   TouchPageTurn result{false, false, 0};
-  if (!SETTINGS.touchReaderControls || !input.hasTouch()) {
+  if (!isTouchReaderEnabled(input)) {
     return result;
   }
 
