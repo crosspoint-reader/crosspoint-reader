@@ -76,3 +76,28 @@ TEST(ScaledGlyph, SuperscriptAdvanceIsHalvedEvenForSmallCaps) {
   EXPECT_EQ(scaledGlyph::advanceFP(161, true, false, false), 81);
   EXPECT_EQ(scaledGlyph::advanceFP(161, true, true, false), 81);
 }
+
+// Coverage of the four destination pixel centres across a one-pixel source edge
+// (white to black) enlarged 4x: 1/8, 3/8, 5/8 and 7/8 of full black.
+TEST(ScaledGlyph, EnlargedEdgeStaysSharp) {
+  constexpr int32_t black = 3 << 16;
+  const int32_t ramp[] = {black / 8, black * 3 / 8, black * 5 / 8, black * 7 / 8};
+  int levels[4];
+  for (int i = 0; i < 4; ++i) levels[i] = scaledGlyph::upscaledLevel(ramp[i], 4 * 256);
+  // Rounding the coverage alone would give 0 1 2 3, a three-pixel gray edge.
+  EXPECT_EQ(std::vector<int>(levels, levels + 4), (std::vector<int>{0, 0, 3, 3}));
+  // Half coverage, on the outline itself, rounds to dark gray.
+  EXPECT_EQ(scaledGlyph::upscaledLevel(black / 2, 4 * 256), 2);
+}
+
+// At scale 1 (or below, which drop caps never use) the level is the rounded coverage;
+// solid areas stay solid at any scale.
+TEST(ScaledGlyph, UpscaledLevelKeepsCoverageAtScaleOne) {
+  for (int32_t coverage = 0; coverage <= (3 << 16); coverage += 4096) {
+    EXPECT_EQ(scaledGlyph::upscaledLevel(coverage, 256), (coverage + (1 << 15)) >> 16);
+    EXPECT_EQ(scaledGlyph::upscaledLevel(coverage, 128), (coverage + (1 << 15)) >> 16);
+  }
+  EXPECT_EQ(scaledGlyph::upscaledLevel(0, 4096), 0);
+  EXPECT_EQ(scaledGlyph::upscaledLevel(3 << 16, 4096), 3);
+  EXPECT_EQ(scaledGlyph::upscaledLevel(3 << 16, 65535), 3);
+}
