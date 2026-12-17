@@ -19,7 +19,11 @@ automatically filled from English, with a warning.
 
 By default the script scans the src/ and lib/ trees for STR_* references and
 reports any translation keys that are never used.  Pass --strip-unused to
-omit those keys from the generated output entirely.
+omit those keys from the generated output entirely.  With --strip-unused,
+keys used only inside #if blocks that are disabled for this build are also
+omitted.  Conditions are evaluated from --build-flags (the PlatformIO build
+passes the environment's build_flags).  Without that option, only #if 0
+blocks count as disabled.
 
 Usage:
     python gen_i18n.py [translations_dir [output_dir]] [options]
@@ -29,6 +33,7 @@ Examples:
     python gen_i18n.py lib/I18n/translations lib/I18n/
     python gen_i18n.py --strip-unused
     python gen_i18n.py --strip-unused --src-dirs src lib/EpdFont
+    python gen_i18n.py --strip-unused --build-flags "-DFREEINK_DEVICE_X4=1 -DFREEINK_DEVICE_X3=1"
 """
 
 import sys
@@ -258,6 +263,340 @@ def load_translations(
 
 
 # ---------------------------------------------------------------------------
+# Preprocessor conditions
+#
+# Strings used only inside a disabled #if block (e.g. #if FREEINK_CAP_HAPTIC on
+# a board without haptics) are left out of that build. Conditions are
+# evaluated from the env's -D flags plus the defaults in the SDK's
+# BoardConfig.h, so a new board or capability needs no change here.
+#
+# Results are three-valued: True, False, or None (unknown). A string is dropped
+# only when every use is definitely disabled. A wrong guess the other way fails
+# the build with "STR_X is not a member of StrId", so it cannot go unnoticed.
+# ---------------------------------------------------------------------------
+
+BOARD_CONFIG_HEADER = "freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h"
+
+_DIRECTIVE_RE = re.compile(r"^\s*#\s*(\w+)\s*(.*)$", flags=re.ASCII)
+_DEFINE_RE = re.compile(r"^([A-Za-z_]\w*)(\()?\s*(.*)$", flags=re.ASCII)
+_INCLUDE_QUOTED_RE = re.compile(r'^"([^"]+)"', flags=re.ASCII)
+_BUILD_DEFINE_RE = re.compile(r"-([DU])\s*([A-Za-z_]\w*)(?:=(\S*))?", flags=re.ASCII)
+_COND_TOKEN_RE = re.compile(
+    r"\s*(?:(0[xX][0-9a-fA-F]+|\d+)[uUlL]*|([A-Za-z_]\w*)|(\|\||&&|==|!=|<=|>=|[!<>()+\-]))",
+    flags=re.ASCII,
+)
+
+Tri = Optional[bool]
+
+
+def _tri_not(a: Tri) -> Tri:
+    return None if a is None else not a
+
+
+def _tri_and(a: Tri, b: Tri) -> Tri:
+    if a is False or b is False:
+        return False
+    return None if a is None or b is None else True
+
+
+def _tri_or(a: Tri, b: Tri) -> Tri:
+    if a is True or b is True:
+        return True
+    return None if a is None or b is None else False
+
+
+class _ConditionParser:
+    """Recursive-descent evaluator for #if expressions; unknown values are None."""
+
+    def __init__(self, expr: str, value_of, defined) -> None:
+        self.tokens: List[str] = []
+        pos = 0
+        expr = expr.strip()
+        while pos < len(expr):
+            m = _COND_TOKEN_RE.match(expr, pos)
+            if not m or m.end() == pos:
+                raise ValueError(f"unsupported #if expression: {expr!r}")
+            self.tokens.append(m.group(1) or m.group(2) or m.group(3))
+            pos = m.end()
+        self.pos = 0
+        self.value_of = value_of
+        self.defined = defined
+        self.unresolved: Set[str] = set()
+
+    def parse(self) -> Optional[int]:
+        value = self._logical("||")
+        if self.pos != len(self.tokens):
+            raise ValueError("trailing tokens in #if expression")
+        return value
+
+    def _peek(self) -> Optional[str]:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def _take(self, expected: Optional[str] = None) -> str:
+        tok = self._peek()
+        if tok is None or (expected is not None and tok != expected):
+            raise ValueError(f"expected {expected!r} in #if expression")
+        self.pos += 1
+        return tok
+
+    def _logical(self, op: str) -> Optional[int]:
+        operand = (lambda: self._logical("&&")) if op == "||" else self._binary
+        value = operand()
+        if self._peek() != op:
+            return value  # a lone operand keeps its integer value
+        result: Tri = _to_tri(value)
+        while self._peek() == op:
+            self._take()
+            rhs = _to_tri(operand())
+            result = _tri_or(result, rhs) if op == "||" else _tri_and(result, rhs)
+        return None if result is None else int(result)
+
+    _BINARY_LEVELS = (("==", "!="), ("<", ">", "<=", ">="), ("+", "-"))
+
+    def _binary(self, level: int = 0) -> Optional[int]:
+        if level == len(self._BINARY_LEVELS):
+            return self._unary()
+        lhs = self._binary(level + 1)
+        while self._peek() in self._BINARY_LEVELS[level]:
+            op = self._take()
+            rhs = self._binary(level + 1)
+            lhs = _apply_binary(op, lhs, rhs)
+        return lhs
+
+    def _unary(self) -> Optional[int]:
+        tok = self._peek()
+        if tok in ("!", "-", "+"):
+            self._take()
+            v = self._unary()
+            if v is None:
+                return None
+            return int(not v) if tok == "!" else (-v if tok == "-" else v)
+        return self._primary()
+
+    def _primary(self) -> Optional[int]:
+        tok = self._take()
+        if tok == "(":
+            v = self._logical("||")
+            self._take(")")
+            return v
+        if tok[0].isdigit():
+            if tok[:2] in ("0x", "0X"):
+                return int(tok, 16)
+            return int(tok, 8) if tok.startswith("0") else int(tok)
+        if tok == "defined":
+            paren = self._peek() == "("
+            if paren:
+                self._take("(")
+            name = self._take()
+            if paren:
+                self._take(")")
+            d = self.defined(name)
+            if d is None:
+                self.unresolved.add(name)
+                return None
+            return int(d)
+        if not (tok[0].isalpha() or tok[0] == "_"):
+            raise ValueError(f"unexpected {tok!r} in #if expression")
+        if self._peek() == "(":
+            raise ValueError(f"function-like macro {tok} in #if expression")
+        v = self.value_of(tok)
+        if v is None:
+            self.unresolved.add(tok)
+        return v
+
+
+def _to_tri(v: Optional[int]) -> Tri:
+    return None if v is None else bool(v)
+
+
+def _apply_binary(op: str, a: Optional[int], b: Optional[int]) -> Optional[int]:
+    if a is None or b is None:
+        return None
+    return {
+        "==": lambda: int(a == b), "!=": lambda: int(a != b),
+        "<": lambda: int(a < b), ">": lambda: int(a > b),
+        "<=": lambda: int(a <= b), ">=": lambda: int(a >= b),
+        "+": lambda: a + b, "-": lambda: a - b,
+    }[op]()
+
+
+def eval_value(expr: str, value_of, defined) -> Tuple[Optional[int], Set[str]]:
+    """Evaluate a #if expression. Returns (value, names that made it unknown)."""
+    try:
+        parser = _ConditionParser(expr, value_of, defined)
+        return parser.parse(), parser.unresolved
+    except ValueError:
+        return None, {expr.strip()}
+
+
+def eval_condition(expr: str, value_of, defined) -> Tuple[Tri, Set[str]]:
+    value, names = eval_value(expr, value_of, defined)
+    return _to_tri(value), names
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text)
+    return text.split("//", 1)[0].strip()
+
+
+def _logical_lines(lines: List[str]):
+    """Yield (directive, argument, text) per logical line, joining backslash continuations."""
+    i = 0
+    while i < len(lines):
+        text = lines[i]
+        m = _DIRECTIVE_RE.match(text)
+        if m:
+            while text.endswith("\\") and i + 1 < len(lines):
+                i += 1
+                text = text[:-1] + " " + lines[i]
+            m = _DIRECTIVE_RE.match(text)
+            yield m.group(1), _strip_comments(m.group(2)), text
+        else:
+            yield None, "", text
+        i += 1
+
+
+class _BranchStack:
+    """Tracks whether the current line is compiled, through #if/#elif/#else/#endif."""
+
+    def __init__(self, outer: Tri = True) -> None:
+        self.outer = outer
+        # Each frame: [this branch active, some earlier branch taken, unknown names]
+        self.frames: List[list] = []
+
+    def push(self, cond: Tri, names: Set[str]) -> None:
+        self.frames.append([cond, cond, set(names) if cond is None else set()])
+
+    def elif_(self, cond: Tri, names: Set[str]) -> None:
+        if not self.frames:
+            return
+        frame = self.frames[-1]
+        frame[0] = _tri_and(_tri_not(frame[1]), cond)
+        frame[1] = _tri_or(frame[1], cond)
+        if cond is None:
+            frame[2] |= names
+
+    def else_(self) -> None:
+        if not self.frames:
+            return
+        frame = self.frames[-1]
+        frame[0] = _tri_not(frame[1])
+        frame[1] = True
+
+    def pop(self) -> None:
+        if self.frames:
+            self.frames.pop()
+
+    def active(self) -> Tri:
+        result = self.outer
+        for frame in self.frames:
+            result = _tri_and(result, frame[0])
+        return result
+
+    def unknown_names(self) -> Set[str]:
+        names: Set[str] = set()
+        for frame in self.frames:
+            if frame[0] is None:
+                names |= frame[2]
+        return names
+
+
+def parse_build_defines(flags: str) -> Dict[str, str]:
+    """Collect -DNAME[=VALUE] from a build_flags string. -DNAME means 1.
+
+    PlatformIO passes every -UNAME after all -D flags, so -UNAME removes NAME
+    wherever it appears.
+    """
+    defines: Dict[str, str] = {}
+    undefined: Set[str] = set()
+    for m in _BUILD_DEFINE_RE.finditer(flags):
+        if m.group(1) == "U":
+            undefined.add(m.group(2))
+        else:
+            defines[m.group(2)] = m.group(3) if m.group(3) is not None else "1"
+    return {name: value for name, value in defines.items() if name not in undefined}
+
+
+_FUNCTION_LIKE = object()
+
+
+def load_config_macros(header: str, seeds: Dict[str, str]) -> Dict[str, Optional[int]]:
+    """
+    Read the #define defaults in *header* (and the quoted headers it includes)
+    on top of *seeds* (-D flags), and return each macro's integer value, or
+    None when it is not a known integer.
+
+    Inside the header a macro that is neither seeded nor defined yet counts as
+    undefined, as for the compiler: the SDK's `#ifndef X / #define X default`
+    pattern depends on it.
+    """
+    table: Dict[str, object] = dict(seeds)  # name -> text, _FUNCTION_LIKE, or None (unknown)
+
+    def value_of(name: str, depth: int = 0) -> Optional[int]:
+        if name not in table:
+            return 0
+        text = table[name]
+        if not isinstance(text, str) or not text or depth > 32:
+            return None
+        return eval_value(text, lambda n: value_of(n, depth + 1), defined)[0]
+
+    def defined(name: str) -> Tri:
+        if name not in table:
+            return False
+        return None if table[name] is None else True
+
+    def process(path: Path, outer: Tri, seen: Set[Path]) -> None:
+        if path in seen or not path.is_file():
+            return
+        seen.add(path)
+        stack = _BranchStack(outer)
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for directive, arg, _ in _logical_lines(lines):
+            if directive is None:
+                continue
+            if directive in ("if", "ifdef", "ifndef", "elif"):
+                names: Set[str] = set()
+                if directive == "ifdef":
+                    cond = defined(arg.split()[0]) if arg else None
+                elif directive == "ifndef":
+                    cond = _tri_not(defined(arg.split()[0])) if arg else None
+                else:
+                    cond, names = eval_condition(arg, value_of, defined)
+                if directive == "elif":
+                    stack.elif_(cond, names)
+                else:
+                    stack.push(cond, names)
+            elif directive == "else":
+                stack.else_()
+            elif directive == "endif":
+                stack.pop()
+            elif directive in ("define", "undef", "include"):
+                active = stack.active()
+                if active is False:
+                    continue
+                if directive == "include":
+                    m = _INCLUDE_QUOTED_RE.match(arg)
+                    if m:
+                        process(path.parent / m.group(1), active, seen)
+                    continue
+                m = _DEFINE_RE.match(arg)
+                if not m:
+                    continue
+                name = m.group(1)
+                if active is None:
+                    table[name] = None
+                elif directive == "undef":
+                    table.pop(name, None)
+                else:
+                    table[name] = _FUNCTION_LIKE if m.group(2) else m.group(3).strip()
+
+    if not Path(header).is_file():
+        raise FileNotFoundError(f"{header} not found; cannot evaluate #if conditions for this build")
+    process(Path(header), True, set())
+    return {name: value_of(name) for name in table}
+
+
+# ---------------------------------------------------------------------------
 # Unused-string detection
 # ---------------------------------------------------------------------------
 
@@ -266,20 +605,33 @@ _GENERATED_FILENAMES: Set[str] = {"I18nKeys.h", "I18nStrings.h", "I18nStrings.cp
 
 def find_used_string_keys(
     src_dirs: List[str],
+    macros: Optional[Dict[str, Optional[int]]] = None,
     skip_filenames: Optional[Set[str]] = None,
-) -> Set[str]:
+) -> Tuple[Set[str], Set[str], Dict[str, Set[str]]]:
     """
     Scan C/C++ source files under *src_dirs* for STR_* identifiers.
 
     Files whose basename appears in *skip_filenames* are skipped so that
     the generated I18n files don't count as "usage" of themselves.
 
-    Returns the set of all STR_KEY names that appear at least once.
+    *macros* holds the known macro values for this build (see
+    load_config_macros); a macro missing from it is unknown, since the scan
+    does not follow includes.
+
+    Returns (referenced, used, unresolved):
+        referenced  every STR_* that appears anywhere in the sources
+        used        those that appear outside definitely-disabled #if blocks
+        unresolved  {key: macro names} for used keys kept only because a
+                    condition could not be evaluated
     """
     if skip_filenames is None:
         skip_filenames = _GENERATED_FILENAMES
+    if macros is None:
+        macros = {}
 
-    used: Set[str] = set()
+    referenced: Set[str] = set()
+    definite: Set[str] = set()  # used in code that is compiled for sure
+    maybe: Dict[str, Set[str]] = {}  # used only under unknown conditions
 
     for src_dir in src_dirs:
         p = Path(src_dir)
@@ -294,10 +646,67 @@ def find_used_string_keys(
                 text = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for m in STR_KEY_RE.finditer(text):
-                used.add(m.group(0))
+            if "STR_" not in text:
+                continue
+            _scan_file(text.splitlines(), macros, referenced, definite, maybe)
 
-    return used
+    used = definite | maybe.keys()
+    unresolved = {k: names for k, names in maybe.items() if k not in definite}
+    return referenced, used, unresolved
+
+
+def _scan_file(
+    lines: List[str],
+    macros: Dict[str, Optional[int]],
+    referenced: Set[str],
+    definite: Set[str],
+    maybe: Dict[str, Set[str]],
+) -> None:
+    # A file that redefines a macro gets no help from the build's value of it.
+    shadowed: Set[str] = set()
+
+    def value_of(name: str) -> Optional[int]:
+        return None if name in shadowed else macros.get(name)
+
+    def defined(name: str) -> Tri:
+        return True if name not in shadowed and macros.get(name) is not None else None
+
+    logical = list(_logical_lines(lines))
+    stack = _BranchStack()
+    for index, (directive, arg, text) in enumerate(logical):
+        # Keys in a #define body (e.g. #define LABEL tr(STR_X)) count as used too.
+        keys = STR_KEY_RE.findall(text)
+        if keys:
+            referenced.update(keys)
+            active = stack.active()
+            if active is True:
+                definite.update(keys)
+            elif active is None:
+                for key in keys:
+                    maybe.setdefault(key, set()).update(stack.unknown_names())
+        if directive is None:
+            continue
+
+        m = _DEFINE_RE.match(arg)
+        name = m.group(1) if m else ""
+        if directive == "ifndef":
+            following = next((d for d in logical[index + 1 :] if d[0] is not None), None)
+            if following and following[0] == "define" and following[1].split()[:1] == [name]:
+                stack.push(True, set())  # include guard
+            else:
+                stack.push(_tri_not(defined(name)) if name else None, {name})
+        elif directive == "ifdef":
+            stack.push(defined(name) if name else None, {name})
+        elif directive == "if":
+            stack.push(*eval_condition(arg, value_of, defined))
+        elif directive == "elif":
+            stack.elif_(*eval_condition(arg, value_of, defined))
+        elif directive == "else":
+            stack.else_()
+        elif directive == "endif":
+            stack.pop()
+        elif directive in ("define", "undef") and name:
+            shadowed.add(name)
 
 
 def report_unused_keys(
@@ -878,7 +1287,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
-    include_eego_a4: bool = True,
+    build_flags: Optional[str] = None,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -917,16 +1326,24 @@ def main(
         builtin = parse_builtin_langs(builtin_langs, languages)
 
         # --- Unused-string detection ---
+        # Without build flags every condition is unknown, so only keys that
+        # appear nowhere (or only under #if 0) count as unused.
+        macros = None
+        if build_flags is not None:
+            macros = load_config_macros(BOARD_CONFIG_HEADER, parse_build_defines(build_flags))
         scan_dirs = [d for d in src_dirs if os.path.isdir(d)]
+        unresolved: Dict[str, Set[str]] = {}
         if scan_dirs:
-            used_keys = find_used_string_keys(scan_dirs)
-            unused_set = set(report_unused_keys(string_keys, used_keys))
+            referenced_keys, used_keys, unresolved = find_used_string_keys(scan_dirs, macros)
+            unused_set = set(report_unused_keys(string_keys, referenced_keys))
+            build_unused_set = set(report_unused_keys(string_keys, used_keys))
         else:
-            used_keys = set(string_keys)
+            referenced_keys = set(string_keys)
             unused_set = set()
+            build_unused_set = set()
 
         # --- Missing-string detection (used in code but absent from English) ---
-        missing_keys = sorted(used_keys - set(string_keys))
+        missing_keys = sorted(referenced_keys - set(string_keys))
         if missing_keys:
             print(
                 f"\n  CRITICAL: {len(missing_keys)} string(s) used in source but missing from english.yaml:"
@@ -970,16 +1387,26 @@ def main(
                 print(f"    - {key}")
             print()
 
-        # Source scanning sees keys inside device guards even on other boards.
-        if not include_eego_a4:
-            unused_set.update(k for k in string_keys if k.startswith("STR_EEGO_A4_"))
-        if unused_set and strip_unused:
-            string_keys = [k for k in string_keys if k not in unused_set]
+        disabled = build_unused_set - unused_set
+        if disabled:
+            print(f"  Used only under #if blocks disabled in this build: {len(disabled)}")
+            if verbose:
+                for key in sorted(disabled):
+                    print(f"    - {key}")
+        if macros is not None and unresolved:
+            names = sorted(set().union(*unresolved.values()))
+            print(f"  Kept {len(unresolved)} key(s) behind unresolved conditions: {', '.join(names)}")
+            if verbose:
+                for key in sorted(unresolved):
+                    print(f"    - {key}: {', '.join(sorted(unresolved[key]))}")
+
+        if build_unused_set and strip_unused:
+            string_keys = [k for k in string_keys if k not in build_unused_set]
             translations = {
-                k: v for k, v in translations.items() if k not in unused_set
+                k: v for k, v in translations.items() if k not in build_unused_set
             }
-            inherited_sets = [s - unused_set for s in inherited_sets]
-            print(f"  Stripping {len(unused_set)} unused string(s) from output.")
+            inherited_sets = [s - build_unused_set for s in inherited_sets]
+            print(f"  Stripping {len(build_unused_set)} string(s) this build does not use.")
 
         out = Path(output_dir)
         generate_keys_header(
@@ -1058,6 +1485,12 @@ if __name__ == "__main__":
         help='Comma-separated language codes to compile in, e.g. "en,de,fr" (default: all)',
     )
     parser.add_argument(
+        "--build-flags",
+        metavar="FLAGS",
+        default=None,
+        help='Evaluate #if conditions with these -D flags, e.g. "-DFREEINK_DEVICE_X4=1" (default: leave them unknown)',
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -1071,12 +1504,26 @@ if __name__ == "__main__":
         args.strip_unused,
         args.verbose,
         args.builtin_langs,
+        args.build_flags,
     )
 else:
     if "Import" in globals():
         Import("env")
+
+        def _flags_text(value) -> str:
+            return " ".join(value) if isinstance(value, (list, tuple)) else str(value or "")
+
+        # Host builds (the simulator) have no board and compile their own
+        # BoardConfig.h, so their conditions are left unknown.
+        build_flags = None
+        if env.get("BOARD"):
+            build_flags = (
+                _flags_text(env.GetProjectOption("build_flags", ""))
+                + " "
+                + _flags_text(env.BoardConfig().get("build.extra_flags", ""))
+            )
         main(
             strip_unused=True,
-            include_eego_a4="-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags"),
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "all"),
+            build_flags=build_flags,
         )
