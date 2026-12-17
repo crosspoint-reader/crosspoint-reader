@@ -67,6 +67,9 @@ bool DessenAppActivity::loadApp() {
     return false;
   }
   host.setRandom(esp_random);
+#ifdef BOARD_HAS_PSRAM
+  host.setPsram(true);  // dsn_device's has_psram
+#endif
   // appDir = the plugin folder; appName = its basename. These scope the app's
   // device id and key store.
   const size_t slash = appPath.find_last_of('/');
@@ -100,7 +103,7 @@ void DessenAppActivity::onEnter() {
   leaveApp();
 }
 
-void DessenAppActivity::leaveApp() {
+void DessenAppActivity::leaveApp(const bool home) {
   {
     RenderLock lock;  // render() also stores/restores this frame
     if (frameStored) {
@@ -110,6 +113,8 @@ void DessenAppActivity::leaveApp() {
   }
   if (homeLauncher) {
     activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
+  } else if (home) {
+    onGoHome();
   } else {
     finish();
   }
@@ -141,7 +146,10 @@ void DessenAppActivity::openKeyboard() {
     // A keyboard is an explicit native screen, so take a best-effort snapshot here.
     if (!frameStored) frameStored = storeOverlayFrame();
   }
-  auto kbd = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, services->keyboardPrompt());
+  // The argument types another screen already instantiates this with, so the
+  // firmware carries one copy of it.
+  const char* prompt = services->keyboardPrompt().c_str();
+  auto kbd = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, prompt);
   if (!kbd) {
     RenderLock lock;
     services->cancelText();
@@ -201,7 +209,7 @@ void DessenAppActivity::loop() {
   }
 
   dessen::State state;
-  bool deliver = false;
+  bool deliver = false, home = false;
   {
     RenderLock lock;
     state = host.state();
@@ -217,13 +225,22 @@ void DessenAppActivity::loop() {
       }
       // Blocking work uses the loop stack. Keep the render task out of poll().
       if (services->serviceAsyncWork()) requestUpdate();
-      return;
+      // Home stopped a download: leave as Home does (a launcher is home already).
+      home = services->takeHome() && !homeLauncher;
+      if (!home) return;
     }
+    // The Back that stopped a download, now the app waits: it does what Back does.
+    if (state == dessen::State::Waiting && services->takeBack()) snap.back = true;
     deliver = state == dessen::State::Waiting && (hasEvent(snap) || appSwipe != dessen::FreeInkHost::SwipeNone);
     if (deliver) {
       pendingInput = snap;
       pendingSwipe = appSwipe;
     }
+  }
+
+  if (home) {
+    leaveApp(true);
+    return;
   }
 
   // A launcher/home app asked to open a firmware screen and end. goTo*/goHome
@@ -298,6 +315,15 @@ void DessenAppActivity::loop() {
   if (deliver || state == dessen::State::Running) requestUpdate();
 }
 
+void DessenAppActivity::showFrame() {
+  renderer.displayBuffer();
+  // Only touch devices can open the global control-center overlay.
+  // discard first: the slot holds the previous frame and storeBwBuffer()
+  // errors on a double store.
+  renderer.discardStoredBwBuffer();
+  frameStored = mappedInput.hasTouch() && storeOverlayFrame();
+}
+
 void DessenAppActivity::render(RenderLock&&) {
   if (!services || host.state() == dessen::State::Launch) return;
   // Carries the board's bezel insets for the current rotation; the app draws inside them.
@@ -308,17 +334,25 @@ void DessenAppActivity::render(RenderLock&&) {
     state = host.step(uiTarget, device, pendingInput, pendingSwipe, STEP_BUDGET);
     pendingInput = fui::InputSnapshot{};
     pendingSwipe = dessen::FreeInkHost::SwipeNone;
+    // The Back that stopped a download comes next: the screen it leads to is
+    // the one shown, with one refresh; a frame before it is held back.
     if (host.takeRefreshRequest()) {
-      renderer.displayBuffer();
-      // Only touch devices can open the global control-center overlay.
-      // discard first: the slot holds the previous frame and storeBwBuffer()
-      // errors on a double store.
-      renderer.discardStoredBwBuffer();
-      frameStored = mappedInput.hasTouch() && storeOverlayFrame();
+      frameHeld = services->backPending();
+      if (!frameHeld) showFrame();
       drew = true;
     }
     if (state != dessen::State::Running) break;  // still running: loop() asks for another pass
   }
+  // That Back drew nothing and the app waits: the frame held for it is shown.
+  if (frameHeld && !services->backPending() && state == dessen::State::Waiting) {
+    frameHeld = false;
+    showFrame();
+    drew = true;
+  }
+  // The app's back button, as these steps left it, for loop() to read taps
+  // against; put back on every pass, as a firmware screen pushed over the
+  // app (keyboard, frontlight) clears it, and the parked app cannot redo it.
+  services->showBackButton();
   // We were re-rendered with no new frame of our own while the app is parked —
   // i.e. a system overlay (the frontlight panel) popped and ActivityManager asked
   // us to repaint. The parked app can't redraw itself, so restore its last frame

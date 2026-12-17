@@ -108,12 +108,16 @@ class HttpDownloader {
    * http so the bulk transfer skips a second TLS session (and its ~17KB record
    * buffer — the OOM site on low-heap C3 boards).
    * The staged file is limited to maxBytes. bytesOut receives the installed byte count.
+   * shouldAbort, unlike progress, is also asked while the client waits (connect,
+   * TLS handshake, headers, a stalled body), so a caller reading input there can
+   * stop a silent server at once; true aborts (ABORTED), as cancelFlag does.
    */
   static DownloadError downloadToFile(const std::string& url, const std::string& destPath,
                                       ProgressCallback progress = nullptr, const bool* cancelFlag = nullptr,
                                       const std::string& username = "", const std::string& password = "",
                                       const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false,
-                                      size_t* bytesOut = nullptr, size_t maxBytes = SIZE_MAX);
+                                      size_t* bytesOut = nullptr, size_t maxBytes = SIZE_MAX,
+                                      const std::function<bool()>& shouldAbort = nullptr);
 
   /**
    * POST a body (e.g. an LCP license to the fulfillment service) and stream

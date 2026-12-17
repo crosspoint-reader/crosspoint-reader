@@ -21,6 +21,7 @@
 #include <LibraryText.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Utf8.h>
 #include <WiFi.h>
 #include <WifiCredentialStore.h>
@@ -130,6 +131,28 @@ int pkcs7Strip(const uint8_t* buf, uint32_t len) {
   for (uint32_t i = 0; i < pad; i++)
     if (buf[len - 1 - i] != pad) return -1;
   return static_cast<int>(len - pad);
+}
+// The headers the binding laid out after a request's URL: "name\0value\0"
+// pairs, ending at an empty name.
+std::vector<HttpDownloader::Header> headersAfter(const char* name) {
+  std::vector<HttpDownloader::Header> headers;
+  while (*name) {
+    const char* value = name + strlen(name) + 1;
+    headers.emplace_back(name, value);
+    name = value + strlen(value) + 1;
+  }
+  return headers;
+}
+
+// DNS and sockets need a connected network stack, and TLS a healthy heap:
+// refuse up front rather than run out mid-handshake (the thresholds
+// CatalogActivity and FontDownloadActivity use).
+bool networkReady(const char* url) {
+  if (strncasecmp(url, "https:", 6) == 0 && (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
+                                             ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC)) {
+    return false;
+  }
+  return WiFi.status() == WL_CONNECTED;
 }
 }  // namespace
 
@@ -314,6 +337,17 @@ int CrosspointServices::keystore(const char* path, const uint8_t* key, uint32_t 
   if (int e = resolve(path)) return e;
   if (n > bookkey::MAX_KEY_LEN) return DSN_ERR_INVALID;
   return bookkey::write(path, key, n, expires ? static_cast<int64_t>(expires) : 0) ? 0 : DSN_ERR_IO;
+}
+
+// ---- images ----
+// image_convert: a JPEG or PNG made a 1-bit BMP by the converter Home makes its
+// cover thumbnails with, so a picture costs the firmware no decoder of its own
+// (a .bmp it copies as it is). The frame kept for overlays is let go first:
+// the decoder needs that heap.
+int CrosspointServices::imageConvert(const char* src, const char* dest, uint32_t height) {
+  if (!Storage.exists(src)) return DSN_ERR_IO;
+  if (hintRenderer_) hintRenderer_->discardStoredBwBuffer();
+  return Txt::convertCoverImageToBmp(src, dest, static_cast<int>(height)) ? 0 : DSN_ERR_FORMAT;
 }
 
 // ---- launcher / home ----
@@ -644,10 +678,11 @@ int CrosspointServices::wifiConnectStart() {
   return dessen::kPending;
 }
 
-int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) {
+int CrosspointServices::netStart(const char* request, uint32_t len, const uint8_t* body, uint32_t bn, uint8_t* resp,
+                                 uint32_t cap) {
   pending_ = Op::Net;
   done_ = false;
-  head_ = head;
+  head_.assign(request, len);
   body_ = body;
   bodySize_ = bn;
   out_ = resp;
@@ -655,10 +690,10 @@ int CrosspointServices::netStart(const char* head, const uint8_t* body, uint32_t
   return dessen::kPending;
 }
 
-int CrosspointServices::fetchStart(const char* url, const char* dest) {
+int CrosspointServices::fetchStart(const char* request, uint32_t len, const char* dest) {
   pending_ = Op::Fetch;
   done_ = false;
-  url_ = url;
+  head_.assign(request, len);
   dest_ = dest;
   return dessen::kPending;
 }
@@ -693,76 +728,20 @@ bool CrosspointServices::serviceAsyncWork() {
   if (done_) return true;
   switch (pending_) {
     case Op::Net: {
-      const std::string_view request = head_;
-      const size_t newline = request.find('\n');
-      const auto first = request.substr(0, newline);
-      const size_t space = first.find(' ');
-      if (space == std::string_view::npos) {
-        result_ = DSN_ERR_INVALID;
-        break;
-      }
-      const std::string method(first.substr(0, space));
-      auto url = first.substr(space + 1);
-      if (url.ends_with('\r')) url.remove_suffix(1);
-      if ((method != "GET" && method != "POST" && method != "PUT") || url.empty() ||
-          std::any_of(url.begin(), url.end(), [](unsigned char c) { return c <= 32 || c == 127; })) {
-        result_ = DSN_ERR_INVALID;
-        break;
-      }
+      // head_: "METHOD\0URL\0name\0value\0...\0", checked by the binding.
+      const char* method = head_.c_str();
+      const char* url = method + strlen(method) + 1;
       if (outCap_ < 4) {
         result_ = DSN_ERR_TOO_BIG;
         break;
       }
-      std::vector<HttpDownloader::Header> headers;
-      result_ = 0;
-      for (size_t pos = newline; pos != std::string_view::npos && ++pos < request.size();) {
-        const size_t end = request.find('\n', pos);
-        auto line = request.substr(pos, end == std::string_view::npos ? end : end - pos);
-        pos = end;
-        if (line.ends_with('\r')) line.remove_suffix(1);
-        if (line.empty() && (end == std::string_view::npos || end + 1 == request.size())) break;
-        const size_t colon = line.find(':');
-        const auto name = line.substr(0, colon);
-        if (colon == std::string_view::npos || name.empty() ||
-            name.find_first_not_of("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") !=
-                std::string_view::npos) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-        auto value = line.substr(colon + 1);
-        if (std::any_of(value.begin(), value.end(),
-                        [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; })) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-        value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
-        headers.emplace_back(name, value);
-        const char* headerName = headers.back().first.c_str();
-        if (strcasecmp(headerName, "Host") == 0 || strcasecmp(headerName, "Connection") == 0 ||
-            strcasecmp(headerName, "Content-Length") == 0 || strcasecmp(headerName, "Transfer-Encoding") == 0) {
-          result_ = DSN_ERR_INVALID;
-          break;
-        }
-      }
-      if (result_ < 0) break;
-
-      // TLS needs a healthy heap; refuse up front rather than OOM mid-handshake
-      // (same thresholds as CatalogActivity / FontDownloadActivity).
-      if (url.size() >= 6 && strncasecmp(url.data(), "https:", 6) == 0 &&
-          (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-           ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC)) {
-        result_ = DSN_ERR_IO;
-        break;
-      }
-
-      // DNS and sockets require an initialized, connected network stack.
-      if (WiFi.status() != WL_CONNECTED) {
+      if (!networkReady(url)) {
         result_ = DSN_ERR_IO;
         break;
       }
       BoundedOutput response(outCap_ - 4);
       const int status =
-          HttpDownloader::request(method.c_str(), std::string(url), headers, body_, bodySize_,
+          HttpDownloader::request(method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
                                   [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); });
       if (status == 0) {
         result_ = response.error ? response.error : DSN_ERR_IO;
@@ -776,22 +755,32 @@ bool CrosspointServices::serviceAsyncWork() {
       break;
     }
     case Op::Fetch: {
+      // head_: "GET\0URL\0name\0value\0...\0", checked by the binding.
+      const char* url = head_.c_str() + 4;
+      if (!networkReady(url)) {
+        result_ = DSN_ERR_IO;
+        break;
+      }
+      // Back or Home stops it, read whenever the client waits or reads, so a
+      // silent server is left at once. Back's release is taken here and given
+      // to the app once it waits again (takeBack), after DSN_ERR_CANCELLED;
+      // once seen, the cancel stays, for a redirect hop or a resumed attempt.
+      bool cancel = false;
       size_t bytes = 0;
-      if (strncasecmp(url_.c_str(), "https:", 6) == 0 && (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-                                                          ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC)) {
-        result_ = DSN_ERR_IO;
-        break;
-      }
-      // DNS and sockets require an initialized, connected network stack.
-      if (WiFi.status() != WL_CONNECTED) {
-        result_ = DSN_ERR_IO;
-        break;
-      }
-      const auto error = HttpDownloader::downloadToFile(url_, dest_, nullptr, nullptr, "", "", {}, false, &bytes,
-                                                        dessen::kPending - 1);
-      result_ = error == HttpDownloader::OK        ? static_cast<int>(bytes)
-                : error == HttpDownloader::TOO_BIG ? DSN_ERR_TOO_BIG
-                                                   : DSN_ERR_IO;
+      const auto stop = [this, &cancel] {
+        if (cancel || !hintInput_) return cancel;
+        hintInput_->update(true);
+        if (hintInput_->wasHomeGesture()) return cancel = home_ = true;
+        return cancel = backPending_ = hintInput_->wasReleased(MappedInputManager::Button::Back);
+      };
+      const auto error =
+          HttpDownloader::downloadToFile(url, dest_, nullptr, &cancel, "", "", headersAfter(url + strlen(url) + 1),
+                                         false, &bytes, dessen::kPending - 1, stop);
+      result_ = error == HttpDownloader::OK             ? static_cast<int>(bytes)
+                : error == HttpDownloader::TOO_BIG      ? DSN_ERR_TOO_BIG
+                : error == HttpDownloader::UNAUTHORIZED ? DSN_ERR_DENIED
+                : error == HttpDownloader::ABORTED      ? DSN_ERR_CANCELLED
+                                                        : DSN_ERR_IO;
       break;
     }
     case Op::Keygen: {
@@ -872,8 +861,6 @@ void CrosspointServices::cancelText() {
   done_ = true;
 }
 
-#endif  // CROSSPOINT_DESSEN_APPS
-
 // The theme draws its hints upright (Portrait) along the bottom, and none on a
 // touch board, so that is the only case with a band to report.
 int CrosspointServices::buttonHintsHeight() {
@@ -891,3 +878,20 @@ void CrosspointServices::drawButtonHints(freeink::ui::DrawTarget&, const freeink
   const auto keys = hintInput_->mapLabels(labels[0], labels[1], labels[2], labels[3]);
   GUI.drawButtonHints(*hintRenderer_, keys.btn1, keys.btn2, keys.btn3, keys.btn4);
 }
+
+// The rect comes from the binding, cut to the safe area in the panel
+// coordinates taps are read in; an empty one clears the target. The render
+// pass that called it hands it on (showBackButton). HeaderBackTapTarget::contains
+// reaches 12 px past every side of what it holds, so that much comes off here:
+// a tap is Back exactly inside the app's rect, as on the desktop runner (a rect
+// under 25 px keeps one pixel, so it reaches a little past its edges).
+int CrosspointServices::backButton(const freeink::ui::Rect& rect) {
+  constexpr int kPad = 12;
+  const int padX = rect.width > 2 * kPad ? kPad : (rect.width - 1) / 2;
+  const int padY = rect.height > 2 * kPad ? kPad : (rect.height - 1) / 2;
+  back_[0] = rect.x + padX, back_[1] = rect.y + padY;
+  back_[2] = rect.width - 2 * padX, back_[3] = rect.height - 2 * padY;
+  return 0;
+}
+
+#endif  // CROSSPOINT_DESSEN_APPS

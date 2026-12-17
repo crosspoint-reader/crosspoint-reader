@@ -36,9 +36,11 @@ class DessenAppActivity final : public Activity {
 #endif
 
   bool loadApp();
-  void leaveApp();
+  // home: the reader pressed Home, so leave as Home does.
+  void leaveApp(bool home = false);
   void openKeyboard();       // service asked for text input
   bool storeOverlayFrame();  // best effort, under RenderLock
+  void showFrame();          // the app's frame to the panel, and kept for overlays
 
   std::string appPath;
   const bool homeLauncher;
@@ -54,6 +56,9 @@ class DessenAppActivity final : public Activity {
   // wait_event and cannot repaint itself, so the overlay would otherwise linger
   // until the app next draws.
   bool frameStored = false;
+  // A frame the app refreshed while the Back that stopped its download was
+  // on the way: kept off the panel, shown only if that Back draws nothing.
+  bool frameHeld = false;
 };
 
 #endif  // CROSSPOINT_DESSEN_APPS

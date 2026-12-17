@@ -3,6 +3,8 @@
 
 #include <freeink/DessenServices.h>
 
+#include "components/HeaderBackTapTarget.h"
+
 class GfxRenderer;
 class MappedInputManager;
 
@@ -48,6 +50,8 @@ class CrosspointServices : public dessen::Services {
   int fsDelete(const char* path) override;
   int fsAppDir(char* out, uint32_t cap) override;
   int keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t expires) override;
+  // image_convert: the home screen's own cover converter, on the render task as Home runs it.
+  int imageConvert(const char* src, const char* dest, uint32_t height) override;
   // launcher / home
   int recents(char* out, uint32_t cap) override;
   int recentShelf(uint32_t first, uint32_t count, char* out, uint32_t cap) override;
@@ -73,8 +77,9 @@ class CrosspointServices : public dessen::Services {
   int accel(uint8_t* out) override;
   // ---- async: queued on the render task, run on the loop task ----
   int keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) override;
-  int netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
-  int fetchStart(const char* url, const char* dest) override;
+  int netStart(const char* request, uint32_t len, const uint8_t* body, uint32_t bn, uint8_t* resp,
+               uint32_t cap) override;
+  int fetchStart(const char* request, uint32_t len, const char* dest) override;
   int textInputStart(const char* prompt, char* out, uint32_t cap) override;
   int poll() override;
 
@@ -91,6 +96,20 @@ class CrosspointServices : public dessen::Services {
   // DessenAppActivity delivers the keyboard result (or cancellation) here.
   void deliverText(const char* text);
   void cancelText();
+  // Home stopped a download: true once, so the activity leaves as Home does.
+  bool takeHome() {
+    const bool home = home_;
+    home_ = false;
+    return home;
+  }
+  // Back stopped a download: true once, so the activity hands the app that
+  // Back when it next waits, and the app does what Back does.
+  bool takeBack() {
+    const bool back = backPending_;
+    backPending_ = false;
+    return back;
+  }
+  bool backPending() const { return backPending_; }
 
   // ---- button hints ----  the active theme's own, over the keys as the user
   // mapped them. Without a renderer (or on a touch board, or turned) none.
@@ -102,6 +121,14 @@ class CrosspointServices : public dessen::Services {
   void drawButtonHints(freeink::ui::DrawTarget& target, const freeink::ui::Rect& band,
                        const char* const labels[4]) override;
 
+  // ---- back button ----  kept here, and handed to the firmware's header back
+  // target (HeaderBackTapTarget) after each render pass by showBackButton:
+  // MappedInputManager makes a tap there Back, and ActivityManager clears it
+  // when a screen is pushed over the app or the app ends, so each pass puts
+  // it back, after a keyboard or the frontlight panel over the app too.
+  int backButton(const freeink::ui::Rect& rect) override;
+  void showBackButton() const { HeaderBackTapTarget::set(back_[0], back_[1], back_[2], back_[3]); }
+
  private:
   enum class Op : uint8_t { None, Net, Fetch, Keygen, TextInput, WifiStart, WifiConnecting };
 
@@ -110,6 +137,7 @@ class CrosspointServices : public dessen::Services {
   std::string appName_, appDir_;
   GfxRenderer* hintRenderer_ = nullptr;
   const MappedInputManager* hintInput_ = nullptr;
+  int16_t back_[4] = {};  // back_button's rect: x, y, width, height (panel pixels)
   std::unique_ptr<freeink::content::Crypto> crypto_;
   struct ShelfOverlap;
   std::unique_ptr<ShelfOverlap> shelfOverlap_;
@@ -118,8 +146,10 @@ class CrosspointServices : public dessen::Services {
   // the VM is parked). Request strings from the syscall stack are copied.
   Op pending_ = Op::None;
   bool done_ = false;
+  bool home_ = false;
+  bool backPending_ = false;  // Back stopped a download; the app has not had it yet
   int result_ = 0;
-  std::string head_, url_, dest_, prompt_;
+  std::string head_, dest_, prompt_;
   const uint8_t* body_ = nullptr;
   uint32_t bodySize_ = 0;
   uint8_t* out_ = nullptr;  // net resp / keygen pub / text buffer

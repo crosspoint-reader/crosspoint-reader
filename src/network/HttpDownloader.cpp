@@ -48,7 +48,8 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
                                            const std::string& password,
                                            const std::vector<HttpDownloader::Header>& headers,
                                            const freeink::FetchSink& sink, const bool* cancelFlag = nullptr,
-                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false) {
+                                           size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false,
+                                           const std::function<bool()>& shouldAbort = nullptr) {
   WifiPowerSaveGuard psGuard;
   freeink::FetchOptions options;
   options.redirectToHttp = downgradeRedirectsToHttp;
@@ -67,7 +68,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
         LOG_DBG("HTTP", "wolfSSL GET: %s (heap %u, max block %u)", url.c_str(), (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
       },
-      sink, [cancelFlag] { return cancelFlag && *cancelFlag; });
+      sink, [cancelFlag, &shouldAbort] { return (cancelFlag && *cancelFlag) || (shouldAbort && shouldAbort()); });
   if (bytesOut) *bytesOut = result.bytes;
   // FetchResult::status is -1 when no response arrived (bad URL, DNS, connect, TLS).
   g_lastStatus = result.status < 0 ? 0 : result.status;
@@ -279,12 +280,10 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
   return OK;
 }
 
-HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& url, const std::string& destPath,
-                                                             ProgressCallback progress, const bool* cancelFlag,
-                                                             const std::string& username, const std::string& password,
-                                                             const std::vector<Header>& headers,
-                                                             bool downgradeRedirectsToHttp, size_t* bytesOut,
-                                                             size_t maxBytes) {
+HttpDownloader::DownloadError HttpDownloader::downloadToFile(
+    const std::string& url, const std::string& destPath, ProgressCallback progress, const bool* cancelFlag,
+    const std::string& username, const std::string& password, const std::vector<Header>& headers,
+    bool downgradeRedirectsToHttp, size_t* bytesOut, size_t maxBytes, const std::function<bool()>& shouldAbort) {
   if (bytesOut) *bytesOut = 0;
   LOG_DBG("HTTP", "Downloading: %s -> %s", url.c_str(), destPath.c_str());
 
@@ -319,8 +318,8 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   sink.progress = progress;
 
   size_t downloaded = 0;
-  const DownloadError result =
-      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp);
+  const DownloadError result = runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded,
+                                            downgradeRedirectsToHttp, shouldAbort);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   if (file.isOpen()) file.close();
