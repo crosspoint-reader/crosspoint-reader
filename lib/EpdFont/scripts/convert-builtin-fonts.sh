@@ -91,13 +91,15 @@ python fontconvert.py ubuntu_8_regular 8 \
 for spec in "12 Regular" "15 Regular" "15 Bold" "18 Regular" "18 Bold"; do
   read -r size style <<< "$spec"
   font_name="ubuntu_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')_2bit"
+  # Same weights as the 1-bit UI faces above.
+  ui_style=$([ "$style" = "Bold" ] && echo ExtraBold || echo SemiBold)
   python fontconvert.py $font_name $size \
-    ../builtinFonts/source/Ubuntu/Ubuntu-${style}.ttf \
-    ../builtinFonts/source/NotoSans/NotoSans-${style}.ttf \
-    ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-${style}.ttf \
-    ../builtinFonts/source/NotoSansArabic/NotoSansArabic-${style}.ttf \
+    ../builtinFonts/source/Ubuntu/UbuntuSans-${ui_style}.ttf \
+    ../builtinFonts/source/NotoSans/NotoSans-${ui_style}.ttf \
+    ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-${ui_style}.ttf \
+    ../builtinFonts/source/NotoSansArabic/NotoSansArabic-${ui_style}.ttf \
     ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-${style}.ttf \
-    --2bit --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" > ../builtinFonts/${font_name}.h
+    --2bit --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --force-autohint > ../builtinFonts/${font_name}.h
   echo "Generated ../builtinFonts/${font_name}.h"
 done
 
