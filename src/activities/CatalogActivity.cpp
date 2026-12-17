@@ -251,11 +251,13 @@ bool CatalogActivity::buildStatusScreen(UiScreen& screen, const bool boldError, 
                             ACTION_CANCEL);
       break;
     case State::ERROR:
+#if FREEINK_CAP_TOUCH
       if (mappedInput.hasTouch()) {
         catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}, {tr(STR_TAP_TO_RETRY)}});
-      } else {
-        catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}});
+        break;
       }
+#endif
+      catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}});
       break;
     case State::CHECK_WIFI:
     case State::WIFI_SELECTION:
