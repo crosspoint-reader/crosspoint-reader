@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -83,6 +84,9 @@ class EpubReaderActivity final : public ReaderActivity {
     uint8_t orientation = 0;
   };
   PagePrerender pagePrerender;
+  // Boards with a panel driver that can leave the waveform time free; false
+  // folds the prerender code out of the build.
+  static constexpr bool PRERENDER_BUILT = FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC;
   bool prerenderTurnPending = false;
   int prerenderLastSpine = -1;
   int prerenderLastPage = -1;

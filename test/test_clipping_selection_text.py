@@ -579,6 +579,23 @@ int main() {
     assert(activity.renderer.fills[0].width == width);
     assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == 0);
     assert(reader.clippingAtPoint(*activity.pages[0], width, 8) == -1);
+    // A clipping stored by page: an explicit page index replaces the current page.
+    const Clipping byOffset = savedClippings.clipping;
+    savedClippings.clipping.startOffset = savedClippings.clipping.endOffset = UINT32_MAX;
+    savedClippings.clipping.startPage = savedClippings.clipping.endPage = 1;
+    savedClippings.clipping.startWordIndex = 0;
+    savedClippings.clipping.endWordIndex = 0;
+    savedClippings.clipping.pageCount = 2;
+    savedClippings.clipping.layoutSignature = readerRenderSpecSignature(
+        SETTINGS.readerRenderSpec(reader.buildViewportWidth, reader.buildViewportHeight));
+    reader.sectionData.pageCount = 2;
+    activity.renderer.fills.clear();
+    assert(!reader.drawClippingHighlights(*activity.pages[0], 0, 0, 0));
+    assert(activity.renderer.fills.empty());
+    assert(reader.drawClippingHighlights(*activity.pages[0], 0, 0, 0, 1));
+    assert(activity.renderer.fills.size() == 1);
+    reader.sectionData.pageCount = 1;
+    savedClippings.clipping = byOffset;
     savedClippings.clipping.startOffset = 10;
     savedClippings.clipping.endOffset = 13;
     activity.renderer.fills.clear();

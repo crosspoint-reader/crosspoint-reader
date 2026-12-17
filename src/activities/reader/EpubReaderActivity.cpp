@@ -718,6 +718,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
                                                                           : StrId::STR_CLIPPING_FAILED;
     showClippingMessage = true;
     clippingMessageTime = millis();
+    if (PRERENDER_BUILT) {
+      RenderLock lock;
+      pagePrerender.valid = false;  // a prerendered page may lack the new highlight
+    }
     requestUpdate();
   });
 }
@@ -769,6 +773,10 @@ void EpubReaderActivity::openClippings() {
     return;
   }
   startActivityForResult(std::move(list), [this](const ActivityResult& result) {
+    if (PRERENDER_BUILT) {
+      RenderLock lock;
+      pagePrerender.valid = false;  // a clipping may have been deleted from the list
+    }
     if (!result.isCancelled) {
       if (const auto* progress = std::get_if<ProgressChangeResult>(&result.data)) {
         applyProgressChange(*progress);
@@ -2227,13 +2235,13 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // A page turn may land on the page prerendered during the previous turn's
   // refresh; any other repaint drops it (see PagePrerender).
   if (!std::exchange(prerenderTurnPending, false)) pagePrerender.valid = false;
-  const uint32_t prerenderSignature =
-      readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
   const bool prerenderHit =
-      pagePrerender.valid && section && SETTINGS.textAntiAliasing && pagePrerender.spine == currentSpineIndex &&
-      pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
-      pagePrerender.fontId == fontId && pagePrerender.marginLeft == orientedMarginLeft &&
-      pagePrerender.marginTop == orientedMarginTop && pagePrerender.layoutSignature == prerenderSignature &&
+      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+      pagePrerender.spine == currentSpineIndex && pagePrerender.page == section->currentPage &&
+      pagePrerender.pageCount == section->pageCount && pagePrerender.fontId == fontId &&
+      pagePrerender.marginLeft == orientedMarginLeft && pagePrerender.marginTop == orientedMarginTop &&
+      pagePrerender.layoutSignature ==
+          readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight)) &&
       pagePrerender.orientation == static_cast<uint8_t>(renderer.getOrientation()) &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
@@ -2409,11 +2417,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // Text pages: the waveform time is used to render the neighbouring page into the PSRAM
     // planes, which keep their contents until the next render. The A4 driver runs the idle
     // hook; the UC8179/UC8279 X4 drivers return while the waveform runs. SSD1677 does neither.
-    const auto controller = display.getController();
     const bool prerenderBoard =
-        BoardConfig::isEegoA4() ||
-        ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) &&
-         (controller == HalDisplay::Controller::UC8179 || controller == HalDisplay::Controller::UC8279));
+        PRERENDER_BUILT && (BoardConfig::isEegoA4() || ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) &&
+                                                        (display.getController() == HalDisplay::Controller::UC8179 ||
+                                                         display.getController() == HalDisplay::Controller::UC8279)));
     const bool prerenderNext = prerenderBoard && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
                                section && !page->hasImages() && planeBytes == renderer.getBufferSize() &&
                                ensurePrerenderBuffer(planeBytes);
@@ -2621,7 +2628,11 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
                                                const int direction, uint8_t* const lsb, uint8_t* const msb) {
   auto& pre = pagePrerender;
   pre.valid = false;
-  if (!section || !pre.bw || !lsb || !msb || ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP) return;
+  // A chapter that is still building shares its file with the build.
+  if (!section || section->isBuilding() || !pre.bw || !lsb || !msb || ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP ||
+      ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    return;
+  }
   const int target = section->currentPage + direction;
   if (target < 0 || target >= static_cast<int>(section->pageCount)) return;
   auto* fcm = renderer.getFontCacheManager();
@@ -2634,7 +2645,8 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   // glyph cache, as it does in renderContents().
   auto scope = fcm->createPrewarmScope();
   p->render(renderer, fontId, marginLeft, marginTop);
-  scope.endScanAndPrewarm();
+  // Glyphs that could not be cached may be missing from the planes.
+  if (!scope.endScanAndPrewarm()) return;
 
   const int gh = renderer.getDisplayHeight();
   const auto renderPlane = [&](const GfxRenderer::RenderMode mode, uint8_t* buf, const uint8_t background) {
