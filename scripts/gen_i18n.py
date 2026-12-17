@@ -39,6 +39,7 @@ Examples:
 import sys
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -280,11 +281,12 @@ BOARD_CONFIG_HEADER = "freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig
 _DIRECTIVE_RE = re.compile(r"^\s*#\s*(\w+)\s*(.*)$", flags=re.ASCII)
 _DEFINE_RE = re.compile(r"^([A-Za-z_]\w*)(\()?\s*(.*)$", flags=re.ASCII)
 _INCLUDE_QUOTED_RE = re.compile(r'^"([^"]+)"', flags=re.ASCII)
-_BUILD_DEFINE_RE = re.compile(r"-([DU])\s*([A-Za-z_]\w*)(?:=(\S*))?", flags=re.ASCII)
+_BUILD_DEFINE_RE = re.compile(r"-([DU])([A-Za-z_]\w*)(?:=(.*))?", flags=re.ASCII | re.DOTALL)
 _COND_TOKEN_RE = re.compile(
-    r"\s*(?:(0[xX][0-9a-fA-F]+|\d+)[uUlL]*|([A-Za-z_]\w*)|(\|\||&&|==|!=|<=|>=|[!<>()+\-]))",
+    r"\s*(?:((?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)|([A-Za-z_]\w*)|(\|\||&&|==|!=|<=|>=|[!<>()+\-]))",
     flags=re.ASCII,
 )
+_INT_MAX = 2**63 - 1
 
 Tri = Optional[bool]
 
@@ -380,9 +382,16 @@ class _ConditionParser:
             self._take(")")
             return v
         if tok[0].isdigit():
-            if tok[:2] in ("0x", "0X"):
-                return int(tok, 16)
-            return int(tok, 8) if tok.startswith("0") else int(tok)
+            digits = tok.rstrip("uUlL")
+            if digits[:2] in ("0x", "0X"):
+                value = int(digits, 16)
+            else:
+                value = int(digits, 8) if digits.startswith("0") else int(digits)
+            # Unsigned arithmetic (a u suffix or a value past intmax_t) is not modelled.
+            if "u" in tok[len(digits) :].lower() or value > _INT_MAX:
+                self.unresolved.add(tok)
+                return None
+            return value
         if tok == "defined":
             paren = self._peek() == "("
             if paren:
@@ -434,13 +443,67 @@ def eval_condition(expr: str, value_of, defined) -> Tuple[Tri, Set[str]]:
     return _to_tri(value), names
 
 
-def _strip_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", " ", text)
-    return text.split("//", 1)[0].strip()
+def _is_self_contained(text: str) -> bool:
+    """True when a macro body means the same wherever it is expanded.
+
+    That holds for a single number or name, or one fully parenthesized group,
+    with optional unary operators in front. `#define A 1 || 0` does not: in
+    `#if A && 0` the compiler reads `1 || 0 && 0`.
+    """
+    try:
+        tokens = _ConditionParser(text, lambda _: None, lambda _: None).tokens
+    except ValueError:
+        return False
+    while tokens and tokens[0] in ("!", "-", "+"):
+        tokens = tokens[1:]
+    if len(tokens) == 1:
+        return tokens[0] not in ("(", ")", "defined")
+    if not tokens or tokens[0] != "(":
+        return False
+    depth = 0
+    for i, tok in enumerate(tokens):
+        depth += {"(": 1, ")": -1}.get(tok, 0)
+        if depth == 0:
+            return i == len(tokens) - 1
+    return False
+
+
+def _blank_comments(text: str) -> str:
+    """Replace comments with spaces, keeping newlines, string and character literals."""
+    out: List[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            out.append(re.sub(r"[^\n]", " ", text[i:end]))
+            i = end
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            out.append(" " * (end - i))
+            i = end
+        elif ch in "\"'":
+            # A literal ends at its closing quote or, if unterminated, at the line end.
+            j = i + 1
+            while j < n and text[j] not in (ch, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n) if j < n and text[j] == ch else j
+            out.append(text[i:j])
+            i = j
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def _logical_lines(lines: List[str]):
-    """Yield (directive, argument, text) per logical line, joining backslash continuations."""
+    """Yield (directive, argument, text) per logical line, joining backslash continuations.
+
+    Comments are blanked first, so a directive inside /* ... */ is ignored.
+    """
+    lines = _blank_comments("\n".join(lines)).split("\n")
     i = 0
     while i < len(lines):
         text = lines[i]
@@ -450,7 +513,7 @@ def _logical_lines(lines: List[str]):
                 i += 1
                 text = text[:-1] + " " + lines[i]
             m = _DIRECTIVE_RE.match(text)
-            yield m.group(1), _strip_comments(m.group(2)), text
+            yield m.group(1), m.group(2).strip(), text
         else:
             yield None, "", text
         i += 1
@@ -507,9 +570,20 @@ def parse_build_defines(flags: str) -> Dict[str, str]:
     PlatformIO passes every -UNAME after all -D flags, so -UNAME removes NAME
     wherever it appears.
     """
+    try:
+        tokens = shlex.split(flags)
+    except ValueError:  # unbalanced quotes
+        tokens = flags.split()
+    # Join "-D NAME" written as two arguments.
+    args: List[str] = []
+    for token in tokens:
+        if args and args[-1] in ("-D", "-U"):
+            args[-1] += token
+        else:
+            args.append(token)
     defines: Dict[str, str] = {}
     undefined: Set[str] = set()
-    for m in _BUILD_DEFINE_RE.finditer(flags):
+    for m in filter(None, (_BUILD_DEFINE_RE.fullmatch(arg) for arg in args)):
         if m.group(1) == "U":
             undefined.add(m.group(2))
         else:
@@ -536,7 +610,7 @@ def load_config_macros(header: str, seeds: Dict[str, str]) -> Dict[str, Optional
         if name not in table:
             return 0
         text = table[name]
-        if not isinstance(text, str) or not text or depth > 32:
+        if not isinstance(text, str) or not _is_self_contained(text) or depth > 32:
             return None
         return eval_value(text, lambda n: value_of(n, depth + 1), defined)[0]
 
@@ -545,15 +619,20 @@ def load_config_macros(header: str, seeds: Dict[str, str]) -> Dict[str, Optional
             return False
         return None if table[name] is None else True
 
-    def process(path: Path, outer: Tri, seen: Set[Path]) -> None:
-        if path in seen or not path.is_file():
+    pragma_once: Set[Path] = set()
+
+    def process(path: Path, outer: Tri, chain: Tuple[Path, ...]) -> None:
+        # Include guards and #pragma once stop repeats; the chain stops recursion.
+        path = path.resolve()
+        if path in chain or path in pragma_once or not path.is_file():
             return
-        seen.add(path)
         stack = _BranchStack(outer)
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         for directive, arg, _ in _logical_lines(lines):
             if directive is None:
                 continue
+            if directive == "pragma" and arg.split()[:1] == ["once"] and stack.active() is True:
+                pragma_once.add(path)
             if directive in ("if", "ifdef", "ifndef", "elif"):
                 names: Set[str] = set()
                 if directive == "ifdef":
@@ -577,7 +656,7 @@ def load_config_macros(header: str, seeds: Dict[str, str]) -> Dict[str, Optional
                 if directive == "include":
                     m = _INCLUDE_QUOTED_RE.match(arg)
                     if m:
-                        process(path.parent / m.group(1), active, seen)
+                        process(path.parent / m.group(1), active, chain + (path,))
                     continue
                 m = _DEFINE_RE.match(arg)
                 if not m:
@@ -592,7 +671,7 @@ def load_config_macros(header: str, seeds: Dict[str, str]) -> Dict[str, Optional
 
     if not Path(header).is_file():
         raise FileNotFoundError(f"{header} not found; cannot evaluate #if conditions for this build")
-    process(Path(header), True, set())
+    process(Path(header), True, ())
     return {name: value_of(name) for name in table}
 
 
@@ -672,8 +751,11 @@ def _scan_file(
         return True if name not in shadowed and macros.get(name) is not None else None
 
     logical = list(_logical_lines(lines))
+    # A self-include guard is the file's first directive, followed by its #define.
+    first_two = [d for d in logical if d[0] is not None][:2]
     stack = _BranchStack()
-    for index, (directive, arg, text) in enumerate(logical):
+    for entry in logical:
+        directive, arg, text = entry
         # Keys in a #define body (e.g. #define LABEL tr(STR_X)) count as used too.
         keys = STR_KEY_RE.findall(text)
         if keys:
@@ -690,9 +772,15 @@ def _scan_file(
         m = _DEFINE_RE.match(arg)
         name = m.group(1) if m else ""
         if directive == "ifndef":
-            following = next((d for d in logical[index + 1 :] if d[0] is not None), None)
-            if following and following[0] == "define" and following[1].split()[:1] == [name]:
-                stack.push(True, set())  # include guard
+            is_guard = (
+                len(first_two) == 2
+                and first_two[0] is entry
+                and first_two[1][0] == "define"
+                and first_two[1][1].split()[:1] == [name]
+                and defined(name) is not True
+            )
+            if is_guard:
+                stack.push(True, set())
             else:
                 stack.push(_tri_not(defined(name)) if name else None, {name})
         elif directive == "ifdef":
@@ -1488,7 +1576,8 @@ if __name__ == "__main__":
         "--build-flags",
         metavar="FLAGS",
         default=None,
-        help='Evaluate #if conditions with these -D flags, e.g. "-DFREEINK_DEVICE_X4=1" (default: leave them unknown)',
+        help="Evaluate #if conditions with these -D/-U flags, e.g. --build-flags=-DFREEINK_DEVICE_X4=1 or "
+        '--build-flags "-DFREEINK_DEVICE_X4=1 -DFREEINK_DEVICE_X3=1" (default: leave them unknown)',
     )
     parser.add_argument(
         "--verbose",
@@ -1517,10 +1606,11 @@ else:
         # BoardConfig.h, so their conditions are left unknown.
         build_flags = None
         if env.get("BOARD"):
+            # Same order as PlatformIO: board flags first, so build_flags override them.
             build_flags = (
-                _flags_text(env.GetProjectOption("build_flags", ""))
+                _flags_text(env.BoardConfig().get("build.extra_flags", ""))
                 + " "
-                + _flags_text(env.BoardConfig().get("build.extra_flags", ""))
+                + _flags_text(env.GetProjectOption("build_flags", ""))
             )
         main(
             strip_unused=True,
