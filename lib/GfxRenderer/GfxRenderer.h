@@ -2,6 +2,7 @@
 
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
+#include <HalMemory.h>
 
 #include <algorithm>
 #include <cmath>
@@ -74,7 +75,7 @@ class GfxRenderer {
   size_t hiResIconCount_ = 0;
   const HiResIcon* hiResIcon(const uint8_t* bits, int size) const;
 #endif
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if CROSSPOINT_UI_SCALE
   mutable bool uiScaleActive_ = false;
 #else
   static constexpr bool uiScaleActive_ = false;
@@ -157,8 +158,8 @@ class GfxRenderer {
   // Measured overlay levels for anti-aliased edges.
   static constexpr uint8_t GRAY_EDGE_LIGHT_INK = 9;
   static constexpr uint8_t GRAY_EDGE_DARK_INK = 12;
-  mutable uint8_t* grayInk_ = nullptr;
-  mutable uint8_t* grayImage_ = nullptr;  // the packed 16-level image handed to the display
+  mutable HalMemory::PsramBuffer grayInk_;
+  mutable HalMemory::PsramBuffer grayImage_;  // the packed 16-level image handed to the display
   mutable bool grayFrameActive_ = false;
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
@@ -442,7 +443,7 @@ class GfxRenderer {
   static float uiScale() { return uiScale_; }
   // Converts a rect in the caller's units to physical pixels (unchanged when
   // no UI scale is active).
-  // Plus changes uiScaleActive_ per instance.
+  // A scaled board changes uiScaleActive_ per instance.
   // cppcheck-suppress functionStatic
   void physicalRect(int& x, int& y, int& width, int& height) const {
     if (uiScaleActive_) spRect(x, y, width, height);
@@ -452,7 +453,7 @@ class GfxRenderer {
   // for content that already is panel pixels: book images, XTC pages, sleep
   // and BMP images.
   struct PhysicalScope {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if CROSSPOINT_UI_SCALE
     const GfxRenderer& renderer;
     bool previous;
     explicit PhysicalScope(const GfxRenderer& r) : renderer(r), previous(r.uiScaleActive_) { r.uiScaleActive_ = false; }
@@ -463,7 +464,7 @@ class GfxRenderer {
   };
   // A bitmap's size in the caller's units: its pixels are physical, so under
   // UI scale it covers fewer logical units.
-  // Plus changes uiScaleActive_ per instance.
+  // A scaled board changes uiScaleActive_ per instance.
   // cppcheck-suppress functionStatic
   int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
   // cppcheck-suppress functionStatic

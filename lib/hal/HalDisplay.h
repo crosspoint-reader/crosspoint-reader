@@ -14,11 +14,21 @@
 #endif
 #endif
 
-// Hi-res UI icons: a board with a UI scale draws an icon from artwork made at
-// twice its drawn size instead of enlarging the 1x icon. Compiled only for
-// the board that ships that artwork (src/components/icons/hiResIcons.h).
-#ifndef CROSSPOINT_HIRES_UI_ICONS
+// UI scale: the board's layout is drawn at BoardProfile::uiScale times the
+// themes' pixel sizes. Compiled only for the board it has been checked on.
+#ifndef CROSSPOINT_UI_SCALE
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#define CROSSPOINT_UI_SCALE 1
+#else
+#define CROSSPOINT_UI_SCALE 0
+#endif
+#endif
+
+// Hi-res UI icons: a board with a UI scale draws an icon from artwork made at
+// twice its drawn size instead of enlarging the 1x icon
+// (src/components/icons/hiResIcons.h).
+#ifndef CROSSPOINT_HIRES_UI_ICONS
+#if CROSSPOINT_UI_SCALE
 #define CROSSPOINT_HIRES_UI_ICONS 1
 #else
 #define CROSSPOINT_HIRES_UI_ICONS 0
@@ -80,8 +90,8 @@ class HalDisplay {
   // (~770ms each on X3).
   void begin(bool seamless = false);
 
-  // CrossPoint uses physical pixels on every board except the Plus.
-  static constexpr float UI_SCALE = FREEINK_DEVICE_METALIO_EINK4_PLUS ? BoardConfig::DEFAULT_DEVICE.uiScale : 1.0f;
+  // CrossPoint uses physical pixels on every board without CROSSPOINT_UI_SCALE.
+  static constexpr float UI_SCALE = CROSSPOINT_UI_SCALE ? BoardConfig::DEFAULT_DEVICE.uiScale : 1.0f;
 
   // Display dimensions
   static constexpr uint16_t DISPLAY_WIDTH = EInkDisplay::DISPLAY_WIDTH;
