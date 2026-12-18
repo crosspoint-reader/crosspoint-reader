@@ -25,6 +25,16 @@ class HttpDownloader {
     FILE_ERROR,
     ABORTED,
     UNAUTHORIZED,  // 401/403: callers holding a refreshable credential can retry
+    // Returned only by downloadToFileResumable().
+    SIZE_MISMATCH,  // entity length differs from ResumeOptions::expectedSize
+    CRC_MISMATCH,   // body does not match ResumeOptions::expectedCrc32
+  };
+
+  struct ResumeOptions {
+    size_t expectedSize = 0;  // 0 = unknown
+    bool verifyCrc32 = false;
+    uint32_t expectedCrc32 = 0;  // zlib CRC-32 of the complete file
+    bool downgradeRedirectsToHttp = false;
   };
 
   // Pre-flight floor for starting a TLS transfer. Below this the session or
@@ -57,6 +67,17 @@ class HttpDownloader {
    * until the next request.
    */
   static const std::string& lastContentDisposition();
+
+  /**
+   * Normalized server-provided filename of the last download: the final name
+   * opdsServerFilename() selects from the response (filename* preferred over
+   * filename, else an ".epub" URL segment), or "" when neither names a usable
+   * file. downloadToFileResumable() persists it in the ".part" sidecar, so a
+   * resumed transfer whose 206 omits Content-Disposition reports the same
+   * name as the uninterrupted download would have. Valid until the next
+   * request, like lastContentDisposition().
+   */
+  static const std::string& lastServerFilename();
 
   /**
    * Stream the response body to onData as it arrives, without buffering it.
@@ -122,4 +143,32 @@ class HttpDownloader {
   static DownloadError postToFile(const std::string& url, const std::string& body, const std::string& contentType,
                                   const std::string& destPath, ProgressCallback progress = nullptr,
                                   const bool* cancelFlag = nullptr);
+
+  /**
+   * Like downloadToFile(), but a failed or cancelled transfer leaves its
+   * "<destPath>.part" behind so a later call continues it with a Range request
+   * instead of starting over (a dropped connection inside one call is already
+   * resumed by freeink::fetchResumable).
+   *
+   * A "<destPath>.part.meta" sidecar records the source URL hash, the entity
+   * length and a validator (strong ETag or Last-Modified, sent as If-Range, so
+   * a changed entity comes back as a full 200 and restarts the file); a ".part"
+   * without a matching sidecar is discarded, as is one whose sidecar has no
+   * validator — without one, saved bytes cannot be tied to the entity the
+   * server answers with now. The sidecar also records the normalized server
+   * filename (see lastServerFilename()). A resume that reaches its body only
+   * through a redirect is restarted from zero: the redirect target may be a
+   * different resource than the one the prefix came from, even at the same
+   * validator and length. The finished file is checked
+   * against the optional expected size and CRC-32 before it replaces destPath.
+   * Progress reports absolute bytes, including the resumed prefix.
+   *
+   * HTTP_ERROR, UNAUTHORIZED and ABORTED keep the ".part"; any other error
+   * discards it. Same TLS heap pre-flight as downloadToFile().
+   */
+  static DownloadError downloadToFileResumable(const std::string& url, const std::string& destPath,
+                                               const ResumeOptions& options, ProgressCallback progress = nullptr,
+                                               const bool* cancelFlag = nullptr, const std::string& username = "",
+                                               const std::string& password = "",
+                                               const std::vector<Header>& headers = {});
 };
