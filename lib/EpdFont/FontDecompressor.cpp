@@ -148,11 +148,15 @@ void FontDecompressor::compactSingleGlyph(const uint8_t* alignedSrc, uint8_t* pa
 // --- getBitmap: page buffer → hot group → decompress ---
 
 const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const EpdGlyph* glyph, uint32_t glyphIndex) {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   const uint32_t tStart = micros();
   stats.getBitmapCalls++;
+#endif
 
   if (!fontData->groups || fontData->groupCount == 0) {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     stats.getBitmapTimeUs += micros() - tStart;
+#endif
     return &fontData->bitmap[glyph->dataOffset];
   }
 
@@ -166,8 +170,10 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
       int mid = left + (right - left) / 2;
       if (slot.glyphs[mid].glyphIndex == glyphIndex) {
         if (slot.glyphs[mid].bufferOffset != UINT32_MAX) {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
           stats.cacheHits++;
           stats.getBitmapTimeUs += micros() - tStart;
+#endif
           return &slot.buffer[slot.glyphs[mid].bufferOffset];
         }
         break;  // Not extracted during prewarm; fall through to hot-group path
@@ -184,13 +190,17 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
   uint16_t groupIndex = getGroupIndex(fontData, glyphIndex);
   if (groupIndex >= fontData->groupCount) {
     LOG_ERR("FDC", "Glyph %u not found in any group", glyphIndex);
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     stats.getBitmapTimeUs += micros() - tStart;
+#endif
     return nullptr;
   }
 
   // Check if hot group already has this group decompressed — if not, decompress it
   if (!(hotGroup != nullptr && hotGroupFont == fontData && hotGroupIndex == groupIndex)) {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     stats.cacheMisses++;
+#endif
     const EpdFontGroup& group = fontData->groups[groupIndex];
 
     // ensureCapacity may free the buffer, so the cached-group identity dies with it either way.
@@ -198,12 +208,16 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
     hotGroupIndex = UINT16_MAX;
     if (!ensureCapacity(hotGroup, hotGroupCapacity, group.uncompressedSize)) {
       LOG_ERR("FDC", "Failed to allocate %u bytes for hot group %u", group.uncompressedSize, groupIndex);
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
       stats.getBitmapTimeUs += micros() - tStart;
+#endif
       return nullptr;
     }
 
     if (!decompressGroup(fontData, groupIndex, hotGroup, group.uncompressedSize)) {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
       stats.getBitmapTimeUs += micros() - tStart;
+#endif
       return nullptr;
     }
 
@@ -211,19 +225,25 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
     hotGroupIndex = groupIndex;
     stats.hotGroupBytes = group.uncompressedSize;
   } else {
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     stats.cacheHits++;
+#endif
   }
 
   // Compact just the requested glyph from byte-aligned data into scratch buffer
   if (!ensureCapacity(hotGlyphBuf, hotGlyphBufCapacity, glyph->dataLength)) {
     LOG_ERR("FDC", "Failed to allocate %u bytes for glyph scratch", (unsigned)glyph->dataLength);
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     stats.getBitmapTimeUs += micros() - tStart;
+#endif
     return nullptr;
   }
 
   uint32_t alignedOff = getAlignedOffset(fontData, groupIndex, glyphIndex);
   compactSingleGlyph(&hotGroup[alignedOff], hotGlyphBuf, glyph->width, glyph->height);
+#if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   stats.getBitmapTimeUs += micros() - tStart;
+#endif
   return hotGlyphBuf;
 }
 
@@ -234,6 +254,11 @@ int32_t FontDecompressor::findGlyphIndex(const EpdFontData* fontData, uint32_t c
   const int count = fontData->intervalCount;
 
   if (count == 0) return -1;
+
+  // Fast path: intervals[0] holds Basic Latin / ASCII in virtually every font.
+  if (codepoint >= intervals[0].first && codepoint <= intervals[0].last) {
+    return static_cast<int32_t>(intervals[0].offset + (codepoint - intervals[0].first));
+  }
 
   // Binary search
   int left = 0;
