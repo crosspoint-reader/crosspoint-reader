@@ -2,8 +2,16 @@
 
 #include <cstdint>
 
-// Matches order of PARAGRAPH_ALIGNMENT in CrossPointSettings
-enum class CssTextAlign : uint8_t { Justify = 0, Left = 1, Center = 2, Right = 3, None = 4 };
+// Matches PARAGRAPH_ALIGNMENT in CrossPointSettings. Prefer* values are reader settings only.
+enum class CssTextAlign : uint8_t {
+  Justify = 0,
+  Left = 1,
+  Center = 2,
+  Right = 3,
+  None = 4,
+  PreferJustify = 5,
+  PreferRagged = 6
+};
 enum class CssUnit : uint8_t { Pixels = 0, Em = 1, Rem = 2, Points = 3, Percent = 4 };
 enum class CssTextDirection : uint8_t { Ltr = 0, Rtl = 1 };
 

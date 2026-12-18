@@ -140,6 +140,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     CENTER_ALIGN = 2,
     RIGHT_ALIGN = 3,
     BOOK_STYLE = 4,
+    PREFER_JUSTIFY = 5,
+    PREFER_RAGGED = 6,
     PARAGRAPH_ALIGNMENT_COUNT
   };
 

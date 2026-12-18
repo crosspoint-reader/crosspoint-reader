@@ -825,6 +825,57 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
   }
 };
 
+TEST_F(ChapterBlockDecorationTest, PreferredAlignmentOnlyChangesProse) {
+  for (const auto preference : {CssTextAlign::PreferJustify, CssTextAlign::PreferRagged}) {
+    parser.paragraphAlignment = static_cast<uint8_t>(preference);
+    const auto prose = preference == CssTextAlign::PreferJustify ? CssTextAlign::Justify : CssTextAlign::Left;
+    const auto paragraph = [&](const char* style, CssTextAlign expected) {
+      open("p", style);
+      EXPECT_EQ(parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment(), expected);
+      close("p");
+    };
+    paragraph(nullptr, prose);
+    paragraph("text-align: left", prose);
+    paragraph("text-align: justify", prose);
+    paragraph("text-align: center", CssTextAlign::Center);
+    const auto rtlProse = preference == CssTextAlign::PreferJustify ? CssTextAlign::Justify : CssTextAlign::Right;
+    paragraph("direction: rtl", rtlProse);
+    paragraph("direction: rtl; text-align: justify", rtlProse);
+    paragraph("direction: rtl; text-align: left", CssTextAlign::Left);
+    paragraph("direction: rtl; text-align: center", CssTextAlign::Center);
+    open("div", "text-align: right");
+    paragraph(nullptr, CssTextAlign::Right);
+    paragraph("direction: rtl", rtlProse);
+    paragraph("direction: rtl; text-align: right", rtlProse);
+    close("div");
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, PreferredRaggedProseFollowsDirection) {
+  parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::PreferRagged);
+  const char* word = "שלום";
+  const char* styles[] = {"text-align: left", "text-align: right", "text-align: justify", nullptr};
+  for (const char* style : styles) {
+    open("p", style);
+    text(word);
+    close("p");
+  }
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 4u);
+  const int width = renderer.getTextAdvanceX(0, word, EpdFontFamily::REGULAR);
+  const int indent = parser.paragraphIndentSpaces * renderer.getSpaceWidth(0, EpdFontFamily::REGULAR);
+  ASSERT_GT(indent, 0);
+  for (size_t i = 0; i < lines.size(); ++i) {
+    const auto& line = static_cast<const PageLine&>(*lines[i]);
+    const int x = line.xPos + line.getBlock()->wordXpos(0);
+    if (i == 0) {
+      EXPECT_EQ(x, 0);
+    } else {
+      EXPECT_EQ(x + width + indent, parser.viewportWidth);
+    }
+  }
+}
+
 // 90% of a 25 px font spaces lines 23 px apart, less than the font's 34 px line height.
 class ChapterTightSpacingTest : public ChapterBlockDecorationTest {
  protected:

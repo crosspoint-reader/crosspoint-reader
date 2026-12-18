@@ -798,9 +798,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     }
   }
 
+  const auto alignment = blockStyle.resolvedParagraphAlignment();
   isNaturalAlign =
-      blockStyle.alignment == CssTextAlign::Justify ||
-      (blockStyle.isRtl ? blockStyle.alignment == CssTextAlign::Right : blockStyle.alignment == CssTextAlign::Left);
+      alignment == CssTextAlign::Justify || alignment == (blockStyle.isRtl ? CssTextAlign::Right : CssTextAlign::Left);
 
   // Ensure SD card font glyph metrics are loaded before measuring word widths.
   // For flash-based fonts isSdCardFont() returns false and this block is skipped
@@ -1597,10 +1597,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
   // For RTL, implicit/default Left alignment becomes Right alignment.
   // Explicit text-align:left must remain left for CSS correctness.
+  const auto alignment = blockStyle.resolvedParagraphAlignment();
   const CssTextAlign effectiveAlignment =
-      (blockStyle.isRtl && !blockStyle.textAlignDefined && blockStyle.alignment == CssTextAlign::Left)
-          ? CssTextAlign::Right
-          : blockStyle.alignment;
+      (blockStyle.isRtl && !blockStyle.textAlignDefined && alignment == CssTextAlign::Left) ? CssTextAlign::Right
+                                                                                            : alignment;
 
   // For justified text, compute per-gap extra to distribute remaining space evenly.
   // extraEndOffset reserves space for any ruby group at the right edge of the line.
