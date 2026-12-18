@@ -8,6 +8,8 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
+  On Metalio E-Ink4-Plus it also contains **Shortcut Button** (Press, Double Press,
+  Long Press), which offers the same actions as Home button gestures.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to

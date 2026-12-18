@@ -15,11 +15,11 @@ void HomeButtonSettingsActivity::activateIndex(int index) {
   mappedInput.resetHomeButtonInput();
   app.clearTapFlash();
   nav.selected = index;
-  const auto field = home_button::FIELDS[index];
+  const auto field = gestures.fields[index];
   const uint8_t value = SETTINGS.*field;
   const int current = value < static_cast<uint8_t>(HomeButtonAction::Count) ? value : 0;
-  optionPopup.show(home_button::GESTURE_LABELS[index], home_button::ACTION_LABELS,
-                   static_cast<int>(HomeButtonAction::Count), current, [field](int selected) {
+  optionPopup.show(gestures.gestureLabels[index], home_button::ACTION_LABELS, static_cast<int>(HomeButtonAction::Count),
+                   current, [field](int selected) {
                      SETTINGS.*field = static_cast<uint8_t>(selected);
                      SETTINGS.saveToFile();
                    });
@@ -37,9 +37,9 @@ void HomeButtonSettingsActivity::buildScreen(UiScreen& screen) {
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
   for (int i = 0; i < listCount(); ++i) {
-    rows[i].label = I18N.get(home_button::GESTURE_LABELS[i]);
+    rows[i].label = I18N.get(gestures.gestureLabels[i]);
     rows[i].actionValue = static_cast<int16_t>(i);
-    const uint8_t value = SETTINGS.*home_button::FIELDS[i];
+    const uint8_t value = SETTINGS.*gestures.fields[i];
     rows[i].value = value < static_cast<uint8_t>(HomeButtonAction::Count) ? I18N.get(home_button::ACTION_LABELS[value])
                                                                           : I18N.get(home_button::ACTION_LABELS[0]);
   }
