@@ -640,6 +640,26 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
 void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const int height,
                                   const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
                                   const bool state) const {
+  // Text Darkness 2/3: draw each row widened by 1 px from a small stack buffer
+  // (no heap); glyph width is uint8_t, so a row fits in 64 bytes at 2bpp.
+  if (textDarkness_ >= 2 && width > 0 && width < 256) {
+    uint8_t row[64];
+    const int rowBytes = twoBit ? (width + 1 + 3) / 4 : (width + 1 + 7) / 8;
+    for (int y = 0; y < height; ++y) {
+      memset(row, 0, rowBytes);
+      glyphBitmap::emboldenRow(bitmap, width, y, twoBit, textDarkness_, row);
+      const glyphBitmap::Frame rowFrame{frame.x + y * frame.dyX, frame.y + y * frame.dyY, frame.dxX,
+                                        frame.dxY,           frame.dyX,                 frame.dyY};
+      drawGlyphBitmapPlain(row, width + 1, 1, rowFrame, twoBit, mode, state, 0);  // row is already mapped
+    }
+    return;
+  }
+  drawGlyphBitmapPlain(bitmap, width, height, frame, twoBit, mode, state, textDarkness_);
+}
+
+void GfxRenderer::drawGlyphBitmapPlain(const uint8_t* bitmap, const int width, const int height,
+                                       const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
+                                       const bool state, const uint8_t darkness) const {
   // Apply the logical clip rectangle before rotating, in glyph-local pixels.
   glyphBitmap::Clip clip{0, 0, width, height};
   glyphBitmap::clipToRect(frame, clipLeft_, clipTop_, clipRight_, clipBottom_, clip);
@@ -665,11 +685,12 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
                                                            : glyphBitmap::Plane::GrayLSB;
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
-    glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip);
+    glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip,
+                              darkness);
     return;
   }
 #endif
-  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
+  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip, darkness);
 }
 
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and

@@ -52,6 +52,10 @@ class GfxRenderer {
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
   bool ditherImagesInBw = false;
+  uint8_t textDarkness_ = 0;
+  // drawGlyphBitmap() without the Text Darkness embolden step.
+  void drawGlyphBitmapPlain(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame,
+                            bool twoBit, RenderMode mode, bool state, uint8_t darkness) const;
   Orientation orientation;
   bool fadingFix;
   uint8_t* frameBuffer = nullptr;
@@ -318,6 +322,10 @@ class GfxRenderer {
   // Draw glyph ink with clipping and orientation resolved once per glyph.
   void drawGlyphBitmap(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame, bool twoBit,
                        RenderMode mode, bool state) const;
+  // Text Darkness for glyphs drawn from here on (0 = Off .. 3). The reader sets
+  // it around book text only; everything else draws with Off.
+  void setTextDarkness(uint8_t level) { textDarkness_ = level <= 3 ? level : 0; }
+  uint8_t getTextDarkness() const { return textDarkness_; }
   void drawLine(int x1, int y1, int x2, int y2, bool state = true) const;
   void drawLine(int x1, int y1, int x2, int y2, int lineWidth, bool state) const;
   void drawArc(int maxRadius, int cx, int cy, int xDir, int yDir, int lineWidth, bool state) const;
