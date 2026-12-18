@@ -864,7 +864,8 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
                               const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
+                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated,
+                              const uint16_t* chapterTicks, const int chapterTickCount) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -919,8 +920,23 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
 
   // Draw Progress Bar
   if (sb.showsProgressBar()) {
+    const bool bookMode = sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS;
+    // Chapter starts as marks across the bar: white inside the filled part, black
+    // past it, so they read on both sides of the current position. A 1 px slit
+    // vanishes in a thick bar, so marks get 2 px from 6 px of bar up. Ticks are
+    // in 1/10000 of the book, the same byte-based measure as bookProgress.
+    const auto drawChapterTicks = [&](const int left, const int maxWidth, const int filledWidth, const int y,
+                                      const int height) {
+      if (!bookMode || !sb.showChapterMarks || chapterTicks == nullptr) return;
+      const int tickWidth = sb.progressBarHeightPx >= 6 ? 2 : 1;
+      for (int i = 0; i < chapterTickCount; i++) {
+        const int x = left + maxWidth * chapterTicks[i] / 10000;
+        if (x <= left || x + tickWidth >= left + maxWidth) continue;
+        renderer.fillRect(x, y, tickWidth, height, x >= left + filledWidth);
+      }
+    };
     size_t progress;
-    if (sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS) {
+    if (bookMode) {
       progress = static_cast<size_t>(bookProgress);
     } else {
       // Chapter progress
@@ -941,6 +957,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       const int barRight = renderer.getScreenWidth() - std::max(orientedMarginRight, intrusion + 1);
       const int barWidth = std::max(0, barRight - barLeft) * static_cast<int>(std::min<size_t>(progress, 100)) / 100;
       renderer.fillRect(barLeft, barY, barWidth, sb.progressBarHeightPx + edgeGap, true);
+      drawChapterTicks(barLeft, std::max(0, barRight - barLeft), barWidth, barY, sb.progressBarHeightPx + edgeGap);
     } else {
       const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
       const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
@@ -950,6 +967,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       const int barWidth = progressBarMaxWidth * progress / 100;
       const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
       renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
+      drawChapterTicks(barMarginLeft, progressBarMaxWidth, barWidth, progressBarY, barHeight);
     }
   }
 
