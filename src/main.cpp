@@ -16,6 +16,7 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Preferences.h>
 #include <SPI.h>
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
@@ -590,8 +591,36 @@ static bool holdSleepWhileUsbPowered() {
 #endif
 
 // Enter deep sleep mode
+#if FREEINK_DEVICE_PAPERS3
+// The side button cuts chip power for an instant instead of reaching a GPIO,
+// so a click while running looks like a cold boot. This flash record tells the
+// two apart: it stays non-zero unless the last session ended in a clean sleep.
+enum class RunState : uint8_t { Asleep = 0, Running = 1, Reading = 2 };
+
+RunState loadRunState() {
+  Preferences prefs;
+  if (!prefs.begin("cprun", true)) return RunState::Asleep;
+  const uint8_t raw = prefs.getUChar("state", 0);
+  prefs.end();
+  return raw <= static_cast<uint8_t>(RunState::Reading) ? static_cast<RunState>(raw) : RunState::Asleep;
+}
+
+void noteRunState(const RunState state) {
+  static uint8_t stored = 0xFF;
+  if (stored == static_cast<uint8_t>(state)) return;
+  Preferences prefs;
+  if (!prefs.begin("cprun", false)) return;
+  prefs.putUChar("state", static_cast<uint8_t>(state));
+  prefs.end();
+  stored = static_cast<uint8_t>(state);
+}
+#endif
+
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
+#if FREEINK_DEVICE_PAPERS3
+  noteRunState(RunState::Asleep);
+#endif
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
@@ -840,10 +869,11 @@ void setup() {
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_PAPERS3
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
-      // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
-      // (its button is behind the PMIC). Metalio also needs native USB available
+      // USB Drive and reconnecting the cable. Paper Mono and PaperS3 have no
+      // armable GPIO wake (the button is behind the PMIC or power latch).
+      // Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
       // USB-power cold boot and sleep. The Waveshare 3.97 reads the same way (its
@@ -898,6 +928,23 @@ void setup() {
   bool cleanInitialHome = false;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
+
+#if FREEINK_DEVICE_PAPERS3
+  // A power-on that follows a running session is a button click: show the
+  // sleep screen and power off, since the button cannot be read while running.
+  if (const RunState lastRun = loadRunState();
+      lastRun != RunState::Asleep && esp_reset_reason() == ESP_RST_POWERON && !recoveryFirmwareMode) {
+    LOG_INF("MAIN", "Power button clicked while running, sleeping");
+    APP_STATE.lastSleepFromReader = lastRun == RunState::Reading;
+    APP_STATE.saveToFile();
+    noteRunState(RunState::Asleep);
+    bleturner::beforeSleep(2000);
+    activityManager.goToSleep(false);
+    display.deepSleep();
+    Storage.prepareForDeepSleep();
+    powerManager.startDeepSleep(gpio);
+  }
+#endif
 
   switch (resume) {
     case BootResume::Silent:
@@ -1056,6 +1103,10 @@ void loop() {
   }
 
   renderer.setFadingFix(SETTINGS.fadingFix && CrossPointSettings::fadingFixSupported());
+
+#if FREEINK_DEVICE_PAPERS3
+  noteRunState(activityManager.isReaderActivity() ? RunState::Reading : RunState::Running);
+#endif
 
   // The ROM console does not depend on Arduino USB CDC's connection state.
   if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && millis() - lastMemPrint >= 10000) {
