@@ -15,6 +15,8 @@ bool decodeScalarJpeg(const std::string& path, GfxRenderer& renderer, const Rend
 namespace {
 using Bytes = std::vector<uint8_t>;
 
+enum class ImageKind { RgbPng, GrayPng, GrayPngWithColorKey, Jpeg };
+
 std::array<uint8_t, 3> rgbPixel(int x, int y) {
   return {static_cast<uint8_t>(x * 17 + y * 31), static_cast<uint8_t>(x * 43 + y * 7),
           static_cast<uint8_t>(x * 11 + y * 53)};
@@ -32,17 +34,19 @@ void appendChunk(Bytes& png, const char* type, const Bytes& data) {
   appendBe32(png, crc32(0, png.data() + start, 4 + data.size()));
 }
 
-Bytes makeRgbPng(int width, int height) {
+Bytes makePng(int width, int height, ImageKind kind = ImageKind::RgbPng) {
+  const bool gray = kind != ImageKind::RgbPng;
   Bytes png{137, 'P', 'N', 'G', 13, 10, 26, 10}, header, raw;
   appendBe32(header, width);
   appendBe32(header, height);
-  header.insert(header.end(), {8, 2, 0, 0, 0});
+  header.insert(header.end(), {8, static_cast<uint8_t>(gray ? 0 : 2), 0, 0, 0});
   appendChunk(png, "IHDR", header);
+  if (kind == ImageKind::GrayPngWithColorKey) appendChunk(png, "tRNS", {0, 0});
   for (int y = 0; y < height; ++y) {
     raw.push_back(0);  // Filter None.
     for (int x = 0; x < width; ++x) {
       const auto pixel = rgbPixel(x, y);
-      raw.insert(raw.end(), pixel.begin(), pixel.end());
+      raw.insert(raw.end(), pixel.begin(), gray ? pixel.begin() + 1 : pixel.end());
     }
   }
   if (raw.size() > UINT16_MAX) {
@@ -75,6 +79,7 @@ struct ScaleCase {
 constexpr ScaleCase CASES[] = {
     {25, 19, 0, 0, false},          // 1:1.
     {17, 11, 0, 0, false},          // Fine downscale.
+    {12, 13, 0.10f, 0.17f, true},   // Near 2:1, unaligned RGB crop and right clipping.
     {41, 29, 0, 0, false},          // Upscale both axes.
     {23, 25, 0.48f, 0.32f, false},  // Cropped upscale with output narrower than the source buffer.
     {9, 31, 0.32f, 0.42f, false},   // Mixed-axis scaling.
@@ -86,7 +91,8 @@ constexpr ScaleCase CASES[] = {
 
 class ImageScalingTest : public ImageTest {
  protected:
-  void compare(bool jpeg, bool failRows = false) {
+  void compare(ImageKind kind, bool failRows = false) {
+    const bool jpeg = kind == ImageKind::Jpeg;
     const char* path = jpeg ? "scale.jpg" : "scale.png";
     AllocationTest::failBytes = 0;
     FileTest::files.erase(config.cachePath);
@@ -122,6 +128,8 @@ class ImageScalingTest : public ImageTest {
             top + (config.maxHeight > visibleHeight ? ((y + 1) * visibleHeight - 1) / config.maxHeight
                                                     : (y * visibleHeight + config.maxHeight - 1) / config.maxHeight);
         const auto pixel = rgbPixel(sx, sy);
+        if (kind == ImageKind::GrayPngWithColorKey && pixel[0] == 0) return dither(255, x, y);
+        if (kind != ImageKind::RgbPng) return dither(pixel[0], x, y);
         return dither((77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]) / 256, x, y);
       };
       EXPECT_EQ(scalarFrame, expectedFrame(level));
@@ -148,9 +156,10 @@ class ImageScalingTest : public ImageTest {
     AllocationTest::failBytes = 0;
   }
 
-  void matrix(bool jpeg) {
+  void matrix(ImageKind kind) {
+    const bool jpeg = kind == ImageKind::Jpeg;
     FileTest::files[jpeg ? "scale.jpg" : "scale.png"] =
-        jpeg ? Bytes(std::begin(SCALING_JPEG), std::end(SCALING_JPEG)) : makeRgbPng(WIDTH, HEIGHT);
+        jpeg ? Bytes(std::begin(SCALING_JPEG), std::end(SCALING_JPEG)) : makePng(WIDTH, HEIGHT, kind);
     for (const auto& dimensions : CASES) {
       config.maxWidth = dimensions.width;
       config.maxHeight = dimensions.height;
@@ -172,7 +181,7 @@ class ImageScalingTest : public ImageTest {
                            << dimensions.width << "x" << dimensions.height << " crop=" << dimensions.cropX << ","
                            << dimensions.cropY << " orientation=" << orientation << " mode=" << mode
                            << " absolute=" << absolute << " strip=" << strip << " clipped=" << dimensions.clipScreen);
-              ASSERT_NO_FATAL_FAILURE(compare(jpeg));
+              ASSERT_NO_FATAL_FAILURE(compare(kind));
             }
           }
         }
@@ -181,12 +190,17 @@ class ImageScalingTest : public ImageTest {
   }
 };
 
-TEST_F(ImageScalingTest, RgbPngMatchesIndependentSamplingAndDisabledConverter) { matrix(false); }
+TEST_F(ImageScalingTest, RgbPngMatchesIndependentSamplingAndDisabledConverter) { matrix(ImageKind::RgbPng); }
 
-TEST_F(ImageScalingTest, NonuniformJpegMatchesDisabledConverterAcrossScaleBranches) { matrix(true); }
+TEST_F(ImageScalingTest, GrayPngMatchesIndependentSamplingAndDisabledConverter) {
+  matrix(ImageKind::GrayPng);
+  matrix(ImageKind::GrayPngWithColorKey);
+}
+
+TEST_F(ImageScalingTest, NonuniformJpegMatchesDisabledConverterAcrossScaleBranches) { matrix(ImageKind::Jpeg); }
 
 TEST_F(ImageScalingTest, ScaledPortraitScratchOomMatchesDisabledConverters) {
-  FileTest::files["scale.png"] = makeRgbPng(WIDTH, HEIGHT);
+  FileTest::files["scale.png"] = makePng(WIDTH, HEIGHT);
   FileTest::files["scale.jpg"] = {std::begin(SCALING_JPEG), std::end(SCALING_JPEG)};
   config.maxWidth = 23;
   config.maxHeight = 25;
@@ -194,8 +208,8 @@ TEST_F(ImageScalingTest, ScaledPortraitScratchOomMatchesDisabledConverters) {
   config.sourceCropY = 0.32f;
   for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted}) {
     renderer.orientation = orientation;
-    ASSERT_NO_FATAL_FAILURE(compare(false, true));
-    ASSERT_NO_FATAL_FAILURE(compare(true, true));
+    ASSERT_NO_FATAL_FAILURE(compare(ImageKind::RgbPng, true));
+    ASSERT_NO_FATAL_FAILURE(compare(ImageKind::Jpeg, true));
   }
 }
 }  // namespace
