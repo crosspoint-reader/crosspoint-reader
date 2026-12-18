@@ -43,7 +43,8 @@ class HalPowerManager {
   // wakeOnHeldButton: arm the wake without waiting for the power button's
   // release, so a press that is still down wakes the device straight back up
   // through the normal power-button wake path.
-  void startDeepSleep(HalGPIO& gpio, bool wakeOnHeldButton = false) const;
+  // tapToWake lets the Metalio Plus enter standby after a released power click.
+  void startDeepSleep(HalGPIO& gpio, bool wakeOnHeldButton = false, bool tapToWake = false) const;
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Metalio Plus fallback for when the power switch did not cut power: deep
