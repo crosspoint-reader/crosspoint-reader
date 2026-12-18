@@ -537,7 +537,10 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // pixel offset from the (already-shifted) cursor position.
   const int baseX = cursorX + glyph->left * scaleNum / scaleDen;
   const int baseY = cursorY - glyph->top * scaleNum / scaleDen;
-  if (!renderer.glyphIntersectsStrip(baseX, baseY, baseX + dstW - 1, baseY + dstH - 1)) return;
+  if (!renderer.glyphIntersectsStrip(baseX, baseY, baseX + dstW - 1 + renderer.textDarknessExtraWidth(),
+                                     baseY + dstH - 1)) {
+    return;
+  }
 
   if (source.index == GlyphBitmapSource::SOLID) {
     renderer.fillRect(baseX, baseY, dstW, dstH, pixelState);
@@ -596,16 +599,18 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   // Tiled-grayscale band culling: if this glyph's physical y-extent is entirely
   // outside the active strip, skip it before the expensive bitmap decode. This
   // is what makes per-band re-rendering cheap. No-op outside strip mode.
+  // The Text Darkness embolden column extends the glyph by one pixel along its x axis.
+  const int extra = renderer.textDarknessExtraWidth();
   if constexpr (rotation == TextRotation::Rotated90CW) {
     const int ob = cursorX + fontData->ascender - top;
     const int ib = cursorY - left;
-    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1), ob + height - 1, ib)) {
+    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1) - extra, ob + height - 1, ib)) {
       return;
     }
   } else {
     const int gx0 = cursorX + left;
     const int gy0 = cursorY - top;
-    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1, gy0 + height - 1)) {
+    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1 + extra, gy0 + height - 1)) {
       return;
     }
   }
@@ -641,9 +646,10 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
                                   const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
                                   const bool state) const {
   // Text Darkness 2/3: draw each row widened by 1 px from a small stack buffer
-  // (no heap); glyph width is uint8_t, so a row fits in 64 bytes at 2bpp.
-  if (textDarkness_ >= 2 && width > 0 && width < 256) {
-    uint8_t row[64];
+  // (no heap). Rows are at most 256 px (scaled drop-cap runs), so a widened
+  // row fits in 65 bytes at 2bpp.
+  if (textDarkness_ >= 2 && width > 0 && width <= 256) {
+    uint8_t row[65];
     const int rowBytes = twoBit ? (width + 1 + 3) / 4 : (width + 1 + 7) / 8;
     for (int y = 0; y < height; ++y) {
       memset(row, 0, rowBytes);
@@ -2638,7 +2644,7 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
   const int left = x + glyph->left * scale256 / 256;
   const int top = baselineY - glyph->top * scale256 / 256;
   // Source position of each destination pixel centre, 16.16 fixed point.
-  if (!glyphIntersectsStrip(left, top, left + dstW - 1, top + dstH - 1)) return advance;
+  if (!glyphIntersectsStrip(left, top, left + dstW - 1 + textDarknessExtraWidth(), top + dstH - 1)) return advance;
   const RenderMode mode = absoluteGrayPlanes ? BW : renderMode;
   const int32_t step = (256 << 16) / scale256;
   const int32_t origin = step / 2 - (1 << 15);

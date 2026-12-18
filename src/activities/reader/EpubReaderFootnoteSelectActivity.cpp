@@ -178,6 +178,7 @@ void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
 
   // Render the page underneath
   if (page) {
+    GfxRenderer::TextDarknessScope textDarkness{renderer, SETTINGS.textDarkness};
     page->render(renderer, SETTINGS.getReaderFontId(), marginLeft, marginTop);
   }
 

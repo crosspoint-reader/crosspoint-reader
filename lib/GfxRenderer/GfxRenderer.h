@@ -326,6 +326,22 @@ class GfxRenderer {
   // it around book text only; everything else draws with Off.
   void setTextDarkness(uint8_t level) { textDarkness_ = level <= 3 ? level : 0; }
   uint8_t getTextDarkness() const { return textDarkness_; }
+  // Logical pixels the Text Darkness embolden adds right of each glyph (0 or 1).
+  int textDarknessExtraWidth() const { return textDarkness_ >= 2 ? 1 : 0; }
+  // Sets Text Darkness for a scope and restores the previous level on exit.
+  class TextDarknessScope {
+   public:
+    TextDarknessScope(GfxRenderer& renderer, uint8_t level) : renderer_(renderer), saved_(renderer.getTextDarkness()) {
+      renderer.setTextDarkness(level);
+    }
+    ~TextDarknessScope() { renderer_.setTextDarkness(saved_); }
+    TextDarknessScope(const TextDarknessScope&) = delete;
+    TextDarknessScope& operator=(const TextDarknessScope&) = delete;
+
+   private:
+    GfxRenderer& renderer_;
+    uint8_t saved_;
+  };
   void drawLine(int x1, int y1, int x2, int y2, bool state = true) const;
   void drawLine(int x1, int y1, int x2, int y2, int lineWidth, bool state) const;
   void drawArc(int maxRadius, int cx, int cy, int xDir, int yDir, int lineWidth, bool state) const;
