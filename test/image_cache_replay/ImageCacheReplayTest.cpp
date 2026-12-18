@@ -1,3 +1,6 @@
+#include <OrderedDither.h>
+
+#include <cstdlib>
 #include <iterator>
 #include <utility>
 
@@ -41,6 +44,76 @@ constexpr uint8_t GRAY_JPEG[] = {
 };
 
 using ImageCacheReplayTest = ImageTest;
+
+TEST_F(ImageCacheReplayTest, GrayMapFindsClosestTileBrightness) {
+  constexpr uint8_t palettes[][4] = {{0, 85, 170, 255}, {0, 92, 199, 255}, {0, 43, 125, 255}};
+  for (const auto& levels : palettes) {
+    SCOPED_TRACE(::testing::Message() << "dark=" << int(levels[1]) << " light=" << int(levels[2]));
+    imageops::OrderedGrayMap map;
+    ASSERT_TRUE(imageops::buildOrderedGrayMap(map, levels));
+    int sums[256] = {};
+    for (int gray = 0; gray < 256; ++gray) {
+      for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) sums[gray] += levels[blueNoiseReference(gray, x, y)];
+      }
+    }
+    EXPECT_EQ(sums[map.values.front()], 0);
+    EXPECT_EQ(sums[map.values.back()], 255 * 64);
+    EXPECT_TRUE(std::is_sorted(map.values.begin(), map.values.end()));
+    for (int gray = 0; gray < 256; ++gray) {
+      const int target = gray * 64;
+      for (const int sum : sums) EXPECT_LE(std::abs(sums[map.values[gray]] - target), std::abs(sum - target));
+    }
+  }
+}
+
+TEST_F(ImageCacheReplayTest, InvalidPanelGrayLevelsDoNotEnableCalibration) {
+  constexpr uint8_t invalid[][4] = {{1, 85, 170, 255}, {0, 85, 170, 254}, {0, 170, 85, 255}, {0, 85, 85, 255}};
+  imageops::OrderedGrayMap map;
+  for (const auto& levels : invalid) EXPECT_FALSE(imageops::buildOrderedGrayMap(map, levels));
+}
+
+TEST_F(ImageCacheReplayTest, CalibrationOnlyAppliesOnCacheMiss) {
+  constexpr uint8_t levels[] = {0, 92, 199, 255};
+  imageops::OrderedGrayMap map;
+  ASSERT_TRUE(imageops::buildOrderedGrayMap(map, levels));
+  renderer.setImageDitherGrayMap(&map);
+
+  const auto originalLevel = [&](int x, int y) { return dither(SHADES[(x + y) % 4], x, y); };
+  const auto original = expectedCache(originalLevel);
+  FileTest::files[config.cachePath] = original;
+  ImageBlock block("image.png", "", WIDTH, HEIGHT);
+  EXPECT_FALSE(block.needsDecode());
+  block.render(renderer, config.x, config.y);
+  EXPECT_EQ(frame, expectedFrame(originalLevel));
+  expectCache(original);
+
+  ImageBlock::releaseRenderCache();
+  FileTest::files.erase(config.cachePath);
+  FileTest::files["image.png"] = {std::begin(INDEXED_PNG), std::end(INDEXED_PNG)};
+  EXPECT_TRUE(block.needsDecode());
+  const auto level = [&](int x, int y) { return dither(map.values[SHADES[(x + y) % 4]], x, y); };
+  resetFrame();
+  block.render(renderer, config.x, config.y);
+  EXPECT_EQ(frame, expectedFrame(level));
+  const auto calibrated = expectedCache(level);
+  EXPECT_NE(calibrated, original);
+  expectCache(calibrated);
+
+  constexpr uint8_t otherLevels[] = {0, 43, 125, 255};
+  imageops::OrderedGrayMap otherMap;
+  ASSERT_TRUE(imageops::buildOrderedGrayMap(otherMap, otherLevels));
+  renderer.setImageDitherGrayMap(&otherMap);
+  ImageBlock::releaseRenderCache();
+  FileTest::files.erase("image.png");
+  EXPECT_FALSE(block.needsDecode());
+  resetFrame();
+  block.render(renderer, config.x, config.y);
+  EXPECT_EQ(frame, expectedFrame(level));
+  expectCache(calibrated);
+  EXPECT_EQ(FileTest::files.size(), 1u);
+  EXPECT_EQ(renderer.placeholders, 0u);
+}
 
 TEST_F(ImageCacheReplayTest, IndexedPngPixelsAndCacheSurvivePaletteAndRowScratchOom) {
   FileTest::files["image.png"] = {std::begin(INDEXED_PNG), std::end(INDEXED_PNG)};

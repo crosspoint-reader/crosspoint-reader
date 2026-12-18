@@ -7,6 +7,7 @@
 #include <JPEGDEC.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <OrderedDither.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -19,7 +20,6 @@
 #endif
 
 #include "DirectPixelWriter.h"
-#include "DitherUtils.h"
 #include "PixelCache.h"
 
 namespace {
@@ -88,6 +88,7 @@ struct JpegPortraitBatch {
   uint8_t* const levels;
   const size_t stride;
   const int x, width;
+  const imageops::OrderedGrayMap* const grayMap;
   int y{0}, rows{0};
 
   JpegPortraitBatch(JpegContext& ctx, DirectPixelWriter& pixels, DirectCacheWriter* cache, int x, int width)
@@ -98,7 +99,8 @@ struct JpegPortraitBatch {
                    : nullptr),
         stride(ctx.levelRows.stride()),
         x(x),
-        width(width) {}
+        width(width),
+        grayMap(ctx.config->ditherGrayMap) {}
   JpegPortraitBatch(const JpegPortraitBatch&) = delete;
   JpegPortraitBatch& operator=(const JpegPortraitBatch&) = delete;
   ~JpegPortraitBatch() { flush(); }
@@ -112,7 +114,7 @@ struct JpegPortraitBatch {
   void endRow(int outY) {
     if (!levels) return;
     auto* row = levels + rows * stride;
-    portraitImage::finishDitheredRow(row, width, x, outY, cache);
+    portraitImage::finishDitheredRow(row, width, x, outY, grayMap, cache);
     ++rows;
     if (rows == portraitImage::batchRows(pixels, y, 8)) flush();
   }
@@ -216,6 +218,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
   if (stride <= 0 || blockH <= 0 || validW <= 0) return 1;
 
   const bool useDithering = ctx->config->useDithering;
+  const auto* grayMap = ctx->config->ditherGrayMap;
   bool caching = ctx->caching;
   const int32_t fineScaleFPX = ctx->fineScaleFPX;
   const int32_t invScaleFPX = ctx->invScaleFPX;
@@ -293,13 +296,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
           continue;
         }
 #endif
-        uint8_t dithered;
-        if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
-        } else {
-          dithered = gray / 85;
-          if (dithered > 3) dithered = 3;
-        }
+        const uint8_t dithered =
+            useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, grayMap) : gray / 85;
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
@@ -364,13 +362,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
           continue;
         }
 #endif
-        uint8_t dithered;
-        if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
-        } else {
-          dithered = gray / 85;
-          if (dithered > 3) dithered = 3;
-        }
+        const uint8_t dithered =
+            useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, grayMap) : gray / 85;
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
@@ -393,13 +386,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
           continue;
         }
 #endif
-        uint8_t dithered;
-        if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
-        } else {
-          dithered = gray / 85;
-          if (dithered > 3) dithered = 3;
-        }
+        const uint8_t dithered =
+            useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, grayMap) : gray / 85;
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
@@ -425,13 +413,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
           continue;
         }
 #endif
-        uint8_t dithered;
-        if (useDithering) {
-          dithered = applyBayerDither4Level(gray, outX, outY);
-        } else {
-          dithered = gray / 85;
-          if (dithered > 3) dithered = 3;
-        }
+        const uint8_t dithered =
+            useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, grayMap) : gray / 85;
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
@@ -470,13 +453,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         continue;
       }
 #endif
-      uint8_t dithered;
-      if (useDithering) {
-        dithered = applyBayerDither4Level(gray, outX, outY);
-      } else {
-        dithered = gray / 85;
-        if (dithered > 3) dithered = 3;
-      }
+      const uint8_t dithered = useDithering ? imageops::applyOrderedDither4Level(gray, outX, outY, grayMap) : gray / 85;
       pw.writePixel(outX, dithered);
       if (caching) cw.writePixel(outX, dithered);
     }

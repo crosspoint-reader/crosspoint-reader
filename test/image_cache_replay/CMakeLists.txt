@@ -62,7 +62,8 @@ add_executable(ImageCacheReplayTest ImageCacheReplayTest.cpp ImageScalingTest.cp
   ${REPO_ROOT}/lib/GfxRenderer/Bitmap.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
   ${REPO_ROOT}/lib/GfxRenderer/ImagePackedWriter.cpp
-  ${REPO_ROOT}/lib/ImageOps/src/BayerDither.cpp
+  ${REPO_ROOT}/lib/ImageOps/src/OrderedDither.cpp
+  ${REPO_ROOT}/lib/ImageOps/src/OrderedGrayMap.cpp
   ${REPO_ROOT}/lib/ImageOps/src/Indexed.cpp
   ${REPO_ROOT}/lib/ImageOps/src/Rgb24.cpp
   ${REPO_ROOT}/lib/ImageOps/src/TilePlanes.cpp)
