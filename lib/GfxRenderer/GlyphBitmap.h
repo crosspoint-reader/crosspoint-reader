@@ -192,8 +192,7 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
 // Identical geometry and clipping for both planes; decode each source pixel once.
 inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
                          const Target& lsb, uint8_t* msb, Clip clip, uint8_t darkness = 0) {
-  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb,
-                 darkness);
+  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb, darkness);
 }
 
 // Text Darkness 2/3: widen one glyph row by 1 px to the right, so strokes gain

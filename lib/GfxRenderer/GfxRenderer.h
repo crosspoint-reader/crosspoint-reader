@@ -54,8 +54,8 @@ class GfxRenderer {
   bool ditherImagesInBw = false;
   uint8_t textDarkness_ = 0;
   // drawGlyphBitmap() without the Text Darkness embolden step.
-  void drawGlyphBitmapPlain(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame,
-                            bool twoBit, RenderMode mode, bool state, uint8_t darkness) const;
+  void drawGlyphBitmapPlain(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame, bool twoBit,
+                            RenderMode mode, bool state, uint8_t darkness) const;
   Orientation orientation;
   bool fadingFix;
   uint8_t* frameBuffer = nullptr;

@@ -648,8 +648,8 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
     for (int y = 0; y < height; ++y) {
       memset(row, 0, rowBytes);
       glyphBitmap::emboldenRow(bitmap, width, y, twoBit, textDarkness_, row);
-      const glyphBitmap::Frame rowFrame{frame.x + y * frame.dyX, frame.y + y * frame.dyY, frame.dxX,
-                                        frame.dxY,           frame.dyX,                 frame.dyY};
+      const glyphBitmap::Frame rowFrame{
+          frame.x + y * frame.dyX, frame.y + y * frame.dyY, frame.dxX, frame.dxY, frame.dyX, frame.dyY};
       drawGlyphBitmapPlain(row, width + 1, 1, rowFrame, twoBit, mode, state, 0);  // row is already mapped
     }
     return;
