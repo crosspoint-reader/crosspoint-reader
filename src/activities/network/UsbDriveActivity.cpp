@@ -4,6 +4,8 @@
 #include <HalStorage.h>
 #include <I18n.h>
 
+#include <iterator>
+
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
@@ -15,6 +17,15 @@ void UsbDriveActivity::onEnter() {
   Activity::onEnter();
   {
     RenderLock lock;
+    // Everything this screen can draw, in both the sizes and styles it uses.
+    // The glyphs have to be in RAM before the card belongs to the host: the
+    // firmware cannot read a font file once the filesystem is detached.
+    const char* texts[] = {
+        tr(STR_USB_DRIVE),           tr(STR_USB_DRIVE_PREPARING),     tr(STR_USB_DRIVE_WAITING),
+        tr(STR_USB_DRIVE_CONNECTED), tr(STR_USB_DRIVE_CONNECT_DELAY), tr(STR_USB_DRIVE_EJECT_HINT),
+        tr(STR_USB_DRIVE_ERROR),     tr(STR_USB_DRIVE_START_ERROR),   tr(STR_BACK),
+    };
+    sdFontSystem.prewarmUiText(renderer, texts, std::size(texts));
     sdFontSystem.releaseForStorage(renderer);
     resetUi();
     app.setScreen(&UsbDriveActivity::driveScreen, this);
