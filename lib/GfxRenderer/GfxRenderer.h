@@ -162,6 +162,7 @@ class GfxRenderer {
   mutable HalMemory::PsramBuffer grayInk_;
   mutable HalMemory::PsramBuffer grayImage_;  // the packed 16-level image handed to the display
   mutable bool grayFrameActive_ = false;
+  mutable bool grayInkCurrent_ = false;     // grayInk_ still matches the framebuffer
   mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
   // Show the framebuffer and the recorded levels as one 16-level image.
   bool displayGrayFrame(HalDisplay::RefreshMode refreshMode, bool asyncOk = false) const;
@@ -585,9 +586,11 @@ class GfxRenderer {
   // Gray frame: between begin and end, drawing goes to the framebuffer as
   // usual. The extra plane records gray edges for text, icons and corners.
   // begin returns false when the panel takes no 16-level image or the buffers
-  // cannot be allocated.
+  // cannot be allocated. A frame drawn over the last gray one, without
+  // clearScreen(), keeps the levels of what it does not redraw.
   bool beginGrayFrame() const;
   void endGrayFrame() const { grayFrameActive_ = false; }
+  bool grayFrameActive() const { return grayFrameActive_; }
   // Show a still picture in the panel's 16 levels, placed as drawBitmap()
   // places it, in one clean frame of the panel's own table (smooth levels; a
   // still does not mind that they pass through black). The levels come from
@@ -598,6 +601,7 @@ class GfxRenderer {
   bool displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0,
                            float cropY = 0) const;
 #else
+  static constexpr bool grayFrameActive() { return false; }
 #endif
 
   // Grayscale functions

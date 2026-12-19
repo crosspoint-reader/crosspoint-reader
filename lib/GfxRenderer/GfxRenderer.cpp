@@ -2264,6 +2264,7 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
   }
 #if CROSSPOINT_GRAY_UI
   if (grayFrameActive_) memset(grayInk_.get(), GRAY_FOLLOWS_FB, static_cast<size_t>(panelWidth) * panelHeight);
+  grayInkCurrent_ = grayFrameActive_;
 #endif
   display.clearScreen(color);
 }
@@ -2330,6 +2331,7 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
 #if CROSSPOINT_GRAY_UI
   if (grayFrameActive_ && displayGrayFrame(refreshMode)) return;
+  grayInkCurrent_ = grayFrameActive_;
 #endif
   display.displayBuffer(refreshMode, fadingFix);
 }
@@ -2339,6 +2341,10 @@ void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
     displayBuffer();
     return;
   }
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && displayGrayFrame(HalDisplay::FAST_REFRESH)) return;
+  grayInkCurrent_ = grayFrameActive_;
+#endif
   const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
   if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
 }
@@ -2347,6 +2353,7 @@ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const 
   refreshMode = applyPromotedRefresh(refreshMode);
 #if CROSSPOINT_GRAY_UI
   if (grayFrameActive_ && displayGrayFrame(refreshMode, /*asyncOk=*/true)) return;
+  grayInkCurrent_ = grayFrameActive_;
 #endif
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
@@ -3341,6 +3348,9 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
     const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
     memcpy(frameBuffer + offset, bwBufferChunks[i], chunkSize);
   }
+#if CROSSPOINT_GRAY_UI
+  grayInkCurrent_ = false;
+#endif
 
   if (resyncPanelBaseline) {
     display.cleanupGrayscaleBuffers(frameBuffer);

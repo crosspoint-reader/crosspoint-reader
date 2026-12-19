@@ -131,7 +131,8 @@ bool GfxRenderer::beginGrayFrame() const {
     grayLevelsApplied_ = true;
     display.setGray16Levels(kGrayUiLevels);
   }
-  memset(grayInk_.get(), GRAY_FOLLOWS_FB, pixels);
+  if (!grayInkCurrent_) memset(grayInk_.get(), GRAY_FOLLOWS_FB, pixels);
+  grayInkCurrent_ = true;
   grayFrameActive_ = true;
   return true;
 }

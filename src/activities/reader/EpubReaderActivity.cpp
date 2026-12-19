@@ -3324,6 +3324,9 @@ void EpubReaderActivity::handleOverlayInput() {
 void EpubReaderActivity::paintOverlayPopup() {
   RenderLock lock;
   settleOverlayRefresh();
+#if CROSSPOINT_GRAY_UI
+  overlayGrayFrame = renderer.beginGrayFrame();
+#endif
   overlayPopup.render(renderer);
   pushOverlayRefresh();
 }
