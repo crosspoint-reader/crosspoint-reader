@@ -4,6 +4,149 @@
 
 CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
 
+> [!IMPORTANT]
+> **This is a fork: A/B firmware updates for the Boox Picco.** Work in progress; nothing below is
+> implemented yet. The rest of this README is upstream's, unchanged.
+
+## This fork: A/B updates on the Boox Picco
+
+CrossPoint cannot update itself on the Boox Picco. Boox's partition table has a single app slot
+(`app`, 0xE0000, 14.4 MiB), and writing that slot from the running firmware would erase the code
+that is running. So upstream hides *Check for updates* and *SD firmware update* on the Picco
+(`src/activities/settings/SettingsActivity.cpp`), and updates go over USB.
+
+This fork adds the CrossPoint side of the **Picco A/B loader**:
+[github.com/dbenjaminb/PiccoLoader](https://github.com/dbenjaminb/PiccoLoader). The loader is a
+61 KB image at the start of the `app` slot. Behind it are two copies of CrossPoint. Boox's own
+bootloader, partition table and recovery partition stay untouched.
+
+```
+0xE0000  loader (64 KB)  |  0xF0000  boot state (2 × 4 KB)  |  0x100000  copy A (7.125 MiB)  |  0x820000  copy B (7.125 MiB)
+```
+
+- The **boot state** is a small record (two sectors; the newest valid one wins) that names the
+  active copy, its state (`VALID` or `TRIAL`), and the fallback copy.
+- An update is always written to the copy that is **not** running, checked, and then booted on
+  **trial**. The new copy must confirm itself (write a `VALID` record). If it crashes or loses
+  power three times before that, the loader goes back to the old copy by itself.
+- Measured on a dev board: the loader makes boots and deep-sleep wakes **faster**. Wake to
+  `app_main` takes 173 ms instead of 975 ms for a CrossPoint-sized image, because Boox's
+  bootloader otherwise verifies the whole 5 MB image on every wake.
+
+Details for implementing and checking the changes below (record format, the loader's boot
+rules, the update sequence, toolchain facts, code touched, how to verify):
+[docs/picco-ab-updates.md](docs/picco-ab-updates.md). The full design, install steps and test
+results are in the loader repository:
+[plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader/blob/main/docs/plan-draft-0.2.md)
+(section 5 is the CrossPoint side) and
+[PROGRESS.md](https://github.com/dbenjaminb/PiccoLoader/blob/main/PROGRESS.md).
+
+> [!WARNING]
+> On a Picco with the loader installed, the web installer and `pio run -e picco -t upload` write
+> CrossPoint at 0xE0000 and so replace the loader with a plain install. That is a safe way back,
+> but A/B updates stop until the loader is installed again.
+
+### Status
+
+| Step | Where | Status |
+|---|---|---|
+| Loader written; phases 0–4 (emulator, hand-over behind Boox's bootloader, 200 deep-sleep wakes, rollback, updates written by the running copy) | Loader repo | Pass |
+| Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
+| Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
+| CrossPoint changes (below) | This fork | Design, for review |
+| Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
+
+### Planned changes in this fork
+
+All of these apply to Picco builds only (`FREEINK_DEVICE_PICCO`). Other boards compile exactly
+as before.
+
+1. **Detect the loader.** A new Picco-only module (`src/network/PiccoLoader.{h,cpp}`) reads the
+   two boot-state records at 0xF0000/0xF1000 (magic and CRC-32, same layout as the loader's
+   `common/boot_state/boot_state.h`, pinned with `static_assert`s), and checks that the running
+   code sits in copy A or copy B. Both must hold. When CrossPoint is installed the normal way,
+   0xF0000 is inside its own image, and the CRC check keeps that from looking like a record.
+2. **Show the update actions** on the Picco when the loader is present: change the
+   `!BoardConfig::isPicco()` condition at `SettingsActivity.cpp:211`. Without the loader the
+   Picco behaves as today.
+3. **Allow writes to the inactive copy, and nowhere else.** The Arduino core this build uses is
+   prebuilt with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`: any write inside the running
+   partition (on the Picco, both copies and the boot state) aborts. `custom_sdkconfig` can't
+   change that for the Picco, because the custom core rebuild drops the TinyUSB component that
+   USB mass storage needs (`platformio.ini`, `[firmware_tuned]`). Instead, the Picco
+   environments link with `-Wl,--wrap=esp_partition_main_flash_region_safe`. That function is
+   called from `libspi_flash.a` and defined in `libesp_partition.a`, so the wrap takes effect.
+   The wrapper allows a range only if it lies entirely inside the other copy or the two
+   boot-state sectors, and otherwise falls through to the real check, which still aborts.
+4. **Write updates to the inactive copy.** `firmware_flash::flashFromSdPath()`
+   (`src/network/FirmwareFlasher.cpp`) gets a Picco branch:
+   - destination: the other copy (7.125 MiB), not `esp_ota_get_next_update_partition()`;
+   - the existing file check (`validateImageFile()`: header, segments, checksum, SHA-256 trailer,
+     board tag) runs first, with the copy's size as the limit;
+   - erase and write stay interleaved per 64 KB, so only the blocks the image needs are erased;
+   - new: read the written copy back **from flash** and compare its SHA-256 with the image's
+     appended hash;
+   - then write a `TRIAL` record (active = new copy, fallback = running copy, the image's length
+     and hash) instead of switching otadata, and restart.
+5. **Wi-Fi updates go through the same path.** `OtaUpdater::installUpdate()` streams into
+   `esp_ota_begin()`, which can't work on the Picco (its only OTA partition is the running one).
+   On the Picco it would instead download the image to the SD card
+   (`HttpDownloader::downloadToFile()`) and call `flashFromSdPath()`. Then one write path covers
+   both kinds of update, and the image is checked before any flash is touched. (The comment in
+   `FirmwareFlasher.h` already describes it this way, but the code does not do this today.)
+   Picco builds must also fetch **this fork's** releases: `OtaUpdater.cpp:23` points at
+   upstream's, and an upstream build has no confirm step, so it would roll back after three
+   boots every time.
+6. **Confirm the new copy.** At the end of `setup()`, once the first screen is shown, a trial
+   copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
+   crashes at start-up still rolls back. `enterDeepSleep()` also confirms if the copy is still on
+   trial: otherwise every wake uses up a try and runs a full SHA-256, and three sleeps would roll
+   the update back.
+7. **Audit for "my image starts at the partition start".** Found so far:
+   - `firmware_flash::runningPartitionChipId()` reads the chip id from the start of `app`, which
+     is the loader's header. The loader is an ESP32-S3 image too, so the id matches.
+   - `esp_ota_get_running_partition()` returns the whole `app` slot, not the running copy.
+   - The SDK's recovery hatch (`RecoveryBoot`) switches otadata. It is already off on the Picco
+     (`main.cpp:758`) and must stay off.
+   - The core is built with `CONFIG_APP_ROLLBACK_ENABLE`, so start-up may mark otadata valid.
+     That is harmless: the loader never reads otadata.
+   - No use of `ESP.getSketchSize()` / `getSketchMD5()`.
+8. **USB upload.** `pio run -e picco -t upload` (`scripts/app_only_upload.py`) writes at 0xE0000
+   and so replaces the loader with a plain install. That is a safe way back, but it ends A/B
+   updates. First step: document it. Later, maybe: a loader-aware upload that writes the inactive
+   copy and a trial record.
+9. **Refuse images that can't confirm.** Picco builds carry an "A/B-capable" marker, embedded
+   and scanned like the board tag (`src/network/FirmwareBoardTag.*`), and the updater refuses a
+   file without it. Otherwise an upstream `.bin` from the SD card would boot on trial three times
+   and roll back without a clear message.
+10. **Releases on this fork.** The existing `.github/workflows/release.yml` already builds
+    `picco-gh_release` and uploads `crosspoint-<version>-picco.bin` when a release is published.
+    The fork needs its first release, in a version scheme the updater can order (see below).
+
+Open questions, for the maintainer of this fork:
+
+- Is "first screen shown" late enough to confirm, or should a new copy run for a while first?
+- Wi-Fi updates through an SD-card file (proposed), or streamed straight into flash?
+- Should *About* show which copy is running (A or B)?
+- A loader-aware USB upload now, or later?
+- Which version scheme for this fork's releases? `ota_version::isNewerThan()` compares only
+  major.minor.patch and pre-release vs stable, so `2.1.0-ab.1` and `2.1.0-ab.2` count as equal.
+  Own patch numbers, or extend the comparison?
+
+The steps, in order (decisions, baseline build, one commit per change, releases, tests, docs), are
+in the [implementation plan](docs/picco-ab-updates.md#implementation-plan).
+
+### Building and testing
+
+The Picco build is the normal one: `pio run -e picco` (see *Development quick start* below; this
+fork changes nothing about the setup).
+
+- **On a dev board** (ESP32-S3 N16R8 with Boox's bootloader): the loader repository's tools
+  flash a build into copy A or B and check the hand-over (phase 6).
+- **On the Picco:** human checks, per the plan's phase 7: install the loader, read and
+  sleep/wake 50 times, an SD update, a Wi-Fi update, then a deliberately broken build that must
+  roll back by itself. Keep a full flash backup first (the plan's section 8.2).
+
 ### Now running on:
 
 - **ESP32C3-based** Xteink X4 and X3.
