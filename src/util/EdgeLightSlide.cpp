@@ -12,7 +12,31 @@
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
-#include "util/EdgeLightLevel.h"
+
+namespace {
+
+// Width of the left and right screen-edge bands a slide must stay inside.
+int bandWidth(const int screenWidth) { return std::max(32, screenWidth * 8 / 100); }
+
+// Shortest vertical travel that counts as a slide.
+int minimumTravel(const int screenHeight) { return std::max(60, screenHeight * 6 / 100); }
+
+// The shortest slide changes the level by one; a slide over 60% of the height covers the whole range.
+int levelChange(const int travel, const int screenHeight) {
+  const int minimum = minimumTravel(screenHeight);
+  if (travel < minimum) return 0;
+  const int maximum = std::max(minimum + 1, screenHeight * 60 / 100);
+  return 1 + (std::min(travel, maximum) - minimum) * 99 / (maximum - minimum);
+}
+
+// Level a slide asks for, 0-100. dy is the finger's vertical movement since
+// the touch began; up (negative) raises the level.
+int targetLevel(const int initialLevel, const int dy, const int screenHeight) {
+  const int change = levelChange(std::abs(dy), screenHeight);
+  return std::clamp(initialLevel + (dy < 0 ? change : -change), 0, 100);
+}
+
+}  // namespace
 
 void EdgeLightSlide::finish() {
   if (active) {
@@ -40,7 +64,7 @@ void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRend
   mappedInput.setTouchView(MappedInputManager::TouchView::Live);
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
-  const int band = edge_light_level::bandWidth(width);
+  const int band = bandWidth(width);
   int x = 0;
   int y = 0;
   if (!mappedInput.isScreenTouchHeld(x, y)) {
@@ -74,7 +98,7 @@ void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRend
   const int dy = y - startY;
   bool tookOver = false;
   if (!active) {
-    if (std::abs(dy) < edge_light_level::minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) {
+    if (std::abs(dy) < minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) {
       return;
     }
     if (!Frontlight.isOn() || (!left && !Frontlight.hasColorTemperature())) {
@@ -86,7 +110,7 @@ void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRend
     initialValue = left ? Frontlight.brightness() : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
-  const int target = edge_light_level::target(initialValue, dy, height);
+  const int target = targetLevel(initialValue, dy, height);
   if (left) {
     // The lowest level is 1%, as in the light panel.
     const int level = std::max(1, target);

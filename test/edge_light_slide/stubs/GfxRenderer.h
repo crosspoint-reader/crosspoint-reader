@@ -2,6 +2,8 @@
 
 class GfxRenderer {
  public:
-  int getScreenWidth() const { return 480; }
-  int getScreenHeight() const { return 800; }
+  int width = 480;
+  int height = 800;
+  int getScreenWidth() const { return width; }
+  int getScreenHeight() const { return height; }
 };

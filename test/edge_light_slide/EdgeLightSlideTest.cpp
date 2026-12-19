@@ -146,4 +146,32 @@ TEST_F(EdgeLightSlideTest, DriftingInwardEndsTheSlideAndSuppressesTheContact) {
   EXPECT_EQ(Frontlight.brightness(), level);
 }
 
+TEST_F(EdgeLightSlideTest, MinimumTravelChangesTheLevelByOne) {
+  touch(LEFT_X, START_Y);
+  EXPECT_EQ(touch(LEFT_X, START_Y - 59), TouchView::Live);
+  EXPECT_EQ(Frontlight.brightness(), 50);
+  touch(LEFT_X, START_Y - 60);
+  EXPECT_EQ(Frontlight.brightness(), 51);
+}
+
+TEST_F(EdgeLightSlideTest, SixtyPercentOfTheHeightCoversTheRange) {
+  Frontlight.setWarmth(0);
+  touch(RIGHT_X, 650);
+  touch(RIGHT_X, 650 - 479);
+  EXPECT_EQ(Frontlight.warmth(), 99);
+  touch(RIGHT_X, 650 - 480);
+  EXPECT_EQ(Frontlight.warmth(), 100);
+}
+
+TEST_F(EdgeLightSlideTest, SmallScreensKeepAUsableRange) {
+  renderer.width = 200;  // the band keeps its 32 px minimum
+  renderer.height = 90;
+  Frontlight.setWarmth(0);
+  touch(168, 75);
+  touch(168, 75 - 60);
+  EXPECT_EQ(Frontlight.warmth(), 1);
+  touch(168, 75 - 61);
+  EXPECT_EQ(Frontlight.warmth(), 100);
+}
+
 }  // namespace
