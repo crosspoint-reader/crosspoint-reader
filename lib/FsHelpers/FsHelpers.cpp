@@ -90,27 +90,29 @@ std::string normalisePath(const std::string& path) {
   return result;
 }
 
-bool naturalLess(const std::string& str1, const std::string& str2) {
+bool naturalLess(const std::string_view str1, const std::string_view str2) {
   // Naive natural sort: numeric-aware, case-insensitive
-  const char* s1 = str1.c_str();
-  const char* s2 = str2.c_str();
+  const char* s1 = str1.data();
+  const char* const e1 = s1 + str1.size();
+  const char* s2 = str2.data();
+  const char* const e2 = s2 + str2.size();
 
   // ctype functions require unsigned char values: passing a negative char (UTF-8
   // bytes above 0x7f with signed char) is undefined behavior
   const auto isDigit = [](const char c) { return isdigit(static_cast<unsigned char>(c)) != 0; };
 
   // Iterate while both strings have characters
-  while (*s1 && *s2) {
+  while (s1 < e1 && s2 < e2) {
     // Check if both are at the start of a number
     if (isDigit(*s1) && isDigit(*s2)) {
       // Skip leading zeros and track them
-      while (*s1 == '0') s1++;
-      while (*s2 == '0') s2++;
+      while (s1 < e1 && *s1 == '0') s1++;
+      while (s2 < e2 && *s2 == '0') s2++;
 
       // Count digits to compare lengths first
       int len1 = 0, len2 = 0;
-      while (isDigit(s1[len1])) len1++;
-      while (isDigit(s2[len2])) len2++;
+      while (s1 + len1 < e1 && isDigit(s1[len1])) len1++;
+      while (s2 + len2 < e2 && isDigit(s2[len2])) len2++;
 
       // Different length so return smaller integer value
       if (len1 != len2) return len1 < len2;
@@ -134,7 +136,11 @@ bool naturalLess(const std::string& str1, const std::string& str2) {
   }
 
   // One string is prefix of other
-  return *s1 == '\0' && *s2 != '\0';
+  return s1 == e1 && s2 != e2;
+}
+
+bool naturalLess(const std::string& str1, const std::string& str2) {
+  return naturalLess(std::string_view(str1), std::string_view(str2));
 }
 
 void sortFileList(std::vector<std::string>& strs) {
@@ -182,6 +188,13 @@ bool hasEpubExtension(std::string_view fileName) { return checkFileExtension(fil
 
 bool hasXtcExtension(std::string_view fileName) {
   return checkFileExtension(fileName, ".xtc") || checkFileExtension(fileName, ".xtch");
+}
+
+bool isXtcSeriesIndex(std::string_view path) {
+  constexpr char NAME[] = "series.idx";
+  const size_t slash = path.find_last_of('/');
+  if (slash != std::string_view::npos) path.remove_prefix(slash + 1);
+  return path.size() == sizeof(NAME) - 1 && checkFileExtension(path, NAME);
 }
 
 bool hasTxtExtension(std::string_view fileName) { return checkFileExtension(fileName, ".txt"); }
