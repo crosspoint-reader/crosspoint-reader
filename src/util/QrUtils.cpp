@@ -2,7 +2,6 @@
 
 #include <Logging.h>
 #include <Memory.h>
-#include <Utf8.h>
 #include <qrcode.h>
 
 #include <algorithm>
@@ -14,11 +13,11 @@
 void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const std::string_view textPayload) {
   if (bounds.width <= 0 || bounds.height <= 0 || textPayload.empty()) return;
 
-  size_t len = textPayload.size();
+  const size_t len = textPayload.size();
   if (len > QrEncoding::MAX_BYTE_CAPACITY) {
-    len = static_cast<size_t>(
-        utf8SafeTruncateBuffer(textPayload.data(), static_cast<int>(QrEncoding::MAX_BYTE_CAPACITY)));
-    if (len == 0) return;
+    LOG_ERR("QR", "Payload of %u bytes exceeds %u byte QR capacity", static_cast<unsigned>(len),
+            static_cast<unsigned>(QrEncoding::MAX_BYTE_CAPACITY));
+    return;
   }
 
   const uint8_t version = QrEncoding::pickVersion(len);
