@@ -5,6 +5,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <HalPowerManager.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
@@ -104,6 +105,23 @@ void ActivityManager::renderTaskLoop() {
   }
 }
 
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+namespace {
+// Screens with their own drags, screens that must not save settings, and
+// screens whose loop serves network clients and must not pause for a slide.
+bool allowsEdgeLightSlide(const std::string& name) {
+  static constexpr const char* const excluded[] = {
+      "FrontlightPanel", "ClipSelection", "KeyboardEntry",       "Sleep",          "Boot", "SdFirmwareUpdate",
+      "OtaUpdate",       "Crash",         "CrossPointWebServer", "CalibreConnect",
+  };
+  for (const char* const entry : excluded) {
+    if (name == entry) return false;
+  }
+  return true;
+}
+}  // namespace
+#endif
+
 void ActivityManager::loop() {
 #if CROSSPOINT_VECTOR_FONTS
   if (sdFontSystem.uiTtfFailed()) {
@@ -130,6 +148,16 @@ void ActivityManager::loop() {
 
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    if (SETTINGS.edgeLightSwipes && mappedInput.hasTouch() && Frontlight.present() &&
+        allowsEdgeLightSlide(currentActivity->name)) {
+      // On the frame the slide takes a contact, the activity still runs and sees the contact released.
+      if (edgeLightSlide.update(mappedInput, renderer) == EdgeLightSlide::State::Active) return;
+    } else {
+      edgeLightSlide.cancel(mappedInput);
+    }
+#endif
+
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -160,7 +188,16 @@ void ActivityManager::loop() {
 
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
     currentActivity->loop();
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    mappedInput.setTouchTakenOver(false);
+#endif
   }
+
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // A screen change or sleep ends a slide in progress and saves its level,
+  // including a change the activity requested in this pass.
+  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
+#endif
 
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown

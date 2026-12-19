@@ -10,6 +10,15 @@ options depend on the device.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
 
+On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
+gestures** lets a vertical slide along the left screen edge set the brightness
+and, where the light has a warmth control, along the right edge set the warmth
+while the light is on.
+Start the slide away from the top and bottom of the screen. Sliding down past
+the lowest brightness switches the light off, and sliding up switches it back
+on. While the slide switch controls the light, the slide only
+changes the level. It is off by default.
+
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
 right. The remapping preview follows this order.
 
