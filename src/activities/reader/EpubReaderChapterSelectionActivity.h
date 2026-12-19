@@ -25,12 +25,28 @@ class EpubReaderChapterSelectionActivity final : public UiListActivity {
   int windowCount = 0;
   void refreshTocWindow(int start);
 
-  // Total TOC items count
-  int listCount() const override { return epub ? epub->getTocItemsCount() : 0; }
+  // Outline view: the list shows only the shallowest TOC level, so a deeply
+  // nested book can be crossed in a few steps. outlineRows maps a list row to
+  // its TOC index. Built in onEnter() and freed in onExit().
+  std::unique_ptr<uint16_t[]> outlineRows;
+  int outlineCount = 0;
+  bool outlineScanned = false;
+  bool outlineActive = false;
+  bool buildOutline();
+  int outlineRowFor(int tocIndex) const;
+  void enterOutline();
+  void leaveOutline(int row);
+  int tocIndexForRow(int row) const { return outlineActive ? outlineRows[row] : row; }
+
+  int listCount() const override {
+    if (!epub) return 0;
+    return outlineActive ? outlineCount : epub->getTocItemsCount();
+  }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   // Back cancels with a result and Confirm activates on RELEASE here, and a
-  // missing epub swallows everything past Back.
+  // missing epub swallows everything past Back. Holding Confirm toggles the
+  // outline of a nested TOC.
   bool handleButtons() override;
   // Header is drawn inside the safe area (not full-width like the base).
   void drawChrome() override;
@@ -39,4 +55,5 @@ class EpubReaderChapterSelectionActivity final : public UiListActivity {
   explicit EpubReaderChapterSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                               const std::shared_ptr<Epub>& epub, int currentTocIndex);
   void onEnter() override;
+  void onExit() override;
 };
