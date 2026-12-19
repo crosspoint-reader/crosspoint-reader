@@ -172,6 +172,14 @@ and is committed only with the maintainer's approval.
 
 - Build the unchanged fork: `pio run -e picco`. Record the image size; it must fit in
   7.125 MiB.
+
+  **Done (2026-12-19, `develop` at 7afd5445):** builds with no warnings. `firmware.bin` is
+  5,407,024 bytes, 72.4% of a copy (2.06 MB to spare; CrossPoint 2.1.0 for the Picco was
+  5,358,560). esptool `image-info`: checksum and appended SHA-256 valid, ESP-IDF v5.5.5,
+  7 segments. Built on a Raspberry Pi 4 (Linux aarch64) with the pinned pioarduino core 6.1.19:
+  41 minutes from scratch, including package downloads and a 5-minute link; later builds reuse
+  the cache. The link line already uses `-Wl,--wrap=` (for example `panic_print_backtrace`,
+  `panic_abort`), so the wrap planned in step 2 fits the existing build.
 - Branch `feat/picco-ab-updates` from `develop`.
 
 ### Step 2: firmware changes (one commit each)

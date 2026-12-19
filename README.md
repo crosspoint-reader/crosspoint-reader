@@ -53,6 +53,7 @@ results are in the loader repository:
 | Loader written; phases 0–4 (emulator, hand-over behind Boox's bootloader, 200 deep-sleep wakes, rollback, updates written by the running copy) | Loader repo | Pass |
 | Phase 5: 190 power cuts during updates (erase, write, verify, record writes, trial boot) | Loader repo | Pass |
 | Phase 6: a real CrossPoint image behind the loader, on an ESP32-S3 dev board | Loader repo | Not started |
+| Baseline: unchanged fork builds for the Picco; image fits a copy (5.41 MB of 7.125 MiB) | This fork | Pass |
 | CrossPoint changes (below) | This fork | Design, for review |
 | Phase 7: install on a Picco; SD update, Wi-Fi update, a broken build that must roll back | Picco | Not started |
 
