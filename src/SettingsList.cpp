@@ -161,25 +161,17 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   if (BoardConfig::hasTouch()) {
     emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
                              "touchReaderControls", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Enum(StrId::STR_NEXT_PAGE_GESTURE, &CrossPointSettings::pageTurnGesture,
-                           {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
-                            StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
-                           "pageTurnGesture", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Enum(StrId::STR_PREV_PAGE_GESTURE, &CrossPointSettings::previousPageGesture,
-                           {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
-                            StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
-                           "previousPageGesture", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_SWIPE_NEXT_PAGE, &CrossPointSettings::nextPageSwipe, "nextPageSwipe",
+                             StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_SWIPE_PREV_PAGE, &CrossPointSettings::prevPageSwipe, "prevPageSwipe",
+                             StrId::STR_CAT_CONTROLS));
   }
-  // The reader-menu gesture choice only makes sense where the menu stays
-  // reachable without the tap and the bottom edge is free (the capacitive
-  // Home key); everywhere else the bottom-edge up-swipe is Home and the
-  // center tap is the primary path, so the setting stays at its Tap default.
-  // Persisted under the legacy "tapForReaderMenu" key: old saves map
-  // 0 = Off, 1 = Tap.
+  // The bottom-edge swipe only makes sense where the menu stays reachable
+  // without it and the edge is free (the capacitive Home key); everywhere else
+  // that swipe is Home, and the center tap is the primary path.
   if (BoardConfig::hasHomeKey())
-    emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
-                           {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
-                           StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_SWIPE_UP_READER_MENU, &CrossPointSettings::menuSwipeUp, "menuSwipeUp",
+                             StrId::STR_CAT_CONTROLS));
   if (!BoardConfig::hasTouch())
     emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,
                              "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
