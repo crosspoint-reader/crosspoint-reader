@@ -21,9 +21,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 #include "../../util/BookmarkFile.h"
 #include "BookFontSystem.h"
@@ -590,6 +592,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
       if (clippingIndex >= 0) {
         const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
+        pagePrerender.valid = false;  // a prerendered page may hold the removed highlight
         if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
         clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
         showClippingMessage = true;
@@ -719,6 +722,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
                                                                           : StrId::STR_CLIPPING_FAILED;
     showClippingMessage = true;
     clippingMessageTime = millis();
+    if (PRERENDER_BUILT) {
+      RenderLock lock;
+      pagePrerender.valid = false;  // a prerendered page may lack the new highlight
+    }
     requestUpdate();
   });
 }
@@ -770,6 +777,10 @@ void EpubReaderActivity::openClippings() {
     return;
   }
   startActivityForResult(std::move(list), [this](const ActivityResult& result) {
+    if (PRERENDER_BUILT) {
+      RenderLock lock;
+      pagePrerender.valid = false;  // a clipping may have been deleted from the list
+    }
     if (!result.isCancelled) {
       if (const auto* progress = std::get_if<ProgressChangeResult>(&result.data)) {
         applyProgressChange(*progress);
@@ -1592,6 +1603,7 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   if (isForwardTurn) {
     if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
       section->currentPage++;
+      prerenderTurnPending = true;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
@@ -1608,6 +1620,7 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   } else {
     if (section->currentPage > 0) {
       section->currentPage--;
+      prerenderTurnPending = true;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex > 0) {
@@ -1823,6 +1836,8 @@ void EpubReaderActivity::renderBook() {
 
   if (!section) {
     idlePrewarmOffset = 0;
+    // The layout signature does not cover every text setting (paragraph indent).
+    pagePrerender.valid = false;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
     section = std::unique_ptr<Section>(new Section(epub, currentSpineIndex, renderer));
@@ -2240,9 +2255,24 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
   } pxcSlotGuard;
 
+  // A page turn may land on the page prerendered during the previous turn's
+  // refresh; any other repaint drops it (see PagePrerender).
+  if (!std::exchange(prerenderTurnPending, false)) pagePrerender.valid = false;
+  const bool prerenderHit =
+      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+      pagePrerender.spine == currentSpineIndex && pagePrerender.page == section->currentPage &&
+      pagePrerender.pageCount == section->pageCount && pagePrerender.fontId == fontId &&
+      pagePrerender.marginLeft == orientedMarginLeft && pagePrerender.marginTop == orientedMarginTop &&
+      pagePrerender.layoutSignature ==
+          readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight)) &&
+      pagePrerender.orientation == static_cast<uint8_t>(renderer.getOrientation()) &&
+      pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
+  pagePrerender.valid = false;
+
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  // A prerendered page already has its glyphs drawn; only the status bar is new.
+  if (!prerenderHit) page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
@@ -2305,9 +2335,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     renderer.clearScreen();
   }
 
-  [[maybe_unused]] const bool drewClippingHighlights =
-      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  // On a prerender hit the highlights are already in the cached buffers. Should the
+  // gray pass below still have to redraw the page, it takes the separate plane passes.
+  [[maybe_unused]] bool drewClippingHighlights = prerenderHit;
+  if (prerenderHit) {
+    memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
+  } else {
+    drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  }
   renderStatusBar();
   const auto tBwRender = millis();
 
@@ -2401,7 +2437,29 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       msbPlaneBuf = internalMsb.get();
     }
 
-    if (lsbPlaneBuf) {
+    // Text pages: the waveform time is used to render the neighbouring page into the PSRAM
+    // planes, which keep their contents until the next render. The A4 driver runs the idle
+    // hook; the UC8179/UC8279 X4 drivers return while the waveform runs. SSD1677 does neither.
+    const bool prerenderBoard =
+        PRERENDER_BUILT && (BoardConfig::isEegoA4() || ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) &&
+                                                        (display.getController() == HalDisplay::Controller::UC8179 ||
+                                                         display.getController() == HalDisplay::Controller::UC8279)));
+    const bool prerenderNext = prerenderBoard && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
+                               section && !page->hasImages() && planeBytes == renderer.getBufferSize();
+    // The planes still hold this page from the previous turn's prerender.
+    const bool planesHoldPage = prerenderHit && prerenderNext;
+
+    if (planesHoldPage) {
+      // The status bar is always drawn fresh. Only the A4's planes include it.
+      if (BoardConfig::isEegoA4()) {
+        for (const bool lsbPlane : {true, false}) {
+          renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
+          renderer.beginStripTarget(lsbPlane ? lsbPlaneBuf : msbPlaneBuf, 0, gh);
+          renderStatusBar();
+          renderer.endStripTarget();
+        }
+      }
+    } else if (lsbPlaneBuf) {
 #ifdef BOARD_HAS_PSRAM
       // Images and EEGO A4 clipping highlights need separate plane passes.
       if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
@@ -2416,6 +2474,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         renderPlaneToBuffer(true, lsbPlaneBuf);
         if (msbPlaneBuf) renderPlaneToBuffer(false, msbPlaneBuf);
       }
+    }
+    if (lsbPlaneBuf) {
       const auto tGrayRender = millis();
 
       renderer.waitRefreshComplete();
@@ -2430,7 +2490,35 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       }
       const auto tGrayWrite = millis();
 
+      struct HookContext {
+        EpubReaderActivity* self;
+        int fontId, marginLeft, marginTop, direction;
+        uint8_t *lsb, *msb;
+        bool ran = false;
+        void prerender() {
+          ran = true;
+          self->prerenderAdjacentPage(fontId, marginLeft, marginTop, direction, lsb, msb);
+        }
+      } hookContext{this, fontId, orientedMarginLeft, orientedMarginTop, 1, lsbPlaneBuf, msbPlaneBuf};
+      if (prerenderNext) {
+        // The driver copied the planes; the page, the planes and the prerender's
+        // B/W buffer are free for the neighbouring page while the waveform runs.
+        renderer.setRenderMode(GfxRenderer::BW);
+        page.reset();
+        if (prerenderLastSpine == currentSpineIndex && section->currentPage < prerenderLastPage) {
+          hookContext.direction = -1;
+        }
+        prerenderLastSpine = currentSpineIndex;
+        prerenderLastPage = section->currentPage;
+        // A driver that blocks for the waveform runs the prerender from its idle hook.
+        display.setRefreshIdleHook([](void* ctx) { static_cast<HookContext*>(ctx)->prerender(); }, &hookContext);
+      }
       renderer.displayGrayBuffer();
+      if (prerenderNext) {
+        display.setRefreshIdleHook(nullptr, nullptr);
+        // A driver that returns while the waveform runs leaves that time to us.
+        if (!hookContext.ran && display.isRefreshPending()) hookContext.prerender();
+      }
       renderer.setRenderMode(GfxRenderer::BW);
       const auto tGrayDisplay = millis();
 
@@ -2438,10 +2526,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       const auto tEnd = millis();
 
       LOG_DBG("ERS",
-              "Page render (tiled async): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
-              "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums (planes buffered: %d)",
-              tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tGrayRender - tDisplay, tWait - tGrayRender,
-              tGrayWrite - tWait, tGrayDisplay - tGrayWrite, tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1);
+              "Page render (tiled async%s): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
+              "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums (planes buffered: %d, "
+              "next ready: %d)",
+              planesHoldPage ? ", prerendered" : "", tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender,
+              tGrayRender - tDisplay, tWait - tGrayRender, tGrayWrite - tWait, tGrayDisplay - tGrayWrite,
+              tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1, pagePrerender.valid ? 1 : 0);
     } else {
       auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
       renderer.waitRefreshComplete();
@@ -2543,6 +2633,81 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
 }
 
+bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
+  auto& pre = pagePrerender;
+  if (pre.bw && pre.planeBytes == planeBytes) return true;
+  pre.valid = false;
+  pre.bw = HalMemory::allocatePsram(planeBytes);
+  pre.planeBytes = pre.bw ? planeBytes : 0;
+  return static_cast<bool>(pre.bw);
+}
+
+// Runs while the page-turn waveform drives the panel (from the driver's idle hook, or
+// after a display call that returns early), so it draws only into the PSRAM planes and
+// never touches the display. lsb and msb are the reader's gray planes, which hold the
+// result until the next render.
+void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int marginLeft, const int marginTop,
+                                               const int direction, uint8_t* const lsb, uint8_t* const msb) {
+  auto& pre = pagePrerender;
+  pre.valid = false;
+  // A chapter that is still building shares its file with the build.
+  if (!section || section->isBuilding() || !lsb || !msb || ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP ||
+      ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    return;
+  }
+  const int target = section->currentPage + direction;
+  if (target < 0 || target >= static_cast<int>(section->pageCount)) return;
+  auto* fcm = renderer.getFontCacheManager();
+  if (!fcm) return;
+  const auto t0 = millis();
+  const auto p = section->loadPage(target);
+  if (!p || p->hasImages()) return;
+  // Allocated here, after the A4 driver has taken its own gray buffers for this
+  // page, so a short PSRAM never costs the page its gray levels.
+  if (!ensurePrerenderBuffer(renderer.getBufferSize())) return;
+
+  // The scope lives until the planes are drawn: ending it drops the warmed
+  // glyph cache, as it does in renderContents().
+  auto scope = fcm->createPrewarmScope();
+  p->render(renderer, fontId, marginLeft, marginTop);
+  // Glyphs that could not be cached may be missing from the planes.
+  if (!scope.endScanAndPrewarm()) return;
+
+  const int gh = renderer.getDisplayHeight();
+  const auto renderPlane = [&](const GfxRenderer::RenderMode mode, uint8_t* buf, const uint8_t background) {
+    renderer.setRenderMode(mode);
+    renderer.beginStripTarget(buf, 0, gh);
+    renderer.clearScreen(background);
+    // Gray planes carry the highlights only on the A4 (see renderGrayscalePass).
+    if (mode == GfxRenderer::BW || BoardConfig::isEegoA4()) {
+      drawClippingHighlights(*p, fontId, marginTop, marginLeft, target);
+    }
+    p->render(renderer, fontId, marginLeft, marginTop);
+    renderer.endStripTarget();
+  };
+  renderPlane(GfxRenderer::BW, pre.bw.get(), 0xFF);
+  renderPlane(GfxRenderer::GRAYSCALE_LSB, lsb, 0x00);
+  renderPlane(GfxRenderer::GRAYSCALE_MSB, msb, 0x00);
+  renderer.setRenderMode(GfxRenderer::BW);
+
+  pre.spine = currentSpineIndex;
+  pre.page = target;
+  pre.pageCount = section->pageCount;
+  pre.fontId = fontId;
+  pre.marginLeft = marginLeft;
+  pre.marginTop = marginTop;
+  pre.layoutSignature = readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
+  pre.orientation = static_cast<uint8_t>(renderer.getOrientation());
+  pre.valid = true;
+  // The adjacent page's glyphs are now cached, so the idle prewarm starts one
+  // page further on in the same direction.
+  idlePrewarmSpine = currentSpineIndex;
+  idlePrewarmPage = section->currentPage;
+  idlePrewarmBackward = direction < 0;
+  idlePrewarmOffset = 1;
+  LOG_DBG("ERS", "Prerendered page %d in %lums", target, millis() - t0);
+}
+
 int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int y) const {
   int top, right, bottom, left;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
@@ -2578,10 +2743,10 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
 }
 
 bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int fontId, const int orientedMarginTop,
-                                                const int orientedMarginLeft) const {
-  if (!section || !CLIPPINGS.hasClippings() || section->currentPage < 0 || section->currentPage >= section->pageCount) {
-    return false;
-  }
+                                                const int orientedMarginLeft, const int pageIndex) const {
+  if (!section || !CLIPPINGS.hasClippings()) return false;
+  const int pageNumber = pageIndex >= 0 ? pageIndex : section->currentPage;
+  if (pageNumber < 0 || pageNumber >= section->pageCount) return false;
 
   size_t chapterClippings = 0;
   for (size_t i = 0; i < CLIPPINGS.clippingCount(); ++i) {
@@ -2591,7 +2756,7 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
 
   const auto started = millis();
   size_t highlightedWords = 0;
-  const uint16_t currentPage = static_cast<uint16_t>(section->currentPage);
+  const uint16_t currentPage = static_cast<uint16_t>(pageNumber);
   const uint32_t layoutSignature =
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
   const auto isHighlighted = [&](const uint16_t wordIndex, const TextBlock::SourceRange range) {
