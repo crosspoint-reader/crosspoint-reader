@@ -26,22 +26,6 @@ TEST(EdgeLightLevel, UpRaisesAndDownLowers) {
   EXPECT_EQ(edge_light_level::target(90, -480, HEIGHT), 100);
 }
 
-TEST(EdgeLightLevel, OneBrightnessSlideReachesOff) {
-  // No stop at the lowest level: a long slide down asks for "off".
-  EXPECT_EQ(edge_light_level::brightnessTarget(100, 480, HEIGHT, true), 0);
-  EXPECT_EQ(edge_light_level::brightnessTarget(40, 480, HEIGHT, true), 0);
-  // From the lowest level the shortest slide down is enough.
-  EXPECT_EQ(edge_light_level::brightnessTarget(1, 60, HEIGHT, true), 0);
-  // Sliding back up in the same touch asks for a level again.
-  EXPECT_GE(edge_light_level::brightnessTarget(1, -60, HEIGHT, true), 2);
-}
-
-TEST(EdgeLightLevel, SlideSwitchOwnedLightStopsAtLowestLevel) {
-  EXPECT_EQ(edge_light_level::brightnessTarget(100, 480, HEIGHT, false), 1);
-  EXPECT_EQ(edge_light_level::brightnessTarget(1, 60, HEIGHT, false), 1);
-  EXPECT_EQ(edge_light_level::brightnessTarget(50, -480, HEIGHT, false), 100);
-}
-
 TEST(EdgeLightLevel, SmallScreensKeepAUsableRange) {
   EXPECT_EQ(edge_light_level::bandWidth(480), 38);
   EXPECT_EQ(edge_light_level::bandWidth(200), 32);

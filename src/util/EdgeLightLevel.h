@@ -28,12 +28,4 @@ inline int target(const int initialLevel, const int dy, const int screenHeight) 
   return std::clamp(initialLevel + (dy < 0 ? change : -change), 0, 100);
 }
 
-// Brightness a slide asks for. Brightness runs 1-100 with a separate on/off
-// state: 0 means "switch the light off". A slide that may not switch the
-// light stops at the lowest level instead.
-inline int brightnessTarget(const int initialLevel, const int dy, const int screenHeight, const bool canSwitch) {
-  const int level = target(initialLevel, dy, screenHeight);
-  return canSwitch ? level : std::max(1, level);
-}
-
 }  // namespace edge_light_level

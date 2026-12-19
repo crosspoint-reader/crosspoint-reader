@@ -13,19 +13,14 @@
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "util/EdgeLightLevel.h"
-#include "util/SlideSwitch.h"
 
-void EdgeLightSlide::finish(const bool lightIsFinal) {
+void EdgeLightSlide::finish() {
   if (active) {
-    // On a lift the light is final, so a toggle made during the slide wins.
-    // Sleep switches the light off before it cancels the slide, so that path
-    // saves the state the slide chose.
-    const uint8_t on = (lightIsFinal ? Frontlight.isOn() : lightOn) ? 1 : 0;
-    if (SETTINGS.frontlightBrightness != Frontlight.brightness() || SETTINGS.frontlightWarmth != Frontlight.warmth() ||
-        (lightOnChanged && SETTINGS.frontlightOn != on)) {
-      SETTINGS.frontlightBrightness = Frontlight.brightness();
-      SETTINGS.frontlightWarmth = Frontlight.warmth();
-      if (lightOnChanged) SETTINGS.frontlightOn = on;
+    // Only the level this slide controls: the other may have a newer saved value.
+    uint8_t& saved = left ? SETTINGS.frontlightBrightness : SETTINGS.frontlightWarmth;
+    const uint8_t level = left ? Frontlight.brightness() : Frontlight.warmth();
+    if (saved != level) {
+      saved = level;
       SETTINGS.saveToFile();
     }
   }
@@ -37,7 +32,7 @@ void EdgeLightSlide::cancel(const MappedInputManager& mappedInput) {
   mappedInput.setTouchView(MappedInputManager::TouchView::Live);
   if (!tracking) return;
   if (active) mappedInput.suppressTouchContact();  // the next screen must not see the rest of the contact
-  finish(false);
+  finish();
   *this = {};
 }
 
@@ -50,7 +45,7 @@ void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRend
   int y = 0;
   if (!mappedInput.isScreenTouchHeld(x, y)) {
     if (active) mappedInput.suppressTouchContact();  // the lift is neither a tap nor a swipe
-    finish(true);
+    finish();
     *this = {};
     return;
   }
@@ -66,70 +61,38 @@ void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRend
     return;
   }
   if (!eligible) return;
-  if (left ? x >= band : x < width - band) {
-    // Drifting inward ends the slide at its last level. The rest of the
-    // contact stays suppressed if the slide had already taken it.
+  const bool driftedInward = left ? x >= band : x < width - band;
+  if (driftedInward || (active && !Frontlight.isOn())) {
+    // Drifting inward, or another control switching the light off, ends the
+    // slide at its last level. The rest of the contact stays suppressed if the
+    // slide had already taken it.
     if (active) mappedInput.suppressTouchContact();
-    finish(true);
+    finish();
     return;
   }
   const int dx = x - startX;
   const int dy = y - startY;
-  // The slide leaves on/off alone while the slide switch owns it.
-  const bool canSwitch = !slideSwitchOwnsLight();
   bool tookOver = false;
   if (!active) {
     if (std::abs(dy) < edge_light_level::minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) {
       return;
     }
-    // With the light off, only a brightness slide up does something: it switches the light on.
-    const bool usable =
-        left ? (Frontlight.isOn() || (canSwitch && dy < 0)) : (Frontlight.isOn() && Frontlight.hasColorTemperature());
-    if (!usable) {
+    if (!Frontlight.isOn() || (!left && !Frontlight.hasColorTemperature())) {
       eligible = false;
       return;
     }
     active = true;
     tookOver = true;
-    lightOn = Frontlight.isOn();
-    initialValue = left ? std::max<int>(1, Frontlight.brightness()) : Frontlight.warmth();
+    initialValue = left ? Frontlight.brightness() : Frontlight.warmth();
     haptic_feedback::touchAction();
   }
-  // A toggle made elsewhere has saved its own state: for the rest of the
-  // contact the slide leaves on/off alone.
-  if (Frontlight.isOn() != lightOn) {
-    lightOn = Frontlight.isOn();
-    lightOnChanged = false;
-    switchReleased = true;
-  }
-  if (!left) {
-    const int target = edge_light_level::target(initialValue, dy, height);
-    if (target != Frontlight.warmth()) Frontlight.setWarmth(static_cast<uint8_t>(target));
-  } else {
-    // Sliding below the lowest level switches the light off; sliding back up
-    // in the same contact switches it on again.
-    const bool maySwitch = canSwitch && !switchReleased;
-    const int target = edge_light_level::brightnessTarget(initialValue, dy, height, maySwitch);
-    if (target <= 0) {
-      if (Frontlight.isOn()) {
-        Frontlight.setBrightness(1);
-        Frontlight.setOn(false);
-        turnedOff = true;
-        lightOnChanged = true;
-        lightOn = false;
-      }
-    } else {
-      // Only a slide that starts with the light off, or switched it off itself, switches it on.
-      // A toggle made elsewhere during the slide stays.
-      const bool turnOn = maySwitch && !Frontlight.isOn() && (turnedOff || tookOver);
-      if (target != Frontlight.brightness()) Frontlight.setBrightness(static_cast<uint8_t>(target));
-      if (turnOn) {
-        Frontlight.setOn(true);
-        turnedOff = false;
-        lightOnChanged = true;
-        lightOn = true;
-      }
-    }
+  const int target = edge_light_level::target(initialValue, dy, height);
+  if (left) {
+    // The lowest level is 1%, as in the light panel.
+    const int level = std::max(1, target);
+    if (level != Frontlight.brightness()) Frontlight.setBrightness(static_cast<uint8_t>(level));
+  } else if (target != Frontlight.warmth()) {
+    Frontlight.setWarmth(static_cast<uint8_t>(target));
   }
   mappedInput.setTouchView(tookOver ? MappedInputManager::TouchView::Released : MappedInputManager::TouchView::Hidden);
 }

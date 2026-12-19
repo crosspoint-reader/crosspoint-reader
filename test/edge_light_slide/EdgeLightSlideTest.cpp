@@ -3,7 +3,6 @@
 #include <HalFrontlight.h>
 #include <MappedInputManager.h>
 #include <gtest/gtest.h>
-#include <util/SlideSwitch.h>
 
 #include "util/EdgeLightSlide.h"
 
@@ -16,7 +15,7 @@ using TouchView = MappedInputManager::TouchView;
 constexpr int LEFT_X = 10;
 constexpr int RIGHT_X = 470;
 constexpr int START_Y = 400;
-constexpr int BOTTOM_Y = 780;  // far enough down to ask for "off" from any level
+constexpr int BOTTOM_Y = 780;  // far enough down to reach the lowest level from any level
 constexpr int TOP_Y = 200;
 
 class EdgeLightSlideTest : public ::testing::Test {
@@ -24,7 +23,6 @@ class EdgeLightSlideTest : public ::testing::Test {
   void SetUp() override {
     Frontlight = {};
     SETTINGS = {};
-    testSlideSwitchOwnsLight = false;
   }
 
   // One input frame with the finger at (x, y); returns what the activity sees.
@@ -68,41 +66,6 @@ TEST_F(EdgeLightSlideTest, BrightnessFollowsTheFingerAndIsSavedOnceOnLift) {
   EXPECT_EQ(SETTINGS.saves, 1);
 }
 
-TEST_F(EdgeLightSlideTest, SlidingDownSwitchesOffAndBackUpSwitchesOn) {
-  touch(LEFT_X, START_Y);
-  touch(LEFT_X, BOTTOM_Y);
-  EXPECT_FALSE(Frontlight.isOn());
-  EXPECT_EQ(Frontlight.brightness(), 1);
-  touch(LEFT_X, START_Y - 100);
-  EXPECT_TRUE(Frontlight.isOn());
-  touch(LEFT_X, BOTTOM_Y);
-  EXPECT_FALSE(Frontlight.isOn());
-
-  lift();
-  EXPECT_EQ(SETTINGS.frontlightOn, 0);
-}
-
-TEST_F(EdgeLightSlideTest, WithTheLightOffOnlyASlideUpOnTheLeftEdgeIsTaken) {
-  Frontlight.setOn(false);
-  SETTINGS.frontlightOn = 0;
-
-  touch(RIGHT_X, START_Y);
-  EXPECT_EQ(touch(RIGHT_X, TOP_Y), TouchView::Live);
-  EXPECT_EQ(Frontlight.warmth(), 50);
-  lift();
-
-  touch(LEFT_X, START_Y);
-  EXPECT_EQ(touch(LEFT_X, BOTTOM_Y), TouchView::Live);
-  lift();
-  EXPECT_FALSE(Frontlight.isOn());
-
-  touch(LEFT_X, START_Y);
-  EXPECT_EQ(touch(LEFT_X, TOP_Y), TouchView::Released);
-  EXPECT_TRUE(Frontlight.isOn());
-  lift();
-  EXPECT_EQ(SETTINGS.frontlightOn, 1);
-}
-
 TEST_F(EdgeLightSlideTest, WarmthFollowsTheFingerOnTheRightEdge) {
   touch(RIGHT_X, START_Y);
   EXPECT_EQ(touch(RIGHT_X, TOP_Y), TouchView::Released);
@@ -112,68 +75,64 @@ TEST_F(EdgeLightSlideTest, WarmthFollowsTheFingerOnTheRightEdge) {
   EXPECT_EQ(SETTINGS.frontlightWarmth, Frontlight.warmth());
 }
 
-// A button toggles the light before the slide has switched anything.
-TEST_F(EdgeLightSlideTest, ButtonToggleBeforeTheSlideSwitchesStays) {
-  touch(LEFT_X, START_Y);
-  touch(LEFT_X, START_Y + 100);
-  ASSERT_TRUE(Frontlight.isOn());
-
-  buttonToggle();  // off
-  touch(LEFT_X, START_Y - 100);
-  EXPECT_FALSE(Frontlight.isOn());  // sliding up does not switch it back on
-
-  touch(LEFT_X, BOTTOM_Y);
-  buttonToggle();  // on, with the finger at the bottom
-  touch(LEFT_X, BOTTOM_Y);
-  EXPECT_TRUE(Frontlight.isOn());         // the slide does not switch it off again
-  EXPECT_EQ(Frontlight.brightness(), 1);  // it stops at the lowest level instead
-
-  lift();
-  EXPECT_EQ(SETTINGS.frontlightOn, 1);
-}
-
-// A button toggles the light after the slide switched it off.
-TEST_F(EdgeLightSlideTest, ButtonToggleAfterTheSlideSwitchedOffStays) {
-  touch(LEFT_X, START_Y);
-  touch(LEFT_X, BOTTOM_Y);
-  ASSERT_FALSE(Frontlight.isOn());
-
-  buttonToggle();  // on
-  touch(LEFT_X, BOTTOM_Y);
-  EXPECT_TRUE(Frontlight.isOn());
-
-  buttonToggle();  // off again
-  touch(LEFT_X, START_Y - 100);
-  EXPECT_FALSE(Frontlight.isOn());  // sliding up does not switch it back on
-
-  lift();
-  EXPECT_FALSE(Frontlight.isOn());
-  EXPECT_EQ(SETTINGS.frontlightOn, 0);
-}
-
-// A cancelled slide (screen change) must not save its own on/off choice over the button's.
-TEST_F(EdgeLightSlideTest, CancelAfterAButtonToggleKeepsTheButtonState) {
-  Frontlight.setOn(false);
-  SETTINGS.frontlightOn = 0;
-  touch(LEFT_X, START_Y);
-  touch(LEFT_X, TOP_Y);
-  ASSERT_TRUE(Frontlight.isOn());
-
-  buttonToggle();  // off
-  touch(LEFT_X, TOP_Y);
-  slide.cancel(input);
-  EXPECT_EQ(SETTINGS.frontlightOn, 0);
-  EXPECT_EQ(input.view, TouchView::Live);
-}
-
-TEST_F(EdgeLightSlideTest, SlideSwitchKeepsOnOffAndTheSlideStopsAtTheLowestLevel) {
-  testSlideSwitchOwnsLight = true;
+TEST_F(EdgeLightSlideTest, BrightnessStopsAtOneAndTheLightStaysOn) {
   touch(LEFT_X, START_Y);
   touch(LEFT_X, BOTTOM_Y);
   EXPECT_TRUE(Frontlight.isOn());
   EXPECT_EQ(Frontlight.brightness(), 1);
   lift();
+  EXPECT_EQ(SETTINGS.frontlightBrightness, 1);
   EXPECT_EQ(SETTINGS.frontlightOn, 1);
+}
+
+TEST_F(EdgeLightSlideTest, WithTheLightOffNoSlideIsTaken) {
+  Frontlight.setOn(false);
+  for (const int x : {LEFT_X, RIGHT_X}) {
+    touch(x, START_Y);
+    EXPECT_EQ(touch(x, TOP_Y), TouchView::Live);
+    lift();
+  }
+  EXPECT_FALSE(Frontlight.isOn());
+  EXPECT_EQ(Frontlight.brightness(), 50);
+  EXPECT_EQ(Frontlight.warmth(), 50);
+  EXPECT_EQ(SETTINGS.saves, 0);
+}
+
+TEST_F(EdgeLightSlideTest, SwitchingTheLightOffEndsTheSlideAtItsLastLevel) {
+  touch(LEFT_X, START_Y);
+  touch(LEFT_X, START_Y + 100);
+  const auto level = Frontlight.brightness();
+  buttonToggle();  // off
+  EXPECT_EQ(touch(LEFT_X, TOP_Y), TouchView::Live);
+  EXPECT_EQ(input.suppressed, 1);
+  EXPECT_EQ(SETTINGS.frontlightBrightness, level);
+
+  buttonToggle();  // on again, with the finger still down
+  touch(LEFT_X, TOP_Y);
+  EXPECT_EQ(Frontlight.brightness(), level);
+  EXPECT_EQ(SETTINGS.frontlightOn, 1);
+}
+
+// Sleep switches the light off and then cancels the slide.
+TEST_F(EdgeLightSlideTest, CancelSavesTheLevelAndLeavesOnOffAlone) {
+  touch(LEFT_X, START_Y);
+  touch(LEFT_X, TOP_Y);
+  const auto level = Frontlight.brightness();
+  Frontlight.setOn(false);
+  slide.cancel(input);
+  EXPECT_EQ(SETTINGS.frontlightBrightness, level);
+  EXPECT_EQ(SETTINGS.frontlightOn, 1);
+  EXPECT_EQ(input.suppressed, 1);
+  EXPECT_EQ(input.view, TouchView::Live);
+}
+
+TEST_F(EdgeLightSlideTest, ASlideSavesOnlyTheLevelItControls) {
+  SETTINGS.frontlightBrightness = 80;  // saved from the web page, not applied yet
+  touch(RIGHT_X, START_Y);
+  touch(RIGHT_X, TOP_Y);
+  lift();
+  EXPECT_EQ(SETTINGS.frontlightWarmth, Frontlight.warmth());
+  EXPECT_EQ(SETTINGS.frontlightBrightness, 80);
 }
 
 TEST_F(EdgeLightSlideTest, DriftingInwardEndsTheSlideAndSuppressesTheContact) {
