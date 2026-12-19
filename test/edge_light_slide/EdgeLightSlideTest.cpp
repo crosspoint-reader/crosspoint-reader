@@ -9,6 +9,8 @@
 
 namespace {
 
+using TouchView = MappedInputManager::TouchView;
+
 // Screen is 480x800: the edge bands are 38 px wide, a slide needs 60 px of travel,
 // and 480 px of travel covers the whole range.
 constexpr int LEFT_X = 10;
@@ -25,16 +27,18 @@ class EdgeLightSlideTest : public ::testing::Test {
     testSlideSwitchOwnsLight = false;
   }
 
-  // One input frame with the finger at (x, y).
-  EdgeLightSlide::State touch(const int x, const int y) {
+  // One input frame with the finger at (x, y); returns what the activity sees.
+  TouchView touch(const int x, const int y) {
     input.down = true;
     input.touchX = x;
     input.touchY = y;
-    return slide.update(input, renderer);
+    slide.update(input, renderer);
+    return input.view;
   }
-  EdgeLightSlide::State lift() {
+  TouchView lift() {
     input.down = false;
-    return slide.update(input, renderer);
+    slide.update(input, renderer);
+    return input.view;
   }
   // What a power or home button action does: it switches the light and saves.
   void buttonToggle() {
@@ -48,20 +52,19 @@ class EdgeLightSlideTest : public ::testing::Test {
 };
 
 TEST_F(EdgeLightSlideTest, BrightnessFollowsTheFingerAndIsSavedOnceOnLift) {
-  EXPECT_EQ(touch(LEFT_X, START_Y), EdgeLightSlide::State::Idle);
-  EXPECT_EQ(touch(LEFT_X, START_Y - 30), EdgeLightSlide::State::Idle);  // too short to be a slide
-  EXPECT_EQ(touch(LEFT_X, TOP_Y), EdgeLightSlide::State::TookOver);
-  EXPECT_TRUE(input.takenOver);
+  EXPECT_EQ(touch(LEFT_X, START_Y), TouchView::Live);
+  EXPECT_EQ(touch(LEFT_X, START_Y - 30), TouchView::Live);  // too short to be a slide
+  EXPECT_EQ(touch(LEFT_X, TOP_Y), TouchView::Released);
   EXPECT_GT(Frontlight.brightness(), 50);
-  EXPECT_EQ(touch(LEFT_X, TOP_Y), EdgeLightSlide::State::Active);
+  EXPECT_EQ(touch(LEFT_X, TOP_Y), TouchView::Hidden);
   EXPECT_EQ(SETTINGS.saves, 0);
 
-  EXPECT_EQ(lift(), EdgeLightSlide::State::Active);
+  EXPECT_EQ(lift(), TouchView::Live);
   EXPECT_EQ(input.suppressed, 1);  // the lift is neither a tap nor a swipe
   EXPECT_EQ(SETTINGS.saves, 1);
   EXPECT_EQ(SETTINGS.frontlightBrightness, Frontlight.brightness());
   EXPECT_EQ(SETTINGS.frontlightOn, 1);
-  EXPECT_EQ(lift(), EdgeLightSlide::State::Idle);
+  EXPECT_EQ(lift(), TouchView::Live);
   EXPECT_EQ(SETTINGS.saves, 1);
 }
 
@@ -84,17 +87,17 @@ TEST_F(EdgeLightSlideTest, WithTheLightOffOnlyASlideUpOnTheLeftEdgeIsTaken) {
   SETTINGS.frontlightOn = 0;
 
   touch(RIGHT_X, START_Y);
-  EXPECT_EQ(touch(RIGHT_X, TOP_Y), EdgeLightSlide::State::Idle);
+  EXPECT_EQ(touch(RIGHT_X, TOP_Y), TouchView::Live);
   EXPECT_EQ(Frontlight.warmth(), 50);
   lift();
 
   touch(LEFT_X, START_Y);
-  EXPECT_EQ(touch(LEFT_X, BOTTOM_Y), EdgeLightSlide::State::Idle);
+  EXPECT_EQ(touch(LEFT_X, BOTTOM_Y), TouchView::Live);
   lift();
   EXPECT_FALSE(Frontlight.isOn());
 
   touch(LEFT_X, START_Y);
-  EXPECT_EQ(touch(LEFT_X, TOP_Y), EdgeLightSlide::State::TookOver);
+  EXPECT_EQ(touch(LEFT_X, TOP_Y), TouchView::Released);
   EXPECT_TRUE(Frontlight.isOn());
   lift();
   EXPECT_EQ(SETTINGS.frontlightOn, 1);
@@ -102,7 +105,7 @@ TEST_F(EdgeLightSlideTest, WithTheLightOffOnlyASlideUpOnTheLeftEdgeIsTaken) {
 
 TEST_F(EdgeLightSlideTest, WarmthFollowsTheFingerOnTheRightEdge) {
   touch(RIGHT_X, START_Y);
-  EXPECT_EQ(touch(RIGHT_X, TOP_Y), EdgeLightSlide::State::TookOver);
+  EXPECT_EQ(touch(RIGHT_X, TOP_Y), TouchView::Released);
   EXPECT_GT(Frontlight.warmth(), 50);
   EXPECT_EQ(Frontlight.brightness(), 50);
   lift();
@@ -160,7 +163,7 @@ TEST_F(EdgeLightSlideTest, CancelAfterAButtonToggleKeepsTheButtonState) {
   touch(LEFT_X, TOP_Y);
   slide.cancel(input);
   EXPECT_EQ(SETTINGS.frontlightOn, 0);
-  EXPECT_FALSE(input.takenOver);
+  EXPECT_EQ(input.view, TouchView::Live);
 }
 
 TEST_F(EdgeLightSlideTest, SlideSwitchKeepsOnOffAndTheSlideStopsAtTheLowestLevel) {
@@ -177,10 +180,10 @@ TEST_F(EdgeLightSlideTest, DriftingInwardEndsTheSlideAndSuppressesTheContact) {
   touch(LEFT_X, START_Y);
   touch(LEFT_X, TOP_Y);
   const auto level = Frontlight.brightness();
-  EXPECT_EQ(touch(200, TOP_Y), EdgeLightSlide::State::Active);
+  EXPECT_EQ(touch(200, TOP_Y), TouchView::Live);
   EXPECT_EQ(input.suppressed, 1);
   EXPECT_EQ(SETTINGS.frontlightBrightness, level);
-  EXPECT_EQ(touch(200, START_Y), EdgeLightSlide::State::Idle);
+  EXPECT_EQ(touch(200, START_Y), TouchView::Live);
   EXPECT_EQ(Frontlight.brightness(), level);
 }
 

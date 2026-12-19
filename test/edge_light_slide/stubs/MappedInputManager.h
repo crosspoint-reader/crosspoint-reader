@@ -2,10 +2,12 @@
 
 class MappedInputManager {
  public:
+  enum class TouchView { Live, Released, Hidden };
+
   bool down = false;
   int touchX = 0;
   int touchY = 0;
-  mutable bool takenOver = false;
+  mutable TouchView view = TouchView::Live;
   mutable int suppressed = 0;
 
   bool isScreenTouchHeld(int& x, int& y) const {
@@ -14,5 +16,5 @@ class MappedInputManager {
     return down;
   }
   void suppressTouchContact() const { ++suppressed; }
-  void setTouchTakenOver(const bool value) const { takenOver = value; }
+  void setTouchView(const TouchView value) const { view = value; }
 };

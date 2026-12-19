@@ -111,14 +111,14 @@ One exception to "always go through a host": `KeyboardEntryActivity` drives the 
 
 ## Global gestures: do not reimplement these
 
-Four gestures are handled once, for every screen. Activities must not add their own edge-swipe handling:
+Four gestures are handled once, outside the activities. Activities must not add their own edge-swipe handling:
 
 | Gesture | Trigger | Where it is handled |
 |---|---|---|
 | Back | Right-swipe starting in the left 25% of the screen | Folded into `Button::Back`, so the existing `wasPressed(Button::Back)` in your activity already fires |
 | Home | Up-swipe starting in the bottom 14% | `ActivityManager::loop()`; pops to Home (activities can override via `handleHomeGesture()`) |
 | Menu | Down-swipe starting in the top 14% | Activities that have a menu check `wasMenuGesture()` themselves (the reader does this) |
-| Frontlight level | Vertical slide inside the left or right 8%, starting outside the top and bottom 14% (devices with a frontlight) | `ActivityManager::loop()` through `EdgeLightSlide`; screens with their own edge drags, or whose loop must keep running (network transfers), are excluded by name in `allowsEdgeLightSlide()`; add a new one there |
+| Frontlight level | Vertical slide inside the left or right 8%, starting outside the top and bottom 14% (reading screens, on devices with a frontlight) | `ActivityManager::loop()` through `EdgeLightSlide`; the activity keeps running and sees the contact as released. It runs only where `isReaderActivity()` is true; a reading screen with its own edge drags must be excluded by name in `ActivityManager::loop()`, like `ClipSelection` |
 
 Because the back gesture arrives as `Button::Back`, most button-era activities gain back-swipe support with zero changes.
 

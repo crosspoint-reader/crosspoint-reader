@@ -34,28 +34,25 @@ void EdgeLightSlide::finish(const bool lightIsFinal) {
 }
 
 void EdgeLightSlide::cancel(const MappedInputManager& mappedInput) {
-  mappedInput.setTouchTakenOver(false);
+  mappedInput.setTouchView(MappedInputManager::TouchView::Live);
   if (!tracking) return;
   if (active) mappedInput.suppressTouchContact();  // the next screen must not see the rest of the contact
   finish(false);
   *this = {};
 }
 
-EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRenderer& renderer) {
-  mappedInput.setTouchTakenOver(false);
+void EdgeLightSlide::update(const MappedInputManager& mappedInput, const GfxRenderer& renderer) {
+  mappedInput.setTouchView(MappedInputManager::TouchView::Live);
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int band = edge_light_level::bandWidth(width);
   int x = 0;
   int y = 0;
   if (!mappedInput.isScreenTouchHeld(x, y)) {
-    const bool wasActive = active;
-    if (wasActive) {
-      mappedInput.suppressTouchContact();  // the lift is neither a tap nor a swipe
-      finish(true);
-    }
+    if (active) mappedInput.suppressTouchContact();  // the lift is neither a tap nor a swipe
+    finish(true);
     *this = {};
-    return wasActive ? State::Active : State::Idle;
+    return;
   }
   if (!tracking) {
     *this = {};
@@ -66,16 +63,15 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
     eligible = (left || x >= width - band) && y > edgeZone && y < height - edgeZone;
     startX = x;
     startY = y;
-    return State::Idle;
+    return;
   }
-  if (!eligible) return State::Idle;
+  if (!eligible) return;
   if (left ? x >= band : x < width - band) {
     // Drifting inward ends the slide at its last level. The rest of the
     // contact stays suppressed if the slide had already taken it.
-    const bool wasActive = active;
+    if (active) mappedInput.suppressTouchContact();
     finish(true);
-    if (wasActive) mappedInput.suppressTouchContact();
-    return wasActive ? State::Active : State::Idle;
+    return;
   }
   const int dx = x - startX;
   const int dy = y - startY;
@@ -84,14 +80,14 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
   bool tookOver = false;
   if (!active) {
     if (std::abs(dy) < edge_light_level::minimumTravel(height) || std::abs(dy) * 2 < std::abs(dx) * 3) {
-      return State::Idle;
+      return;
     }
     // With the light off, only a brightness slide up does something: it switches the light on.
     const bool usable =
         left ? (Frontlight.isOn() || (canSwitch && dy < 0)) : (Frontlight.isOn() && Frontlight.hasColorTemperature());
     if (!usable) {
       eligible = false;
-      return State::Idle;
+      return;
     }
     active = true;
     tookOver = true;
@@ -135,9 +131,7 @@ EdgeLightSlide::State EdgeLightSlide::update(const MappedInputManager& mappedInp
       }
     }
   }
-  if (!tookOver) return State::Active;
-  mappedInput.setTouchTakenOver(true);
-  return State::TookOver;
+  mappedInput.setTouchView(tookOver ? MappedInputManager::TouchView::Released : MappedInputManager::TouchView::Hidden);
 }
 
 #endif

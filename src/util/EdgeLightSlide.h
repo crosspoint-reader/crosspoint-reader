@@ -14,14 +14,8 @@ class MappedInputManager;
 // level follows the finger: up raises it, down lowers it.
 class EdgeLightSlide {
  public:
-  enum class State : uint8_t {
-    Idle,      // the contact, if any, belongs to the activity
-    TookOver,  // this frame the slide took the contact; the activity sees it released
-    Active,    // the slide owns the contact; skip the activity's input
-  };
-
-  // Call once per input frame.
-  State update(const MappedInputManager& mappedInput, const GfxRenderer& renderer);
+  // Call once per input frame, before the activity reads the touch.
+  void update(const MappedInputManager& mappedInput, const GfxRenderer& renderer);
   // Ends a slide in progress and keeps the level it reached.
   void cancel(const MappedInputManager& mappedInput);
 

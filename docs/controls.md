@@ -12,7 +12,8 @@ options depend on the device.
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
-and, where the light has a warmth control, along the right edge set the warmth
+while reading and, where the light has a warmth control, along the right edge
+set the warmth
 while the light is on.
 Start the slide away from the top and bottom of the screen. Sliding down past
 the lowest brightness switches the light off, and sliding up switches it back

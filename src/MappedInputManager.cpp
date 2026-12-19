@@ -313,7 +313,7 @@ bool MappedInputManager::isScreenTouchHeld(int& x, int& y) const {
   float nx = 0.0f;
   float ny = 0.0f;
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
-  if (touchTakenOver) return false;
+  if (touchView != TouchView::Live) return false;
 #endif
   if (!gpio.isTouchHeldAt(nx, ny)) return false;
   renderer.tapToLogical(nx, ny, x, y);
@@ -322,7 +322,7 @@ bool MappedInputManager::isScreenTouchHeld(int& x, int& y) const {
 
 bool MappedInputManager::wasScreenTouchReleased() const {
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
-  if (touchTakenOver) return true;
+  if (touchView != TouchView::Live) return touchView == TouchView::Released;
 #endif
   return gpio.wasTouchReleased();
 }
