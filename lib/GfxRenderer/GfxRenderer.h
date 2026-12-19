@@ -76,7 +76,8 @@ class GfxRenderer {
   const HiResIcon* hiResIcon(const uint8_t* bits, int size) const;
 #endif
 #if CROSSPOINT_UI_SCALE
-  mutable bool uiScaleActive_ = false;
+  // Per task: input measures the screen while the render task is in a PhysicalScope.
+  static inline thread_local bool uiScaleActive_ = uiScale_ != 1.0f;
 #else
   static constexpr bool uiScaleActive_ = false;
 #endif
@@ -443,28 +444,27 @@ class GfxRenderer {
   static float uiScale() { return uiScale_; }
   // Converts a rect in the caller's units to physical pixels (unchanged when
   // no UI scale is active).
-  // A scaled board changes uiScaleActive_ per instance.
+  // A scaled board changes uiScaleActive_ at run time.
   // cppcheck-suppress functionStatic
   void physicalRect(int& x, int& y, int& width, int& height) const {
     if (uiScaleActive_) spRect(x, y, width, height);
   }
-  // While alive, drawing calls take and return physical pixels. Scaled public
+  // While alive, this task's drawing calls take and return physical pixels. Scaled public
   // calls use it so their implementation is not scaled again; callers use it
   // for content that already is panel pixels: book images, XTC pages, sleep
   // and BMP images.
   struct PhysicalScope {
 #if CROSSPOINT_UI_SCALE
-    const GfxRenderer& renderer;
-    bool previous;
-    explicit PhysicalScope(const GfxRenderer& r) : renderer(r), previous(r.uiScaleActive_) { r.uiScaleActive_ = false; }
-    ~PhysicalScope() { renderer.uiScaleActive_ = previous; }
+    const bool previous = uiScaleActive_;
+    explicit PhysicalScope(const GfxRenderer&) { uiScaleActive_ = false; }
+    ~PhysicalScope() { uiScaleActive_ = previous; }
 #else
     explicit PhysicalScope(const GfxRenderer&) {}
 #endif
   };
   // A bitmap's size in the caller's units: its pixels are physical, so under
   // UI scale it covers fewer logical units.
-  // A scaled board changes uiScaleActive_ per instance.
+  // A scaled board changes uiScaleActive_ at run time.
   // cppcheck-suppress functionStatic
   int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
   // cppcheck-suppress functionStatic

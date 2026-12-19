@@ -211,9 +211,6 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 }
 
 void GfxRenderer::begin() {
-#if CROSSPOINT_UI_SCALE
-  uiScaleActive_ = uiScale_ != 1.0f;
-#endif
   frameBuffer = display.getFrameBuffer();
   if (!frameBuffer) {
     LOG_ERR("GFX", "!! No framebuffer");
