@@ -603,7 +603,10 @@ void KeyboardEntryActivity::loop() {
         // character also flashes the key it came from. A frame countdown
         // would clear it before a fast second tap's repaint ever paints (see
         // the header note); the hold is on a wall clock, cleared in loop().
-        interactions.setFlash(result.event.action, result.event.value);
+        syncSelectionToValue(result.event.value);
+        // Shift may have released, which gives the same key its lowercase value.
+        const fui::KeyboardKey* key = selectedKey();
+        interactions.setFlash(result.event.action, key ? key->value : result.event.value);
         flashArmed = true;
         flashArmedAt = millis();
 #endif
