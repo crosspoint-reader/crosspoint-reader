@@ -40,24 +40,36 @@ inline uint8_t pickVersion(const size_t byteLength) {
 
 inline bool isChunkWhitespace(const char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
 
+inline bool isHorizontalSpace(const char c) { return c == ' ' || c == '\t'; }
+
 inline std::vector<ChunkSpan> splitChunks(const std::string_view text, const size_t maxBytes = MAX_QR_CHUNK_BYTES) {
   std::vector<ChunkSpan> chunks;
   if (text.empty() || maxBytes == 0) return chunks;
 
-  chunks.reserve((text.size() + maxBytes - 1) / maxBytes);
   size_t pos = 0;
-  const size_t total = text.size();
+  size_t end = text.size();
+  while (pos < end && isChunkWhitespace(text[pos])) {
+    ++pos;
+  }
+  while (end > pos && isChunkWhitespace(text[end - 1])) {
+    --end;
+  }
+  if (pos >= end) return chunks;
 
-  while (pos < total) {
-    while (pos < total && isChunkWhitespace(text[pos])) {
-      ++pos;
+  chunks.reserve((end - pos + maxBytes - 1) / maxBytes);
+
+  while (pos < end) {
+    if (!chunks.empty()) {
+      while (pos < end && isHorizontalSpace(text[pos])) {
+        ++pos;
+      }
+      if (pos >= end) break;
     }
-    if (pos >= total) break;
 
-    const size_t remaining = total - pos;
+    const size_t remaining = end - pos;
     if (remaining <= maxBytes) {
       size_t len = remaining;
-      while (len > 0 && isChunkWhitespace(text[pos + len - 1])) {
+      while (len > 0 && isHorizontalSpace(text[pos + len - 1])) {
         --len;
       }
       if (len > 0) chunks.push_back({pos, len});
@@ -68,7 +80,7 @@ inline std::vector<ChunkSpan> splitChunks(const std::string_view text, const siz
     if (cut == 0) {
       // Advance past a single UTF-8 sequence if maxBytes is smaller than one codepoint.
       cut = 1;
-      while (pos + cut < total && (static_cast<uint8_t>(text[pos + cut]) & 0xC0) == 0x80) {
+      while (pos + cut < end && (static_cast<uint8_t>(text[pos + cut]) & 0xC0) == 0x80) {
         ++cut;
       }
     } else {
@@ -79,12 +91,17 @@ inline std::vector<ChunkSpan> splitChunks(const std::string_view text, const siz
         --wordCut;
       }
       if (wordCut >= minWordCut && wordCut > 0 && isChunkWhitespace(text[pos + wordCut])) {
-        cut = wordCut;
+        if (text[pos + wordCut] == '\n' && wordCut < cut) {
+          // Keep the paragraph separator attached to the end of this chunk.
+          cut = wordCut + 1;
+        } else {
+          cut = wordCut;
+        }
       }
     }
 
     size_t len = cut;
-    while (len > 0 && isChunkWhitespace(text[pos + len - 1])) {
+    while (len > 0 && isHorizontalSpace(text[pos + len - 1])) {
       --len;
     }
     if (len > 0) chunks.push_back({pos, len});

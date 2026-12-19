@@ -121,3 +121,19 @@ TEST(QrEncodingTest, SplitChunksPreservesMultibyteUtf8Boundaries) {
   }
   EXPECT_EQ(reassembled, text);
 }
+
+TEST(QrEncodingTest, SplitChunksPreservesParagraphNewlines) {
+  const std::string text = std::string(200, 'a') + "\n" + std::string(200, 'b');
+  const auto chunks = QrEncoding::splitChunks(text);
+  ASSERT_EQ(chunks.size(), 2u);
+  EXPECT_LE(chunks[0].length, QrEncoding::MAX_QR_CHUNK_BYTES);
+  EXPECT_LE(chunks[1].length, QrEncoding::MAX_QR_CHUNK_BYTES);
+  EXPECT_EQ(chunkString(text, chunks[0]) + chunkString(text, chunks[1]), text);
+
+  // Also verify when the newline sits right at the maxBytes boundary.
+  const std::string exactBoundary = std::string(QrEncoding::MAX_QR_CHUNK_BYTES, 'x') + "\n" + std::string(50, 'y');
+  const auto boundaryChunks = QrEncoding::splitChunks(exactBoundary);
+  ASSERT_EQ(boundaryChunks.size(), 2u);
+  EXPECT_EQ(chunkString(exactBoundary, boundaryChunks[0]) + chunkString(exactBoundary, boundaryChunks[1]),
+            exactBoundary);
+}

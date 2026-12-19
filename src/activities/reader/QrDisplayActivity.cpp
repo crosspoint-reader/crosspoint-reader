@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "MappedInputManager.h"
+#include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/QrUtils.h"
@@ -71,22 +72,18 @@ void QrDisplayActivity::loop() {
     return;
   }
 
-  const bool nextPressed = mappedInput.wasReleased(MappedInputManager::Button::PageForward) ||
-                           mappedInput.wasReleased(MappedInputManager::Button::Down) ||
-                           mappedInput.wasReleased(MappedInputManager::Button::Right);
-  const bool prevPressed = mappedInput.wasReleased(MappedInputManager::Button::PageBack) ||
-                           mappedInput.wasReleased(MappedInputManager::Button::Up) ||
-                           mappedInput.wasReleased(MappedInputManager::Button::Left);
+  const auto frontButtons = ReaderUtils::getFrontPageTurnButtons(mappedInput);
+  const bool nextPressed =
+      mappedInput.wasReleased(MappedInputManager::Button::PageForward) || mappedInput.wasReleased(frontButtons.next);
+  const bool prevPressed =
+      mappedInput.wasReleased(MappedInputManager::Button::PageBack) || mappedInput.wasReleased(frontButtons.previous);
 
-  if (nextPressed) {
-    if (chunkIndex + 1 < chunks.size()) {
+  if (nextPressed || prevPressed) {
+    RenderLock lock;
+    if (nextPressed && chunkIndex + 1 < chunks.size()) {
       ++chunkIndex;
       requestUpdate();
-    }
-    return;
-  }
-  if (prevPressed) {
-    if (chunkIndex > 0) {
+    } else if (prevPressed && chunkIndex > 0) {
       --chunkIndex;
       requestUpdate();
     }
@@ -97,6 +94,7 @@ void QrDisplayActivity::loop() {
   int y = 0;
   if (!mappedInput.wasScreenTapped(x, y)) return;
 
+  RenderLock lock;
   const TouchBar bar = touchBarLayout();
   if (!bar.visible) {
     finish();
