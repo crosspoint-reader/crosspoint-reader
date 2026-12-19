@@ -620,8 +620,10 @@ void afterPaint() {
 
 bool holdsHeap() {
   // An enabled preference alone is configuration: only a radio that owns or is acquiring its
-  // memory, or a book start refused for memory, keeps the book's background work parked.
-  return config->enabled && (busy() || readerStartDeferred.load(std::memory_order_relaxed));
+  // memory, or a book start refused for memory, keeps the book's background work parked. A
+  // running radio that a chapter build fits beside (S31) does not.
+  return config->enabled && ((busy() && !(activeProfile().buildsBesideStack && status().buildFitsBeside)) ||
+                             readerStartDeferred.load(std::memory_order_relaxed));
 }
 
 Status status() {

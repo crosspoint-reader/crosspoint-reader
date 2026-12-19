@@ -173,7 +173,7 @@ BuildRelease beforeChapterBuild();
 // Call once, when the page of a build that got Released or StillUp is on screen: the radio
 // stopped for it may start again.
 void afterPaint();
-// The radio holds the heap or is asking for it: the book defers its background work.
+// The radio holds heap a chapter build needs, or is asking for it: the book defers its background work.
 bool holdsHeap();
 
 struct Status {
