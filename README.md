@@ -33,10 +33,18 @@ bootloader, partition table and recovery partition stay untouched.
   `app_main` takes 173 ms instead of 975 ms for a CrossPoint-sized image, because Boox's
   bootloader otherwise verifies the whole 5 MB image on every wake.
 
-The full design, install steps and test results are in the loader repository:
+Details for implementing and checking the changes below (record format, the loader's boot
+rules, the update sequence, toolchain facts, code touched, how to verify):
+[docs/picco-ab-updates.md](docs/picco-ab-updates.md). The full design, install steps and test
+results are in the loader repository:
 [plan draft 0.2](https://github.com/dbenjaminb/PiccoLoader/blob/main/docs/plan-draft-0.2.md)
 (section 5 is the CrossPoint side) and
 [PROGRESS.md](https://github.com/dbenjaminb/PiccoLoader/blob/main/PROGRESS.md).
+
+> [!WARNING]
+> On a Picco with the loader installed, the web installer and `pio run -e picco -t upload` write
+> CrossPoint at 0xE0000 and so replace the loader with a plain install. That is a safe way back,
+> but A/B updates stop until the loader is installed again.
 
 ### Status
 
