@@ -184,10 +184,12 @@ and is committed only with the maintainer's approval.
 
 ### Step 2: firmware changes (one commit each)
 
-1. **Boot-state module** (`src/network/PiccoLoader.{h,cpp}`, Picco builds only): the record
-   layout and CRC with `static_assert`s matching the loader's `boot_state.h`; read both sectors
-   and pick the newest valid record; write to the older sector and read it back; detect the
-   loader; find the running copy.
+1. **Boot-state module** (Picco builds only): `src/network/PiccoBootRecord.{h,cpp}` holds the
+   record rules with no SDK calls, so host tests (`test/picco_boot_record`) run them against
+   records made by the loader repository's `mkstate.py`: layout and CRC with `static_assert`s
+   matching the loader's `boot_state.h`, picking the newest valid record, the next record and
+   its sector. `src/network/PiccoLoader.{h,cpp}` reads both sectors, finds the running copy
+   (which also detects the loader), and writes to the other sector with a read-back check.
 2. **Write permission:** the `-Wl,--wrap=esp_partition_main_flash_region_safe` link flag in the
    `picco*` environments, and the wrapper. It allows only the inactive copy and the two
    boot-state sectors; everything else still aborts.
