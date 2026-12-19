@@ -31,6 +31,7 @@ constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
 constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Lookup, ClippingResult::Action::Clip,
+                                                        ClippingResult::Action::ShareQr,
                                                         ClippingResult::Action::Bookmark};
 
 const char* cleanWordStart(const char* text) {
@@ -695,9 +696,9 @@ Rect ClipSelectionActivity::actionRect() const {
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
   const int font = uiScaleSpec().smallFontId;
-  const int labelWidth =
-      std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),
-                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});
+  int labelWidth = std::max({renderer.getTextWidth(font, tr(STR_CLIP)), renderer.getTextWidth(font, tr(STR_QR)),
+                             renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});
+  if (lookupAvailable) labelWidth = std::max(labelWidth, renderer.getTextWidth(font, tr(STR_LOOKUP)));
   const int padding = metrics.menuSpacing;
   const int count = actionCount();
   const int width = std::min(safe.width, count * (labelWidth + padding * 2) + padding * (count + 1));

@@ -654,6 +654,16 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       requestUpdate();
       return;
     }
+    if (clipping.action == ClippingResult::Action::ShareQr) {
+      auto qr = makeUniqueNoThrow<QrDisplayActivity>(renderer, mappedInput, clipping.text);
+      if (!qr) {
+        LOG_ERR("CLIP", "Failed to allocate QR display activity");
+        requestUpdate();
+        return;
+      }
+      startActivityForResult(std::move(qr), [this](const ActivityResult&) { requestUpdate(); });
+      return;
+    }
     if (clipping.action == ClippingResult::Action::Lookup) {
       auto page = section ? section->loadPage(section->currentPage) : nullptr;
       if (!page) {
@@ -1381,8 +1391,13 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
         std::string fullText = section->getTextFromSectionFile();
         if (!fullText.empty()) {
-          startActivityForResult(std::make_unique<QrDisplayActivity>(renderer, mappedInput, fullText),
-                                 [this](const ActivityResult&) { openReaderMenu(); });
+          auto qr = makeUniqueNoThrow<QrDisplayActivity>(renderer, mappedInput, std::move(fullText));
+          if (!qr) {
+            LOG_ERR("QR", "Failed to allocate QR display activity");
+            requestUpdate();
+            break;
+          }
+          startActivityForResult(std::move(qr), [this](const ActivityResult&) { openReaderMenu(); });
           break;
         }
       }
