@@ -146,7 +146,8 @@ One handler per event. A handler is either:
 - **`request`** — `url`, `method` (default `POST`), `headers`, `body`. The
   response is an acknowledgement: any 2xx counts as delivered, the body is
   discarded (8KB cap).
-- **`download`** — `url`, `method` (default `GET`), `headers`, `dest`. The
+- **`download`** — `url`, `method` (default `GET`), `headers`, `dest`, and
+  optionally `format`, `width`, `height` (see the checked BMP profile below). The
   response streams straight to `dest` on the SD card (1MB cap, never buffered
   in RAM). `dest` must be an absolute path without `..`. The example above
   fetches a fresh sleep image: the sleep-entry drain runs before the sleep
@@ -155,6 +156,30 @@ One handler per event. A handler is either:
   `.txt`, `.md`, `.xtc`) also marks the Library index stale, so the book
   appears the next time the Library opens. Hidden files and folders don't
   mark it.
+
+For an image that must preserve the last usable frame, opt in with
+`"format": "bmp", "width": 800, "height": 480` inside `download` (use the
+actual raster dimensions). This checked profile replaces `dest` only on HTTP
+200 and only with a complete BMP. The BMP must be uncompressed BI_RGB with a
+40-byte DIB header, supported by the existing Custom sleep decoder, and within
+the 1MB download cap. The declared BMP file size must match the received bytes;
+all pixel rows must be present. `width` and `height` must be positive JSON
+integers, at most 2048 and 3072, matching the downloaded raster.
+
+HTTP 204 counts as delivered and leaves `dest` unchanged (no new image). Any
+other status (including other 2xx codes), a failed request, a response over the
+cap, invalid content, or a failed SD write or replacement keeps the event
+queued and preserves the previous image at `dest` or `dest.bak`. Before the
+next request the handler restores a backup left by an interrupted swap, or
+discards it when `dest` exists. A cleanup failure may retain both files until
+the next drain. This does not promise filesystem atomicity across power loss.
+
+A handler with an unknown, empty or non-string `format`, or invalid
+dimensions, is rejected when the drain reads the manifest, and an error is
+logged. Its events are still queued, but the next drain drops them instead of
+retrying, so they do not block later events. Downloads without `format` keep
+their generic response behavior for all successful 2xx statuses; a 204 there
+replaces `dest` with an empty file, so use `format` for images.
 
 Optional per handler:
 
