@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+Binary layout unchanged from Version 77. Invalidates cached line positions where a negative `text-indent` relied on a margin that the 2em inset cap trimmed. The first line now starts no further left than the book's own layout puts it: at the text area edge for a typical hanging indent.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.

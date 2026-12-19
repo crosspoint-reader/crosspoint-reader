@@ -1593,6 +1593,48 @@ TEST_F(ChapterBlockDecorationTest, ShadedBoxSplitsAcrossPages) {
   EXPECT_GE(elementsWithTag(TAG_PageBorderBox).size(), 2u);
 }
 
+class ChapterHangingIndentTest : public ChapterBlockDecorationTest {
+ protected:
+  // Lays out a long paragraph and returns where its first and second lines start.
+  std::pair<int, int> lineStarts(const char* divStyle, const char* pStyle) {
+    if (divStyle) open("div", divStyle);
+    open("p", pStyle);
+    text(words(40));
+    close("p");
+    if (divStyle) close("div");
+    const auto lines = elementsWithTag(TAG_PageLine);
+    if (lines.size() < 2) return {INT16_MIN, INT16_MIN};
+    const auto start = [](const PageElement* line) {
+      return line->xPos + static_cast<const PageLine*>(line)->getBlock()->wordXpos(0);
+    };
+    return {start(lines[0]), start(lines[1])};
+  }
+};
+
+// The 2em inset cap trims the wrapper's margin (timelines, glossaries); the first line
+// must not be pulled past the text area. 24 px is 2em at the stub's 12 px em.
+TEST_F(ChapterHangingIndentTest, CappedMarginKeepsHangingIndentInsideTheTextArea) {
+  EXPECT_EQ(lineStarts("margin-left: 4em", "text-indent: -4em"), std::make_pair(0, 24));
+}
+
+TEST_F(ChapterHangingIndentTest, CappedHangingIndentOnOneElementKeepsItsHang) {
+  EXPECT_EQ(lineStarts(nullptr, "margin-left: 5em; text-indent: -3em"), std::make_pair(0, 24));
+}
+
+TEST_F(ChapterHangingIndentTest, CappedMarginKeepsTheBooksOwnOutdent) {
+  // The book puts the first line 1em left of the div.
+  EXPECT_EQ(lineStarts("margin-left: 4em", "text-indent: -5em"), std::make_pair(-12, 24));
+}
+
+TEST_F(ChapterHangingIndentTest, NegativeChildMarginUnderACapNeverIndentsTheFirstLine) {
+  // Combined inset is -2em; the clamp must not turn the hang into a positive indent.
+  EXPECT_EQ(lineStarts("margin-left: 6em", "margin-left: -4em; text-indent: -1em"), std::make_pair(-24, -24));
+}
+
+TEST_F(ChapterHangingIndentTest, UncappedHangingIndentIsUnchanged) {
+  EXPECT_EQ(lineStarts("margin-left: 2em", "text-indent: -1em"), std::make_pair(12, 24));
+}
+
 class ChapterTableBorderTest : public ChapterBlockDecorationTest {
  protected:
   void table(const XML_Char** tableAttributes, const char* cellStyle) {
@@ -2577,6 +2619,25 @@ TEST(ParagraphIndentation, OverridesNonnegativeCssAndPreservesHangingIndent) {
     text.layoutAndExtractLines(
         renderer, 0, 200, [&](std::unique_ptr<TextBlock> line, auto) { EXPECT_EQ(line->wordXpos(0), 4 * spaces); });
   }
+}
+
+TEST(ParagraphIndentation, RtlHangingIndentStaysInsideACappedRightMargin) {
+  GfxRenderer renderer;
+  BlockStyle style;
+  style.isRtl = true;
+  style.marginRight = 24;  // a 4em margin capped to 2em
+  style.cappedRight = 24;
+  style.textIndentDefined = true;
+  style.textIndent = -48;
+  ParsedText text(false, false, style, 0);
+  text.addWord("word", EpdFontFamily::REGULAR);
+  bool sawLine = false;
+  text.layoutAndExtractLines(renderer, 0, 200, [&](std::unique_ptr<TextBlock> line, auto) {
+    sawLine = true;
+    // The line box starts at the margin; the first line reaches the text area's right edge.
+    EXPECT_EQ(line->wordXpos(0) + renderer.getTextAdvanceX(0, "word", EpdFontFamily::REGULAR), 200 + 24);
+  });
+  EXPECT_TRUE(sawLine);
 }
 
 TEST(ParagraphIndentation, PreservesAlignmentEligibilityAndScaledSpaceRounding) {
