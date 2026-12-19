@@ -156,6 +156,7 @@ void KeyboardEntryActivity::onEnter() {
   rightLongHandled = false;
   savedCursorPos = 0;
   rightStartCursorPos = 0;
+  revealEnd = 0;
   touchRouter.reset();
   touchRouter.holdMs = TOUCH_LONG_PRESS_MS;
   touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS;
@@ -282,6 +283,10 @@ void KeyboardEntryActivity::insertUtf8(const char* out) {
   if (cursorPos > text.length()) cursorPos = text.length();
   text.insert(cursorPos, out, n);
   cursorPos += n;
+  if (inputType == InputType::Password) {
+    revealEnd = cursorPos;
+    revealStartMs = millis();
+  }
 }
 
 bool KeyboardEntryActivity::backspaceUtf8() {
@@ -289,6 +294,7 @@ bool KeyboardEntryActivity::backspaceUtf8() {
   const size_t prev = utf8Prev(text, cursorPos);
   text.erase(prev, cursorPos - prev);
   cursorPos = prev;
+  revealEnd = 0;
   return true;
 }
 
@@ -393,10 +399,10 @@ std::string KeyboardEntryActivity::displayTextForCurrentState() const {
   }
 
   // Keep byte offsets aligned with text, but never reveal a lone UTF-8 byte.
-  const size_t revealEnd = cursorMode ? 0 : std::min(cursorPos, text.length());
-  const size_t revealStart = utf8Prev(text, revealEnd);
+  const size_t revealTo = revealShown() ? revealEnd : 0;
+  const size_t revealStart = utf8Prev(text, revealTo);
   for (size_t i = 0; i < displayText.length(); i++) {
-    if (i < revealStart || i >= revealEnd) {
+    if (i < revealStart || i >= revealTo) {
       displayText[i] = '*';
     }
   }
@@ -744,6 +750,16 @@ void KeyboardEntryActivity::loop() {
     hintVisible = false;
     requestUpdate();
   }
+
+  if (revealEnd != 0 && millis() - revealStartMs >= PASSWORD_REVEAL_MS) {
+    const bool wasShown = revealShown();
+    revealEnd = 0;
+    if (wasShown) requestUpdate();
+  }
+}
+
+bool KeyboardEntryActivity::revealShown() const {
+  return revealEnd != 0 && !cursorMode && !passwordVisible && revealEnd == cursorPos && revealEnd <= text.length();
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
