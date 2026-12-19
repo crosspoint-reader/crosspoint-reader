@@ -146,11 +146,14 @@ void DictionaryWordSelectActivity::loop() {
 void DictionaryWordSelectActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
-  auto* fcm = renderer.getFontCacheManager();
-  auto scope = fcm->createPrewarmScope();
-  if (page) page->render(renderer, fontId, marginLeft, marginTop);
-  scope.endScanAndPrewarm();
-  if (page) page->render(renderer, fontId, marginLeft, marginTop);
+  {
+    GfxRenderer::TextDarknessScope textDarkness{renderer, SETTINGS.textDarkness};
+    auto* fcm = renderer.getFontCacheManager();
+    auto scope = fcm->createPrewarmScope();
+    if (page) page->render(renderer, fontId, marginLeft, marginTop);
+    scope.endScanAndPrewarm();
+    if (page) page->render(renderer, fontId, marginLeft, marginTop);
+  }
 
   if (popup != Popup::None) {
     GUI.drawPopup(renderer, I18N.get(popupMsg));

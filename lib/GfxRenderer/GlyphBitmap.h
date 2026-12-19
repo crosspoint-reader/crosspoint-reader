@@ -80,6 +80,30 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
     buffer[destination >> 3] |= mask;
 }
 
+// Text Darkness: maps each 2bpp glyph value to the value drawn in its place,
+// per setting (Off, 1, 2, 3). Levels 1-3 draw light gray as dark gray and dark
+// gray as black; 2 and 3 add a 1 px embolden in GfxRenderer (2: light gray,
+// 3: full strength), for roughly even steps in ink coverage. The gray remap is
+// adapted from the Text Darkness setting in CPR-vCodex
+// (github.com/franssjz/cpr-vcodex), which likewise changes which values each
+// plane paints.
+constexpr uint8_t TEXT_DARKNESS_LEVELS = 4;
+constexpr uint8_t DARKNESS_VALUE_MAP[TEXT_DARKNESS_LEVELS][4] = {
+    {0, 1, 2, 3}, {0, 2, 3, 3}, {0, 2, 3, 3}, {0, 2, 3, 3}};
+// Darkest value the embolden step may add next to a stroke, per level.
+constexpr uint8_t EMBOLDEN_CAP[TEXT_DARKNESS_LEVELS] = {0, 0, 1, 3};
+
+// Rewrite a plane's level mask (bit n set = value n painted) so each source
+// value is painted as its mapped value. Runs once per glyph, not per pixel.
+constexpr uint8_t darkenLevels(uint8_t levels, uint8_t darkness) {
+  if (darkness == 0 || darkness >= TEXT_DARKNESS_LEVELS) return levels;
+  uint8_t out = 0;
+  for (uint8_t v = 1; v < 4; ++v) {
+    if (levels & (1u << DARKNESS_VALUE_MAP[darkness][v])) out = static_cast<uint8_t>(out | (1u << v));
+  }
+  return out;
+}
+
 // Paint a packed glyph into target.
 //
 // bitmap: rows are contiguous, MSB first, 1 or 2 bits per pixel; widths need
@@ -90,24 +114,23 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
 //   set bits, because there 0 means leave alone and 1 means update: MSB paints
 //   both grays, LSB paints dark gray only. 1bpp glyphs paint ink with state on
 //   every plane.
+// darkness: Text Darkness level, applied to 2bpp glyphs only (see darkenLevels).
 // Clipping happens before pixel decoding, so fully hidden glyphs cost nothing.
 template <bool paired>
 inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                     const Target& target, Clip clip, uint8_t* secondBuffer) {
+                     const Target& target, Clip clip, uint8_t* secondBuffer, uint8_t darkness) {
   // Bit n of levels set means source value n is painted.
   uint8_t levels = 0x02;
   bool clearBits = state;
   if (twoBit) {
-    levels = plane == Plane::BW ? 0x0e : plane == Plane::GrayMSB ? 0x06 : 0x04;
+    levels = darkenLevels(plane == Plane::BW ? 0x0e : plane == Plane::GrayMSB ? 0x06 : 0x04, darkness);
     if (plane != Plane::BW) clearBits = false;
   }
+  const uint8_t secondLevels = twoBit && plane != Plane::BW ? darkenLevels(0x06, darkness) : levels;
 
   const auto paintPixel = [&](int destination, uint8_t ink) __attribute__((always_inline)) {
     paint(target.buffer, destination, ink, levels, clearBits);
-    if constexpr (paired) {
-      const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
-      paint(secondBuffer, destination, ink, secondLevels, clearBits);
-    }
+    if constexpr (paired) paint(secondBuffer, destination, ink, secondLevels, clearBits);
   };
 
   // Intersect with the glyph bounds, then with the panel width and the
@@ -162,14 +185,42 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
 }
 
 inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                 const Target& target, Clip clip) {
-  drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
+                 const Target& target, Clip clip, uint8_t darkness = 0) {
+  drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr, darkness);
 }
 
 // Identical geometry and clipping for both planes; decode each source pixel once.
 inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
-                         const Target& lsb, uint8_t* msb, Clip clip) {
-  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb);
+                         const Target& lsb, uint8_t* msb, Clip clip, uint8_t darkness = 0) {
+  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb, darkness);
+}
+
+// Text Darkness 2/3: widen one glyph row by 1 px to the right, so strokes gain
+// a column without moving. 2bpp values are first mapped for the level; each
+// output pixel is then the darker of itself and its left neighbour, the
+// neighbour capped at EMBOLDEN_CAP (light gray at 2, black at 3). The result
+// is already mapped: draw it with darkness 0. 1bpp glyphs have no gray, so any
+// embolden adds ink. dst holds width + 1 zeroed pixels in the source's packing.
+inline void emboldenRow(const uint8_t* bitmap, int width, int row, bool twoBit, uint8_t darkness, uint8_t* dst) {
+  const int base = row * width;
+  const uint8_t* map = DARKNESS_VALUE_MAP[darkness < TEXT_DARKNESS_LEVELS ? darkness : 0];
+  const uint8_t cap = twoBit ? EMBOLDEN_CAP[darkness < TEXT_DARKNESS_LEVELS ? darkness : 0] : 1;
+  uint8_t previous = 0;
+  for (int x = 0; x <= width; ++x) {
+    uint8_t value = 0;
+    if (x < width) {
+      const int source = base + x;
+      value = twoBit ? map[(bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3]
+                     : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
+    }
+    const uint8_t neighbour = previous < cap ? previous : cap;
+    const uint8_t out = value > neighbour ? value : neighbour;
+    previous = value;
+    if (twoBit)
+      dst[x >> 2] = static_cast<uint8_t>(dst[x >> 2] | (out << (6 - (x & 3) * 2)));
+    else
+      dst[x >> 3] = static_cast<uint8_t>(dst[x >> 3] | (out << (7 - (x & 7))));
+  }
 }
 
 }  // namespace glyphBitmap
