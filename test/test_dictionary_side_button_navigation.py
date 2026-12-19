@@ -48,6 +48,10 @@ harness = r"""
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
+namespace BoardConfig {
+  bool isOnePage() { return false; }
+  bool isMetalioEInk4Plus() { return false; }
+}
 #include "MappedInputManager.h"
 #include "util/ButtonNavigator.h"
 
