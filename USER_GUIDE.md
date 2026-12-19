@@ -307,6 +307,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Dictionary**: Select the StarDict dictionary used for word lookups while reading, or "None" to disable lookups. *(Only shown when at least one dictionary folder exists under `/dictionaries/` on the SD card — see [docs/dictionary.md](docs/dictionary.md) for setup and usage.)*
 
+
 - **Text Anti-Aliasing**: Whether to show smooth grey edges (anti-aliasing) on text in reading mode. Note this slows down page turns slightly.
 
 - **Images**: How embedded images (JPG/PNG/GIF) in EPUB files are shown. GIFs render only the first frame; interlaced GIFs are not supported.
@@ -320,8 +321,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 #### 3.6.3 Controls
 
 Controls are grouped into Home button gestures, Power button, Front buttons,
-Side buttons, and Taps and gestures where supported by the device. See the
-[Controls guide](docs/controls.md) for the menu hierarchy and X4 Pro double-click actions.
+Side buttons, Taps and gestures, and Hold on text where supported by the
+device. See the [Controls guide](docs/controls.md) for the menu hierarchy and X4 Pro double-click actions.
 
 - **Remap Front Buttons**: A menu for customising the function of each bottom edge button.
 
@@ -344,6 +345,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
   - "Dictionary" - Hold Confirm (~0.4 second) to start dictionary word selection on the current page (see [docs/dictionary.md](docs/dictionary.md)).
   - "Create Clipping" - Hold Confirm (~0.4 second) to start clipping selection on the current page.
   - "Disabled" - Long-press is ignored; only short-press opens the reader menu.
+
+- **Look Up**, **Clip**, **Bookmark** (**Settings → Controls → Hold on text**): On touch devices, choose which buttons appear after you press and hold a word. All are on by default. Look Up only counts when the selected dictionary is on the SD card. If only Look Up or only Bookmark can be used, pressing and holding a word runs it right away instead of showing the buttons. If only Clip can be used, the selection handles and a single **Clip** button still appear, so you can adjust the range before clipping. If only Look Up is on and no dictionary is selected or its folder is missing, pressing and holding a word shows **No Dictionary Set**; select a dictionary, or turn on **Clip** or **Bookmark**. If all three are off, every button that can be used is shown. When pressing and holding runs Look Up or Bookmark right away, it does the same on a word in a highlighted clipping instead of removing the clipping; remove those clippings from **View Clippings**. Needs **Touch controls while reading** (**Settings → Controls → Taps and gestures**) to be on. *(Only shown on touch devices; Look Up only when the selected dictionary is installed — see [docs/dictionary.md](docs/dictionary.md).)*
 
 - **Short click**: Controls the effect of a short click of the power button:
   
@@ -767,7 +770,7 @@ Bookmarks are stored in the `.crosspoint/bookmarks` folder in the JSON format.
 
 ### 5.3 Clippings and Highlights
 
-Select **Create Clipping** from the Reader Menu, move to the first word, and press **Confirm**. Move to the last word and press **Select** again to choose **Look Up**, **Clip**, or **Bookmark**. **Back** closes that popup without losing the selection. On touch devices, press and hold a word in the reader to select it. Drag either selection handle to adjust the range, then tap **Look Up**, **Clip**, or **Bookmark** above it. Hold the ending handle at the bottom edge or over the final word for one second to extend onto the next preloaded page. Selection covers up to three pages in the same chapter, subject to the 240 selectable-word limit. The toolbar overlays the page without shifting the text. Releasing a handle keeps the selection open; tapping outside the text dismisses it. **Look Up** searches the selected text in your dictionary; **Bookmark** toggles the bookmark on the selection’s final page. Saved ranges with source offsets remain highlighted after changes to font, spacing, orientation, or pagination. Ranges without source offsets can only be highlighted when their saved layout still matches. Press and hold highlighted text to remove that clipping; its deletion is sent on the next manual sync when **Sync Clippings** is enabled.
+Select **Create Clipping** from the Reader Menu, move to the first word, and press **Confirm**. Move to the last word and press **Select** again to choose **Look Up**, **Clip**, or **Bookmark**. **Back** closes that popup without losing the selection. On touch devices, press and hold a word in the reader to select it (if Look Up or Bookmark is the only action that the **Hold on text** settings in **[Controls](#363-controls)** leave usable, it runs right away instead). Drag either selection handle to adjust the range, then tap **Look Up**, **Clip**, or **Bookmark** above it. Hold the ending handle at the bottom edge or over the final word for one second to extend onto the next preloaded page. Selection covers up to three pages in the same chapter, subject to the 240 selectable-word limit. The toolbar overlays the page without shifting the text. Releasing a handle keeps the selection open; tapping outside the text dismisses it. **Look Up** searches the selected text in your dictionary; **Bookmark** toggles the bookmark on the selection’s final page. Saved ranges with source offsets remain highlighted after changes to font, spacing, orientation, or pagination. Ranges without source offsets can only be highlighted when their saved layout still matches. Press and hold highlighted text to remove that clipping (when Look Up or Bookmark is the only long-press action that can be used, it runs instead; delete the clipping from **View Clippings**); its deletion is sent on the next manual sync when **Sync Clippings** is enabled.
 
 Select **View Clippings** to browse saved excerpts for the current book. Press **Confirm** to choose **Open** or **Go to Passage**, or hold **Confirm** for about 0.7 seconds to delete it. **Go to Passage** uses the saved text offset and is available for new, source-anchored clippings. Older clippings can still be read or deleted. Touch devices can open a clipping with a tap or delete it with a long press.
 

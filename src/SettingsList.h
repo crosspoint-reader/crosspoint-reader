@@ -360,7 +360,12 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
 template <typename Wants, typename Visit>
 void forEachSetting(const SdCardFontRegistry* registry, const std::vector<DictionaryEntry>* dictionaries, Wants wants,
                     Visit visit) {
-  bool dictionaryPending = dictionaries && !dictionaries->empty();
+  const bool hasDictionaries = dictionaries && !dictionaries->empty();
+  // Hold on text > Look Up needs the selected dictionary installed.
+  const bool selectedDictionaryInstalled =
+      hasDictionaries && std::any_of(dictionaries->begin(), dictionaries->end(),
+                                     [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
+  bool dictionaryPending = hasDictionaries;
   const auto visitDictionary = [&] {
     dictionaryPending = false;
     if (!wants(DICTIONARY_SETTING_KEY)) return;
@@ -373,6 +378,7 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
       if (!dictionaryPending) return;
       visitDictionary();
     }
+    if (s.valuePtr == &CrossPointSettings::longPressLookupAction && !selectedDictionaryInstalled) return;
     if (dictionaryPending && s.category == StrId::STR_CAT_CONTROLS) visitDictionary();
     if (!wants(s.key)) return;
     buildFontOptions(s, registry);

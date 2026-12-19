@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#include <iterator>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -20,7 +21,6 @@
 #include "clippings/SelectionGeometry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
-#include "util/DictionaryRegistry.h"
 #include "util/WordSelectionInput.h"
 
 using Input = WordSelectionInput;
@@ -30,8 +30,35 @@ namespace {
 constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
-constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Lookup, ClippingResult::Action::Clip,
-                                                        ClippingResult::Action::Bookmark};
+// Touch selection buttons in display order, with their label and Hold on text setting. A long-press runs an action
+// at once when it is the only one offered, except Clip, which keeps the handles so the range can be adjusted.
+struct SelectionAction {
+  ClippingResult::Action action;
+  StrId label;
+  uint8_t CrossPointSettings::* longPressSetting;
+  bool runsAlone;
+};
+constexpr SelectionAction SELECTION_ACTIONS[] = {
+    {ClippingResult::Action::Lookup, StrId::STR_LOOKUP, &CrossPointSettings::longPressLookupAction, true},
+    {ClippingResult::Action::Clip, StrId::STR_CLIP, &CrossPointSettings::longPressClipAction, false},
+    {ClippingResult::Action::Bookmark, StrId::STR_BOOKMARK_OPTION, &CrossPointSettings::longPressBookmarkAction, true}};
+
+const SelectionAction* findAction(const ClippingResult::Action action) {
+  const auto* end = std::end(SELECTION_ACTIONS);
+  const auto* entry = std::find_if(std::begin(SELECTION_ACTIONS), end,
+                                   [action](const SelectionAction& e) { return e.action == action; });
+  return entry == end ? nullptr : entry;
+}
+
+bool runsAlone(const ClippingResult::Action action) {
+  const auto* entry = findAction(action);
+  return entry && entry->runsAlone;
+}
+
+const char* actionLabel(const ClippingResult::Action action) {
+  const auto* entry = findAction(action);
+  return entry ? I18N.get(entry->label) : "";
+}
 
 const char* cleanWordStart(const char* text) {
   if (!text) return "";
@@ -47,15 +74,16 @@ const char* cleanWordStart(const char* text) {
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::vector<std::unique_ptr<Page>> pages, const int marginLeft,
-                                             const int marginTop, const int initialX, const int initialY,
-                                             const Mode mode)
+                                             const int marginTop, const bool lookupAvailable, const int initialX,
+                                             const int initialY, const Mode mode)
     : Activity("ClipSelection", renderer, mappedInput),
       pages(std::move(pages)),
       marginLeft(marginLeft),
       marginTop(marginTop),
       initialX(initialX),
       initialY(initialY),
-      mode(mode) {}
+      mode(mode),
+      lookupAvailable(lookupAvailable) {}
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::span<const std::unique_ptr<Page>> borrowedPages, const int marginLeft,
@@ -68,13 +96,12 @@ ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputM
       marginTop(marginTop),
       initialX(initialX),
       initialY(initialY),
-      mode(Mode::DefinitionLookup) {}
+      mode(Mode::DefinitionLookup),
+      lookupAvailable(true) {}
 
 void ClipSelectionActivity::onEnter() {
   Activity::onEnter();
-  std::string dictionaryPath;
-  lookupAvailable =
-      mode == Mode::DefinitionLookup || DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath);
+  buildActions(mode == Mode::Clip && initialX >= 0);
   fontId = SETTINGS.getReaderFontId();
   lineHeight = renderer.getLineHeight(fontId);
   const bool extracted = extractWords();
@@ -118,6 +145,11 @@ void ClipSelectionActivity::onEnter() {
     }
     selected = rangeStart = hit;
     ignoreInitialTouch = true;
+    // A single action runs now: the long-press suppresses the rest of the contact, so no release will arrive.
+    if (mode == Mode::Clip && actionTotal == 1 && runsAlone(actions[0])) {
+      confirmSelection(actions[0]);
+      return;
+    }
   }
   requestUpdate();
 }
@@ -413,21 +445,29 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   const int last = std::max(rangeStart, selected);
   ClippingResult result;
   result.action = action;
-  const auto heap = HalMemory::getDefaultHeap();
-  // reserve() aborts on OOM; leave room for the sort order and error popup too.
-  const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
-  const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
-  if (lowMemory || !buildSelectedText(first, last, result.text)) {
-    static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
-    requestUpdate();
-    return;
+  if (action != ClippingResult::Action::Bookmark) {
+    const auto heap = HalMemory::getDefaultHeap();
+    // reserve() aborts on OOM; leave room for the sort order and error popup too.
+    const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
+    const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
+    if (lowMemory || !buildSelectedText(first, last, result.text)) {
+      static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
+      actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
+      requestUpdate();
+      return;
+    }
   }
   result.startPageOffset = words[first].pageOffset;
   result.endPageOffset = words[last].pageOffset;
   result.startWordIndex = words[first].pageWordIndex;
   result.endWordIndex = words[last].pageWordIndex;
   result.wordCount = static_cast<uint16_t>(last - first + 1);
+  if (first == last) {
+    result.wordX = words[first].x;
+    result.wordY = words[first].y;
+    result.wordWidth = words[first].width;
+    result.wordHeight = words[first].height;
+  }
   result.cursorAtStart = selected < rangeStart;
   result.startOffset = UINT32_MAX;
   result.endOffset = 0;
@@ -441,6 +481,38 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   }
   setResult(std::move(result));
   finish();
+}
+
+uint8_t ClipSelectionActivity::availableActions(const bool lookupAvailable, const bool fromLongPress,
+                                                std::array<ClippingResult::Action, 3>& out) {
+  uint8_t count = 0;
+  for (const auto& entry : SELECTION_ACTIONS) {
+    if (entry.action == ClippingResult::Action::Lookup && !lookupAvailable) continue;
+    if (fromLongPress && !(SETTINGS.*entry.longPressSetting)) continue;
+    out[count++] = entry.action;
+  }
+  // Every usable action is turned off: offer them all rather than none.
+  return count == 0 && fromLongPress ? availableActions(lookupAvailable, false, out) : count;
+}
+
+bool ClipSelectionActivity::longPressRunsAtOnce(const bool lookupAvailable) {
+  std::array<ClippingResult::Action, 3> actions{};
+  return availableActions(lookupAvailable, true, actions) == 1 && runsAlone(actions[0]);
+}
+
+bool ClipSelectionActivity::longPressOnlyLooksUp() {
+  std::array<ClippingResult::Action, 3> actions{};
+  return availableActions(true, true, actions) == 1 && actions[0] == ClippingResult::Action::Lookup;
+}
+
+void ClipSelectionActivity::buildActions(const bool fromLongPress) {
+  if (mode == Mode::DefinitionLookup) {
+    actions[0] = ClippingResult::Action::Lookup;
+    actionTotal = 1;
+  } else {
+    actionTotal = availableActions(lookupAvailable, fromLongPress, actions);
+  }
+  for (uint8_t i = 0; i < actionTotal; ++i) actionLabels[i] = actionLabel(actions[i]);
 }
 
 void ClipSelectionActivity::cancel() {
@@ -498,7 +570,7 @@ void ClipSelectionActivity::loop() {
     if (rangeStart >= 0) {
       const int action = actionAt(touchX, touchY);
       if (action >= 0) {
-        confirmSelection(SELECTION_ACTIONS[firstAction() + action]);
+        confirmSelection(actions[action]);
         return;
       }
       const int first = std::min(rangeStart, selected);
@@ -630,7 +702,11 @@ bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
   }
 
   if (buttons & Input::INPUT_CONFIRM) {
-    confirmSelection(isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip);
+    const auto action = isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip;
+    const auto end = actions.begin() + actionTotal;
+    if (rangeStart < 0 || isLookup() || std::find(actions.begin(), end, action) != end) {
+      confirmSelection(action);
+    }
     return true;
   }
 
@@ -695,11 +771,10 @@ Rect ClipSelectionActivity::actionRect() const {
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
   const int font = uiScaleSpec().smallFontId;
-  const int labelWidth =
-      std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),
-                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});
-  const int padding = metrics.menuSpacing;
   const int count = actionCount();
+  int labelWidth = 0;
+  for (int i = 0; i < count; ++i) labelWidth = std::max(labelWidth, renderer.getTextWidth(font, actionLabels[i]));
+  const int padding = metrics.menuSpacing;
   const int width = std::min(safe.width, count * (labelWidth + padding * 2) + padding * (count + 1));
   const int lines = labelWidth > (width - padding * (count + 1)) / count ? 2 : 1;
   const int height = std::max(36, renderer.getLineHeight(font) * lines + padding * 2);
@@ -829,7 +904,8 @@ void ClipSelectionActivity::drawSelection() const {
       GUI.drawSelectionHandle(renderer, handleRect(first, true), !words[first].isRtl);
     if (words[last].pageOffset == currentPageOffset)
       GUI.drawSelectionHandle(renderer, handleRect(last, false), words[last].isRtl);
-    if (!touchDragSelecting) GUI.drawSelectionActions(renderer, actionRect(), actionCount(), firstAction());
+    if (!touchDragSelecting)
+      GUI.drawSelectionActions(renderer, actionRect(), std::span<const char* const>(actionLabels.data(), actionTotal));
   } else {
     const WordBox& cursor = words[selected];
     renderer.drawRect(cursor.x + offsetX, cursor.y + offset, cursor.width, cursor.height, true);
