@@ -89,7 +89,7 @@ class MappedInputManager {
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
-  bool hasTouch() const;
+  bool hasTouch() const { return gpio.hasTouch(); }
   bool wasScreenTapped(int& x, int& y) const;
   // Immediate press edge for drag handles, without the row-selection dwell.
   bool wasScreenTouchPressed(int& x, int& y) const;

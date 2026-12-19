@@ -308,8 +308,10 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Frontlit and lightless variants of a board share one binary (EEGO A4);
     // presence is the I2C probe result from Frontlight.begin(). The slide
     // switch's position owns its bound function (the light at boot too).
+#if FREEINK_CAP_FRONTLIGHT
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+#endif
     case StrId::STR_BRIGHTNESS:
     case StrId::STR_FRONTLIGHT:
       return !Frontlight.present();
@@ -317,8 +319,10 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
       return !Frontlight.present() || !Frontlight.hasColorTemperature();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
+#if FREEINK_CAP_TOUCH
     case StrId::STR_TOUCH_READER_CONTROLS:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
+#endif
     // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
