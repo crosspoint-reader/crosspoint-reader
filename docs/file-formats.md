@@ -121,6 +121,16 @@ rules: a version byte (the CSS cache version), a face count, then per face the
 family hash (u32), flags (bit 0 bold, bit 1 italic), and a length-prefixed (u8)
 source path inside the EPUB.
 
+The CSS cache flags byte is unchanged in layout. Bit 0 (`PARTIAL`) is set only when
+the parse can gain rules on retry, such as a memory or input stop. A parse that
+stops only at the fixed rule cap (`MAX_RULES`) is written as complete, because a
+retry would stop at the same rule. A parse that skips a stylesheet for lack of heap
+stays partial even when the cap was also reached. A stylesheet over `MAX_CSS_FILE_SIZE`
+is skipped for good and does not make the cache partial, so changing that limit
+must bump `CSS_CACHE_VERSION`. Caches written by earlier firmware keep bit 0 and
+are retried once, then rewritten. Changing `MAX_RULES` must also bump
+`CSS_CACHE_VERSION`.
+
 ### Version 75
 
 Version 75 shapes Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,

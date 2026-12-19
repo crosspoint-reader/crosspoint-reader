@@ -88,6 +88,24 @@ TEST_F(CssParserTest, DeduplicatedStylesReachTheBoundedRuleCap) {
   EXPECT_FALSE(parser.resolveStyle("div", "class-1500").hasFontWeight());
 }
 
+TEST_F(CssParserTest, RuleLimitStopIsCachedAsCompleteAndReloads) {
+  // More distinct selectors than the cap: a retry cannot add rules, so the cache need not stay partial.
+  std::string css;
+  for (size_t i = 0; i < kMaxRules + 20; ++i) {
+    css += ".class-" + std::to_string(i) + " { font-weight: bold; }\n";
+  }
+
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, css), CssParser::ParseResult::Partial);
+  ASSERT_TRUE(writer.partialOnlyByRuleLimit());
+  ASSERT_TRUE(writer.saveToCache(true));
+  EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Complete);
+
+  CssParser reader(cachePath());
+  EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.ruleCount(), kMaxRules);
+}
+
 TEST_F(CssParserTest, CascadeUpdatesContinueAfterRuleCap) {
   CssParser parser(cachePath());
   std::string css;
@@ -114,6 +132,21 @@ TEST_F(CssParserTest, UniqueStyleCapStopsWithoutCorruptingAcceptedRules) {
   EXPECT_EQ(parser.ruleCount(), kMaxUniqueStyles);
   EXPECT_FLOAT_EQ(parser.resolveStyle("p", "unique-255").textIndent.value, 256.0f);
   EXPECT_FALSE(parser.resolveStyle("p", "unique-256").hasTextIndent());
+}
+
+TEST_F(CssParserTest, OverrideReusingAStoredStyleSurvivesTheStyleCap) {
+  // The style pool is full after kMaxUniqueStyles, so the overflow rule is refused. The final
+  // override reuses style 2px, which is still stored, so it must not be dropped.
+  CssParser parser(cachePath());
+  std::string css;
+  for (size_t i = 0; i < kMaxUniqueStyles; ++i) {
+    css += ".s" + std::to_string(i) + " { text-indent: " + std::to_string(i + 1) + "px; }\n";
+  }
+  css += ".overflow { text-indent: 100000px; }\n";
+  css += ".s0 { text-indent: 2px; }\n";
+
+  EXPECT_EQ(loadCss(parser, css), CssParser::ParseResult::Partial);
+  EXPECT_FLOAT_EQ(parser.resolveStyle("p", "s0").textIndent.value, 2.0f);
 }
 
 TEST_F(CssParserTest, RepeatedOverridesReuseAnUnsharedStyleSlot) {
@@ -229,6 +262,19 @@ TEST_F(CssParserTest, PartialCacheIsValidatedDuringInspection) {
   const auto size = fs::file_size(cacheFile());
   fs::resize_file(cacheFile(), size - 1);
   EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Invalid);
+}
+
+TEST_F(CssParserTest, RetryMarkerIsDroppedWithTheRulesCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".a { font-weight: bold; }\n"), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  writer.markForRetry();
+  EXPECT_TRUE(writer.needsRetry());
+  EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Complete);  // the rules stay for this session
+
+  writer.deleteCache();
+  EXPECT_FALSE(writer.needsRetry());
 }
 
 TEST_F(CssParserTest, CompleteCacheDefersPayloadValidationToHydration) {
