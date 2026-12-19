@@ -2941,19 +2941,21 @@ void EpubReaderActivity::closeOverlayToPage() {
   overlayPopup.dismiss();  // an option picker cannot outlive its panel
   toolbarUi.reset();       // ~1 KB of interaction table + props, only needed while open
   if (BoardConfig::isEegoA4()) pagesUntilFullRefresh = 1;
-  // The snapshot is black and white only, so a page shown with grays (images,
-  // anti-aliased text) is re-rendered to get them back.
-  if (!xteinkClassPanel() && overlayPageStored && !pageShownWithGrays) {
-    RenderLock lock;  // the render task shares the framebuffer
-    settleOverlayRefresh();
-    // No baseline resync: the glass shows the chrome, and erasing it needs
-    // the differential to keep diffing against the last pushed frame.
-    renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
-    overlayPageStored = false;
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-    return;
+  {
+    RenderLock lock;  // the render task shares the framebuffer and the snapshot
+    // The snapshot is black and white only, so a page shown with grays (images,
+    // anti-aliased text) is re-rendered to get them back.
+    if (!xteinkClassPanel() && overlayPageStored && !pageShownWithGrays) {
+      settleOverlayRefresh();
+      // No baseline resync: the glass shows the chrome, and erasing it needs
+      // the differential to keep diffing against the last pushed frame.
+      renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
+      overlayPageStored = false;
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      return;
+    }
+    discardOverlayPage();
   }
-  discardOverlayPage();
   requestUpdate();  // redraw the clean page
 }
 
