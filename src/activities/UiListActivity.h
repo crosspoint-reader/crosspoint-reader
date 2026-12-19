@@ -65,6 +65,10 @@ class UiListActivity : public Activity, protected UiAppHost {
   // First hook in loop(); return true when the pass is consumed (popups, extra
   // buttons, gestures). Runs before the base button handling.
   virtual bool handleCustomInput() { return false; }
+  // Second hook in loop(), after handleCustomInput() and before buttons and
+  // list touch: chrome above the list that consumes whole gestures (a tab-bar
+  // swipe). UiTabListActivity implements it; the base list has none.
+  virtual bool handleBandInput() { return false; }
   // Back/Confirm handling; override wholesale for press/release or hold
   // variants. Return true when a button consumed the pass.
   virtual bool handleButtons();
@@ -92,12 +96,13 @@ class UiListActivity : public Activity, protected UiAppHost {
   freeink::ui::ListNav nav;
   ButtonNavigator buttonNavigator;
 
- private:
-  static void screenTrampoline(UiScreen& screen, void* user);
-  static void rowActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   // Named apart from UiAppHost::routeTouch so the host overload stays visible
   // (not name-hidden) to subclasses with extra touch surfaces.
   bool routeListTouch();
+
+ private:
+  static void screenTrampoline(UiScreen& screen, void* user);
+  static void rowActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 #if FREEINK_CAP_TOUCH
   static void swipeDeleteTrampoline(const freeink::ui::ActionEvent& event, void* user);
   bool handleSwipeDeleteInput();
