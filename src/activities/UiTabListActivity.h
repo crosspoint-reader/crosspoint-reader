@@ -30,9 +30,23 @@ class UiTabListActivity : public UiListActivity {
 
   // --- subclass contract (in addition to UiListActivity's) ------------------
   virtual int tabCount() const = 0;
+  // Per-tab nav slots. Defaults to tabCount(); Library keeps four so
+  // activeNav() can index by the stable tab ID, not the visible slot.
+  virtual int tabNavCount() const { return tabCount(); }
+  // Tab ID at a visible tab-bar slot. Defaults to identity.
+  virtual int tabIdAt(int slot) const { return slot; }
   virtual int activeTab() const = 0;
   virtual const char* tabLabel(int index) const = 0;
   virtual freeink::ui::TabIndicator tabIndicator(int) const { return freeink::ui::TabIndicator::None; }
+  // Optional fixed trailing icon in the tab band (Library's tab picker gear).
+  virtual freeink::ui::BitmapRef tabBarTrailingIcon() const { return {}; }
+  virtual bool tabBarTrailingFocused() const { return false; }
+  // Optional trailing action in the tab band. The trailing hit uses ACTION_TAB
+  // with value == tabCount(); subclasses that draw a trailing icon override
+  // this. Ordinary tab activities never receive that sentinel.
+  virtual void onTabBarTrailingAction() {}
+  // Narrow tab bands can opt into the small label style when labels would clip.
+  virtual bool tabBarCompactText() const { return false; }
   // Touch tap on a tab pill (bounds already checked).
   virtual void onTabAction(int index) = 0;
   // Advance the active tab by direction (continuous-hold navigation; also what
