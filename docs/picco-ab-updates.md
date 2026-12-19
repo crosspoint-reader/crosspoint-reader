@@ -136,6 +136,9 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 | `src/network/FirmwareFlasher.cpp` `validateImageFile()` | Checks the file; size limit = destination partition | Size limit = 7.125 MiB on the Picco |
 | `src/network/OtaUpdater.cpp` `installUpdate()` | Streams into `esp_ota_begin/write/end`, `esp_ota_set_boot_partition()` | Picco: download to the SD card, then `flashFromSdPath()` (proposed) |
 | `src/network/FirmwareFlasher.h` | Comment says Wi-Fi updates go through an SD file first | Stale today; true after the change above |
+| `src/network/OtaUpdater.cpp:23` `latestReleaseUrl` | Upstream's latest release, asset `crosspoint-<version>-picco.bin` | This fork's releases on Picco builds (upstream builds can't confirm) |
+| `src/network/OtaVersion.h` `isNewerThan()` | Compares major.minor.patch and pre-release vs stable only | Must order this fork's versions (scheme to choose) |
+| `src/network/FirmwareBoardTag.*` | Board tag embedded in the image and checked before flashing | Model for an "A/B-capable" marker that the Picco updater requires |
 | `src/main.cpp` end of `setup()` (~line 940) | Picks the first screen; `rebootedFromPanic` shows the crash report | Confirm a trial copy after the first screen, not after a panic |
 | `src/main.cpp:593` `enterDeepSleep()` | The only deep-sleep path | Confirm a trial copy before sleeping |
 | `src/main.cpp:758` | SDK recovery hatch (`RecoveryBoot`, switches otadata) off on the Picco | Must stay off |
@@ -144,6 +147,81 @@ image and 20 updates in a row, and phase 5 passed 190 power cuts.
 
 Not found: `ESP.getSketchSize()`, `ESP.getSketchMD5()`, other `esp_ota_*` users on the Picco
 path.
+
+## Implementation plan
+
+The steps to bring A/B updates into this fork, in order. Each firmware step is one commit on a
+feature branch, goes through this repository's `firmware-handoff` process (see `CLAUDE.md`),
+and is committed only with the maintainer's approval.
+
+### Step 0: decisions (maintainer)
+
+- The open questions in the README: when a new copy confirms; Wi-Fi updates through the SD card
+  or streamed; whether *About* shows the running copy; a loader-aware USB upload now or later.
+- **Where Picco updates come from.** `OtaUpdater.cpp:23` fetches upstream's latest release
+  (`crosspoint-reader/crosspoint-reader`) and its `crosspoint-<version>-picco.bin`. Upstream
+  builds have no confirm step: on a Picco with the loader, such a copy would boot on trial,
+  never confirm, and roll back after three boots, on every update. Picco builds of this fork
+  must update from **this fork's** releases.
+- **A version scheme for this fork.** `ota_version::isNewerThan()` (`src/network/OtaVersion.h`)
+  compares major.minor.patch and only whether a version is a pre-release: `2.1.0-ab.1` and
+  `2.1.0-ab.2` count as equal, and build metadata (`+...`) is ignored. Either the fork uses its
+  own patch numbers, or the comparison is extended.
+
+### Step 1: baseline
+
+- Build the unchanged fork: `pio run -e picco`. Record the image size; it must fit in
+  7.125 MiB.
+- Branch `feat/picco-ab-updates` from `develop`.
+
+### Step 2: firmware changes (one commit each)
+
+1. **Boot-state module** (`src/network/PiccoLoader.{h,cpp}`, Picco builds only): the record
+   layout and CRC with `static_assert`s matching the loader's `boot_state.h`; read both sectors
+   and pick the newest valid record; write to the older sector and read it back; detect the
+   loader; find the running copy.
+2. **Write permission:** the `-Wl,--wrap=esp_partition_main_flash_region_safe` link flag in the
+   `picco*` environments, and the wrapper. It allows only the inactive copy and the two
+   boot-state sectors; everything else still aborts.
+3. **SD update path:** a Picco branch in `firmware_flash::flashFromSdPath()`: write the
+   inactive copy (size limit 7.125 MiB); read it back and check its SHA-256; write the TRIAL
+   record and restart instead of switching otadata.
+4. **Confirm:** at the end of `setup()` once the first screen is shown, but not after a panic;
+   plus a guard in `enterDeepSleep()`.
+5. **Show the update actions** when the loader is present (`SettingsActivity.cpp:211`).
+6. **Refuse images that can't confirm:** an "A/B-capable" marker in Picco builds, embedded and
+   scanned like the board tag (`src/network/FirmwareBoardTag.*`). The updater refuses a file
+   without it. Otherwise an upstream `.bin` installed from the SD card would boot on trial three
+   times and roll back without a clear message.
+7. **Wi-Fi path:** on Picco builds, point `latestReleaseUrl` at this fork's releases; download
+   the image to the SD card and use the SD update path (if chosen in step 0); fix the stale
+   comment in `FirmwareFlasher.h`.
+8. Optional: show the running copy (A or B) on the *About* screen.
+
+### Step 3: releases on this fork
+
+- GitHub Actions is enabled on this fork. `.github/workflows/release.yml` already builds
+  `picco-gh_release` when a release is published and uploads `crosspoint-<version>-picco.bin`
+  (`release_candidate.yml` does the same for `picco-gh_release_rc`). The fork has no releases
+  yet.
+- Check that the release workflow runs on this fork (secrets, permissions), then publish a
+  first release in the version scheme from step 0.
+
+### Step 4: tests
+
+- **Unit tests** (`test/`): record CRC and picking, and the version comparison; check the
+  records against ones made by the loader repository's `tools/mkstate.py`.
+- **Phase 6, dev board:** this fork's build in copy A behind the loader; check that it starts.
+- **Phase 7, Picco** (maintainer): full backup; install the loader with this build in copy A;
+  read and sleep/wake 50 times; an SD update; a Wi-Fi update from this fork's release; then a
+  deliberately broken build that must roll back by itself.
+
+### Step 5: documentation
+
+Update the README status and this page as each step lands.
+
+Steps 1 and 2 can start once step 0 is answered. Step 3 does not block the firmware work, but a
+Wi-Fi update can only be tested once a release exists.
 
 ## Installing and removing the loader (plan §8.2, §8.3)
 

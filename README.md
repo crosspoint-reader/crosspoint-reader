@@ -94,6 +94,9 @@ as before.
    (`HttpDownloader::downloadToFile()`) and call `flashFromSdPath()`. Then one write path covers
    both kinds of update, and the image is checked before any flash is touched. (The comment in
    `FirmwareFlasher.h` already describes it this way, but the code does not do this today.)
+   Picco builds must also fetch **this fork's** releases: `OtaUpdater.cpp:23` points at
+   upstream's, and an upstream build has no confirm step, so it would roll back after three
+   boots every time.
 6. **Confirm the new copy.** At the end of `setup()`, once the first screen is shown, a trial
    copy writes its `VALID` record. Not after a crash (`rebootedFromPanic`), so a build that
    crashes at start-up still rolls back. `enterDeepSleep()` also confirms if the copy is still on
@@ -104,7 +107,7 @@ as before.
      is the loader's header. The loader is an ESP32-S3 image too, so the id matches.
    - `esp_ota_get_running_partition()` returns the whole `app` slot, not the running copy.
    - The SDK's recovery hatch (`RecoveryBoot`) switches otadata. It is already off on the Picco
-     (`main.cpp:757`) and must stay off.
+     (`main.cpp:758`) and must stay off.
    - The core is built with `CONFIG_APP_ROLLBACK_ENABLE`, so start-up may mark otadata valid.
      That is harmless: the loader never reads otadata.
    - No use of `ESP.getSketchSize()` / `getSketchMD5()`.
@@ -112,6 +115,13 @@ as before.
    and so replaces the loader with a plain install. That is a safe way back, but it ends A/B
    updates. First step: document it. Later, maybe: a loader-aware upload that writes the inactive
    copy and a trial record.
+9. **Refuse images that can't confirm.** Picco builds carry an "A/B-capable" marker, embedded
+   and scanned like the board tag (`src/network/FirmwareBoardTag.*`), and the updater refuses a
+   file without it. Otherwise an upstream `.bin` from the SD card would boot on trial three times
+   and roll back without a clear message.
+10. **Releases on this fork.** The existing `.github/workflows/release.yml` already builds
+    `picco-gh_release` and uploads `crosspoint-<version>-picco.bin` when a release is published.
+    The fork needs its first release, in a version scheme the updater can order (see below).
 
 Open questions, for the maintainer of this fork:
 
@@ -119,6 +129,12 @@ Open questions, for the maintainer of this fork:
 - Wi-Fi updates through an SD-card file (proposed), or streamed straight into flash?
 - Should *About* show which copy is running (A or B)?
 - A loader-aware USB upload now, or later?
+- Which version scheme for this fork's releases? `ota_version::isNewerThan()` compares only
+  major.minor.patch and pre-release vs stable, so `2.1.0-ab.1` and `2.1.0-ab.2` count as equal.
+  Own patch numbers, or extend the comparison?
+
+The steps, in order (decisions, baseline build, one commit per change, releases, tests, docs), are
+in the [implementation plan](docs/picco-ab-updates.md#implementation-plan).
 
 ### Building and testing
 
