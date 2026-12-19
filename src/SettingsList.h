@@ -312,6 +312,7 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
       return !Frontlight.present() || slideSwitchOwnsLight();
     case StrId::STR_BRIGHTNESS:
     case StrId::STR_FRONTLIGHT:
+    case StrId::STR_EDGE_LIGHT_SWIPES:
       return !Frontlight.present();
     case StrId::STR_WARMTH:
       return !Frontlight.present() || !Frontlight.hasColorTemperature();
