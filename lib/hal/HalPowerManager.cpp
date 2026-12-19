@@ -159,6 +159,14 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   BoardPaperS3::powerOff();
   delay(1000);  // allow the latch time to drop power
 #endif
+#if FREEINK_DEVICE_LILYGO
+  // The PWR button feeds the charger's /QON rather than an ESP GPIO. On battery,
+  // ship mode cuts power so that button cold-boots the device. Skipped on USB:
+  // the rail would stay up anyway and an open BATFET stops the charge.
+  if (!gpio.isUsbConnected() && BatteryMonitor::enterShipMode()) {
+    delay(500);  // allow the charger time to drop power
+  }
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4
   // Deep sleep leaves the board, 4G modem and audio module powered, so cut
   // power instead; the button cold-boots it. Returns only on USB power.
