@@ -323,15 +323,17 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
-bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
+bool HalGPIO::canVerifyPowerButtonWakeup() {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
-  // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
-      BoardConfig::ACTIVE.input.power < 0) {
-    return true;
-  }
+  // pull-ups, so the ghost-wake debounce is not needed.
+  return !(BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+           BoardConfig::ACTIVE.input.power < 0);
+}
+
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
+  if (!canVerifyPowerButtonWakeup()) return true;
 
   constexpr unsigned long POWER_WAKE_STABILITY_MS = 10;
   const bool heldAtFirstSample = inputMgr.isPowerButtonPhysicallyPressed();

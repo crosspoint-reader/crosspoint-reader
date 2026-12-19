@@ -827,9 +827,11 @@ void setup() {
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
-      // device; otherwise the button must remain held for a long press.
+      // device unless Always Long Press to Wake is on; otherwise the button
+      // must remain held for a long press.
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
-      if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
+      if (!wakeHoldVerified &&
+          (SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP || SETTINGS.longPressWake != 0) &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
         LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
         Storage.prepareForDeepSleep();
