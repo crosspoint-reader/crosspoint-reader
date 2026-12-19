@@ -605,14 +605,16 @@ RunState loadRunState() {
   return raw <= static_cast<uint8_t>(RunState::Reading) ? static_cast<RunState>(raw) : RunState::Asleep;
 }
 
-void noteRunState(const RunState state) {
+// Returns false when the record could not be written; the next call retries.
+bool noteRunState(const RunState state) {
   static uint8_t stored = 0xFF;
-  if (stored == static_cast<uint8_t>(state)) return;
+  if (stored == static_cast<uint8_t>(state)) return true;
   Preferences prefs;
-  if (!prefs.begin("cprun", false)) return;
-  prefs.putUChar("state", static_cast<uint8_t>(state));
+  if (!prefs.begin("cprun", false)) return false;
+  const bool written = prefs.putUChar("state", static_cast<uint8_t>(state)) != 0;
   prefs.end();
-  stored = static_cast<uint8_t>(state);
+  if (written) stored = static_cast<uint8_t>(state);
+  return written;
 }
 #endif
 
@@ -932,12 +934,14 @@ void setup() {
 #if FREEINK_DEVICE_PAPERS3
   // A power-on that follows a running session is a button click: show the
   // sleep screen and power off, since the button cannot be read while running.
-  if (const RunState lastRun = loadRunState();
-      lastRun != RunState::Asleep && esp_reset_reason() == ESP_RST_POWERON && !recoveryFirmwareMode) {
+  // Power lost mid-session reads the same and costs one extra click. The record
+  // is cleared first: if that write fails, boot normally instead of sleeping on
+  // every power-on.
+  if (const RunState lastRun = loadRunState(); lastRun != RunState::Asleep && esp_reset_reason() == ESP_RST_POWERON &&
+                                               !recoveryFirmwareMode && noteRunState(RunState::Asleep)) {
     LOG_INF("MAIN", "Power button clicked while running, sleeping");
     APP_STATE.lastSleepFromReader = lastRun == RunState::Reading;
     APP_STATE.saveToFile();
-    noteRunState(RunState::Asleep);
     bleturner::beforeSleep(2000);
     activityManager.goToSleep(false);
     display.deepSleep();
