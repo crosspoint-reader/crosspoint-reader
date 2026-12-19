@@ -967,7 +967,9 @@ void setup() {
           allowFastInitialReaderRefresh = true;
         } else {
           // The sleep image is still on the glass; drivers that track the
-          // glass draw the first frame from it instead of from white.
+          // glass draw the first frame from it instead of from white. Quick
+          // Resume leaves it in night polarity.
+          display.setInverted(SETTINGS.screenInverted != 0);
           display.setGlassFrame(display.getFrameBuffer());
         }
       } else {
