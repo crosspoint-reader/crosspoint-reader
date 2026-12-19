@@ -192,8 +192,10 @@ void DessenAppActivity::loop() {
   using SwipeDir = MappedInputManager::SwipeDir;
   snap.confirm = mappedInput.wasReleased(Button::Confirm);
   snap.back = mappedInput.wasReleased(Button::Back);
-  snap.prev = mappedInput.wasReleased(Button::Left) || mappedInput.wasReleased(Button::Up);
-  snap.next = mappedInput.wasReleased(Button::Right) || mappedInput.wasReleased(Button::Down);
+  const bool left = mappedInput.wasReleased(Button::Left);
+  const bool right = mappedInput.wasReleased(Button::Right);
+  snap.prev = left || mappedInput.wasReleased(Button::Up);
+  snap.next = right || mappedInput.wasReleased(Button::Down);
   // Touch swipes are their own events (distinct from the buttons), so an app can
   // use the page keys to move a selection AND a swipe to scroll. Clear the
   // release so the swipe is never also read as a tap on what it passed over.
@@ -235,6 +237,9 @@ void DessenAppActivity::loop() {
     if (deliver) {
       pendingInput = snap;
       pendingSwipe = appSwipe;
+      // Both key pairs arrive as prev/next; tell the app which pair it was. The
+      // step that takes pendingInput consumes the mark.
+      if (snap.prev ? left : right) host.markSideways();
     }
   }
 
