@@ -1631,6 +1631,16 @@ TEST_F(ChapterHangingIndentTest, NegativeChildMarginUnderACapNeverIndentsTheFirs
   EXPECT_EQ(lineStarts("margin-left: 6em", "margin-left: -4em; text-indent: -1em"), std::make_pair(-24, -24));
 }
 
+TEST_F(ChapterHangingIndentTest, HugeTrimmedInsetsStillKeepTheFirstLineInside) {
+  // The trimmed total exceeds int16_t; it must saturate, not wrap, on one element and through nesting.
+  EXPECT_EQ(lineStarts(nullptr, "margin-left: 20000px; padding-left: 20000px; text-indent: -100px"),
+            std::make_pair(0, 48));
+}
+
+TEST_F(ChapterHangingIndentTest, HugeNestedTrimmedInsetsStillKeepTheFirstLineInside) {
+  EXPECT_EQ(lineStarts("margin-left: 20000px", "margin-left: 20000px; text-indent: -100px"), std::make_pair(0, 48));
+}
+
 TEST_F(ChapterHangingIndentTest, UncappedHangingIndentIsUnchanged) {
   EXPECT_EQ(lineStarts("margin-left: 2em", "text-indent: -1em"), std::make_pair(12, 24));
 }

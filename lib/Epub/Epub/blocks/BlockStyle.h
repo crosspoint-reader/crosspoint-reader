@@ -50,6 +50,11 @@ struct BlockStyle {
   // Headings: keep the block's last lines on the page with whatever follows. Layout-time only.
   bool keepWithNext = false;
 
+  // Adds to cappedLeft/Right, saturating instead of wrapping so absurd insets still clamp the indent.
+  static int16_t addCapped(const int16_t total, const int extra) {
+    return static_cast<int16_t>(std::min<int>(total + extra, INT16_MAX));
+  }
+
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
   [[nodiscard]] int16_t rightInset() const { return marginRight + paddingRight; }
@@ -97,8 +102,8 @@ struct BlockStyle {
       result.marginRight = static_cast<int16_t>(child.marginRight + marginRight);
       result.paddingLeft = static_cast<int16_t>(child.paddingLeft + paddingLeft);
       result.paddingRight = static_cast<int16_t>(child.paddingRight + paddingRight);
-      result.cappedLeft = static_cast<int16_t>(child.cappedLeft + cappedLeft);
-      result.cappedRight = static_cast<int16_t>(child.cappedRight + cappedRight);
+      result.cappedLeft = addCapped(child.cappedLeft, cappedLeft);
+      result.cappedRight = addCapped(child.cappedRight, cappedRight);
       if (!child.textIndentDefined && textIndentDefined) {
         result.textIndent = textIndent;
         result.textIndentDefined = true;
@@ -143,7 +148,7 @@ struct BlockStyle {
     const auto capped = [&](const CssLength& length, int16_t& removed) {
       const int16_t px = length.toPixelsInt16(emSize, vw);
       if (px <= maxHorizontalInsetPx) return px;
-      removed = static_cast<int16_t>(removed + px - maxHorizontalInsetPx);
+      removed = addCapped(removed, px - maxHorizontalInsetPx);
       return maxHorizontalInsetPx;
     };
     blockStyle.marginLeft = capped(cssStyle.marginLeft, blockStyle.cappedLeft);
