@@ -132,9 +132,9 @@ void ActivityManager::loop() {
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
-    // Reading screens only. Clip selection drags its own handles.
+    // Reading screens only.
     if (SETTINGS.edgeLightSwipes && mappedInput.hasTouch() && Frontlight.present() &&
-        currentActivity->isReaderActivity() && currentActivity->name != "ClipSelection") {
+        currentActivity->isReaderActivity()) {
       edgeLightSlide.update(mappedInput, renderer);
     } else {
       edgeLightSlide.cancel(mappedInput);
