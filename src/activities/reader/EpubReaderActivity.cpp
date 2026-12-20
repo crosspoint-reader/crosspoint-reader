@@ -514,6 +514,9 @@ bool EpubReaderActivity::backgroundBuildTick() {
   if (!lock.ownsLock() || overlay != Overlay::None || !backgroundBuildWanted()) return false;
   // A button is down or a page turn is queued: the next loop frames act on it first.
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || !buildTickHeapGate()) return false;
+  const bool waitingForBookmarkEnd = !cachedBookmarks.empty() && currentPageVisibleOffset.has_value() &&
+                                     section->currentPage + 1 == section->pageCount && !section->pendingPageStart();
+
   // A build step can lend the framebuffer (image probes), which hands it back white while the
   // panel still shows the page; redraw so nothing is later painted over the blank buffer.
   const uint32_t loansBefore = renderer.frameBufferLoanCount();
@@ -535,6 +538,16 @@ bool EpubReaderActivity::backgroundBuildTick() {
   if (section->isBuildComplete() && (applyDeferredReposition() || (onLastPageOfBook() && !lastSavedAtEnd))) {
     requestUpdate();
     return true;
+  }
+  // A mid-page bookmark can only be matched once the end of the displayed page is known.
+  if (waitingForBookmarkEnd &&
+      (section->currentPage + 1 < section->pageCount || section->isBuildComplete() || section->pendingPageStart())) {
+    const bool wasBookmarked = currentPageBookmarked;
+    updateBookmarkFlag();
+    if (currentPageBookmarked != wasBookmarked) {
+      requestUpdate();
+      return true;
+    }
   }
   return false;
 }
