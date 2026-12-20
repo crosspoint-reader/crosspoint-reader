@@ -238,8 +238,8 @@ uint16_t parseTableSpan(const char* value) {
   return span == 0 ? UINT16_MAX : static_cast<uint16_t>(span);
 }
 
-// Returns true if the HTML element is a purely inline, non-navigable wrapper.
-// IDs on these elements are never meaningful navigation targets in epub content.
+// Returns true if IDs on this element are left out of the anchor map.
+// A link to one is resolved on demand by Section::findUnindexedAnchor().
 // Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
 // of such IDs for progress tracking or internal bookkeeping, and recording each one
 // as a navigation anchor exhausts the heap on memory-constrained devices.
@@ -1595,9 +1595,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
         // Defer both anchor recording and TOC page breaks until startNewTextBlock,
         // after the previous block is flushed to pages via makePages().
         //
-        // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
-        // link targets in epub content, but reading-system converters can inject tens
-        // of thousands of them per chapter, exhausting the heap. TOC anchors are
+        // Skip IDs on non-navigable inline elements (e.g. <span>): reading-system
+        // converters can inject tens of thousands of them per chapter, exhausting the heap. TOC anchors are
         // always recorded regardless of element type, since they drive page breaks.
         const char* idValue = atts[i + 1];
         idAttr = idValue;
