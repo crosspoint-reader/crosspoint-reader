@@ -95,7 +95,7 @@ class CrosspointServices : public dessen::Services {
   // Run work on the loop task. True when render can resume the VM.
   bool serviceAsyncWork();
   // An app had WiFi on since boot: what WiFi keeps for good is already gone from the free heap.
-  static bool wifiStartedBefore() { return wifiStartedBefore_; }
+  static bool wifiStartedBefore();
   // The app asked for WiFi, and no network was joined.
   bool wifiFailed() const { return wifiFailed_; }
   // The keyboard prompt the app asked for.
