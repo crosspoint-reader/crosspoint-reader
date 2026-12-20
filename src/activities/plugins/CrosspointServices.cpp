@@ -157,8 +157,12 @@ constexpr uint32_t MIN_ARENA_MAX_ALLOC = 6000;
 // on the card meanwhile and put back, as it may draw over it next.
 class AppNetwork {
  public:
-  AppNetwork(GfxRenderer* renderer, const char* url) {
+  // Takes `request` ("METHOD\0URL\0..."): its text moves to the arena too, as a
+  // signed link is as long as what Wi-Fi may lack.
+  AppNetwork(GfxRenderer* renderer, std::string& request) {
     if (WiFi.status() != WL_CONNECTED) return;
+    request_ = std::move(request);
+    const char* url = request_.c_str() + strlen(request_.c_str()) + 1;
     if (strncasecmp(url, "https:", 6) != 0) {
       ready_ = true;
       return;
@@ -167,6 +171,7 @@ class AppNetwork {
     if (renderer && saveFrame(*renderer)) {
       renderer_ = renderer;
       arena_.emplace(*renderer);
+      std::string(request_.data(), request_.size()).swap(request_);
     }
 #endif
     // Refuse up front rather than run out mid-handshake. Without the arena:
@@ -177,15 +182,21 @@ class AppNetwork {
             static_cast<unsigned>(largest), lent);
     ready_ = free >= (lent ? MIN_ARENA_FREE_HEAP : HttpDownloader::MIN_TLS_FREE_HEAP) &&
              largest >= (lent ? MIN_ARENA_MAX_ALLOC : HttpDownloader::MIN_TLS_MAX_ALLOC);
+    if (!ready_) {
+      LOG_ERR("DSN", "Too little memory for a TLS request: free=%u max_block=%u lent=%d", static_cast<unsigned>(free),
+              static_cast<unsigned>(largest), lent);
+    }
   }
   ~AppNetwork() {
     if (!renderer_) return;
+    std::string().swap(request_);  // it may be in the arena
     arena_.reset();
     restoreFrame(*renderer_);
   }
   AppNetwork(const AppNetwork&) = delete;
   AppNetwork& operator=(const AppNetwork&) = delete;
   bool ready() const { return ready_; }
+  const char* request() const { return request_.c_str(); }
 
  private:
   static constexpr char FRAME_PATH[] = "/.crosspoint/dessen_frame.bin";
@@ -213,6 +224,7 @@ class AppNetwork {
 
   GfxRenderer* renderer_ = nullptr;
   std::optional<TlsFrameBufferArena> arena_;
+  std::string request_;
   bool ready_ = false;
 };
 }  // namespace
@@ -790,17 +802,17 @@ bool CrosspointServices::serviceAsyncWork() {
   switch (pending_) {
     case Op::Net: {
       // head_: "METHOD\0URL\0name\0value\0...\0", checked by the binding.
-      const char* method = head_.c_str();
-      const char* url = method + strlen(method) + 1;
       if (outCap_ < 4) {
         result_ = DSN_ERR_TOO_BIG;
         break;
       }
-      const AppNetwork network(hintRenderer_, url);
+      const AppNetwork network(hintRenderer_, head_);
       if (!network.ready()) {
         result_ = DSN_ERR_IO;
         break;
       }
+      const char* method = network.request();
+      const char* url = method + strlen(method) + 1;
       BoundedOutput response(outCap_ - 4);
       const int status =
           HttpDownloader::request(method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
@@ -818,12 +830,12 @@ bool CrosspointServices::serviceAsyncWork() {
     }
     case Op::Fetch: {
       // head_: "GET\0URL\0name\0value\0...\0", checked by the binding.
-      const char* url = head_.c_str() + 4;
-      const AppNetwork network(hintRenderer_, url);
+      const AppNetwork network(hintRenderer_, head_);
       if (!network.ready()) {
         result_ = DSN_ERR_IO;
         break;
       }
+      const char* url = network.request() + 4;
       // Back or Home stops it, read whenever the client waits or reads, so a
       // silent server is left at once. Back's release is taken here and given
       // to the app once it waits again (takeBack), after DSN_ERR_CANCELLED;
