@@ -158,6 +158,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #endif
   // The reader menu style stays available on button boards (the toolbar
   // chrome is button-navigable); only the touch controls are hidden.
+#if FREEINK_CAP_TOUCH
   if (BoardConfig::hasTouch()) {
     emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
                              "touchReaderControls", StrId::STR_CAT_CONTROLS));
@@ -169,13 +170,18 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
                             StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
                            "previousPageGesture", StrId::STR_CAT_CONTROLS));
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    emit(SettingInfo::Toggle(StrId::STR_EDGE_LIGHT_SWIPES, &CrossPointSettings::edgeLightSwipes, "edgeLightSwipes",
+                             StrId::STR_CAT_CONTROLS));
+#endif
   }
   // The reader-menu gesture choice only makes sense where the menu stays
   // reachable without the tap and the bottom edge is free (the capacitive
   // Home key); everywhere else the bottom-edge up-swipe is Home and the
   // center tap is the primary path, so the setting stays at its Tap default.
   // Persisted under the legacy "tapForReaderMenu" key: old saves map
-  // 0 = Off, 1 = Tap.
+  // 0 = Off, 1 = Tap. Only touch builds have the Home key, because the touch
+  // controller reports it.
   if (BoardConfig::hasHomeKey())
     emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
                            {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
@@ -187,10 +193,11 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                              StrId::STR_CAT_CONTROLS));
     emit(SettingInfo::Toggle(StrId::STR_BOOKMARK_OPTION, &CrossPointSettings::longPressBookmarkAction,
                              "longPressBookmarkAction", StrId::STR_CAT_CONTROLS));
-  } else {
+  }
+#endif
+  if (!BoardConfig::hasTouch())
     emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,
                              "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
-  }
   emit(SettingInfo::Toggle(StrId::STR_SIDE_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::sideButtonFollowOrientation,
                            "sideButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,
@@ -399,12 +406,14 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // on next WiFi connect, which is useful when crossing time zones.
   emit(SettingInfo::Toggle(StrId::STR_CLOCK_SYNCED, &CrossPointSettings::clockHasBeenSynced, "clockHasBeenSynced",
                            StrId::STR_CUSTOMISE_STATUS_BAR));
+#if FREEINK_CAP_TOUCH
   if (BoardConfig::hasHomeKey()) {
     for (unsigned i = 0; i < 3; ++i) {
       emit(SettingInfo::StaticEnum(home_button::GESTURE_LABELS[i], home_button::FIELDS[i], home_button::ACTION_LABELS,
                                    home_button::KEYS[i], StrId::STR_CAT_CONTROLS));
     }
   }
+#endif
 }
 
 size_t countBaseSettings() {

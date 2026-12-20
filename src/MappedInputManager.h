@@ -89,7 +89,7 @@ class MappedInputManager {
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
-  bool hasTouch() const;
+  bool hasTouch() const { return gpio.hasTouch(); }
   bool wasScreenTapped(int& x, int& y) const;
   // Immediate press edge for drag handles, without the row-selection dwell.
   bool wasScreenTouchPressed(int& x, int& y) const;
@@ -106,6 +106,14 @@ class MappedInputManager {
   // (which wasScreenTapped never reports). InputSnapshot builders forward it
   // off-target so FreeInkUI routing clears its pressed-element state.
   bool wasScreenTouchReleased() const;
+  // Ignores the rest of the current contact: its hold, tap, swipe and release.
+  void suppressTouchContact() const;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // What activities see of a contact that a global gesture has taken over:
+  // one release frame with no tap, then nothing.
+  enum class TouchView : uint8_t { Live, Released, Hidden };
+  void setTouchView(TouchView view) const { touchView = view; }
+#endif
 
   // Combined touch interaction for a band of equal rows with caller-supplied
   // geometry — the shared hit-test for lists the theme helpers above do not
@@ -184,6 +192,9 @@ class MappedInputManager {
   void suppressNextRelease(Button button) const;
 
   mutable RemoteButtonInput remoteInput;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  mutable TouchView touchView = TouchView::Live;
+#endif
   mutable HomeButtonInput homeButtonInput;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;

@@ -192,10 +192,14 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan) {
 
   // Set WiFi mode to station
   WiFi.mode(WIFI_STA);
+  scanRetriesLeft = SCAN_RETRIES;
+  requestScan();
+}
+
+void WifiSelectionActivity::requestScan() {
   WiFi.disconnect();
   delay(100);
-
-  // Start async scan
+  scanRequestedAt = millis();
   WiFi.scanNetworks(true);  // true = async scan
 }
 
@@ -208,6 +212,17 @@ void WifiSelectionActivity::processWifiScanResults() {
   }
 
   if (scanResult == WIFI_SCAN_FAILED) {
+    // The radio refuses a scan while it is still busy with a join that just failed, which would
+    // leave the list empty and the other saved networks untried. Ask again first. A refused scan
+    // fails at once; one that ran and timed out is not repeated.
+    const unsigned long sinceRequest = millis() - scanRequestedAt;
+    if (scanRetriesLeft > 0 && sinceRequest < SCAN_REFUSED_WITHIN_MS) {
+      if (sinceRequest < SCAN_RETRY_DELAY_MS) return;
+      scanRetriesLeft--;
+      LOG_DBG("WIFI", "Scan failed, retrying (%u left)", static_cast<unsigned>(scanRetriesLeft));
+      requestScan();
+      return;
+    }
     networks.clear();
     realNetworkCount = 0;
     appendHiddenNetworkEntry();
@@ -575,8 +590,10 @@ void WifiSelectionActivity::checkConnectionStatus() {
     return;
   }
 
-  // Check for timeout
-  const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+  // The first automatic attempt often needs the full time to join. Later ones
+  // time out sooner so the next saved network is tried quickly.
+  const bool laterAutoAttempt = autoConnecting && autoAttemptedSsids.size() > 1;
+  const unsigned long timeoutMs = laterAutoAttempt ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
   if (millis() - connectionStartTime > timeoutMs) {
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);

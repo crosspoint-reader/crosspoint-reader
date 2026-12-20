@@ -55,6 +55,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
       continue;
     }
 
+    // Keep the current file on its card; other recents follow Library eligibility.
+    if (!recentBooks.empty() && !library::isLibraryBookFile(book.path)) continue;
+
     recentBooks.push_back(book);
   }
 }
@@ -230,10 +233,9 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // so read the cover location straight from the EPUB.
           bool success =
               cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
-          if (!success) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
-          }
+          // A cache moved from older firmware leaves the stored path stale.
+          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -471,12 +473,9 @@ void HomeActivity::loop() {
                                                recentCount, metrics.homeTopPadding,
                                                metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
-    if (coverTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedBook) {
-        selectorIndex = touchedBook;
-        requestUpdate();
-      }
-    } else {
+    // No touch-down highlight: repainting it cost a full panel refresh before
+    // the tap's own. The tap selects and activates in one refresh.
+    if (coverTouch != MappedInputManager::RowTouch::Down) {
       selectorIndex = touchedBook;
       haptic_feedback::touchAction();
       activateSelection();
@@ -496,12 +495,7 @@ void HomeActivity::loop() {
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
-    if (menuTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedIndex) {
-        selectorIndex = touchedIndex;
-        requestUpdate();
-      }
-    } else {
+    if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
       selectorIndex = touchedIndex;
       haptic_feedback::touchAction();
       activateSelection();

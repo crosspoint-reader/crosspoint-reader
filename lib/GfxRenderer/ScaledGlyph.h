@@ -67,4 +67,15 @@ inline int downscaledLevel(const Sample& sample, const int srcW, const SrcSpan r
   return (2 * coverage + area) / (2 * area);
 }
 
+// 2bpp level (0 white .. 3 black) of a pixel of a glyph enlarged by scale256/256 >= 1,
+// from interpolated coverage in 16.16 (0 .. 3 << 16). Interpolation widens the one-pixel
+// edge to about scale pixels; steepening the ramp by scale around half coverage keeps
+// the outline in place and the edge about one pixel wide.
+constexpr int upscaledLevel(const int32_t coverage, const int scale256) {
+  constexpr int32_t half = 3 << 15;
+  // Drop-cap layout clamps to this range; clamping here also bounds the product.
+  const int32_t steep = half + (coverage - half) * std::clamp(scale256, 256, 4096) / 256;
+  return (std::clamp(steep, int32_t{0}, int32_t{3 << 16}) + (1 << 15)) >> 16;
+}
+
 }  // namespace scaledGlyph
