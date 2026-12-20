@@ -728,6 +728,8 @@ int CrosspointServices::poll() {
   return result_;
 }
 
+bool CrosspointServices::wifiStartedBefore() { return wifiStartedBefore_; }
+
 bool CrosspointServices::serviceAsyncWork() {
   if (done_) return true;
   switch (pending_) {
