@@ -73,22 +73,6 @@ std::string buildParagraphXPath(const int spineIndex, const std::vector<PathSegm
   return xpath;
 }
 
-size_t countUtf8Codepoints(const XML_Char* data, const int len) {
-  if (!data || len <= 0) {
-    return 0;
-  }
-
-  size_t count = 0;
-  const unsigned char* ptr = reinterpret_cast<const unsigned char*>(data);
-  const unsigned char* end = ptr + len;
-  while (ptr < end) {
-    utf8NextCodepoint(&ptr);
-    count++;
-  }
-
-  return count;
-}
-
 class ParagraphTextCounter final : public Print {
  public:
   ParagraphTextCounter() {
@@ -101,6 +85,7 @@ class ParagraphTextCounter final : public Print {
     XML_SetUserData(parser, this);
     XML_SetElementHandler(parser, &ParagraphTextCounter::startElement, &ParagraphTextCounter::endElement);
     XML_SetCharacterDataHandler(parser, &ParagraphTextCounter::characterData);
+    XML_SetDefaultHandlerExpand(parser, &ParagraphTextCounter::defaultData);
   }
 
   ~ParagraphTextCounter() override { destroyXmlParser(parser); }
@@ -143,13 +128,11 @@ class ParagraphTextCounter final : public Print {
 
  private:
   static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char**) {
-    auto* self = static_cast<ParagraphTextCounter*>(userData);
-    self->onStartElement(name);
+    static_cast<ParagraphTextCounter*>(userData)->scope.enterElement(name);
   }
 
   static void XMLCALL endElement(void* userData, const XML_Char* name) {
-    auto* self = static_cast<ParagraphTextCounter*>(userData);
-    self->onEndElement(name);
+    static_cast<ParagraphTextCounter*>(userData)->scope.leaveElement(name);
   }
 
   static void XMLCALL characterData(void* userData, const XML_Char* data, const int len) {
@@ -157,49 +140,17 @@ class ParagraphTextCounter final : public Print {
     self->onCharacterData(data, len);
   }
 
-  void onStartElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    if (!insideBody) {
-      if (name == "body") {
-        insideBody = true;
-        bodyDepth = depth;
-      }
-      depth++;
-      return;
-    }
-
-    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name)) {
-      nonVisibleDepth++;
-    }
-    depth++;
-  }
-
-  void onEndElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    depth--;
-    if (!insideBody) {
-      return;
-    }
-
-    if (depth == bodyDepth && name == "body") {
-      insideBody = false;
-      nonVisibleDepth = 0;
-      return;
-    }
-
-    if (nonVisibleDepth > 0) {
-      nonVisibleDepth--;
-    }
+  static void XMLCALL defaultData(void* userData, const XML_Char* data, const int len) {
+    const auto text = VisibleTextUtils::entityText(data, len);
+    if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
   }
 
   void onCharacterData(const XML_Char* data, const int len) {
-    if (!insideBody || nonVisibleDepth > 0 || len <= 0) {
+    if (!scope.counts() || len <= 0) {
       return;
     }
 
-    visibleChars += countUtf8Codepoints(data, len);
+    visibleChars += VisibleTextUtils::countCodepoints(data, len);
     if (!isWhitespaceOnly(data, len)) {
       // Trailing whitespace inside this run is single-byte, so bytes equal codepoints here.
       int trailing = 0;
@@ -213,11 +164,8 @@ class ParagraphTextCounter final : public Print {
  private:
   XML_Parser parser = nullptr;
   bool parseOk = true;
-  bool insideBody = false;
   bool stopped = false;
-  int depth = 0;
-  int bodyDepth = -1;
-  uint16_t nonVisibleDepth = 0;
+  VisibleTextUtils::Scope scope;
   size_t visibleChars = 0;
   size_t lastTextEndChars = 0;
 };
@@ -371,6 +319,7 @@ class XPathProgressResolver final : public Print {
     XML_SetUserData(parser, this);
     XML_SetElementHandler(parser, &XPathProgressResolver::startElement, &XPathProgressResolver::endElement);
     XML_SetCharacterDataHandler(parser, &XPathProgressResolver::characterData);
+    XML_SetDefaultHandlerExpand(parser, &XPathProgressResolver::defaultData);
     XML_SetCommentHandler(parser, &XPathProgressResolver::comment);
     XML_SetProcessingInstructionHandler(parser, &XPathProgressResolver::processingInstruction);
     XML_SetCdataSectionHandler(parser, &XPathProgressResolver::startCdataSection,
@@ -432,6 +381,11 @@ class XPathProgressResolver final : public Print {
     self->onCharacterData(data, len);
   }
 
+  static void XMLCALL defaultData(void* userData, const XML_Char* data, const int len) {
+    const auto text = VisibleTextUtils::entityText(data, len);
+    if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
+  }
+
   static void XMLCALL comment(void* userData, const XML_Char*) {
     auto* self = static_cast<XPathProgressResolver*>(userData);
     self->onMarkupBoundary();
@@ -453,51 +407,36 @@ class XPathProgressResolver final : public Print {
   }
 
   void onStartElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    if (!insideBody) {
-      if (name == "body") {
-        insideBody = true;
-        bodyDepth = depth;
+    const bool wasInBody = scope.inBody();
+    scope.enterElement(rawName);
+    if (!wasInBody) {
+      if (scope.inBody()) {
         parentStates.emplace_back();
         textNodeIndexStack.push_back(0);
       }
-      depth++;
       return;
     }
 
+    const std::string name = stripPrefix(rawName);
     pendingTextNode = true;
     const int siblingIndex = parentStates.back().nextIndex(name);
     path.push_back({name, siblingIndex});
     parentStates.emplace_back();
     textNodeIndexStack.push_back(0);
-
-    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name)) {
-      nonVisibleDepth++;
-    }
-
-    depth++;
   }
 
   void onEndElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    depth--;
-    if (!insideBody) {
+    const bool wasInBody = scope.inBody();
+    scope.leaveElement(rawName);
+    if (!wasInBody) {
       return;
     }
 
-    if (depth == bodyDepth && name == "body") {
-      insideBody = false;
+    if (!scope.inBody()) {
       parentStates.clear();
       path.clear();
       textNodeIndexStack.clear();
-      nonVisibleDepth = 0;
       return;
-    }
-
-    if (nonVisibleDepth > 0) {
-      nonVisibleDepth--;
     }
 
     pendingTextNode = true;
@@ -512,15 +451,12 @@ class XPathProgressResolver final : public Print {
     }
   }
 
-  // Visible-offset counting mirrors ChapterHtmlSlimParser::characterData (every body
-  // codepoint outside non-visible elements), so offsets recorded by the page LUT line up
-  // with what is counted here regardless of which elements hold the text.
   void onCharacterData(const XML_Char* data, const int len) {
-    if (!insideBody || nonVisibleDepth > 0 || len <= 0 || stopped) {
+    if (!scope.counts() || len <= 0 || stopped) {
       return;
     }
 
-    const size_t codepointCount = countUtf8Codepoints(data, len);
+    const size_t codepointCount = VisibleTextUtils::countCodepoints(data, len);
     if (codepointCount == 0) {
       return;
     }
@@ -560,7 +496,7 @@ class XPathProgressResolver final : public Print {
   }
 
   void onMarkupBoundary() {
-    if (!insideBody || nonVisibleDepth > 0 || stopped) {
+    if (!scope.counts() || stopped) {
       return;
     }
 
@@ -571,12 +507,9 @@ class XPathProgressResolver final : public Print {
   const size_t targetVisibleChar;
   const BoundaryMode boundaryMode;
   bool parseOk = true;
-  bool insideBody = false;
   bool stopped = false;
   bool pendingTextNode = true;
-  int depth = 0;
-  int bodyDepth = -1;
-  uint16_t nonVisibleDepth = 0;
+  VisibleTextUtils::Scope scope;
   size_t visibleChars = 0;
   size_t textNodeStartChars = 0;
   std::vector<int> textNodeIndexStack;
