@@ -233,8 +233,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
   void paintOverlayPopup();
-  // Persist the reader text settings, (re)load the selected SD font, and
-  // re-paginate the current chapter so changes apply without re-opening the book.
+  void onTextSettingsResult(const ActivityResult& result);
+  // Preserve the reading position and release the old layout before loading the font.
   void applyReaderTextSettings();
   // More panel rows.
   void buildMoreActions();
