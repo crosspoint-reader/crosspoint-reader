@@ -9,6 +9,10 @@ options depend on the device.
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Slide Switch** (BOOX Picco) controls **Frontlight** by default. You can also
+  choose **Night Mode**, **Touch controls while reading**, or **Disabled**.
+  Choosing **Disabled** keeps all three settings as they are. Moving the switch
+  then has no effect.
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
