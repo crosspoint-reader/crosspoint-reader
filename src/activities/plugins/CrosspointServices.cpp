@@ -207,7 +207,11 @@ struct CrosspointServices::ShelfOverlap {
 
 CrosspointServices::CrosspointServices(std::string appName, std::string appDir)
     : appName_(std::move(appName)), appDir_(std::move(appDir)), crypto_(new WolfsslCrypto()) {}
-CrosspointServices::~CrosspointServices() = default;
+CrosspointServices::~CrosspointServices() {
+  if (!wifiOurs_) return;
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
 
 // ---- core ----
 uint32_t CrosspointServices::timeNow() {
@@ -827,6 +831,7 @@ bool CrosspointServices::serviceAsyncWork() {
       }
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
       wifiStart_ = millis();
+      wifiOurs_ = true;
       pending_ = Op::WifiConnecting;
       return false;
     }
