@@ -22,6 +22,7 @@
 #include <LibraryText.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <TrustedTime.h>
 #include <Utf8.h>
 #include <WiFi.h>
 #include <WifiCredentialStore.h>
@@ -806,6 +807,7 @@ bool CrosspointServices::serviceAsyncWork() {
     }
     case Op::WifiStart: {
       if (WiFi.status() == WL_CONNECTED) {
+        trustedtime::startSync();
         result_ = 0;
         break;
       }
@@ -832,6 +834,7 @@ bool CrosspointServices::serviceAsyncWork() {
     }
     case Op::WifiConnecting:
       if (WiFi.status() == WL_CONNECTED) {
+        trustedtime::startSync();  // as on every station join; non-blocking
         result_ = 0;
       } else if (millis() - wifiStart_ > 20000) {
         result_ = DSN_ERR_IO;
