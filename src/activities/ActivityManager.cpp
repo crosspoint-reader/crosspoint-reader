@@ -131,7 +131,12 @@ void ActivityManager::loop() {
     std::string launch = pluginevents::takePendingLaunch();
     if (!launch.empty() && Storage.exists(launch.c_str())) {
       if (auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(launch))) {
-        pushActivity(std::move(app));
+        // In place of Home, which is built again after it: on a board without PSRAM
+        // the app's memory does not fit beside a home launcher's.
+        if (currentActivity && currentActivity->isHomeScreen() && stackActivities.empty())
+          replaceActivity(std::move(app));
+        else
+          pushActivity(std::move(app));
         return;
       }
       LOG_ERR("DSN", "OOM: event-launch app");

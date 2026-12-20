@@ -158,6 +158,7 @@ class CrosspointServices : public dessen::Services {
   uint32_t privCap_ = 0;
   uint32_t bits_ = 0;
   unsigned long wifiStart_ = 0;
+  bool wifiOurs_ = false;  // the app brought WiFi up, so it goes down with the app
 };
 
 #endif  // CROSSPOINT_DESSEN_APPS
