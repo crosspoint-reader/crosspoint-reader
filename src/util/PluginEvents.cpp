@@ -66,6 +66,9 @@ Subscriber subscribers[MAX_EVENT_PLUGINS];
 // opens the app. One launch is buffered: a second before the first is consumed
 // wins, and the earlier app's events simply wait in its queue for a later run.
 std::string pendingLaunchPath;
+// The same for sleep.enter, which the sleep path consumes: leaving the reader on
+// the way into sleep may arm the one above, and nothing opens that any more.
+std::string sleepAppPath;
 
 uint8_t eventBit(const pluginevents::Event e) { return static_cast<uint8_t>(1u << static_cast<uint8_t>(e)); }
 
@@ -306,9 +309,9 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
     file.flush();
     // Launch mode: the event is now in the app's queue; ask the UI loop to open
     // the app. Only once the append actually landed (a rolled-back short write
-    // would open the app with no event to read). Not for sleep.enter (no UI as
-    // the chip powers down). First wins.
-    if (appended && (sub.launchMask & eventBit(e)) && e != Event::SleepEnter && pendingLaunchPath.empty()) {
+    // would open the app with no event to read). First wins.
+    std::string& launchPath = e == Event::SleepEnter ? sleepAppPath : pendingLaunchPath;
+    if (appended && (sub.launchMask & eventBit(e)) && launchPath.empty()) {
       std::string target = std::string(sub.dir) + "/" + (sub.launchBin[0] ? sub.launchBin : "app.bin");
       // A missing binary must not take the handoff: the event stays queued, but
       // the firmware's own end-of-book handling runs.
@@ -316,7 +319,7 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
         LOG_ERR("PEVT", "%s: launch target %s missing", sub.name, target.c_str());
         continue;
       }
-      pendingLaunchPath = std::move(target);
+      launchPath = std::move(target);
       // An EOB replacement really took the handoff (replacesEob is a plugin-wide
       // flag, so also require this to be the reader.end event).
       if (sub.replacesEob && e == Event::ReaderEnd) armedReplacer = true;
@@ -328,6 +331,12 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
 std::string takePendingLaunch() {
   std::string p;
   p.swap(pendingLaunchPath);
+  return p;
+}
+
+std::string takeSleepApp() {
+  std::string p;
+  p.swap(sleepAppPath);
   return p;
 }
 

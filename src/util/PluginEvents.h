@@ -34,6 +34,8 @@ struct Entry;
 //                      the app reads/clears that file itself next time it runs
 //                      (default); or
 //   "mode": "launch" — same queue, and the event opens the app full-screen now.
+//                      For "sleep.enter" it runs unseen once the sleep screen is
+//                      up, with WiFi joined (takeSleepApp()).
 // A "reader.end" app handler may also set "replaces": "end of book": reaching
 // the last page then opens the app full-screen IN PLACE OF the firmware's
 // end-of-book menu (implies launch). The app owns that screen and offers its
@@ -128,5 +130,9 @@ void drain(GfxRenderer* renderer, size_t maxEvents = 4, DrainLimits limits = {})
 // "" if none. The UI loop calls this each tick and opens the app; one launch is
 // buffered at a time, and sleep.enter never arms one (no UI then).
 std::string takePendingLaunch();
+
+// Path to the app a launch-mode "sleep.enter" handler armed, or "" if none. The
+// sleep path takes it once the sleep screen is up and runs it without a screen.
+std::string takeSleepApp();
 
 }  // namespace pluginevents

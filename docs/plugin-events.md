@@ -205,6 +205,32 @@ completed is kept, even if the window expires right after it; the SD commit can
 also run past the window.
 File contents are not validated by this budget.
 
+### Running an app at sleep
+
+A handler can name a dessen app in place of a request:
+
+```json
+"events": {
+  "sleep.enter": { "app": "app.bin", "mode": "launch", "require_meta": "bookfusion_id" }
+}
+```
+
+The app then runs once, without a screen, after the sleep screen is up. Use it
+where a fixed request is not enough: a sync that has to ask the server before it
+overwrites a place, for example. The event is in the app's `app-events.jsonl`
+(with the `reader.exit` that follows it, if the plugin takes that too), so the
+app can tell this run from one its user started.
+
+- Nothing it draws is shown. Where it would wait for input (`dsn_wait_event`) it
+  is ended, and text input is cancelled. `dsn_open_book` and the like do nothing.
+- WiFi is joined first, under the same rules as above. If it cannot be, the app
+  does not run and the event waits in its queue.
+- It has 30 seconds, looked at between steps: a request under way completes.
+- One app runs per sleep. A second plugin's event waits in its own queue.
+- It does not run on a Picco on USB power, as sync on sleep does not.
+
+### Failure and retry
+
 A failed join, low battery or a failed delivery leaves queued events for a later
 drain. Delivery remains at-least-once: a remote effect can precede cancellation
 of its local acknowledgement, so servers should deduplicate by `{event.id}`.
