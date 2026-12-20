@@ -2345,6 +2345,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   }
   renderStatusBar();
+#if FREEINK_DEVICE_EEGO_A4
+  // renderBook snapshots this B/W page and sends it with the Text panel.
+  // Closing the toolbar restores the normal antialiased page.
+  if (overlay == Overlay::Text && !manualRefreshPending && !page->hasImages()) return;
+#endif
   const auto tBwRender = millis();
 
   if (absoluteImageGrayscale) {
