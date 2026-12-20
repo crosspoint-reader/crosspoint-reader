@@ -1597,13 +1597,14 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   if (isForwardTurn) {
     if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
       section->currentPage++;
-      prerenderTurnPending = true;
+      pendingTurnDirection = 1;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       nextPageNumber = 0;
       currentSpineIndex++;
       section.reset();
+      pendingTurnDirection = 1;
       lastPageTurnTime = millis();
       return true;
     } else {
@@ -1614,7 +1615,7 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   } else {
     if (section->currentPage > 0) {
       section->currentPage--;
-      prerenderTurnPending = true;
+      pendingTurnDirection = -1;
       lastPageTurnTime = millis();
       return true;
     } else if (currentSpineIndex > 0) {
@@ -1622,6 +1623,7 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
       pendingPageJump = std::numeric_limits<uint16_t>::max();
       currentSpineIndex--;
       section.reset();
+      pendingTurnDirection = -1;
       lastPageTurnTime = millis();
       return true;
     }
@@ -1830,7 +1832,7 @@ void EpubReaderActivity::renderBook() {
 
   if (!section) {
     idlePrewarmOffset = 0;
-    // The layout signature does not cover every text setting (paragraph indent).
+    // A prerendered page belongs to the chapter layout that is being replaced.
     pagePrerender.valid = false;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
@@ -2235,16 +2237,13 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   } pxcSlotGuard;
 
   // A page turn may land on the page prerendered during the previous turn's
-  // refresh; any other repaint drops it (see PagePrerender).
-  if (!std::exchange(prerenderTurnPending, false)) pagePrerender.valid = false;
+  // refresh; any other repaint drops it (see PagePrerender). A change of chapter,
+  // font, margins, layout or orientation reloads the chapter, which drops it too.
+  const int turnDirection = std::exchange(pendingTurnDirection, 0);
+  if (turnDirection == 0) pagePrerender.valid = false;
   const bool prerenderHit =
       PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
-      pagePrerender.spine == currentSpineIndex && pagePrerender.page == section->currentPage &&
-      pagePrerender.pageCount == section->pageCount && pagePrerender.fontId == fontId &&
-      pagePrerender.marginLeft == orientedMarginLeft && pagePrerender.marginTop == orientedMarginTop &&
-      pagePrerender.layoutSignature ==
-          readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight)) &&
-      pagePrerender.orientation == static_cast<uint8_t>(renderer.getOrientation()) &&
+      pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
 
@@ -2417,13 +2416,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     }
 
     // Text pages: the waveform time is used to render the neighbouring page into the PSRAM
-    // planes, which keep their contents until the next render. The A4 driver runs the idle
-    // hook; the UC8179/UC8279 X4 drivers return while the waveform runs. SSD1677 does neither.
-    const bool prerenderBoard =
-        PRERENDER_BUILT && (BoardConfig::isEegoA4() || ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) &&
-                                                        (display.getController() == HalDisplay::Controller::UC8179 ||
-                                                         display.getController() == HalDisplay::Controller::UC8279)));
-    const bool prerenderNext = prerenderBoard && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
+    // planes, which keep their contents until the next render. Whether the panel driver
+    // leaves that time free is found out by displayGrayBuffer().
+    const bool prerenderNext = PRERENDER_BUILT && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
                                section && !page->hasImages() && planeBytes == renderer.getBufferSize();
     // The planes still hold this page from the previous turn's prerender.
     const bool planesHoldPage = prerenderHit && prerenderNext;
@@ -2469,34 +2464,25 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       }
       const auto tGrayWrite = millis();
 
-      struct HookContext {
-        EpubReaderActivity* self;
-        int fontId, marginLeft, marginTop, direction;
-        uint8_t *lsb, *msb;
-        bool ran = false;
-        void prerender() {
-          ran = true;
-          self->prerenderAdjacentPage(fontId, marginLeft, marginTop, direction, lsb, msb);
-        }
-      } hookContext{this, fontId, orientedMarginLeft, orientedMarginTop, 1, lsbPlaneBuf, msbPlaneBuf};
       if (prerenderNext) {
+        struct HookContext {
+          EpubReaderActivity* self;
+          int fontId, marginLeft, marginTop, direction;
+          uint8_t *lsb, *msb;
+        } hookContext{this,        fontId,     orientedMarginLeft, orientedMarginTop, turnDirection < 0 ? -1 : 1,
+                      lsbPlaneBuf, msbPlaneBuf};
         // The driver copied the planes; the page, the planes and the prerender's
         // B/W buffer are free for the neighbouring page while the waveform runs.
         renderer.setRenderMode(GfxRenderer::BW);
         page.reset();
-        if (prerenderLastSpine == currentSpineIndex && section->currentPage < prerenderLastPage) {
-          hookContext.direction = -1;
-        }
-        prerenderLastSpine = currentSpineIndex;
-        prerenderLastPage = section->currentPage;
-        // A driver that blocks for the waveform runs the prerender from its idle hook.
-        display.setRefreshIdleHook([](void* ctx) { static_cast<HookContext*>(ctx)->prerender(); }, &hookContext);
-      }
-      renderer.displayGrayBuffer();
-      if (prerenderNext) {
-        display.setRefreshIdleHook(nullptr, nullptr);
-        // A driver that returns while the waveform runs leaves that time to us.
-        if (!hookContext.ran && display.isRefreshPending()) hookContext.prerender();
+        renderer.displayGrayBuffer(
+            [](void* ctx) {
+              const auto* c = static_cast<HookContext*>(ctx);
+              c->self->prerenderAdjacentPage(c->fontId, c->marginLeft, c->marginTop, c->direction, c->lsb, c->msb);
+            },
+            &hookContext);
+      } else {
+        renderer.displayGrayBuffer();
       }
       renderer.setRenderMode(GfxRenderer::BW);
       const auto tGrayDisplay = millis();
@@ -2621,10 +2607,9 @@ bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
   return static_cast<bool>(pre.bw);
 }
 
-// Runs while the page-turn waveform drives the panel (from the driver's idle hook, or
-// after a display call that returns early), so it draws only into the PSRAM planes and
-// never touches the display. lsb and msb are the reader's gray planes, which hold the
-// result until the next render.
+// Runs while the page-turn waveform drives the panel (see HalDisplay::displayGrayBuffer()),
+// so it draws only into PSRAM buffers and never touches the display. lsb and msb are the
+// reader's gray planes, which hold the result until the next render.
 void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int marginLeft, const int marginTop,
                                                const int direction, uint8_t* const lsb, uint8_t* const msb) {
   auto& pre = pagePrerender;
@@ -2669,14 +2654,8 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   renderPlane(GfxRenderer::GRAYSCALE_MSB, msb, 0x00);
   renderer.setRenderMode(GfxRenderer::BW);
 
-  pre.spine = currentSpineIndex;
   pre.page = target;
   pre.pageCount = section->pageCount;
-  pre.fontId = fontId;
-  pre.marginLeft = marginLeft;
-  pre.marginTop = marginTop;
-  pre.layoutSignature = readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
-  pre.orientation = static_cast<uint8_t>(renderer.getOrientation());
   pre.valid = true;
   // The adjacent page's glyphs are now cached, so the idle prewarm starts one
   // page further on in the same direction.

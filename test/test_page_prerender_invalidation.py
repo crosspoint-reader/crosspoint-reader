@@ -11,8 +11,8 @@ rebuild = "    idlePrewarmOffset = 0;\n" + source.split("  if (!section) {\n    
     "    const auto filepath", 1
 )[0]
 take_hit = (
-    "  if (!std::exchange(prerenderTurnPending, false)) pagePrerender.valid = false;"
-    + source.split("  if (!std::exchange(prerenderTurnPending, false)) pagePrerender.valid = false;", 1)[1].split(
+    "  const int turnDirection = std::exchange(pendingTurnDirection, 0);"
+    + source.split("  const int turnDirection = std::exchange(pendingTurnDirection, 0);", 1)[1].split(
         "\n  pagePrerender.valid = false;", 1
     )[0]
 )
@@ -23,13 +23,9 @@ harness = r"""
 #include <memory>
 #include <utility>
 
-// Only fields the prerender check reads; paragraph indent is not in the signature.
-struct Spec { int fontId; int indent; };
-inline uint32_t readerRenderSpecSignature(const Spec& spec) { return static_cast<uint32_t>(spec.fontId) + 1; }
 struct Settings {
   bool textAntiAliasing = true;
-  int fontId = 7, indent = 2;
-  Spec readerRenderSpec(int, int) const { return {fontId, indent}; }
+  int indent = 2;
   void saveToFile() {}
 } SETTINGS;
 struct RenderLock {
@@ -37,7 +33,6 @@ struct RenderLock {
   ~RenderLock() {}
 };
 struct Renderer {
-  int getOrientation() const { return 0; }
   size_t getBufferSize() const { return 100; }
   bool hasFrameBuffer() const { return true; }
 } renderer;
@@ -49,16 +44,13 @@ struct Reader {
   static constexpr bool PRERENDER_BUILT = true;
   struct {
     bool valid = false;
-    int spine = 0, page = 0, pageCount = 0, fontId = 0, marginLeft = 0, marginTop = 0;
-    uint32_t layoutSignature = 0;
-    uint8_t orientation = 0;
+    int page = 0, pageCount = 0;
     size_t planeBytes = 0;
   } pagePrerender;
-  bool prerenderTurnPending = false;
+  int8_t pendingTurnDirection = 0;
   int idlePrewarmOffset = 0;
   std::unique_ptr<Section> section = std::make_unique<Section>();
   int currentSpineIndex = 3, cachedSpineIndex = 0, cachedChapterTotalPageCount = 0, nextPageNumber = 0;
-  int buildViewportWidth = 480, buildViewportHeight = 800;
   void rememberCurrentContentOffset() {}
 
   void applyReaderTextSettings() {""" + apply_settings + r"""
@@ -72,7 +64,6 @@ struct Reader {
 
   // The start of renderContents(): is the prerendered page used?
   bool renderTakesPrerender() {
-    const int fontId = SETTINGS.fontId, orientedMarginLeft = 5, orientedMarginTop = 6;
     auto page = std::make_unique<Page>();
 """ + take_hit + r""";
     return prerenderHit;
@@ -80,9 +71,8 @@ struct Reader {
 
   // What prerenderAdjacentPage() leaves behind, and what a page turn sets.
   void prerenderNextPageAndTurn() {
-    pagePrerender = {true, currentSpineIndex, section->currentPage, section->pageCount, SETTINGS.fontId, 5, 6,
-                     readerRenderSpecSignature(SETTINGS.readerRenderSpec(0, 0)), 0, renderer.getBufferSize()};
-    prerenderTurnPending = true;
+    pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize()};
+    pendingTurnDirection = 1;
   }
 };
 
@@ -93,8 +83,8 @@ int main() {
 
   // A text setting changes between the turn and its render, from the toolbar
   // (applyReaderTextSettings) or the classic menu (a bare section.reset()).
-  // The rebuilt chapter keeps its page count and the signature does not see
-  // the indent.
+  // The rebuilt chapter keeps its page and page count, so only the reload
+  // drops the prerendered page.
   reader.prerenderNextPageAndTurn();
   SETTINGS.indent = 3;
   reader.applyReaderTextSettings();
@@ -107,9 +97,17 @@ int main() {
   reader.rebuildSection();
   assert(!reader.renderTakesPrerender());
 
+  // A turn into another chapter also leaves a direction pending, backward
+  // here. The chapter reload drops the prerendered page.
+  reader.prerenderNextPageAndTurn();
+  reader.pendingTurnDirection = -1;
+  reader.section.reset();
+  reader.rebuildSection();
+  assert(!reader.renderTakesPrerender());
+
   // A repaint that does not follow a turn never uses the prerender.
   reader.prerenderNextPageAndTurn();
-  reader.prerenderTurnPending = false;
+  reader.pendingTurnDirection = 0;
   assert(!reader.renderTakesPrerender());
   return 0;
 }

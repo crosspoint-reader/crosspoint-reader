@@ -74,22 +74,17 @@ class EpubReaderActivity final : public ReaderActivity {
     HalMemory::PsramBuffer bw;
     size_t planeBytes = 0;
     bool valid = false;
-    int spine = -1;
     int page = -1;
-    int fontId = 0;
-    int marginLeft = 0;
-    int marginTop = 0;
-    uint32_t layoutSignature = 0;
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
-    uint8_t orientation = 0;
   };
   PagePrerender pagePrerender;
   // Boards with a panel driver that can leave the waveform time free; false
   // folds the prerender code out of the build.
   static constexpr bool PRERENDER_BUILT = FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC;
-  bool prerenderTurnPending = false;
-  int prerenderLastSpine = -1;
-  int prerenderLastPage = -1;
+  // Direction (+1 or -1) of the page turn that the next render follows; 0 for
+  // any other repaint, such as a jump. A turn into another chapter reloads the
+  // chapter, so only a turn inside the chapter can use the prerendered page.
+  int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;

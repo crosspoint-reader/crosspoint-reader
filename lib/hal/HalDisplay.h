@@ -121,15 +121,12 @@ class HalDisplay {
   void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
 
   void displayGrayBuffer(bool turnOffScreen = false);
-
-  // One-shot work to run while the next grayscale page-turn waveform drives the
-  // panel (the CPU otherwise only polls BUSY). It must not touch the display.
-  // Only panel drivers that support it run the hook (today the EEGO A4), so
-  // clear it with nullptr after the display call.
-  void setRefreshIdleHook(void (*hook)(void* ctx), void* ctx);
-  // True when the last display call returned before its waveform finished
-  // (the driver finishes it on the next call that needs the panel).
-  bool isRefreshPending() const;
+  // idleWork (not null) runs at most once while this call's waveform drives the panel: from
+  // the driver's idle hook, or after a driver that returns early. A refresh may
+  // skip it, and drivers that do neither never run it. It must not touch the
+  // display or write the frame buffer, and runs with the caller's locks held.
+  // A separate overload, so builds that never pass work do not link it.
+  void displayGrayBuffer(bool turnOffScreen, void (*idleWork)(void* ctx), void* ctx);
 
   // Tiled grayscale: stream one band of a plane (lsbPlane selects LSB/MSB RAM)
   // straight to the controller. Check grayscaleCapabilities(mode).stripUploads
