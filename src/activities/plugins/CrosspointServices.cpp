@@ -839,13 +839,17 @@ bool CrosspointServices::serviceAsyncWork() {
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
       wifiStart_ = millis();
       wifiOurs_ = wifiOurs_ || radioWasOff;
+      wifiStartedBefore_ = true;
       pending_ = Op::WifiConnecting;
       return false;
     }
     case Op::WifiConnecting:
       if (WiFi.status() == WL_CONNECTED) {
+        // Modem sleep can stall a request, or the DNS lookup before it, for seconds.
+        WiFi.setSleep(false);
         result_ = 0;
       } else if (millis() - wifiStart_ > 20000) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_IO;
       } else {
         return false;

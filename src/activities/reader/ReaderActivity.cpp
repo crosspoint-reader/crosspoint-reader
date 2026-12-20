@@ -116,7 +116,7 @@ void ReaderActivity::onExit() {
   // durable before a subscriber can act on the exit notification.
   flushReaderSession();
 
-  if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
+  if (!leavingForApp && pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
     const ScreenshotInfo info = getScreenshotInfo();
     char percent[8];
     char endPercent[8];

@@ -42,6 +42,13 @@ struct Entry;
 // own actions (it can launch another book or exit via syscalls).
 // App events never touch the network outbox, so drain() neither delivers nor
 // deletes them.
+// "reader.opening" is for app handlers that open the app only: it runs behind the
+// first page, and may move the place. Any other handler wants reader.open.
+// "reader.sync" and "reader.progress" are for launch-mode app handlers too. Both
+// close the book for the app's memory and open it again when the app ends. The
+// first takes Sync Progress over for its books. The second has an "every" of
+// "chapter" (default) or 1 to 50 percentage points, and its app runs unseen, with
+// WiFi joined (DessenAppActivity).
 // "require_meta": "<key>" queues an event for that handler only when the
 // event's book ("book", or "path" for book.downloaded) has a sidecar with a
 // non-empty value for the key.
@@ -71,6 +78,9 @@ enum class Event : uint8_t {
   BookDownloaded,  // "book.downloaded"  vars: path, title, plugin
   SleepEnter,      // "sleep.enter"      vars: book, percent, end_percent when sleeping from a reader, else none
   ReaderEnd,       // "reader.end"       vars: book, percent, end_percent — fired once when the last page is reached
+  ReaderOpening,   // "reader.opening"   vars: book — its first page is up; not when it only comes back
+  ReaderSync,      // "reader.sync"      vars: book — Sync Progress was picked, for an app that does it
+  ReaderProgress,  // "reader.progress"  vars: book, percent, end_percent — read on by "every"
   COUNT
 };
 
@@ -99,7 +109,7 @@ bool anyEndOfBookReplacer();
 
 // Bit per Event the named plugin subscribes to (0 = none), for disclosing
 // what leaves the device. Reflects the last refreshSubscriptions().
-uint8_t subscriptionMask(const char* plugin);
+uint16_t subscriptionMask(const char* plugin);
 
 // True when any queued event belongs to a handler marked "connect": true
 // (sleep.enter subscriptions imply it; see above): the sleep path may then
@@ -131,8 +141,35 @@ void drain(GfxRenderer* renderer, size_t maxEvents = 4, DrainLimits limits = {})
 // buffered at a time, and sleep.enter never arms one (no UI then).
 std::string takePendingLaunch();
 
+// The same for a handler with "mode": "background", whose app runs behind whatever
+// is on the screen once the reader has been left alone for a moment. The newest
+// event wins. requeue() puts its event in the app's queue again, dated now, for a
+// run that starts late or was interrupted.
+struct BackgroundLaunch {
+  std::string app;  // "" = none
+  std::string outbox;
+  std::string line;
+  uint8_t tries = 0;
+  bool requeue() const;
+};
+BackgroundLaunch takeBackgroundLaunch();
+
 // Path to the app a launch-mode "sleep.enter" handler armed, or "" if none. The
 // sleep path takes it once the sleep screen is up and runs it without a screen.
 std::string takeSleepApp();
+
+// Emits "reader.opening" once a book's first page is up. Returns the path of the
+// app to run behind it, or "". It never arms takePendingLaunch().
+std::string appForOpening(const char* book);
+
+// Emits "reader.sync". Returns the path of the app that syncs this book, or "".
+std::string appForSync(const char* book);
+
+// The smallest "every" a "reader.progress" handler asks for (ReadingMark), or -1
+// without one. Cheap: the reader asks on each page.
+int progressInterval();
+
+// Emits "reader.progress". Returns the path of the app to run behind the page, or "".
+std::string appForProgress(const char* book, const char* percent, const char* endPercent);
 
 }  // namespace pluginevents

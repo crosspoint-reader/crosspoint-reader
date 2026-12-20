@@ -56,6 +56,8 @@ class Activity {
   // True for Home and for a plugin app in its place.
   virtual bool isHomeScreen() const { return isHomeActivity(); }
   virtual bool handleHomeGesture() { return false; }
+  // True when a book opens as this activity ends; nothing is stacked over it.
+  virtual bool opensBookNext() const { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 
   // Start a new activity without destroying the current one

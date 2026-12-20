@@ -47,6 +47,11 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+  // Buttons reported as pressed and released for one update(): see replay().
+  uint8_t replayNext = 0;
+  uint8_t replayNow = 0;
+  bool replayHeldNext = false;
+  bool replayHeldNow = false;
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
   float tapNx = 0.0f;
@@ -103,6 +108,19 @@ class HalGPIO {
   // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // The front and side buttons held right now, a bit per BTN_*, without the debounced state: for a
+  // second task while update() is not running. Nothing on boards whose buttons share a bus or a
+  // touch controller with other readers.
+  bool canReadContacts() const;
+  uint8_t contactMask();
+  // Reports the buttons (a bit per BTN_*) as clicked at the next update(), for a press that was
+  // taken by a screen on its way out. stillHeld: as pressed only, the release is to come.
+  void replay(uint8_t mask, bool stillHeld = false) {
+    replayNext |= mask;
+    replayHeldNext = stillHeld;
+  }
+  // The clicks reported this way now.
+  uint8_t replayed() const { return replayHeldNow ? 0 : replayNow; }
   // True once since the last call if the touch controller signalled a report
   // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
   bool consumeTouchEdge();

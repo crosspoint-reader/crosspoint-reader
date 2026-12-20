@@ -11,6 +11,7 @@
 #include <VectorFontSupport.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "Activity.h"
 #include "CrossPointSettings.h"
@@ -130,7 +131,8 @@ void ActivityManager::loop() {
   if (pendingAction == PendingAction::None && SETTINGS.pluginsEnabled &&
       !(currentActivity && currentActivity->requiresExclusiveStorageLoop())) {
     std::string launch = pluginevents::takePendingLaunch();
-    if (!launch.empty() && Storage.exists(launch.c_str())) {
+    // Not over an app a book waits for: the event stays queued for its app's next run.
+    if (!launch.empty() && !(currentActivity && currentActivity->opensBookNext()) && Storage.exists(launch.c_str())) {
       if (auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(launch))) {
         // In place of Home, which is built again after it: on a board without PSRAM
         // the app's memory does not fit beside a home launcher's.
@@ -142,6 +144,7 @@ void ActivityManager::loop() {
       }
       LOG_ERR("DSN", "OOM: event-launch app");
     }
+    if (runBackgroundApp()) return;
   }
 #endif
 
@@ -225,6 +228,9 @@ void ActivityManager::loop() {
 
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
+#if CROSSPOINT_DESSEN_APPS
+      noteBackgroundAppEnd(pendingResult);
+#endif
 
       // A missing book can pop the reader before it paints over the A4 splash.
       const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
@@ -301,6 +307,69 @@ void ActivityManager::loop() {
     }
   }
 }
+
+#if CROSSPOINT_DESSEN_APPS
+bool ActivityManager::runBackgroundApp() {
+  constexpr unsigned long QUIET_MS = 2000;
+  constexpr unsigned long LATE_MS = 10000;
+  const unsigned long now = millis();
+  if (auto launch = pluginevents::takeBackgroundLaunch(); !launch.app.empty()) {
+    backgroundApp = std::move(launch);
+    backgroundSince = now;
+  }
+  const bool pressed = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity();
+  if (pressed || quietVisit != screenVisit) {
+    // Not the release of the key that led here.
+    visitTouched = gpio.wasAnyPressed() || gpio.wasTouchActivity() || (visitTouched && quietVisit == screenVisit);
+    quietVisit = screenVisit;
+    quietSince = now;
+  }
+  // Behind Home, or a list on it, once its picture is up and nothing was pressed for a moment. Not
+  // behind the reader, which runs its own ("reader.progress"): it waits for the book to be closed.
+  if (backgroundApp.app.empty() || !currentActivity || now - quietSince < QUIET_MS ||
+      paintedVisit.load(std::memory_order_acquire) != screenVisit || RenderLock::peek() || isReaderActivity() ||
+      currentActivity->opensBookNext() || currentActivity->preventAutoSleep()) {
+    return false;
+  }
+  const bool home = currentActivity->isHomeScreen() && stackActivities.empty();
+  // Home is built again after the app, so not once something was selected on it.
+  if (home ? visitTouched : currentActivity->name != "FileBrowser" && currentActivity->name != "Library") return false;
+  if (!DessenAppActivity::backgroundRunAllowed() || !Storage.exists(backgroundApp.app.c_str())) {
+    backgroundApp = {};
+    return false;
+  }
+  // The app only goes by a fresh event.
+  if ((backgroundApp.tries > 0 || now - backgroundSince > LATE_MS) && !backgroundApp.requeue()) {
+    backgroundApp = {};
+    return false;
+  }
+  auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, backgroundApp.app, false, std::string(),
+                                                  /*background=*/true);
+  if (!app) {
+    LOG_ERR("DSN", "OOM: background app");
+    backgroundApp = {};
+    return false;
+  }
+  runningApp = std::exchange(backgroundApp, {});
+  runningApp.tries++;
+  // In place of Home, as an app that is launched: their memory does not fit side by side.
+  if (home)
+    replaceActivity(std::move(app));
+  else
+    pushActivity(std::move(app));
+  return true;
+}
+
+void ActivityManager::noteBackgroundAppEnd(const ActivityResult& result) {
+  const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
+  if (!ended) return;
+  constexpr uint8_t MAX_TRIES = 3;
+  const auto ran = std::exchange(runningApp, {});
+  if (ended->end == BackgroundAppResult::End::Interrupted && backgroundApp.app.empty() && ran.tries < MAX_TRIES) {
+    backgroundApp = ran;
+  }
+}
+#endif
 
 void ActivityManager::exitActivity(const RenderLock& lock) {
   // Note: lock must be held by the caller
@@ -399,6 +468,14 @@ bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
     return true;
   }
 
+  auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+  if (!activity) return false;
+  activity->noteOpened();
+  replaceActivity(std::move(activity));
+  return true;
+}
+
+bool ActivityManager::returnToReader(std::string path, const bool allowFastInitialRefresh) {
   auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
   if (!activity) return false;
   replaceActivity(std::move(activity));

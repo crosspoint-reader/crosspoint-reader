@@ -25,6 +25,9 @@ class ReaderActivity : public Activity {
   ReaderSession readerSession;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
+  // A plugin app syncs the book and it opens again: that is not leaving it ("reader.exit").
+  bool leavingForApp = false;
+  bool openingPending = false;  // "reader.opening" is still to come
   void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
   void rememberBookOnceRendered();
 
@@ -92,6 +95,8 @@ class ReaderActivity : public Activity {
 
  public:
   ~ReaderActivity() override = default;
+  // The book was opened, rather than come back to.
+  void noteOpened() { openingPending = true; }
 
   static std::unique_ptr<ReaderActivity> create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                 std::string path, bool allowFastInitialRefresh);
