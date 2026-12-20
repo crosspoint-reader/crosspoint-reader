@@ -54,6 +54,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/plugins/DessenAppActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -536,6 +537,38 @@ static void syncBookOnSleep(const bool allowNetwork) {
   syncEngine::syncOnSleep();
 }
 
+#if CROSSPOINT_DESSEN_APPS
+// A plugin app that asked to run at sleep ("sleep.enter" in launch mode), e.g. to
+// sync the book just left. Like the book sync it runs once the sleep screen is up:
+// the reader's memory is free then, and the framebuffer the app draws in is no
+// longer shown. Its event stays in its queue when it does not run.
+static void runPluginAppOnSleep(const bool allowNetwork) {
+  const std::string path = pluginevents::takeSleepApp();
+  if (path.empty() || !SETTINGS.pluginsEnabled) return;
+  if (!allowNetwork) {
+    LOG_INF("SLP", "Sleep app skipped: network not allowed");
+    return;
+  }
+#if FREEINK_DEVICE_PICCO
+  // The USB charge strip redraws from the framebuffer, which the app draws over.
+  if (gpio.isUsbConnected()) {
+    LOG_INF("SLP", "Sleep app skipped on USB power");
+    return;
+  }
+#endif
+  auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInputManager, path);
+  if (!app) {
+    LOG_ERR("SLP", "OOM: sleep app");
+    return;
+  }
+  constexpr uint32_t LIMIT_MS = 30000;
+  RenderLock lock;
+  if (!app->runUnattended([] { return joinWifiForSleep(false); }, LIMIT_MS)) {
+    LOG_INF("SLP", "Sleep app did not finish: %s", path.c_str());
+  }
+}
+#endif
+
 #if FREEINK_DEVICE_PICCO
 // Charge strip along the bottom of the retained sleep screen.
 static void drawSleepChargeStrip(const bool charging, const uint16_t percent) {
@@ -616,6 +649,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
   syncBookOnSleep(bluetoothStopped);
+#if CROSSPOINT_DESSEN_APPS
+  runPluginAppOnSleep(bluetoothStopped);
+#endif
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.

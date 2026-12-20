@@ -103,6 +103,36 @@ void DessenAppActivity::onEnter() {
   leaveApp();
 }
 
+bool DessenAppActivity::runUnattended(bool (*joinWifi)(), const uint32_t limitMs) {
+#ifndef BOARD_HAS_PSRAM
+  if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+#endif
+  if (!loadApp() || !joinWifi()) return false;
+  const fui::DeviceContext device = uiTarget.deviceContext();
+  const unsigned long start = millis();
+  while (millis() - start < limitMs) {
+    const dessen::State state =
+        host.step(uiTarget, device, fui::InputSnapshot{}, dessen::FreeInkHost::SwipeNone, STEP_BUDGET);
+    host.takeRefreshRequest();
+    if (state == dessen::State::Busy) {
+      if (services->wantsKeyboard())
+        services->cancelText();
+      else if (!services->serviceAsyncWork())
+        delay(10);
+    } else if (state == dessen::State::Faulted) {
+      LOG_ERR("DSN", "App fault at 0x%08x (pc 0x%08x): %s", static_cast<unsigned>(host.vm().fault_addr),
+              static_cast<unsigned>(host.vm().pc), appPath.c_str());
+      return false;
+    } else if (state != dessen::State::Running) {
+      LOG_INF("DSN", "Ran unattended in %lu ms: %s", millis() - start, appPath.c_str());
+      return true;
+    }
+    delay(1);
+  }
+  LOG_ERR("DSN", "Out of time: %s", appPath.c_str());
+  return false;
+}
+
 void DessenAppActivity::leaveApp(const bool home) {
   {
     RenderLock lock;  // render() also stores/restores this frame

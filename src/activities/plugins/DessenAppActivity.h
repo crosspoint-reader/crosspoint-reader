@@ -25,6 +25,14 @@ class DessenAppActivity final : public Activity {
   bool handleHomeGesture() override;
   bool isHomeScreen() const override { return homeLauncher; }
 
+  // Runs the app to its end without a screen, on the way into sleep. The activity
+  // is not entered, and the caller holds the RenderLock. Nothing the app draws is
+  // shown, and it ends where it would wait for input. `joinWifi` is called with
+  // the app loaded, while the heap still has a block that large. The limit is
+  // looked at between steps: a request that is under way completes.
+  // False when the app could not be loaded, WiFi not joined, or time ran out.
+  bool runUnattended(bool (*joinWifi)(), uint32_t limitMs);
+
  private:
   // Every app gets one fixed block; nothing else is allocated while it runs.
   // The app declares how much memory it wants in its image header; we allocate
