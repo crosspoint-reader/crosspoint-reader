@@ -205,8 +205,12 @@ class XPathParagraphResolver final : public Print {
 
   size_t write(uint8_t c) override { return write(&c, 1); }
 
+  // A short write after the match asks the zip reader to stop inflating the rest of the chapter.
   size_t write(const uint8_t* buffer, size_t size) override {
-    if (!parser || !parseOk || stopped) {
+    if (stopped) {
+      return 0;
+    }
+    if (!parser || !parseOk) {
       return size;
     }
 
@@ -218,7 +222,7 @@ class XPathParagraphResolver final : public Print {
       }
     }
 
-    return size;
+    return stopped ? 0 : size;
   }
 
   int spineIndex = 0;
@@ -343,8 +347,12 @@ class XhtmlPathWalker : public Print {
 
   size_t write(uint8_t c) override { return write(&c, 1); }
 
+  // A short write after the match asks the zip reader to stop inflating the rest of the chapter.
   size_t write(const uint8_t* buffer, size_t size) override {
-    if (!parser || !parseOk || stopped) {
+    if (stopped) {
+      return 0;
+    }
+    if (!parser || !parseOk) {
       return size;
     }
 
@@ -356,7 +364,7 @@ class XhtmlPathWalker : public Print {
       }
     }
 
-    return size;
+    return stopped ? 0 : size;
   }
 
  protected:
@@ -845,7 +853,7 @@ std::string ChapterXPathResolver::findXPathForParagraph(const std::shared_ptr<Ep
   }
 
   resolver.spineIndex = spineIndex;
-  if (!epub->readItemContentsToStream(href, resolver, 1024) || !resolver.finish()) {
+  if (!epub->readItemContentsToStream(href, resolver, 1024, true) || !resolver.finish()) {
     return "";
   }
 
@@ -875,7 +883,7 @@ std::string ChapterXPathResolver::findXPathForVisibleTextOffset(const std::share
   }
 
   resolver.spineIndex = spineIndex;
-  if (!epub->readItemContentsToStream(href, resolver, 1024) || !resolver.finish()) {
+  if (!epub->readItemContentsToStream(href, resolver, 1024, true) || !resolver.finish()) {
     return "";
   }
 
@@ -924,7 +932,7 @@ std::string ChapterXPathResolver::findXPathForProgress(const std::shared_ptr<Epu
   }
 
   resolver.spineIndex = spineIndex;
-  if (!epub->readItemContentsToStream(href, resolver, 1024) || !resolver.finish()) {
+  if (!epub->readItemContentsToStream(href, resolver, 1024, true) || !resolver.finish()) {
     return "";
   }
 
@@ -954,7 +962,7 @@ std::optional<XPathTextPosition> ChapterXPathResolver::findVisibleTextOffsetForX
   std::optional<XPathTextPosition> result;
   const auto locate = [&](const XPathTextLocator::Target target, const int paragraph = 0) {
     XPathTextLocator locator(target, steps, stepCount, paragraph, namesTextNode, textNode, charOffset);
-    if (!locator.ok() || !epub->readItemContentsToStream(href, locator, 1024)) return false;
+    if (!locator.ok() || !epub->readItemContentsToStream(href, locator, 1024, true)) return false;
     locator.finish();
     if (!locator.found()) return false;
     XPathTextPosition& position = result.emplace();
