@@ -771,6 +771,9 @@ bool CrosspointServices::serviceAsyncWork() {
       // once seen, the cancel stays, for a redirect hop or a resumed attempt.
       bool cancel = false;
       size_t bytes = 0;
+      // No call makes folders, and a book goes where its plugin keeps them.
+      const size_t slash = dest_.rfind('/');
+      if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(dest_.substr(0, slash).c_str());
       const auto stop = [this, &cancel] {
         if (cancel || !hintInput_) return cancel;
         hintInput_->update(true);
@@ -785,6 +788,7 @@ bool CrosspointServices::serviceAsyncWork() {
                 : error == HttpDownloader::UNAUTHORIZED ? DSN_ERR_DENIED
                 : error == HttpDownloader::ABORTED      ? DSN_ERR_CANCELLED
                                                         : DSN_ERR_IO;
+      if (error == HttpDownloader::OK && library::isLibraryBookFile(dest_)) library::markLibraryIndexDirty();
       break;
     }
     case Op::Keygen: {
