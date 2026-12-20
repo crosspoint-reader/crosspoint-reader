@@ -1932,7 +1932,7 @@ void EpubReaderActivity::renderBook() {
           }
           while (!section->isBuildComplete() &&
                  (anchorJump               ? !section->findAnchorDuringBuild(pendingAnchor)
-                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(offsetJump->buildTarget())
+                  : offsetJump.has_value() ? !buildReachedTextAnchor(*offsetJump)
                                            : static_cast<int>(section->pageCount) <= target)) {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
@@ -2232,6 +2232,15 @@ std::optional<uint16_t> EpubReaderActivity::pageForTextAnchor(const TextAnchor& 
   if (!last || anchor.pageAtOffset == TextAnchor::LAST_PAGE) return last;
   const auto first = section->getPageForVisibleTextOffset(anchor.offset, /*preferFirstAtOffset=*/true);
   return first ? anchor.resolve(*first, *last) : last;
+}
+
+bool EpubReaderActivity::buildReachedTextAnchor(const TextAnchor& anchor) const {
+  if (section->buildReachedVisibleTextOffset(anchor.buildTarget())) return true;
+  // An image-only chapter never gets past its offset; stop once the page exists.
+  if (!section->buildReachedVisibleTextOffset(anchor.offset)) return false;
+  const auto first = section->getPageForVisibleTextOffset(anchor.offset, /*preferFirstAtOffset=*/true);
+  const auto last = section->getPageForVisibleTextOffset(anchor.offset);
+  return first && last && anchor.isWithin(*first, *last);
 }
 
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,

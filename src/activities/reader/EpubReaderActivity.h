@@ -195,6 +195,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
   std::optional<uint16_t> pageForTextAnchor(const TextAnchor& anchor) const;
+  bool buildReachedTextAnchor(const TextAnchor& anchor) const;
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
   void jumpToPercent(int percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);

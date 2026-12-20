@@ -186,6 +186,10 @@ int main() {{
   assert(second.resolve(7, 7) == 7 && text.resolve(7, 7) == 7 && "one page at the offset in the other layout");
   assert(image.buildTarget() == 100 && second.buildTarget() == 101 && text.buildTarget() == 101);
 
+  // An image page is found without laying out the rest of an image-only chapter.
+  assert(!second.isWithin(4, 4) && second.isWithin(4, 5) && second.isWithin(4, 9));
+  assert(!text.isWithin(4, 9) && "the last page is only known past the offset");
+
   // A name that does not fit is cut, never left unterminated.
   s.selectReaderFont(std::string(60, 'x').c_str());
   assert(strlen(s.sdFontFamilyName) == sizeof(s.sdFontFamilyName) - 1);
