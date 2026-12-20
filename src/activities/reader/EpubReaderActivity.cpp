@@ -67,6 +67,7 @@
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/ScreenshotUtil.h"
+#include "util/TaskWatchdog.h"
 
 namespace {
 // The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
@@ -516,6 +517,7 @@ bool EpubReaderActivity::backgroundBuildTick() {
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || !buildTickHeapGate()) return false;
   const bool waitingForBookmarkEnd = !cachedBookmarks.empty() && currentPageVisibleOffset.has_value() &&
                                      section->currentPage + 1 == section->pageCount && !section->pendingPageStart();
+  const bool wasProvisional = section->hasProvisionalPageCount();
 
   // A build step can lend the framebuffer (image probes), which hands it back white while the
   // panel still shows the page; redraw so nothing is later painted over the blank buffer.
@@ -539,9 +541,13 @@ bool EpubReaderActivity::backgroundBuildTick() {
     requestUpdate();
     return true;
   }
-  // A mid-page bookmark can only be matched once the end of the displayed page is known.
-  if (waitingForBookmarkEnd &&
-      (section->currentPage + 1 < section->pageCount || section->isBuildComplete() || section->pendingPageStart())) {
+  const bool bookmarkEndKnown = waitingForBookmarkEnd && (section->currentPage + 1 < section->pageCount ||
+                                                          section->isBuildComplete() || section->pendingPageStart());
+  // Legacy bookmarks can match by percentage once the estimate is usable and again when the total is exact.
+  const bool recheckLegacy = (section->isBuildComplete() || (wasProvisional && !section->hasProvisionalPageCount())) &&
+                             std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(),
+                                         [](const BookmarkEntry& b) { return !b.hasVisibleTextOffset; });
+  if (bookmarkEndKnown || recheckLegacy) {
     const bool wasBookmarked = currentPageBookmarked;
     updateBookmarkFlag();
     if (currentPageBookmarked != wasBookmarked) {
@@ -627,48 +633,100 @@ void EpubReaderActivity::openDictionaryWordSelect() {
   startClipSelection(-1, -1, ClipSelectionActivity::Mode::Lookup);
 }
 
+std::optional<StrId> EpubReaderActivity::buildClipSelectionWindow(const int endExclusive) {
+  if (!makeRoomForChapterBuild()) return StrId::STR_BT_BUILD_REFUSED;
+  const auto startMs = millis();
+  if (!section->isBuilding()) {
+    const auto spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
+    if (!section->startBuild(spec)) return StrId::STR_PAGE_LOAD_ERROR;
+  }
+  // Extending a partial cache can require replaying the chapter from the start.
+  buildPopupPending = true;
+  while (section->isBuilding() && section->pageCount < endExclusive) {
+    if (buildPopupPending && millis() - startMs >= BUILD_POPUP_DEADLINE_MS) {
+      showBuildPopup(renderer, pagesUntilFullRefresh);
+    }
+    resetTaskWatchdogIfSubscribed();
+    if (BoardConfig::isEegoA4()) display.controllerIdle();
+    if (!section->buildSomeMore(FOREGROUND_BUILD_PAGES)) {
+      backgroundBuildFailedSpine = currentSpineIndex;
+      buildPopupPending = false;
+      return StrId::STR_PAGE_LOAD_ERROR;
+    }
+  }
+  buildPopupPending = false;
+  return std::nullopt;
+}
+
 void EpubReaderActivity::startClipSelection(const int initialX, const int initialY,
                                             const ClipSelectionActivity::Mode mode) {
   const auto restoreSelection = pendingLookupSelection;
   pendingLookupSelection = {};
+  RenderLock lock;
   if (!section || !epub || section->currentPage < 0 || section->currentPage >= section->pageCount) return;
+  if (buildViewportWidth == 0 || buildViewportHeight == 0) {
+    LOG_ERR("CLIP", "Cannot anchor clipping before the reader viewport is initialized");
+    requestUpdate();
+    return;
+  }
 
   const int pageNumber = section->currentPage;
+  std::unique_ptr<Page> firstPage;
+  if (initialX >= 0 && CLIPPINGS.hasClippings()) {
+    firstPage = section->loadPage(pageNumber);
+    if (!firstPage) {
+      LOG_ERR("CLIP", "Failed to load page %d for clipping selection", pageNumber);
+      requestUpdate();
+      return;
+    }
+    const int clippingIndex = clippingAtPoint(*firstPage, initialX, initialY);
+    if (clippingIndex >= 0) {
+      const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
+      pagePrerender.valid = false;  // a prerendered page may hold the removed highlight
+      if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
+      clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
+      showClippingMessage = true;
+      clippingMessageTime = millis();
+      requestUpdate();
+      return;
+    }
+  }
+
+  // The selector owns a fixed set of pages and cannot pick up later background work.
+  const int endExclusive = pageNumber + CLIP_SELECTION_PAGE_WINDOW;
+  if (section->pageCount < endExclusive && (section->isBuilding() || section->isPartial())) {
+    firstPage.reset();
+    const uint32_t loansBefore = renderer.frameBufferLoanCount();
+    const auto error = buildClipSelectionWindow(endExclusive);
+    if (renderer.frameBufferLoanCount() != loansBefore) pageBufferStale = true;
+    if (error) {
+      if (section->pageCount == 0) {
+        nextPageNumber = pageNumber;
+        section.reset();
+      }
+      clippingMessage = *error;
+      showClippingMessage = true;
+      clippingMessageTime = millis();
+      requestUpdate();
+      return;
+    }
+  }
   const uint16_t pageCount = section->pageCount;
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
-  for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
-       ++pageOffset) {
-    auto page = section->loadPage(pageNumber + pageOffset);
+  for (int i = pageNumber; i < endExclusive && i < pageCount; ++i) {
+    auto page = firstPage ? std::move(firstPage) : section->loadPage(i);
     if (!page) break;
-    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
-      RenderLock lock;
-      const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
-      if (clippingIndex >= 0) {
-        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
-        pagePrerender.valid = false;  // a prerendered page may hold the removed highlight
-        if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
-        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
-        showClippingMessage = true;
-        clippingMessageTime = millis();
-        requestUpdate();
-        return;
-      }
-    }
     pages.push_back(std::move(page));
   }
+  lock.unlock();
   if (pages.empty()) {
     LOG_ERR("CLIP", "Failed to load page %d for clipping selection", pageNumber);
     requestUpdate();
     return;
   }
 
-  if (buildViewportWidth == 0 || buildViewportHeight == 0) {
-    LOG_ERR("CLIP", "Cannot anchor clipping before the reader viewport is initialized");
-    requestUpdate();
-    return;
-  }
   const uint32_t layoutSignature =
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
 
