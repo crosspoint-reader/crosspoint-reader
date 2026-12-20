@@ -353,6 +353,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
   - "Page Turn" - A short press in reading mode turns to the next page; a long press turns the device off
   - "Links and Footnotes" - A short press in reading mode opens link selection. If the page has only one link, it opens directly. After following a link, a short press returns to the previous location.
   - "Refresh" - A short press triggers a manual full-screen refresh, useful for clearing ghosting
+  - "Night Mode" - A short press toggles Night Mode (white text on black) on any screen
 
 #### 3.6.4 System
 
