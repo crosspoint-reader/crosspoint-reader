@@ -979,11 +979,13 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       int clockX = 0;
       // Position to the left or right of the progress text (with a small gap)
       if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_LEFT) {
-        clockX = leftClusterX + leftClusterWidth + (leftClusterWidth > 0 ? 10 : 0);
-        leftClusterWidth += clockTextWidth + 10;
+        const int clockGap = leftClusterWidth > 0 ? 10 : 0;
+        clockX = leftClusterX + leftClusterWidth + clockGap;
+        leftClusterWidth += clockTextWidth + clockGap;
       } else if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_RIGHT) {
-        clockX = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? 10 : 0) - clockTextWidth;
-        rightClusterWidth += clockTextWidth + 10;
+        const int clockGap = rightClusterWidth > 0 ? 10 : 0;
+        clockX = rightClusterX - rightClusterWidth - clockGap - clockTextWidth;
+        rightClusterWidth += clockTextWidth + clockGap;
       }
       renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
     }
