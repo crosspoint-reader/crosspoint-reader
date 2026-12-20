@@ -12,6 +12,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <utility>
 
 #include "I18nKeys.h"
 #include "ReaderFontSizes.h"
@@ -108,6 +109,14 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // SD card font family name — not in SettingsList, save manually
   if (sdFontFamilyName[0] != '\0') {
     doc["sdFontFamilyName"] = sdFontFamilyName;
+  }
+  if (previousFontPointSize != 0) {
+    doc["previousSdFontFamilyName"] = previousSdFontFamilyName;
+    doc["previousFontSize"] = previousFontPointSize;
+  }
+  if (olderFontPointSize != 0) {
+    doc["olderSdFontFamilyName"] = olderSdFontFamilyName;
+    doc["olderFontSize"] = olderFontPointSize;
   }
   if (uiFontFamilyName[0] != '\0') {
     doc["uiFontFamilyName"] = uiFontFamilyName;
@@ -311,6 +320,10 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   }
   if (storedFontFamily != STORED_NOTOSANS) needsResave = true;
+  copyToField(previousSdFontFamilyName, doc["previousSdFontFamilyName"] | "", sizeof(previousSdFontFamilyName));
+  previousFontPointSize = doc["previousFontSize"] | (uint8_t)0;
+  copyToField(olderSdFontFamilyName, doc["olderSdFontFamilyName"] | "", sizeof(olderSdFontFamilyName));
+  olderFontPointSize = doc["olderFontSize"] | (uint8_t)0;
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, load manually
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));
   // Language -- stored as code string for stability across enum reorders.
@@ -410,10 +423,53 @@ int CrossPointSettings::getRefreshFrequency() const {
 }
 
 void CrossPointSettings::clearSdFontFamily() {
+  // Falling back to the previous font: take its size and the history from before
+  // the lost font was selected, unless that names the lost or the built-in font.
+  if (previousFontPointSize != 0 && previousSdFontFamilyName[0] == '\0') {
+    fontPointSize = previousFontPointSize;
+    const bool usable = olderSdFontFamilyName[0] != '\0' && strcmp(olderSdFontFamilyName, sdFontFamilyName) != 0;
+    copyToField(previousSdFontFamilyName, usable ? olderSdFontFamilyName : "", sizeof(previousSdFontFamilyName));
+    previousFontPointSize = usable ? olderFontPointSize : 0;
+    olderFontPointSize = 0;
+  }
   sdFontFamilyName[0] = '\0';
   fontPointSize =
       snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), fontPointSize);
   saveToFile();
+}
+
+void CrossPointSettings::selectReaderFont(const char* sdFamilyName) {
+  if (strcmp(sdFontFamilyName, sdFamilyName) == 0) return;
+  copyToField(olderSdFontFamilyName, previousSdFontFamilyName, sizeof(olderSdFontFamilyName));
+  olderFontPointSize = previousFontPointSize;
+  copyToField(previousSdFontFamilyName, sdFontFamilyName, sizeof(previousSdFontFamilyName));
+  previousFontPointSize = fontPointSize;
+  copyToField(sdFontFamilyName, sdFamilyName, sizeof(sdFontFamilyName));
+}
+
+void CrossPointSettings::swapPreviousReaderFont() {
+  std::swap(sdFontFamilyName, previousSdFontFamilyName);
+  std::swap(fontPointSize, previousFontPointSize);
+}
+
+CrossPointSettings::ReaderFontHistory CrossPointSettings::readerFontHistory() const {
+  ReaderFontHistory history = {};
+  copyToField(history.currentName, sdFontFamilyName, sizeof(history.currentName));
+  copyToField(history.previousName, previousSdFontFamilyName, sizeof(history.previousName));
+  copyToField(history.olderName, olderSdFontFamilyName, sizeof(history.olderName));
+  history.currentSize = fontPointSize;
+  history.previousSize = previousFontPointSize;
+  history.olderSize = olderFontPointSize;
+  return history;
+}
+
+void CrossPointSettings::restoreReaderFontHistory(const ReaderFontHistory& history) {
+  copyToField(sdFontFamilyName, history.currentName, sizeof(sdFontFamilyName));
+  copyToField(previousSdFontFamilyName, history.previousName, sizeof(previousSdFontFamilyName));
+  copyToField(olderSdFontFamilyName, history.olderName, sizeof(olderSdFontFamilyName));
+  fontPointSize = history.currentSize;
+  previousFontPointSize = history.previousSize;
+  olderFontPointSize = history.olderSize;
 }
 
 int CrossPointSettings::getReaderFontId() const { return getReaderFontId(fontPointSize); }

@@ -19,6 +19,7 @@
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
+#include "TextAnchor.h"
 #include "components/OptionPopup.h"
 
 class EpubReaderActivity final : public ReaderActivity {
@@ -36,9 +37,13 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string pendingAnchor;
   int cachedSpineIndex = 0;
   int cachedChapterTotalPageCount = 0;
-  std::optional<uint32_t> cachedVisibleTextOffset;
+  std::optional<TextAnchor> cachedTextAnchor;
+  // Text position kept across PreviousFont switches, so repeated switches do
+  // not move back to the start of each wider page.
+  std::optional<TextAnchor> fontSwitchAnchor;
+  int fontSwitchSpineIndex = -1;
   std::optional<uint32_t> currentPageVisibleOffset;
-  std::optional<uint32_t> pendingOffsetJump;
+  std::optional<TextAnchor> pendingAnchorJump;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
   int8_t pendingManualTurn = 0;
@@ -126,8 +131,13 @@ class EpubReaderActivity final : public ReaderActivity {
   struct SavedPosition {
     int spineIndex;
     int pageNumber;
+    // Finds the page again if the chapter was laid out differently meanwhile.
+    std::optional<TextAnchor> anchor;
   };
   static constexpr int MAX_FOOTNOTE_DEPTH = 3;
+  static constexpr int LINK_ENTRY_BYTES = 10;
+  // Set in the links.bin depth byte; firmware that reads 4-byte entries rejects it.
+  static constexpr uint8_t LINKS_FORMAT = 0x80;
   SavedPosition savedPositions[MAX_FOOTNOTE_DEPTH] = {};
   int footnoteDepth = 0;
   // The back-stack outlives the reader (sleep, home) in links.bin so Back
@@ -184,6 +194,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void clearDeferredReposition();
   bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
+  std::optional<uint16_t> pageForTextAnchor(const TextAnchor& anchor) const;
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
   void jumpToPercent(int percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
@@ -211,6 +222,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.
   void applyReaderTextSettings();
+  bool hasPreviousFont() const;
+  void switchToPreviousFont();
   // More panel rows.
   void buildMoreActions();
   std::string moreRowName(int row) const;

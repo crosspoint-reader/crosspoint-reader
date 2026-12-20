@@ -325,8 +325,8 @@ bool EpubReaderActivity::loadBook() {
       cachedChapterTotalPageCount = data[4] + (data[5] << 8);
     } else if (dataSize == 10) {
       cachedChapterTotalPageCount = data[4] + (data[5] << 8);
-      cachedVisibleTextOffset = static_cast<uint32_t>(data[6]) | (static_cast<uint32_t>(data[7]) << 8) |
-                                (static_cast<uint32_t>(data[8]) << 16) | (static_cast<uint32_t>(data[9]) << 24);
+      cachedTextAnchor = TextAnchor{static_cast<uint32_t>(data[6]) | (static_cast<uint32_t>(data[7]) << 8) |
+                                    (static_cast<uint32_t>(data[8]) << 16) | (static_cast<uint32_t>(data[9]) << 24)};
     }
   }
 
@@ -336,7 +336,7 @@ bool EpubReaderActivity::loadBook() {
     int textSpineIndex = epub->getSpineIndexForTextReference();
     if (textSpineIndex != 0) {
       currentSpineIndex = textSpineIndex;
-      cachedVisibleTextOffset.reset();
+      cachedTextAnchor.reset();
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
@@ -906,6 +906,9 @@ void EpubReaderActivity::loop() {
     case HomeButtonAction::CreateClipping:
       automaticPageTurnActive = false;
       break;
+    case HomeButtonAction::PreviousFont:
+      if (hasPreviousFont()) automaticPageTurnActive = false;
+      break;
     default:
       break;
   }
@@ -1010,6 +1013,9 @@ void EpubReaderActivity::loop() {
         return;
       case HomeButtonAction::CreateClipping:
         startClipSelection();
+        return;
+      case HomeButtonAction::PreviousFont:
+        switchToPreviousFont();
         return;
       case HomeButtonAction::ReaderMenu:
         if (usesToolbarMenu() && section)
@@ -1229,7 +1235,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
       section->currentPage = *page;
     } else {
       currentSpineIndex = sync.spineIndex;
-      pendingOffsetJump = sync.visibleTextOffset;
+      pendingAnchorJump = TextAnchor{sync.visibleTextOffset};
       nextPageNumber = std::max(0, sync.page);
       section.reset();
     }
@@ -1825,15 +1831,15 @@ void EpubReaderActivity::renderBook() {
     const bool cacheLoaded = section->loadSectionFile(renderSpec);
     if (cacheLoaded) {
       cachedChapterTotalPageCount = 0;
-      cachedVisibleTextOffset.reset();
+      cachedTextAnchor.reset();
     }
     const bool cacheComplete = cacheLoaded && !section->isPartial();
-    const bool explicitOffsetJump = pendingOffsetJump.has_value();
-    const std::optional<uint32_t> offsetJump =
-        explicitOffsetJump ? pendingOffsetJump
+    const bool explicitOffsetJump = pendingAnchorJump.has_value();
+    const std::optional<TextAnchor> offsetJump =
+        explicitOffsetJump ? pendingAnchorJump
         : (pendingPageJump.has_value() || !pendingAnchor.empty() || currentSpineIndex != cachedSpineIndex)
             ? std::nullopt
-            : cachedVisibleTextOffset;
+            : cachedTextAnchor;
     if (!cacheComplete) {
       if (section->isPartial()) {
         LOG_DBG("ERS", "Partial cache found (%d pages), resuming build...", section->pageCount);
@@ -1863,8 +1869,12 @@ void EpubReaderActivity::renderBook() {
         }
         loan.end();
       } else {
-        const int target = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber < 0 ? 0 : nextPageNumber);
+        int target = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber < 0 ? 0 : nextPageNumber);
         const bool anchorJump = !pendingAnchor.empty();
+        if (offsetJump.has_value() && section->isPartial()) {
+          // The page number may come from another layout; an offset past the partial needs the build.
+          target = pageForTextAnchor(*offsetJump).value_or(section->pageCount);
+        }
 
         if (section->isPartial() &&
             (anchorJump ? section->getPageForAnchor(pendingAnchor).has_value()
@@ -1922,7 +1932,7 @@ void EpubReaderActivity::renderBook() {
           }
           while (!section->isBuildComplete() &&
                  (anchorJump               ? !section->findAnchorDuringBuild(pendingAnchor)
-                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump)
+                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(offsetJump->buildTarget())
                                            : static_cast<int>(section->pageCount) <= target)) {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
@@ -1954,7 +1964,7 @@ void EpubReaderActivity::renderBook() {
     }
 
     if (offsetJump.has_value()) {
-      if (const auto offsetPage = section->getPageForVisibleTextOffset(*offsetJump)) {
+      if (const auto offsetPage = pageForTextAnchor(*offsetJump)) {
         section->currentPage = *offsetPage;
         clearDeferredReposition();
       }
@@ -1962,7 +1972,7 @@ void EpubReaderActivity::renderBook() {
     if (explicitOffsetJump) {
       clearDeferredReposition();
     }
-    pendingOffsetJump.reset();
+    pendingAnchorJump.reset();
 
     if (!pendingAnchor.empty()) {
       const auto page = section->findAnchor(pendingAnchor);
@@ -2155,15 +2165,15 @@ void EpubReaderActivity::onEndOfBookRendered() {
 }
 
 bool EpubReaderActivity::applyDeferredReposition() {
-  if ((!cachedVisibleTextOffset.has_value() && cachedChapterTotalPageCount == 0) || !section || section->isBuilding()) {
+  if ((!cachedTextAnchor.has_value() && cachedChapterTotalPageCount == 0) || !section || section->isBuilding()) {
     return false;
   }
   bool changed = false;
   if (currentSpineIndex == cachedSpineIndex) {
     int newPage = section->currentPage;
     bool mappedOffset = false;
-    if (cachedVisibleTextOffset.has_value()) {
-      if (const auto offsetPage = section->getPageForVisibleTextOffset(*cachedVisibleTextOffset)) {
+    if (cachedTextAnchor.has_value()) {
+      if (const auto offsetPage = pageForTextAnchor(*cachedTextAnchor)) {
         newPage = *offsetPage;
         mappedOffset = true;
       }
@@ -2187,7 +2197,8 @@ bool EpubReaderActivity::applyDeferredReposition() {
 
 void EpubReaderActivity::clearDeferredReposition() {
   cachedChapterTotalPageCount = 0;
-  cachedVisibleTextOffset.reset();
+  cachedTextAnchor.reset();
+  pendingAnchorJump.reset();
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
@@ -2201,10 +2212,26 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {
-  cachedVisibleTextOffset.reset();
+  cachedTextAnchor.reset();
   if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
-    cachedVisibleTextOffset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(section->currentPage));
+    const auto page = static_cast<uint16_t>(section->currentPage);
+    if (const auto offset = section->getVisibleTextOffsetForPage(page)) {
+      const auto first = section->getPageForVisibleTextOffset(*offset, /*preferFirstAtOffset=*/true);
+      const auto last = section->getPageForVisibleTextOffset(*offset);
+      // Text follows the images at its offset, so it stays the last page there.
+      // Only known once the layout goes past this offset.
+      const bool isLast = last == page && section->getPageForVisibleTextOffset(*offset + 1).has_value();
+      cachedTextAnchor = TextAnchor{*offset};
+      if (!isLast && first && *first <= page) cachedTextAnchor->pageAtOffset = static_cast<uint16_t>(page - *first);
+    }
   }
+}
+
+std::optional<uint16_t> EpubReaderActivity::pageForTextAnchor(const TextAnchor& anchor) const {
+  const auto last = section->getPageForVisibleTextOffset(anchor.offset);
+  if (!last || anchor.pageAtOffset == TextAnchor::LAST_PAGE) return last;
+  const auto first = section->getPageForVisibleTextOffset(anchor.offset, /*preferFirstAtOffset=*/true);
+  return first ? anchor.resolve(*first, *last) : last;
 }
 
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
@@ -3306,6 +3333,51 @@ void EpubReaderActivity::applyReaderTextSettings() {
   sdFontSystem.ensureLoaded(renderer);
 }
 
+bool EpubReaderActivity::hasPreviousFont() const {
+  if (SETTINGS.previousFontPointSize == 0) return false;
+  const char* family = SETTINGS.previousSdFontFamilyName;
+  return family[0] == '\0' || sdFontSystem.registry().findFamily(family);
+}
+
+void EpubReaderActivity::switchToPreviousFont() {
+  if (!hasPreviousFont()) {
+    LOG_DBG("ERS", "No previous font to switch to");
+    return;
+  }
+  {
+    // One lock for the whole switch: a queued render must not lay the chapter
+    // out between releasing the section and loading the other font.
+    RenderLock lock;
+    if (section) {
+      rememberCurrentContentOffset();
+      const bool samePage = fontSwitchAnchor && fontSwitchSpineIndex == currentSpineIndex &&
+                            pageForTextAnchor(*fontSwitchAnchor) == section->currentPage;
+      if (samePage) {
+        cachedTextAnchor = fontSwitchAnchor;
+      } else {
+        fontSwitchAnchor = cachedTextAnchor;
+        fontSwitchSpineIndex = currentSpineIndex;
+      }
+      cachedSpineIndex = currentSpineIndex;
+      cachedChapterTotalPageCount = section->pageCount;
+      nextPageNumber = section->currentPage;
+    }
+    section.reset();
+    const auto history = SETTINGS.readerFontHistory();
+    SETTINGS.swapPreviousReaderFont();
+    sdFontSystem.ensureLoaded(renderer);
+    const char* wanted = history.previousName;
+    if (wanted[0] != '\0' && (strcmp(SETTINGS.sdFontFamilyName, wanted) != 0 ||
+                              sdFontSystem.resolveFontId(wanted, SETTINGS.fontPointSize) == 0)) {
+      LOG_ERR("ERS", "Previous font failed to load, keeping the current one: %s", wanted);
+      SETTINGS.restoreReaderFontHistory(history);
+      sdFontSystem.ensureLoaded(renderer);
+    }
+    SETTINGS.saveToFile();
+  }
+  requestUpdate();
+}
+
 // The More panel carries everything the classic list menu offers except the
 // two entries that have their own tool (chapters -> Contents, text -> Text).
 void EpubReaderActivity::buildMoreActions() {
@@ -3461,8 +3533,14 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
     }
     // A child screen (menu, footnote list) may have released the section;
     // nextPageNumber then holds the page it was on.
+    RenderLock lock;
     const int page = section ? section->currentPage : nextPageNumber;
-    savedPositions[footnoteDepth] = {currentSpineIndex, page};
+    if (section) {
+      rememberCurrentContentOffset();
+      cachedSpineIndex = currentSpineIndex;
+    }
+    savedPositions[footnoteDepth] = {currentSpineIndex, page,
+                                     cachedSpineIndex == currentSpineIndex ? cachedTextAnchor : std::nullopt};
     footnoteDepth++;
     LOG_DBG("ERS", "Saved position [%d]: spine %d, page %d", footnoteDepth, currentSpineIndex, page);
   }
@@ -3480,16 +3558,21 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
 }
 
 void EpubReaderActivity::saveLinkStack() const {
-  // [depth] then depth x (spine u16 LE, page u16 LE)
-  uint8_t data[1 + MAX_FOOTNOTE_DEPTH * 4];
+  // [LINKS_FORMAT | depth] then depth x (spine u16, page u16, text offset u32, page at offset u16), all LE.
+  // Offset UINT32_MAX = none.
+  uint8_t data[1 + MAX_FOOTNOTE_DEPTH * LINK_ENTRY_BYTES];
   size_t size = 0;
-  data[size++] = static_cast<uint8_t>(footnoteDepth);
+  data[size++] = static_cast<uint8_t>(LINKS_FORMAT | footnoteDepth);
   for (int i = 0; i < footnoteDepth; i++) {
     const SavedPosition& pos = savedPositions[i];
     data[size++] = pos.spineIndex & 0xFF;
     data[size++] = (pos.spineIndex >> 8) & 0xFF;
     data[size++] = pos.pageNumber & 0xFF;
     data[size++] = (pos.pageNumber >> 8) & 0xFF;
+    const TextAnchor anchor = pos.anchor.value_or(TextAnchor{UINT32_MAX});
+    for (int shift = 0; shift < 32; shift += 8) data[size++] = (anchor.offset >> shift) & 0xFF;
+    data[size++] = anchor.pageAtOffset & 0xFF;
+    data[size++] = (anchor.pageAtOffset >> 8) & 0xFF;
   }
   HalFile f;
   if (!Storage.openFileForWrite("ERS", epub->getCachePath() + "/links.bin", f)) return;
@@ -3501,16 +3584,21 @@ void EpubReaderActivity::loadLinkStack() {
   if (!Storage.exists(path.c_str())) return;
   {
     HalFile f;
-    uint8_t data[1 + MAX_FOOTNOTE_DEPTH * 4];
+    uint8_t data[1 + MAX_FOOTNOTE_DEPTH * LINK_ENTRY_BYTES];
     if (Storage.openFileForRead("ERS", path, f)) {
       const int size = f.read(data, sizeof(data));
-      const int depth = size > 0 ? data[0] : 0;
-      if (depth >= 1 && depth <= MAX_FOOTNOTE_DEPTH && size == 1 + depth * 4) {
+      const int depth = size > 0 && (data[0] & LINKS_FORMAT) ? data[0] & ~LINKS_FORMAT : 0;
+      if (depth >= 1 && depth <= MAX_FOOTNOTE_DEPTH && size == 1 + depth * LINK_ENTRY_BYTES) {
         const int spineCount = epub->getSpineItemsCount();
         bool valid = true;
         for (int i = 0; i < depth; i++) {
-          const uint8_t* p = data + 1 + i * 4;
-          savedPositions[i] = {p[0] | (p[1] << 8), p[2] | (p[3] << 8)};
+          const uint8_t* p = data + 1 + i * LINK_ENTRY_BYTES;
+          savedPositions[i] = {p[0] | (p[1] << 8), p[2] | (p[3] << 8), std::nullopt};
+          const uint32_t offset = static_cast<uint32_t>(p[4]) | (static_cast<uint32_t>(p[5]) << 8) |
+                                  (static_cast<uint32_t>(p[6]) << 16) | (static_cast<uint32_t>(p[7]) << 24);
+          if (offset != UINT32_MAX) {
+            savedPositions[i].anchor = TextAnchor{offset, static_cast<uint16_t>(p[8] | (p[9] << 8))};
+          }
           valid = valid && savedPositions[i].spineIndex < spineCount;
         }
         if (valid) {
@@ -3536,6 +3624,7 @@ void EpubReaderActivity::restoreSavedPosition() {
     clearDeferredReposition();
     currentSpineIndex = pos.spineIndex;
     nextPageNumber = pos.pageNumber;
+    pendingAnchorJump = pos.anchor;
     section.reset();
   }
   requestUpdate();

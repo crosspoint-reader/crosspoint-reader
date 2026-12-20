@@ -376,6 +376,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
+  // Reader font used before the current one, for HomeButtonAction::PreviousFont.
+  // Point size 0 = no previous font yet; an empty name is the built-in family.
+  char previousSdFontFamilyName[32] = "";
+  uint8_t previousFontPointSize = 0;
+  // Previous font before the last selection; restored if the selected font is lost.
+  char olderSdFontFamilyName[32] = "";
+  uint8_t olderFontPointSize = 0;
   // SD card font family to use for the whole UI (menus, home);
   // empty = the built-in UI font. Bound to the UI font slots at boot and on
   // change. Independent of the reader font above.
@@ -483,6 +490,26 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // the only set a built-in family ships — otherwise the settings UI would keep
   // offering a size nothing renders at. Both fields are persisted in one write.
   void clearSdFontFamily();
+
+  // Select a reader family (empty = built-in) and remember the one it replaces.
+  // The caller saves and reloads the font.
+  void selectReaderFont(const char* sdFamilyName);
+
+  // Swap the current and previous reader fonts, each with its own point size.
+  // Requires previousFontPointSize != 0. The caller saves and reloads the font.
+  void swapPreviousReaderFont();
+
+  // Snapshot of the current and remembered reader fonts, to undo a failed switch.
+  struct ReaderFontHistory {
+    char currentName[32];
+    char previousName[32];
+    char olderName[32];
+    uint8_t currentSize;
+    uint8_t previousSize;
+    uint8_t olderSize;
+  };
+  ReaderFontHistory readerFontHistory() const;
+  void restoreReaderFontHistory(const ReaderFontHistory& history);
 
   // Resolved status-bar composition. Consumers read the spec; only settings
   // editors read the raw fields.

@@ -334,13 +334,12 @@ void TextSettingsActivity::applyFamily(int listIndex) {
   const auto& font = fonts_[listIndex];
   if (font.isBuiltin) {
     SETTINGS.fontFamily = font.settingIndex;
-    SETTINGS.sdFontFamilyName[0] = '\0';
+    SETTINGS.selectReaderFont("");
     sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
     currentFamilyIndex_ = listIndex;
   } else if (registry_) {
     if (registry_->findFamily(font.name)) {
-      strncpy(SETTINGS.sdFontFamilyName, font.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
-      SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
+      SETTINGS.selectReaderFont(font.name.c_str());
       sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
       currentFamilyIndex_ = listIndex;
     }

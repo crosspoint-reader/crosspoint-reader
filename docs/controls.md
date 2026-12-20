@@ -30,3 +30,9 @@ a reading page to the folder containing the current book. You can also assign
 Browse Files to Double Tap or Long Press. These assignments apply while reading;
 the default Tap action remains Home. Set Double Tap to Ignore if you want a
 single tap to act without waiting for a possible second tap.
+
+**Previous Font**, also available for Tap, Double Tap and Long Press, switches
+the open book to the reader font used before the current one. Use it again to
+switch back. Each of the two fonts keeps its own size. It has no effect until
+you have selected a different reader font at least once, if the previous font is
+no longer on the card, or in XTC books.
