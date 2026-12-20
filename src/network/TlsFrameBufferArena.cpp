@@ -80,11 +80,11 @@ bool installHooks() {
 // Without an arena they are the stock ones.
 void* operator new(const size_t size) {
   const size_t bytes = size ? size : 1;
-  if (arena && xTaskGetCurrentTaskHandle() == arenaTask) {
-    if (void* p = multi_heap_malloc(arena, bytes)) return p;
-  }
-  if (void* p = malloc(bytes)) return p;
-  std::__throw_bad_alloc();
+  void* p = nullptr;
+  if (arena && xTaskGetCurrentTaskHandle() == arenaTask) p = multi_heap_malloc(arena, bytes);
+  if (!p) p = malloc(bytes);
+  if (!p) std::__throw_bad_alloc();
+  return p;
 }
 
 void operator delete(void* p) noexcept { tlsFree(p); }
