@@ -179,7 +179,7 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
   // Draw percentage text centered below bar
   const std::string percentText = std::to_string(percent) + "%";
-  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + 15, percentText.c_str());
+  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + PROGRESS_LABEL_GAP, percentText.c_str());
 }
 
 // Centre hint labels by text height, wrapping to at most two lines.
@@ -464,8 +464,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // the FUI header's leading slot (applyHeaderStatus set the size/offset) so
   // the recorded rect matches the drawn button.
   const int16_t backBtnSize = props.leadingSize;
-  const bool showBackButton = backButton && title != nullptr && gpio.hasTouch();
-  if (showBackButton) {
+  if (backButton && title != nullptr && gpio.hasTouch()) {
     props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
     HeaderBackTapTarget::set(band.x + 4, band.y + 4 + props.actionOffsetY, backBtnSize, backBtnSize);
@@ -859,7 +858,7 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
     renderer.fillRect(barX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
   }
 
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  renderer.displayWindow(barX, barY, barWidth, barHeight);
 }
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,

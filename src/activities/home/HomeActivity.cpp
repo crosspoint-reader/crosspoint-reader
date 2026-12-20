@@ -55,6 +55,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
       continue;
     }
 
+    // Keep the current file on its card; other recents follow Library eligibility.
+    if (!recentBooks.empty() && !library::isLibraryBookFile(book.path)) continue;
+
     recentBooks.push_back(book);
   }
 }
@@ -230,10 +233,9 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // so read the cover location straight from the EPUB.
           bool success =
               cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
-          if (!success) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
-          }
+          // A cache moved from older firmware leaves the stored path stale.
+          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
