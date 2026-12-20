@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <optional>
 #include <string_view>
 
 #include "MappedInputManager.h"
@@ -41,6 +42,7 @@
 #include "components/UITheme.h"
 #include "components/icons/cover.h"  // CoverIcon, the fallback-cover glyph
 #include "network/HttpDownloader.h"
+#include "network/TlsFrameBufferArena.h"
 #include "util/BookProgress.h"
 
 using freeink::content::Crypto;
@@ -144,16 +146,75 @@ std::vector<HttpDownloader::Header> headersAfter(const char* name) {
   return headers;
 }
 
-// DNS and sockets need a connected network stack, and TLS a healthy heap:
-// refuse up front rather than run out mid-handshake (the thresholds
-// CatalogActivity and FontDownloadActivity use).
-bool networkReady(const char* url) {
-  if (strncasecmp(url, "https:", 6) == 0 && (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-                                             ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC)) {
-    return false;
+// Heap a request needs beside the arena, for Wi-Fi and lwIP. On an X4, requests
+// that began under 19 KB now and then stalled for 20 s; with 12 KB most did.
+constexpr uint32_t MIN_ARENA_FREE_HEAP = 16000;
+constexpr uint32_t MIN_ARENA_MAX_ALLOC = 6000;
+
+// The network for one request, with the framebuffer lent to TLS on boards
+// without PSRAM: the app's memory stays allocated while it waits, and the rest
+// is too little for a handshake. The app never learns of it. Its frame is kept
+// on the card meanwhile and put back, as it may draw over it next.
+class AppNetwork {
+ public:
+  AppNetwork(GfxRenderer* renderer, const char* url) {
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (strncasecmp(url, "https:", 6) != 0) {
+      ready_ = true;
+      return;
+    }
+#ifndef BOARD_HAS_PSRAM
+    if (renderer && saveFrame(*renderer)) {
+      renderer_ = renderer;
+      arena_.emplace(*renderer);
+    }
+#endif
+    // Refuse up front rather than run out mid-handshake. Without the arena:
+    // the thresholds CatalogActivity and FontDownloadActivity use.
+    const bool lent = arena_ && arena_->active();
+    const uint32_t free = ESP.getFreeHeap(), largest = ESP.getMaxAllocHeap();
+    LOG_DBG("DSN", "TLS request: free=%u max_block=%u lent=%d", static_cast<unsigned>(free),
+            static_cast<unsigned>(largest), lent);
+    ready_ = free >= (lent ? MIN_ARENA_FREE_HEAP : HttpDownloader::MIN_TLS_FREE_HEAP) &&
+             largest >= (lent ? MIN_ARENA_MAX_ALLOC : HttpDownloader::MIN_TLS_MAX_ALLOC);
   }
-  return WiFi.status() == WL_CONNECTED;
-}
+  ~AppNetwork() {
+    if (!renderer_) return;
+    arena_.reset();
+    restoreFrame(*renderer_);
+  }
+  AppNetwork(const AppNetwork&) = delete;
+  AppNetwork& operator=(const AppNetwork&) = delete;
+  bool ready() const { return ready_; }
+
+ private:
+  static constexpr char FRAME_PATH[] = "/.crosspoint/dessen_frame.bin";
+
+  static bool saveFrame(const GfxRenderer& renderer) {
+    HalFile file;
+    const uint8_t* frame = renderer.getFrameBuffer();
+    if (!frame || !Storage.openFileForWrite("DSN", FRAME_PATH, file)) return false;
+    const size_t size = renderer.getBufferSize();
+    const bool saved = file.write(frame, size) == size;
+    file.close();
+    if (!saved) LOG_ERR("DSN", "Frame not saved; TLS stays on the heap");
+    return saved;
+  }
+
+  static void restoreFrame(const GfxRenderer& renderer) {
+    HalFile file;
+    const size_t size = renderer.getBufferSize();
+    if (!Storage.openFileForRead("DSN", FRAME_PATH, file) ||
+        file.read(renderer.getFrameBuffer(), size) != static_cast<int>(size)) {
+      LOG_ERR("DSN", "App frame lost");
+    }
+    file.close();
+  }
+
+  GfxRenderer* renderer_ = nullptr;
+  std::optional<TlsFrameBufferArena> arena_;
+  bool ready_ = false;
+};
 }  // namespace
 
 // Cache the native Recent tab's overlap lookup for this launcher's lifetime.
@@ -735,7 +796,8 @@ bool CrosspointServices::serviceAsyncWork() {
         result_ = DSN_ERR_TOO_BIG;
         break;
       }
-      if (!networkReady(url)) {
+      const AppNetwork network(hintRenderer_, url);
+      if (!network.ready()) {
         result_ = DSN_ERR_IO;
         break;
       }
@@ -757,7 +819,8 @@ bool CrosspointServices::serviceAsyncWork() {
     case Op::Fetch: {
       // head_: "GET\0URL\0name\0value\0...\0", checked by the binding.
       const char* url = head_.c_str() + 4;
-      if (!networkReady(url)) {
+      const AppNetwork network(hintRenderer_, url);
+      if (!network.ready()) {
         result_ = DSN_ERR_IO;
         break;
       }
