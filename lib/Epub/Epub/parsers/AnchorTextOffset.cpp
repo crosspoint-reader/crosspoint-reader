@@ -48,13 +48,14 @@ void XMLCALL onText(void* userData, const XML_Char* text, const int len) {
   const auto* ptr = reinterpret_cast<const unsigned char*>(text);
   const auto* const end = ptr + len;
   while (ptr < end) {
-    // A page starts at its first drawn character, so whitespace would resolve to the page before.
-    if (f.anchorSeen && *ptr != ' ' && *ptr != '\t' && *ptr != '\r' && *ptr != '\n') {
+    // A page starts at its first drawn character, so skipped text would resolve to the page before.
+    const uint32_t cp = utf8NextCodepoint(&ptr);
+    const bool drawn = cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n' && cp != 0xFEFF;
+    if (f.anchorSeen && drawn) {
       f.done = true;
       XML_StopParser(f.parser, XML_FALSE);
       return;
     }
-    utf8NextCodepoint(&ptr);
     f.offset++;
   }
 }

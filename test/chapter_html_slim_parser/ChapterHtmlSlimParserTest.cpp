@@ -2976,3 +2976,23 @@ TEST_F(ChapterHtmlSlimParserTest, SpanFootnoteTargetsResolveToTheirPage) {
   EXPECT_FALSE(findAnchorTextOffset(filepath, "missing").has_value());
   EXPECT_FALSE(findAnchorTextOffset(filepath, "end").has_value());
 }
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorBeforeByteOrderMarkResolvesToItsPage) {
+  const std::string html =
+      "<html><body><p>Before</p>"
+      "<p style=\"page-break-before:always\"><span id=\"fn\">&#xfeff;NOTE</span></p></body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "bom-note.xhtml").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+  std::vector<uint32_t> pageStarts;
+  parser.completePageFn = [&](auto, auto, auto, const uint32_t offset) { pageStarts.push_back(offset); };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_EQ(pageStarts.size(), 2u);
+  const auto offset = findAnchorTextOffset(filepath, "fn");
+  ASSERT_TRUE(offset.has_value());
+  EXPECT_EQ(*offset, pageStarts[1]);
+}
