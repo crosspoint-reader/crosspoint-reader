@@ -1971,7 +1971,8 @@ void EpubReaderActivity::renderBook() {
     pendingOffsetJump.reset();
 
     if (!pendingAnchor.empty()) {
-      const auto page = section->findAnchor(pendingAnchor);
+      auto page = section->findAnchor(pendingAnchor);
+      if (!page) page = section->findUnindexedAnchor(pendingAnchor);
       if (page) {
         section->currentPage = *page;
         LOG_DBG("ERS", "Resolved anchor '%s' to page %d", pendingAnchor.c_str(), *page);
