@@ -401,13 +401,14 @@ MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int* startX, int* star
 // Edge classification (which swipe counts as an edge gesture) lives in the
 // SDK; only the MEANING of each edge — back, menu, home, light panel, and the
 // home-key remap — is decided here.
-bool MappedInputManager::wasEdgeSwipe(const freeink::ui::ScreenEdge edge) const {
+bool MappedInputManager::wasEdgeSwipe(const freeink::ui::ScreenEdge edge, const float edgeFrac) const {
   int sx = 0;
   int sy = 0;
   int ex = 0;
   int ey = 0;
   if (!decodeSwipe(sx, sy, ex, ey)) return false;
-  const bool hit = fui::edgeSwipe(edge, sx, sy, ex, ey, renderer.getScreenWidth(), renderer.getScreenHeight());
+  const bool hit =
+      fui::edgeSwipe(edge, sx, sy, ex, ey, renderer.getScreenWidth(), renderer.getScreenHeight(), edgeFrac);
   if (hit) rememberTouchHeldTime();
   return hit;
 }
@@ -435,17 +436,23 @@ bool MappedInputManager::wasBackGesture() const {
 
 bool MappedInputManager::wasTopEdgeDownSwipe() const { return wasEdgeSwipe(fui::ScreenEdge::Top); }
 
-bool MappedInputManager::wasBottomEdgeUpSwipe() const { return wasEdgeSwipe(fui::ScreenEdge::Bottom); }
+bool MappedInputManager::wasHomeSwipe() const {
+  // Leave room to scroll near the bottom of lists and the reader toolbar sheet.
+  constexpr float HOME_SWIPE_FRAC = 0.07f;
+  return wasEdgeSwipe(fui::ScreenEdge::Bottom, HOME_SWIPE_FRAC);
+}
 
 bool MappedInputManager::wasMenuGesture() const { return wasTopEdgeDownSwipe(); }
 
-bool MappedInputManager::wasReaderMenuSwipeUp() const { return gpio.hasHomeKey() && wasBottomEdgeUpSwipe(); }
+bool MappedInputManager::wasReaderMenuSwipeUp() const {
+  return gpio.hasHomeKey() && wasEdgeSwipe(fui::ScreenEdge::Bottom);
+}
 
 bool MappedInputManager::wasHomeGesture() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (remoteInput.button == RemoteButton::Home) return true;
 #endif
-  return gpio.hasHomeKey() ? homeAction == HomeButtonAction::Home : wasBottomEdgeUpSwipe();
+  return gpio.hasHomeKey() ? homeAction == HomeButtonAction::Home : wasHomeSwipe();
 }
 
 bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwipe(); }

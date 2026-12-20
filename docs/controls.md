@@ -10,6 +10,9 @@ options depend on the device.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
 
+On touch devices without a Home key, swipe up from the bottom 7% of the
+screen to go Home. Start higher up to scroll instead.
+
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
 and, where the light has a warmth control, along the right edge set the warmth.
