@@ -195,27 +195,44 @@ inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoB
   drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb, darkness);
 }
 
-// Text Darkness 2/3: widen one glyph row by 1 px to the right, so strokes gain
-// a column without moving. 2bpp values are first mapped for the level; each
-// output pixel is then the darker of itself and its left neighbour, the
-// neighbour capped at EMBOLDEN_CAP (light gray at 2, black at 3). The result
-// is already mapped: draw it with darkness 0. 1bpp glyphs have no gray, so any
-// embolden adds ink. dst holds width + 1 zeroed pixels in the source's packing.
+// Text Darkness 2/3: the embolden step, fed one row left to right. Each value
+// is mapped for the level, then darkened by its left neighbour, capped at
+// EMBOLDEN_CAP (light gray at 2, black at 3), so strokes gain a column without
+// moving. 1bpp values (0/1) are not mapped and any neighbour adds ink. Keep one
+// instance for a whole row, also when the row is drawn in pieces, and feed one
+// trailing 0 for the added column. The output is already mapped: draw it with
+// darkness 0.
+class Emboldener {
+ public:
+  Emboldener(uint8_t darkness, bool twoBit)
+      : map_(DARKNESS_VALUE_MAP[twoBit && darkness < TEXT_DARKNESS_LEVELS ? darkness : 0]),
+        cap_(twoBit ? EMBOLDEN_CAP[darkness < TEXT_DARKNESS_LEVELS ? darkness : 0] : 1) {}
+  uint8_t next(uint8_t value) {
+    const uint8_t mapped = map_[value & 3];
+    const uint8_t neighbour = previous_ < cap_ ? previous_ : cap_;
+    previous_ = mapped;
+    return mapped > neighbour ? mapped : neighbour;
+  }
+
+ private:
+  const uint8_t* map_;
+  uint8_t cap_;
+  uint8_t previous_ = 0;
+};
+
+// Text Darkness 2/3: widen one glyph row by 1 px to the right (see Emboldener).
+// dst holds width + 1 zeroed pixels in the source's packing.
 inline void emboldenRow(const uint8_t* bitmap, int width, int row, bool twoBit, uint8_t darkness, uint8_t* dst) {
   const int base = row * width;
-  const uint8_t* map = DARKNESS_VALUE_MAP[darkness < TEXT_DARKNESS_LEVELS ? darkness : 0];
-  const uint8_t cap = twoBit ? EMBOLDEN_CAP[darkness < TEXT_DARKNESS_LEVELS ? darkness : 0] : 1;
-  uint8_t previous = 0;
+  Emboldener embolden(darkness, twoBit);
   for (int x = 0; x <= width; ++x) {
     uint8_t value = 0;
     if (x < width) {
       const int source = base + x;
-      value = twoBit ? map[(bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3]
+      value = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
                      : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
     }
-    const uint8_t neighbour = previous < cap ? previous : cap;
-    const uint8_t out = value > neighbour ? value : neighbour;
-    previous = value;
+    const uint8_t out = embolden.next(value);
     if (twoBit)
       dst[x >> 2] = static_cast<uint8_t>(dst[x >> 2] | (out << (6 - (x & 3) * 2)));
     else

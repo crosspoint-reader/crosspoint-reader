@@ -2654,14 +2654,12 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
   // Text Darkness 2/3: embolden here rather than per run, carrying the left
   // neighbour across run boundaries so every pixel is drawn exactly once.
   const bool embolden = textDarkness_ >= 2;
-  const uint8_t* darknessMap = glyphBitmap::DARKNESS_VALUE_MAP[textDarkness_];
-  const uint8_t emboldenCap = glyphBitmap::EMBOLDEN_CAP[textDarkness_];
   const int rowW = dstW + (embolden ? 1 : 0);
   for (int dy = 0; dy < dstH; ++dy) {
     const int32_t sy = origin + dy * step;
     const int y0 = sy >> 16;
     const int fy = (sy >> 8) & 0xFF;
-    uint8_t previous = 0;
+    glyphBitmap::Emboldener emboldener(textDarkness_, /*twoBit=*/true);
     for (int runX = 0; runX < rowW; runX += RUN) {
       const int runW = std::min(RUN, rowW - runX);
       memset(run, 0, (runW + 3) / 4);
@@ -2676,12 +2674,7 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
           const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
           level = scaledGlyph::upscaledLevel(upper * (256 - fy) + lower * fy, scale256);
         }
-        if (embolden) {
-          const uint8_t mapped = darknessMap[level];
-          const uint8_t neighbour = previous < emboldenCap ? previous : emboldenCap;
-          previous = mapped;
-          level = mapped > neighbour ? mapped : neighbour;
-        }
+        if (embolden) level = emboldener.next(static_cast<uint8_t>(level));
         if (level == 0) continue;
         run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
         anyInk = true;
