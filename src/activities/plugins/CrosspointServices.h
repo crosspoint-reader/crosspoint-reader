@@ -91,6 +91,10 @@ class CrosspointServices : public dessen::Services {
   }
   // Run work on the loop task. True when render can resume the VM.
   bool serviceAsyncWork();
+  // An app had WiFi on since boot: what WiFi keeps for good is already gone from the free heap.
+  static bool wifiStartedBefore() { return wifiStartedBefore_; }
+  // The app asked for WiFi, and no network was joined.
+  bool wifiFailed() const { return wifiFailed_; }
   // The keyboard prompt the app asked for.
   const std::string& keyboardPrompt() const { return prompt_; }
   // DessenAppActivity delivers the keyboard result (or cancellation) here.
@@ -158,6 +162,8 @@ class CrosspointServices : public dessen::Services {
   uint32_t privCap_ = 0;
   uint32_t bits_ = 0;
   unsigned long wifiStart_ = 0;
+  bool wifiFailed_ = false;
+  inline static bool wifiStartedBefore_ = false;
   bool wifiOurs_ = false;  // the app brought WiFi up, so it goes down with the app
 };
 

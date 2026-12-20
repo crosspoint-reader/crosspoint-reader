@@ -56,6 +56,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/plugins/DessenAppActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
@@ -1137,6 +1138,9 @@ void EpubReaderActivity::loop() {
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
+#if CROSSPOINT_DESSEN_APPS
+    if (syncWhileReading()) return;
+#endif
     // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
@@ -1472,8 +1476,159 @@ unsigned long EpubReaderActivity::confirmLongPressThreshold() const {
   }
 }
 
+#if CROSSPOINT_DESSEN_APPS
+bool EpubReaderActivity::savePlaceForApp() {
+  return saveProgress(currentSpineIndex, section ? section->currentPage : nextPageNumber,
+                      section ? section->estimatedTotalPages() : cachedChapterTotalPageCount);
+}
+
+bool EpubReaderActivity::runSyncApp(std::string app) {
+  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(app), false, epub->getPath());
+  if (!activity) {
+    LOG_ERR("ERS", "OOM: sync app");
+    return false;
+  }
+  {
+    RenderLock lock;
+    // The app reads the place from the card.
+    if (!savePlaceForApp()) {
+      LOG_ERR("ERS", "Sync app not run: the place could not be saved");
+      pendingSyncSaveError = true;
+      requestUpdate();
+      return true;
+    }
+    leavingForApp = true;
+  }
+  activityManager.replaceActivity(std::move(activity));
+  return true;
+}
+
+void EpubReaderActivity::closeBookForApp() {
+  if (auto* fontCache = renderer.getFontCacheManager()) fontCache->releaseSdFontCaches();
+  ImageBlock::setExtractor(nullptr, nullptr);
+  currentPageLinks.clear();
+  currentPageFootnotes.clear();
+  section.reset();
+  CLIPPINGS.unload();
+#if CROSSPOINT_VECTOR_FONTS
+  bookFontSystem.close();  // holds a reference to epub
+#endif
+  epub.reset();
+}
+
+bool EpubReaderActivity::runBehindPage(std::string app, const bool opening) {
+  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(app), false, std::string(),
+                                                       /*background=*/true);
+  if (!activity) {
+    LOG_ERR("ERS", "OOM: background sync app");
+    return false;
+  }
+  int spine = 0;
+  int page = 0;
+  {
+    RenderLock lock;
+    if (!section || !savePlaceForApp()) {
+      LOG_ERR("ERS", "Background sync not run: the place could not be saved");
+      return false;
+    }
+    spine = currentSpineIndex;
+    page = section->currentPage;
+    // Its memory is the app's for now; the page stays on the panel.
+    closeBookForApp();
+    leavingForApp = true;
+  }
+  startActivityForResult(std::move(activity), [this, opening, spine, page](const ActivityResult& result) {
+    const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
+    const auto end = ended ? ended->end : BackgroundAppResult::End::Shown;
+    leavingForApp = false;
+    // Its place is read from the card again: the app may have moved it.
+    bool loaded = false;
+    {
+      RenderLock lock;
+      cachedVisibleTextOffset.reset();
+      loaded = loadBook();
+    }
+    if (!loaded) {
+      if (!handleLoadFailure()) finish();
+      return;
+    }
+    pageOnPanel = end != BackgroundAppResult::End::Shown && currentSpineIndex == spine && nextPageNumber == page;
+    if (!pageOnPanel) pagesUntilFullRefresh = 1;
+    // Tried again once the reader has settled on a page.
+    if (end == BackgroundAppResult::End::Interrupted && ++behindPageTries < 3) {
+      behindPageRetry = true;
+      behindPageRetryOpening = opening;
+    } else {
+      behindPageTries = 0;
+    }
+    lastPageTurnTime = millis();
+    requestUpdate();
+  });
+  return true;
+}
+
+bool EpubReaderActivity::syncWhileReading() {
+  const int every = pluginevents::progressInterval();
+  if ((every < 0 && !openingPending && !behindPageRetry) || !SETTINGS.pluginsEnabled || automaticPageTurnActive ||
+      footnoteDepth > 0 || overlay != Overlay::None || isAtEndOfBook()) {
+    return false;
+  }
+  // Once the page has been up for a moment: not between two quick turns.
+  constexpr unsigned long SETTLED_MS = 2000;
+  constexpr unsigned long SETTLED_AFTER_PRESS_MS = 8000;
+  const unsigned long settled = behindPageRetry ? SETTLED_AFTER_PRESS_MS : openingPending ? 300 : SETTLED_MS;
+  const unsigned long now = millis();
+  if (now - lastPageTurnTime < settled || now - lastRenderCompleteMs < 300 ||
+      !pageRendered.load(std::memory_order_acquire)) {
+    return false;
+  }
+  bool opening = openingPending;
+  int percent = 0;
+  int endPercent = 0;
+  {
+    RenderLock lock(RenderLock::Mode::Try);
+    // Bluetooth and WiFi share the radio, and a build holds the parser's memory.
+    if (!lock.ownsLock() || !section || section->isBuilding() || bleturner::holdsHeap()) return false;
+    if (behindPageRetry) {
+      opening = behindPageRetryOpening;
+    } else if (!openingPending) {
+      if (currentSpineIndex == progressCheckedSpine && section->currentPage == progressCheckedPage) return false;
+      progressCheckedSpine = currentSpineIndex;
+      progressCheckedPage = section->currentPage;
+      if (!readingMark.due(every, currentSpineIndex, section->currentPage, getProgressBasisPoints())) return false;
+    }
+    const ScreenshotInfo info = getScreenshotInfo();
+    percent = info.progressPercent;
+    endPercent = info.endProgressPercent;
+  }
+  openingPending = false;
+  behindPageRetry = false;
+  if (!DessenAppActivity::backgroundRunAllowed()) return false;
+  std::string app;
+  if (opening) {
+    app = pluginevents::appForOpening(bookPath.c_str());
+  } else {
+    char at[8];
+    char end[8];
+    snprintf(at, sizeof(at), "%d", percent);
+    snprintf(end, sizeof(end), "%d", endPercent);
+    flushReaderSession();  // the app sends the reading time up to here
+    app = pluginevents::appForProgress(bookPath.c_str(), at, end);
+  }
+  return !app.empty() && runBehindPage(std::move(app), opening);
+}
+#endif
+
 bool EpubReaderActivity::launchKOReaderSync() {
   flushReaderSession();
+
+#if CROSSPOINT_DESSEN_APPS
+  // A plugin app that syncs this book goes before the KOReader server.
+  if (SETTINGS.pluginsEnabled) {
+    std::string app = pluginevents::appForSync(bookPath.c_str());
+    if (!app.empty()) return runSyncApp(std::move(app));
+  }
+#endif
 
   // Without a KOReader server the sync activity only brings the device online
   // and drains that outbox; a failed join exits back to the reader with the
@@ -1723,7 +1878,7 @@ void EpubReaderActivity::beginLoanTimeSync() {
     // Reboot straight back into this book with a clean heap (no-op on touch
     // boards, which fall through to the in-place relaunch below).
     silentRestartToReader();
-    activityManager.goToReader(bookPath);
+    activityManager.returnToReader(bookPath);
   });
 }
 
@@ -2246,6 +2401,8 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft) {
+  // This page is on the panel already: only the framebuffer needs it back (runBehindPage()).
+  const bool onPanel = std::exchange(pageOnPanel, false);
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
@@ -2313,7 +2470,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     if (absoluteImageGrayscale || BoardConfig::isEegoA4()) renderStatusBar();
   };
 
-  if (pageHasImagesNeedingDecode) {
+  if (pageHasImagesNeedingDecode && !onPanel) {
     page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -2324,6 +2481,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
   page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   renderStatusBar();
+  if (onPanel) return;
   const auto tBwRender = millis();
 
   if (absoluteImageGrayscale) {

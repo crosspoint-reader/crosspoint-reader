@@ -47,6 +47,9 @@ against newer firmware degrades gracefully on older firmware.
 | Event             | Fires when                                             | Variables                            |
 | ----------------- | ------------------------------------------------------ | ------------------------------------ |
 | `reader.open`     | A book is opened (EPUB/TXT/XTC)                        | `book` (SD path)                     |
+| `reader.opening`  | A book was opened and its first page is up; dessen apps only, see "Checking a book as it opens" | `book` |
+| `reader.sync`     | **Sync Progress** is picked in a book; dessen apps only, see "Syncing from the reader" | `book` |
+| `reader.progress` | The book was read on by `every`; dessen apps only, see "Syncing from the reader" | `book`, `percent`, `end_percent` |
 | `reader.exit`     | The reader is left (home, sleep, another activity)     | `book`, `percent`, `end_percent`     |
 | `reader.session`  | An active-reading summary is flushed before sleep/exit | fields documented below              |
 | `book.downloaded` | An on-device catalog download completed                | `path`, `title`, `plugin`            |
@@ -175,6 +178,79 @@ Optional per handler:
   only**. Subscribing to `sleep.enter` sets that opt-in for you, so a
   `sleep.enter` handler never needs the key (it is still accepted, and ignored
   as redundant). Other events must declare it explicitly.
+
+## Running an app behind the screen
+
+`"mode": "background"` runs the app like `"launch"`, but shows nothing: the page
+or Home stays on the panel, and the app takes the screen only when it waits for
+input (`dsn_wait_event`), to ask something.
+
+```json
+"events": {
+  "reader.exit": { "app": "app.bin", "mode": "background", "require_meta": "bookfusion_id" }
+}
+```
+
+- What the app drew last goes up as it starts to wait, so draw only the
+  question, and no progress messages.
+- A button ends the run at once, or as soon as the request under way is done,
+  and then does what it does on the screen behind. A run ended this way is
+  tried up to three times in all, so an app must leave its files usable at any
+  step.
+- It is left out below 20% battery, when memory is short, and for half an hour
+  after a run found no network. It has 60 seconds. Opening another screen ends it.
+- For `reader.exit` and others that can fire anywhere, it waits until Home, the
+  Library or the file browser was left alone for 2 seconds. The newest event wins.
+  An event that had to wait is queued a second time with the same `id` and the
+  time of the run as `ts`.
+
+## Checking a book as it opens
+
+`reader.opening` runs an app behind the first page, in EPUB books. It takes
+nothing but an app, and always in the background (`"launch"` means the same):
+
+```json
+"events": {
+  "reader.opening": { "app": "app.bin", "mode": "background", "require_meta": "bookfusion_id" }
+}
+```
+
+The reader saves the place and closes the book to make room, and opens it again
+at the place then on the card, so the app can move it. If the app showed nothing
+and left the place alone, the page is not redrawn. Unlike `reader.open` it does
+not fire when the reader comes back by itself, after a sync or a restart for
+memory; it does on a wake into a book.
+
+## Syncing from the reader
+
+Two events let a plugin sync the open book without the reader leaving it. Both
+take nothing but a dessen app, in EPUB books:
+
+```json
+"events": {
+  "reader.sync": { "app": "app.bin", "mode": "launch", "require_meta": "bookfusion_id" },
+  "reader.progress": { "app": "app.bin", "mode": "background", "every": "chapter", "require_meta": "bookfusion_id" }
+}
+```
+
+For either, the reader saves the place, closes the book to make room, runs the
+app, and opens the book again at the place then on the card, so the app can
+move it. `reader.exit` does not fire, and neither does `reader.opening` when the
+book comes back.
+
+**`reader.sync`** takes over **Sync Progress** in the reader menu (and a button
+set to it) for the books it matches; any other book goes to the KOReader server
+as before. The app has the screen, as if opened from Home. If it used WiFi, the device restarts straight into the book.
+
+**`reader.progress`** fires as the book is read on. `"every"` is `"chapter"`
+(the default), or whole-book percentage points from 1 to 50.
+
+- A chapter counts from its second page, since the first is often only passed
+  on the way to another. Going back, and catching up again, does not count.
+- It waits until a page has been up for 2 seconds, and is passed over while
+  pages turn by themselves, in a footnote, while a Bluetooth page turner is
+  connected, and on the end-of-book screen.
+- The app runs in the background (see above), behind the page.
 
 ## sleep.enter delivery
 

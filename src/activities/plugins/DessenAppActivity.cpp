@@ -3,15 +3,21 @@
 
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <WiFi.h>
+#include <esp_attr.h>
 #include <esp_random.h>
 #include <sdk/dessen_abi.h>  // DSN_HOME_*
 
+#include <ctime>
 #include <utility>
 
+#include "CrossPointState.h"
 #include "MappedInputManager.h"
+#include "SilentRestart.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UiAppHelpers.h"
 
@@ -28,16 +34,24 @@ constexpr unsigned long FORCE_QUIT_HOLD_MS = 1000;
 constexpr uint32_t STEP_BUDGET = 200000;
 constexpr int MAX_STEPS_PER_RENDER = 16;
 
+// When a background run last found no network.
+constexpr uint32_t NO_NETWORK_MAGIC = 0x4e4f4e45;
+constexpr int64_t NO_NETWORK_PAUSE_S = 30 * 60;
+RTC_NOINIT_ATTR uint32_t noNetworkMagic;
+RTC_NOINIT_ATTR int64_t noNetworkAt;
+
 bool hasEvent(const fui::InputSnapshot& s) {
   return s.confirm || s.back || s.prev || s.next || (s.touchReleased && s.touchX >= 0);
 }
 }  // namespace
 
 DessenAppActivity::DessenAppActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string appPath,
-                                     bool homeLauncher)
+                                     bool homeLauncher, std::string nextBook, const bool background)
     : Activity("DessenApp", renderer, mappedInput),
       appPath(std::move(appPath)),
       homeLauncher(homeLauncher),
+      nextBook(std::move(nextBook)),
+      background(background),
       uiTarget(makeUiTarget(renderer)) {}
 
 bool DessenAppActivity::loadApp() {
@@ -86,8 +100,18 @@ bool DessenAppActivity::loadApp() {
   return true;
 }
 
+bool DessenAppActivity::backgroundRunAllowed() {
+  uint16_t battery = 0;
+  if (powerManager.readBatteryPercentage(battery) && battery < 20) return false;
+  if (noNetworkMagic != NO_NETWORK_MAGIC) return true;
+  const int64_t since = static_cast<int64_t>(time(nullptr)) - noNetworkAt;
+  return since < 0 || since > NO_NETWORK_PAUSE_S;
+}
+
 void DessenAppActivity::onEnter() {
   Activity::onEnter();
+  backgroundStart = millis();
+  if (background) return;  // loaded by the first loop(), once the screen behind has let go of its memory
   {
     RenderLock lock;
 #ifndef BOARD_HAS_PSRAM
@@ -145,9 +169,21 @@ void DessenAppActivity::leaveApp(const bool home) {
     activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
   } else if (home) {
     onGoHome();
+  } else if (!nextBook.empty() && returnToReader(nextBook)) {
+    return;
   } else {
     finish();
   }
+}
+
+bool DessenAppActivity::returnToReader(const std::string& path) {
+  if (WiFi.getMode() != WIFI_MODE_NULL) {
+    // As after a KOReader sync: the radio leaves the heap too fragmented to lay out a chapter.
+    APP_STATE.openEpubPath = path;
+    APP_STATE.saveToFile();
+    silentRestartToReader();  // returns only on the way into sleep
+  }
+  return activityManager.returnToReader(path);
 }
 
 bool DessenAppActivity::handleHomeGesture() {
@@ -197,7 +233,125 @@ void DessenAppActivity::openKeyboard() {
   });
 }
 
+void DessenAppActivity::endBackground(const BackgroundAppResult::End end) {
+  background = false;
+  keys.end();
+  if (services && services->wifiFailed()) {
+    noNetworkMagic = NO_NETWORK_MAGIC;
+    noNetworkAt = static_cast<int64_t>(time(nullptr));
+  } else if (end == BackgroundAppResult::End::Done) {
+    noNetworkMagic = 0;
+  }
+  LOG_INF("DSN", "Background run: %lu ms, end %d: %s", millis() - backgroundStart, static_cast<int>(end),
+          appPath.c_str());
+  setResult(BackgroundAppResult{end});
+}
+
+void DessenAppActivity::loopInBackground() {
+  constexpr unsigned long LIMIT_MS = 60000;
+  using End = BackgroundAppResult::End;
+
+  // A press, seen by the loop or during a request, belongs to the screen behind.
+  uint8_t pressed = keys.take();
+  for (uint8_t button = HalGPIO::BTN_BACK; button <= HalGPIO::BTN_DOWN; button++) {
+    if (gpio.wasPressed(button) || gpio.isPressed(button)) pressed |= 1u << button;
+  }
+  if (pressed || gpio.wasAnyPressed() || gpio.wasTouchActivity()) {
+    endBackground(End::Interrupted);
+    if (pressed) {
+      // Its release is taken here too, so that it counts once. A button that stays
+      // down is a long press: the rest of it is left to the screen behind.
+      const auto held = [] {
+        for (uint8_t button = HalGPIO::BTN_BACK; button <= HalGPIO::BTN_DOWN; button++) {
+          if (gpio.isPressed(button)) return true;
+        }
+        return gpio.contactMask() != 0;
+      };
+      const unsigned long since = millis();
+      while (held() && millis() - since < 400) {
+        delay(6);  // over the debounce time
+        gpio.update();
+      }
+      gpio.replay(pressed, held());
+    }
+    leaveApp();
+    return;
+  }
+
+  if (!services) {
+    RenderLock lock;
+#ifndef BOARD_HAS_PSRAM
+    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
+#endif
+    LOG_INF("DSN", "Background run: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
+            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    bool fits = loadApp();
+#ifndef BOARD_HAS_PSRAM
+    // WiFi takes about 56 KB the first time, of which it keeps some 20 KB, and a request over TLS
+    // some 15 KB more. An app somebody waits for may try with less; this one waits for another day.
+    const size_t needed = CrosspointServices::wifiStartedBefore() ? 54000 : 74000;
+    if (fits && ESP.getFreeHeap() < needed) {
+      LOG_INF("DSN", "Background run left out: free=%u", static_cast<unsigned>(ESP.getFreeHeap()));
+      fits = false;
+    }
+#endif
+    if (!fits) {
+      lock.unlock();
+      endBackground(End::Done);
+      leaveApp();
+      return;
+    }
+    keys.begin();
+    return;
+  }
+
+  dessen::State state;
+  {
+    RenderLock lock;
+    state = host.step(uiTarget, uiTarget.deviceContext(), fui::InputSnapshot{}, dessen::FreeInkHost::SwipeNone,
+                      STEP_BUDGET);
+    host.takeRefreshRequest();
+    if (state == dessen::State::Busy) {
+      if (services->wantsKeyboard()) {
+        services->cancelText();
+      } else {
+        keys.arm(true);
+        const bool done = services->serviceAsyncWork();
+        keys.arm(false);
+        if (!done) delay(10);
+      }
+    }
+  }
+  if (state == dessen::State::Waiting) {
+    // It asks something: what it drew last goes up, and from here on it is an app like any other.
+    LOG_INF("DSN", "Background run takes the screen after %lu ms", millis() - backgroundStart);
+    background = false;
+    keys.end();
+    setResult(BackgroundAppResult{End::Shown});
+    revealPending = true;
+    requestUpdate();
+    return;
+  }
+  const bool faulted = state == dessen::State::Faulted;
+  if (faulted) {
+    LOG_ERR("DSN", "App fault at 0x%08x (pc 0x%08x): %s", static_cast<unsigned>(host.vm().fault_addr),
+            static_cast<unsigned>(host.vm().pc), appPath.c_str());
+  }
+  const bool late = millis() - backgroundStart > LIMIT_MS;
+  if (late) LOG_ERR("DSN", "Out of time: %s", appPath.c_str());
+  // Opening another screen is not for an app nobody sees: that ends it as well.
+  if (late || (state != dessen::State::Running && state != dessen::State::Busy)) {
+    endBackground(End::Done);
+    leaveApp();
+  }
+}
+
 void DessenAppActivity::loop() {
+  if (background) {
+    loopInBackground();
+    return;
+  }
+
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, FORCE_QUIT_HOLD_MS)) {
     LOG_INF("DSN", "Force quit: %s", appPath.c_str());
     leaveApp();
@@ -243,6 +397,8 @@ void DessenAppActivity::loop() {
   {
     RenderLock lock;
     state = host.state();
+    // A press that ended a background run, while this app is still starting: it waits for it.
+    if (state != dessen::State::Waiting && gpio.replayed()) gpio.replay(gpio.replayed());
     if (state == dessen::State::Busy) {
       if (services->wantsKeyboard()) {
         lock.unlock();
@@ -278,7 +434,9 @@ void DessenAppActivity::loop() {
   if (state == dessen::State::Launch) {
     switch (host.launch()) {
       case dessen::Launch::Reader:
-        if (!activityManager.goToReader(host.launchPath())) leaveApp();
+        // From an app that ran before a book, so as not to run it again.
+        if (!(nextBook.empty() ? activityManager.goToReader(host.launchPath()) : returnToReader(host.launchPath())))
+          leaveApp();
         break;
       case dessen::Launch::App: {
         // A home launcher (or any app) opening another dessen app as a shortcut.
@@ -355,7 +513,13 @@ void DessenAppActivity::showFrame() {
 }
 
 void DessenAppActivity::render(RenderLock&&) {
-  if (!services || host.state() == dessen::State::Launch) return;
+  if (background || !services || host.state() == dessen::State::Launch) return;
+  if (revealPending) {
+    revealPending = false;
+    showFrame();
+    services->showBackButton();
+    return;
+  }
   // Carries the board's bezel insets for the current rotation; the app draws inside them.
   const fui::DeviceContext device = uiTarget.deviceContext();
   bool drew = false;

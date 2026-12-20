@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "BookCacheUtils.h"
@@ -23,7 +24,8 @@
 namespace {
 
 constexpr const char* EVENT_NAMES[] = {"reader.open",     "reader.exit", "reader.session",
-                                       "book.downloaded", "sleep.enter", "reader.end"};
+                                       "book.downloaded", "sleep.enter", "reader.end",
+                                       "reader.opening",  "reader.sync", "reader.progress"};
 static_assert(sizeof(EVENT_NAMES) / sizeof(EVENT_NAMES[0]) == static_cast<size_t>(pluginevents::Event::COUNT),
               "event name table out of sync");
 
@@ -47,14 +49,16 @@ constexpr size_t MAX_EVENT_RESPONSE = 8 * 1024;
 // plugin list screen, not a marketplace.
 constexpr size_t MAX_EVENT_PLUGINS = 8;
 struct Subscriber {
-  char name[24] = {0};       // plugin folder name; "" = empty slot
-  char dir[64] = {0};        // "<root>/<name>"
-  uint8_t mask = 0;          // bit per Event
-  uint8_t connectMask = 0;   // events whose handler declares "connect": true
-  uint8_t appMask = 0;       // events whose handler routes to a dessen app ("app")
-  uint8_t launchMask = 0;    // app events with "mode": "launch" (open the app now)
-  bool replacesEob = false;  // reader.end handler marked "replaces": "end of book"
-  char launchBin[40] = {0};  // launch handler's declared "app" binary; "" = app.bin
+  char name[24] = {0};          // plugin folder name; "" = empty slot
+  char dir[64] = {0};           // "<root>/<name>"
+  uint16_t mask = 0;            // bit per Event
+  uint16_t connectMask = 0;     // events whose handler declares "connect": true
+  uint16_t appMask = 0;         // events whose handler routes to a dessen app ("app")
+  uint16_t launchMask = 0;      // app events with "mode": "launch" (open the app now)
+  uint16_t backgroundMask = 0;  // of those, "mode": "background" (run it behind the screen)
+  bool replacesEob = false;     // reader.end handler marked "replaces": "end of book"
+  uint8_t every = 0;            // reader.progress: percentage points, 0 = each chapter
+  char launchBin[40] = {0};     // launch handler's declared "app" binary; "" = app.bin
   // Hash of each handler's "require_meta" key, 0 = unfiltered. A hash keeps
   // emit() free of manifest reads; a collision only queues an extra event.
   uint32_t metaKeyHash[static_cast<size_t>(pluginevents::Event::COUNT)] = {};
@@ -68,8 +72,20 @@ std::string pendingLaunchPath;
 // The same for sleep.enter, which the sleep path consumes: leaving the reader on
 // the way into sleep may arm the one above, and nothing opens that any more.
 std::string sleepAppPath;
+// The same for the events whose caller runs the app itself (callerRunsApp()).
+std::string callerAppPath;
+// The same for a "mode": "background" handler, with its event (takeBackgroundLaunch()).
+pluginevents::BackgroundLaunch backgroundLaunch;
 
-uint8_t eventBit(const pluginevents::Event e) { return static_cast<uint8_t>(1u << static_cast<uint8_t>(e)); }
+bool opensApp(const char* mode) { return strcmp(mode, "launch") == 0 || strcmp(mode, "background") == 0; }
+
+uint16_t eventBit(const pluginevents::Event e) { return static_cast<uint16_t>(1u << static_cast<uint8_t>(e)); }
+
+// These only make sense for a launch-mode app: emit() hands it to its caller.
+bool callerRunsApp(const pluginevents::Event e) {
+  return e == pluginevents::Event::ReaderOpening || e == pluginevents::Event::ReaderSync ||
+         e == pluginevents::Event::ReaderProgress;
+}
 
 int eventFromName(const char* name) {
   for (size_t i = 0; i < static_cast<size_t>(pluginevents::Event::COUNT); i++) {
@@ -124,11 +140,13 @@ void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered)
     filter["events"] = true;
     JsonDocument doc;
     if (deserializeJson(doc, raw, DeserializationOption::Filter(filter)) != DeserializationError::Ok) continue;
-    uint8_t mask = 0;
-    uint8_t connectMask = 0;
-    uint8_t appMask = 0;
-    uint8_t launchMask = 0;
+    uint16_t mask = 0;
+    uint16_t connectMask = 0;
+    uint16_t appMask = 0;
+    uint16_t launchMask = 0;
+    uint16_t backgroundMask = 0;
     bool replacesEob = false;
+    uint8_t every = 0;
     char launchBin[40] = {0};  // last launch handler's "app" binary (bare filename)
     uint32_t metaHashes[static_cast<size_t>(Event::COUNT)] = {};
     for (JsonPairConst kv : doc["events"].as<JsonObjectConst>()) {
@@ -143,16 +161,25 @@ void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered)
         LOG_ERR("PEVT", "%s: %s require_meta is not a string; handler ignored", entry.name.c_str(), kv.key().c_str());
         continue;
       }
-      mask |= static_cast<uint8_t>(1u << e);
+      if (callerRunsApp(static_cast<Event>(e)) &&
+          (!kv.value()["app"].is<const char*>() || !opensApp(kv.value()["mode"] | "read"))) {
+        LOG_ERR("PEVT", "%s: %s needs an app to open; handler ignored", entry.name.c_str(), kv.key().c_str());
+        continue;
+      }
+      if (e == static_cast<int>(Event::ReaderProgress)) {
+        const int points = kv.value()["every"] | 0;
+        every = static_cast<uint8_t>(points < 0 ? 0 : points > 50 ? 50 : points);
+      }
+      mask |= static_cast<uint16_t>(1u << e);
       // "app": "<bin>" routes the event to a dessen app's own queue (read mode)
       // or launches it (launch mode) instead of a network request/download.
       if (kv.value()["app"].is<const char*>()) {
-        appMask |= static_cast<uint8_t>(1u << e);
+        appMask |= static_cast<uint16_t>(1u << e);
         const bool replaceEob =
             e == static_cast<int>(Event::ReaderEnd) && strcmp(kv.value()["replaces"] | "", "end of book") == 0;
         // Replacing the EOB screen means opening the app at the last page, so it
         // implies launch mode even if the manifest omits it.
-        if (replaceEob || strcmp(kv.value()["mode"] | "read", "launch") == 0) {
+        if (replaceEob || opensApp(kv.value()["mode"] | "read")) {
           // Honour the declared binary; keep it a bare in-dir filename so it can
           // not traverse out of the plugin.
           const char* bin = kv.value()["app"] | "";
@@ -164,13 +191,16 @@ void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered)
           if (launchMask && strcmp(want, launchBin) != 0) {
             LOG_ERR("PEVT", "%s: %s launches a second binary; launch ignored", entry.name.c_str(), kv.key().c_str());
           } else {
-            launchMask |= static_cast<uint8_t>(1u << e);
+            launchMask |= static_cast<uint16_t>(1u << e);
             strncpy(launchBin, want, sizeof(launchBin) - 1);
-            if (replaceEob) replacesEob = true;
+            if (replaceEob)
+              replacesEob = true;
+            else if (strcmp(kv.value()["mode"] | "read", "background") == 0)
+              backgroundMask |= static_cast<uint16_t>(1u << e);
           }
         }
       }
-      if (kv.value()["connect"] | false) connectMask |= static_cast<uint8_t>(1u << e);
+      if (kv.value()["connect"] | false) connectMask |= static_cast<uint16_t>(1u << e);
       const char* requiredMeta = requireMeta | "";
       if (requiredMeta[0] != '\0') metaHashes[e] = metaKeyHash(requiredMeta);
     }
@@ -187,10 +217,12 @@ void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered)
     sub.connectMask = connectMask;
     sub.appMask = appMask;
     sub.launchMask = launchMask;
+    sub.backgroundMask = backgroundMask;
     sub.replacesEob = replacesEob;
+    sub.every = every;
     memcpy(sub.launchBin, launchBin, sizeof(launchBin));
     memcpy(sub.metaKeyHash, metaHashes, sizeof(metaHashes));
-    LOG_DBG("PEVT", "%s subscribes mask=0x%02x", sub.name, sub.mask);
+    LOG_DBG("PEVT", "%s subscribes mask=0x%03x", sub.name, sub.mask);
   }
 }
 
@@ -208,7 +240,7 @@ bool anyEndOfBookReplacer() {
   return false;
 }
 
-uint8_t subscriptionMask(const char* plugin) {
+uint16_t subscriptionMask(const char* plugin) {
   for (const auto& sub : subscribers) {
     if (sub.name[0] != '\0' && strcmp(sub.name, plugin) == 0) return sub.mask;
   }
@@ -310,13 +342,20 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
     // Launch mode: the event is now in the app's queue; ask the UI loop to open
     // the app. Only once the append actually landed (a rolled-back short write
     // would open the app with no event to read). First wins.
-    std::string& launchPath = e == Event::SleepEnter ? sleepAppPath : pendingLaunchPath;
-    if (appended && (sub.launchMask & eventBit(e)) && launchPath.empty()) {
+    std::string& launchPath = e == Event::SleepEnter ? sleepAppPath
+                              : callerRunsApp(e)     ? callerAppPath
+                                                     : pendingLaunchPath;
+    const bool inBackground = !callerRunsApp(e) && e != Event::SleepEnter && (sub.backgroundMask & eventBit(e));
+    if (appended && (sub.launchMask & eventBit(e)) && (inBackground || launchPath.empty())) {
       std::string target = std::string(sub.dir) + "/" + (sub.launchBin[0] ? sub.launchBin : "app.bin");
       // A missing binary must not take the handoff: the event stays queued, but
       // the firmware's own end-of-book handling runs.
       if (!Storage.exists(target.c_str())) {
         LOG_ERR("PEVT", "%s: launch target %s missing", sub.name, target.c_str());
+        continue;
+      }
+      if (inBackground) {
+        backgroundLaunch = {std::move(target), path, line, 0};
         continue;
       }
       launchPath = std::move(target);
@@ -334,10 +373,61 @@ std::string takePendingLaunch() {
   return p;
 }
 
+BackgroundLaunch takeBackgroundLaunch() { return std::exchange(backgroundLaunch, {}); }
+
+bool BackgroundLaunch::requeue() const {
+  JsonDocument doc;
+  if (deserializeJson(doc, line) != DeserializationError::Ok) return false;
+  doc["ts"] = static_cast<long long>(time(nullptr));
+  std::string again;
+  again.reserve(line.size() + 4);
+  serializeJson(doc, again);
+  again += '\n';
+  HalFile file = Storage.open(outbox.c_str(), O_WRONLY | O_CREAT | O_APPEND);
+  if (!file || !file.isOpen()) return false;
+  const bool appended = file.write(reinterpret_cast<const uint8_t*>(again.data()), again.size()) == again.size();
+  file.close();
+  return appended;
+}
+
 std::string takeSleepApp() {
   std::string p;
   p.swap(sleepAppPath);
   return p;
+}
+
+namespace {
+std::string appFor(const Event e, const Var* vars, const size_t varCount) {
+  emit(e, vars, varCount);
+  std::string p;
+  p.swap(callerAppPath);
+  return p;
+}
+}  // namespace
+
+std::string appForOpening(const char* book) {
+  const Var vars[] = {{"book", book}};
+  return appFor(Event::ReaderOpening, vars, 1);
+}
+
+std::string appForSync(const char* book) {
+  const Var vars[] = {{"book", book}};
+  return appFor(Event::ReaderSync, vars, 1);
+}
+
+int progressInterval() {
+  int interval = -1;
+  for (const auto& sub : subscribers) {
+    if (sub.name[0] == '\0' || !(sub.launchMask & eventBit(Event::ReaderProgress))) continue;
+    // Each chapter wins over percentage points: 0 is the smallest.
+    if (interval < 0 || sub.every < interval) interval = sub.every;
+  }
+  return interval;
+}
+
+std::string appForProgress(const char* book, const char* percent, const char* endPercent) {
+  const Var vars[] = {{"book", book}, {"percent", percent}, {"end_percent", endPercent}};
+  return appFor(Event::ReaderProgress, vars, 3);
 }
 
 namespace {

@@ -20,6 +20,7 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#include "util/ReadingMark.h"
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -231,6 +232,26 @@ class EpubReaderActivity final : public ReaderActivity {
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
   bool launchKOReaderSync();
+  bool pageOnPanel = false;  // the next render only fills the framebuffer
+#if CROSSPOINT_DESSEN_APPS
+  bool savePlaceForApp();  // under RenderLock
+  // Closes the book for a plugin app that syncs it, and opens it again after.
+  bool runSyncApp(std::string app);
+  // Runs a plugin app while the page stays on the panel: the book is closed for its memory, and
+  // open again before the next key is acted on.
+  bool runBehindPage(std::string app, bool opening);
+  void closeBookForApp();  // under RenderLock
+  // Runs the "reader.opening" app once the first page is up, and the "reader.progress" one once
+  // the book was read on far enough.
+  bool syncWhileReading();
+  // A run a key press ended is tried again later, as the same event.
+  bool behindPageRetry = false;
+  bool behindPageRetryOpening = false;
+  uint8_t behindPageTries = 0;
+  ReadingMark readingMark;
+  int progressCheckedSpine = -1;
+  int progressCheckedPage = -1;
+#endif
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();

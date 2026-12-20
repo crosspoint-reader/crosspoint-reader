@@ -125,6 +125,10 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+  replayNow = replayNext;
+  replayNext = 0;
+  replayHeldNow = replayHeldNext;
+  replayHeldNext = false;
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   tapPressEdge = false;
   if (tapPhase == 2) {
@@ -149,13 +153,17 @@ void HalGPIO::prepareForDeepSleep() {
   if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
-bool HalGPIO::wasPressed(uint8_t buttonIndex) const { return inputMgr.wasPressed(buttonIndex); }
+bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
+  return inputMgr.wasPressed(buttonIndex) || (replayNow & (1u << buttonIndex)) != 0;
+}
 
-bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed(); }
+bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed() || replayNow != 0; }
 
-bool HalGPIO::wasReleased(uint8_t buttonIndex) const { return inputMgr.wasReleased(buttonIndex); }
+bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
+  return inputMgr.wasReleased(buttonIndex) || (replayed() & (1u << buttonIndex)) != 0;
+}
 
-bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
+bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased() || replayed() != 0; }
 
 bool HalGPIO::rawInputActive() {
   if (inputMgr.isPowerButtonPhysicallyPressed()) return true;
@@ -174,7 +182,16 @@ bool HalGPIO::rawInputActive() {
   return inputMgr.isAdcLadderPhysicallyPressed();
 }
 
-unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
+bool HalGPIO::canReadContacts() const {
+  return BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::XteinkAdcLadder && !inputMgr.hasTouch();
+}
+
+uint8_t HalGPIO::contactMask() {
+  return canReadContacts() ? static_cast<uint8_t>(inputMgr.getState() & ~(1u << BTN_POWER)) : 0;
+}
+
+// A replayed click is a short one, however long the last real press was.
+unsigned long HalGPIO::getHeldTime() const { return replayNow != 0 ? 0 : inputMgr.getHeldTime(); }
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
 
