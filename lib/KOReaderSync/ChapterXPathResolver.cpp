@@ -306,7 +306,7 @@ class XPathParagraphResolver final : public XhtmlPathWalker {
 
  private:
   void onEnter(const XML_Char* rawName, const XML_Char** /*atts*/) override {
-    if (!scope.counts() || !VisibleTextUtils::equalsTag(rawName, "p")) return;
+    if (!scope.counts() || strcmp(rawName, "p") != 0) return;
     if (++paragraphCount == targetParagraph) {
       xpath = buildParagraphXPath(spineIndex, path, 0, 0);
       stop();
