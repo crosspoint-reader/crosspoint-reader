@@ -1,5 +1,3 @@
-#include "TlsFrameBufferArena.h"
-
 #include <BuildScratch.h>
 #include <freertos/task.h>
 #include <gtest/gtest.h>
@@ -9,6 +7,8 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+
+#include "TlsFrameBufferArena.h"
 
 namespace {
 
