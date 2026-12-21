@@ -6,7 +6,6 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +18,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
+#include "activities/RenderLock.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
@@ -75,7 +75,10 @@ void ReaderActivity::onEnter() {
     APP_STATE.saveToFile();
   }
 
-  sdFontSystem.ensureLoaded(renderer);
+  {
+    RenderLock lock;
+    sdFontSystem.ensureLoaded(renderer);
+  }
   applyInitialOrientation();
 
   if (!loadBook()) {
@@ -145,8 +148,9 @@ void ReaderActivity::flushReaderSession() {
   const bool binaryMatch = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY;
   const std::string document = (subscribed || binaryMatch) ? KOReaderDocumentId::calculate(bookPath) : std::string();
   readingSessionLog::append(binaryMatch ? document : KOReaderDocumentId::calculateFromFilename(bookPath), bookPath,
-                            getBookTitle(), readerSession.startTime(), readerSession.durationSeconds(),
-                            readerSession.startProgressBp(), readerSession.endProgressBp());
+                            getBookTitle(), readerSession.startTime(), readerSession.startFromChip(),
+                            readerSession.durationSeconds(), readerSession.startProgressBp(),
+                            readerSession.endProgressBp());
 
   const bool validDocument =
       document.size() == 32 && std::all_of(document.begin(), document.end(), [](const unsigned char c) {
@@ -273,12 +277,16 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    bool fromChip = false;
+    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+    readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
     return;
   }
 
   renderBook();
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  bool fromChip = false;
+  const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+  readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
 }
 
 bool ReaderActivity::handleForcedRefresh() {

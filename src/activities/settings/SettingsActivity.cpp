@@ -54,14 +54,8 @@ bool showOnDevice(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
-  if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES &&
-      !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
-    return false;
-  }
   return true;
 }
-
 // End = not a row here: other categories (KOReader Sync, Status Bar, ...)
 // only group the web UI; their rows live on their own sub-screens.
 SettingsSection sectionFor(const SettingInfo& setting) {
@@ -88,7 +82,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power || field == &CrossPointSettings::pwrBtnFootnoteBack;
+      return power;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
@@ -141,6 +135,8 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
+    // Remapping assigns four roles to four distinct physical front keys.
+    const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
     if (controlsGroup == ControlsGroup::Root) {
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
@@ -151,7 +147,7 @@ void SettingsActivity::rebuildSettings() {
                           return sectionFor(setting) == section && showOnDevice(setting) &&
                                  belongsToControlsGroup(setting, group);
                         }) ||
-            (group == ControlsGroup::Front && !BoardConfig::hasTouch())) {
+            (group == ControlsGroup::Front && canRemapFront)) {
           addAction(section, title, action);
         }
       };
@@ -161,7 +157,7 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
-    } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
+    } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
   }
@@ -171,7 +167,9 @@ void SettingsActivity::rebuildSettings() {
     if (section == SettingsSection::Controls && setting.valuePtr == &CrossPointSettings::longPressButtonBehavior) {
       setting.nameId = StrId::STR_PAGE_TURN_LONG_PRESS;
     }
+    const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
+    if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
   }
 
   if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
@@ -182,6 +180,12 @@ void SettingsActivity::rebuildSettings() {
       if (row != settings.end()) std::rotate(row, row + 1, settings.end());
     }
   }
+
+#if FREEINK_DEVICE_EEGO_A4
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+  }
+#endif
 
   // Clock configuration only exists where the RTC probe found hardware.
   if (halClock.isAvailable()) {
@@ -494,6 +498,71 @@ void SettingsActivity::toggleSelectedSetting() {
                                  rebuildSettings();
                                });
         break;
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay: {
+        const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+        optionPopup.showMessage(
+            tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
+            [this](int selection) {
+              if (selection != 1) return;
+              // Keep other renders off the panel until the measurement finishes.
+              RenderLock lock;
+              renderer.clearScreen();
+              GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+              const auto median = display.calibrateVcom();
+              if (median) {
+                LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
+              } else {
+                LOG_ERR("SET",
+                        "Display calibration failed; previous setting kept. On early failure, check panel response.");
+              }
+              const char* const done[] = {tr(STR_OK_BUTTON)};
+              optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
+                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+              redrawPopupBackground = true;
+            });
+        break;
+      }
+#endif
+      case SettingAction::UiFont: {
+        const auto& families = sdFontSystem.registry().getFamilies();
+        std::vector<std::string> options;
+        options.reserve(families.size() + 1);
+        options.emplace_back(tr(STR_DEFAULT_VALUE));
+        int current = 0;
+        for (const auto& fam : families) {
+          if (!SdCardFontSystem::supportsUiFont(fam)) continue;
+          if (fam.name == sdFontSystem.activeUiFontName()) current = static_cast<int>(options.size());
+          options.push_back(fam.name);
+        }
+        optionPopup.show(StrId::STR_UI_FONT, std::move(options), current, [this](const int idx) {
+          const char* name = idx == 0 ? "" : optionPopup.optionLabel(idx);
+          bool applied;
+          {
+            RenderLock lock;
+            if (strcmp(name, sdFontSystem.activeUiFontName()) == 0 && strcmp(name, SETTINGS.uiFontFamilyName) == 0)
+              return;
+            char previous[sizeof(SETTINGS.uiFontFamilyName)];
+            snprintf(previous, sizeof(previous), "%s", sdFontSystem.activeUiFontName());
+            applied = sdFontSystem.applyUiFont(renderer, name);
+            if (!applied && previous[0] != '\0') sdFontSystem.applyUiFont(renderer, previous);
+            resetUi();
+            if (!applied) {
+              const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
+              optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
+              redrawPopupBackground = true;
+            }
+          }
+          if (!applied) return;
+          if (strcmp(name, SETTINGS.uiFontFamilyName) != 0) {
+            snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", name);
+            SETTINGS.saveToFile();
+          }
+          rebuildSettings();
+        });
+        requestUpdate();
+        return;
+      }
       case SettingAction::Plugins: {
         static constexpr StrId OPTIONS[] = {StrId::STR_ENABLED, StrId::STR_DISABLED, StrId::STR_CANCEL};
         optionPopup.show(StrId::STR_PLUGINS, OPTIONS, 3, SETTINGS.pluginsEnabled ? 0 : 1, [this](const int idx) {
@@ -580,6 +649,10 @@ void SettingsActivity::openSleepTimeoutPicker() {
 }
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
+  if (setting.action == SettingAction::UiFont) {
+    const char* name = sdFontSystem.activeUiFontName();
+    return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
+  }
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     // Guard like the valueGetter branch below: a corrupt/migrated settings
@@ -666,6 +739,11 @@ void SettingsActivity::drawFooter() {
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
+    renderer.clearScreen();
+    drawChrome();
+    renderUi();
+  }
   if (optionPopup.processRender(renderer, mappedInput)) return;
   UiListActivity::render(std::move(lock));
 }

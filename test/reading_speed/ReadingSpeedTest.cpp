@@ -28,6 +28,12 @@ TEST(ReadingSpeedTrackerTest, IgnoresRapidSkimAndLongIdleOutliers) {
   tracker.onPageEntered(10000);
   tracker.onPageTurned(311000);
   EXPECT_EQ(tracker.getAverageSecondsPerPage(), ReadingSpeedTracker::DEFAULT_SEC_PER_PAGE);
+
+  // Returning from menu/settings clears pending entry timestamp so menu dwell is not recorded
+  tracker.onPageEntered(20000);
+  tracker.resetPendingPage();
+  tracker.onPageTurned(50000);
+  EXPECT_EQ(tracker.getAverageSecondsPerPage(), ReadingSpeedTracker::DEFAULT_SEC_PER_PAGE);
 }
 
 TEST(ReadingSpeedTrackerTest, ComputesRollingAverageWithCircularBuffer) {
@@ -79,6 +85,10 @@ TEST(ReadingSpeedTrackerTest, EstimatesBookTimeLeft) {
   const int midBookChapterStart = tracker.getMinutesLeftInBook(50.0f, 1, 20, 0.10f);
   EXPECT_GE(midBookChapterStart, tracker.getMinutesLeftInChapter(1, 20));
   EXPECT_EQ(midBookChapterStart, 75);
+
+  // Tiny 1-page cover/divider (chapterProgressShare <= 0.001f) keeps the 250-page fallback instead of collapsing to 1m
+  EXPECT_GT(tracker.getMinutesLeftInBook(0.5f, 1, 1, 0.0005f), 10);
+  EXPECT_GT(tracker.getMinutesLeftInBook(50.0f, 1, 1, 0.0005f), 10);
 }
 
 TEST(ReadingSpeedTrackerTest, FormatsTimeLeftCorrectly) {

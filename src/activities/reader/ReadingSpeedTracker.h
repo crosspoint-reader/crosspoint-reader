@@ -26,6 +26,8 @@ class ReadingSpeedTracker {
   static constexpr uint32_t MAX_PAGE_TIME_MS = 300000;  // > 5m is idle pause
   static constexpr uint32_t DEFAULT_SEC_PER_PAGE = 45;  // ~200-250 WPM baseline
 
+  void resetPendingPage() { hasPageEnter = false; }
+
   void onPageEntered(uint32_t now = millis()) {
     lastPageEnterTimeMs = now;
     hasPageEnter = true;
@@ -78,11 +80,6 @@ class ReadingSpeedTracker {
     float estimatedTotalPages = 250.0f;
     if (totalPagesInChapter > 0 && chapterProgressShare > 0.001f) {
       estimatedTotalPages = static_cast<float>(totalPagesInChapter) / chapterProgressShare;
-    } else if (bookProgressPercent < 1.0f) {
-      return std::max(1, minInChapter * 10);
-    } else if (totalPagesInChapter > 0 && bookProgressPercent > 0.0f) {
-      const int effectivePages = std::max(currentPage, totalPagesInChapter);
-      estimatedTotalPages = static_cast<float>(effectivePages) / (bookProgressPercent / 100.0f);
     }
     const float minPagesLeft = static_cast<float>(std::max(0, totalPagesInChapter - currentPage));
     const float remainingPages = std::max(minPagesLeft, estimatedTotalPages * remainingFraction);

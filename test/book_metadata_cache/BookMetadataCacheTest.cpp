@@ -151,3 +151,46 @@ TEST(BookMetadataCacheSizes, SpineIndexForSizeMatchesLinearScan) {
     }
   }
 }
+
+TEST(BookMetadataCacheSizes, CachedProgressReadsOnlyRequiredSpines) {
+  for (const int count : {30, 5000}) {
+    const ScopedTempDir tempDir;
+    const auto dir = tempDir.path().string();
+    const auto cumulative = buildBook(dir, count);
+    uint32_t before = 0, through = 0, total = 0, first = 0;
+    for (const int spine : {0, 5, count - 1, count}) {
+      uint16_t spineCount = 0;
+      ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, spine, before, through, total, first, &spineCount));
+      EXPECT_EQ(spineCount, count);
+      EXPECT_EQ(first, cumulative.front());
+      EXPECT_EQ(total, cumulative.back());
+      EXPECT_EQ(before, spine ? cumulative[spine - 1] : 0);
+      EXPECT_EQ(through, cumulative[std::min(spine, count - 1)]);
+    }
+    EXPECT_FALSE(BookMetadataCache::readProgressSizes(dir, count + 1, before, through, total, first));
+    std::filesystem::resize_file(tempDir.path() / "book.bin", 8);
+    EXPECT_FALSE(BookMetadataCache::readProgressSizes(dir, 0, before, through, total, first));
+  }
+}
+
+// A nav title with soft hyphens (Calibre adds them to every HTML file) is stored without them.
+TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
+  const ScopedTempDir tempDir;
+  zipEntrySizes.clear();
+  zipEntrySizes[chapterHref(0)] = 1000;
+  BookMetadataCache cache(tempDir.path().string());
+  ASSERT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+  cache.createSpineEntry(chapterHref(0));
+  ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+  cache.createTocEntry(
+      "\xC2\xAD"
+      "Ca\xC2\xADp\xC3\xADtu\xC2\xADlo 1\xC2\xAD"
+      // A soft hyphen between a letter and its combining mark must not stop them composing.
+      " caf"
+      "e\xC2\xAD\xCC\x81",
+      chapterHref(0), "", 1);
+  ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
+  ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
+  ASSERT_TRUE(cache.load());
+  EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
+}
