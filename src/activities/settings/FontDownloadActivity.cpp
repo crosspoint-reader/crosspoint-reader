@@ -796,6 +796,7 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to delete font";
+    downloadingFamilyIndex_ = -1;  // Retry reloads the list instead of downloading
   } else {
     sdFontSystem.refreshRegistry();
     // A loose TTF/OTF file with the same name can remain after the folder is gone.
