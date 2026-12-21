@@ -354,6 +354,15 @@ TEST(KOReaderXPathLocator, ResolvesElementXPathsWithoutAnOffset) {
   EXPECT_EQ(paragraph->visibleTextOffset, 6u);
 }
 
+TEST(KOReaderXPathLocator, IgnoresListItemXPathsWithoutAnOffset) {
+  const auto epub = epubWith("<html><body><ul><li>one</li><li>two</li></ul><p>three</p></body></html>");
+
+  EXPECT_FALSE(locate(epub, "/body/DocFragment[1]/body/ul[1]/li[2]").has_value());
+  const auto withOffset = locate(epub, "/body/DocFragment[1]/body/ul[1]/li[2].0");
+  ASSERT_TRUE(withOffset.has_value());
+  EXPECT_EQ(withOffset->visibleTextOffset, 3u);
+}
+
 TEST(KOReaderXPathLocator, ResolvesDeeplyNestedElementXPaths) {
   // 20 wrappers fit the step limit; 40 do not and fall back to the paragraph number.
   for (const int depth : {20, 40}) {

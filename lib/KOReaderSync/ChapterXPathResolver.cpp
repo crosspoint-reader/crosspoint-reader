@@ -611,6 +611,8 @@ int parseXPathSteps(const std::string& xpath, XPathStep steps[MAX_XPATH_DEPTH]) 
     if (stepsEnd == std::string::npos) {
       // Older CrossPoint firmware wrote a lone p[N] with N counted across the chapter, not among siblings.
       if (xpath.compare(pos, 2, "p[") == 0 && xpath.find('/', pos) == std::string::npos) return 0;
+      // It also counted <li> as paragraphs, so a path ending in li[N] can name the wrong element.
+      if (xpath.compare(xpath.rfind('/') + 1, 3, "li[") == 0) return 0;
       stepsEnd = xpath.size();
     } else {
       if (stepsEnd <= pos || stepsEnd + 1 >= xpath.size()) return 0;
