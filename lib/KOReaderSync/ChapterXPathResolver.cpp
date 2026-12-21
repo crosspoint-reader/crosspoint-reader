@@ -608,9 +608,15 @@ int parseXPathSteps(const std::string& xpath, XPathStep steps[MAX_XPATH_DEPTH]) 
   size_t stepsEnd = xpath.rfind("/text()");
   if (stepsEnd == std::string::npos) {
     stepsEnd = xpath.rfind('.');
-    if (stepsEnd == std::string::npos || stepsEnd <= pos || stepsEnd + 1 >= xpath.size()) return 0;
-    for (size_t i = stepsEnd + 1; i < xpath.size(); i++) {
-      if (xpath[i] < '0' || xpath[i] > '9') return 0;
+    if (stepsEnd == std::string::npos) {
+      // Older CrossPoint firmware wrote a lone p[N] with N counted across the chapter, not among siblings.
+      if (xpath.compare(pos, 2, "p[") == 0 && xpath.find('/', pos) == std::string::npos) return 0;
+      stepsEnd = xpath.size();
+    } else {
+      if (stepsEnd <= pos || stepsEnd + 1 >= xpath.size()) return 0;
+      for (size_t i = stepsEnd + 1; i < xpath.size(); i++) {
+        if (xpath[i] < '0' || xpath[i] > '9') return 0;
+      }
     }
   }
   if (stepsEnd <= pos) return 0;

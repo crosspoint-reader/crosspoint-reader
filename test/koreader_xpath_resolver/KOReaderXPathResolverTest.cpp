@@ -338,6 +338,22 @@ TEST(KOReaderXPathLocator, ResolvesBodyTextAndParagraphOnlyXPaths) {
   EXPECT_EQ(paragraph->visibleTextOffset, 8u);
 }
 
+TEST(KOReaderXPathLocator, ResolvesElementXPathsWithoutAnOffset) {
+  const auto epub =
+      epubWith("<html><body><div><p>one</p><p>two</p></div><div><p>three</p><p>four</p></div></body></html>");
+
+  const std::string uploaded = ChapterXPathResolver::findXPathForParagraph(epub, 0, 4);
+  EXPECT_EQ(uploaded, "/body/DocFragment[1]/body/div[2]/p[2]");
+  const auto element = locate(epub, uploaded);
+  ASSERT_TRUE(element.has_value());
+  EXPECT_EQ(element->visibleTextOffset, 11u);
+
+  // A lone p[N] counts paragraphs across the chapter.
+  const auto paragraph = locate(epub, "/body/DocFragment[1]/body/p[3]");
+  ASSERT_TRUE(paragraph.has_value());
+  EXPECT_EQ(paragraph->visibleTextOffset, 6u);
+}
+
 TEST(KOReaderXPathLocator, ReturnsNothingForAMissingTarget) {
   const auto epub = epubWith("<html><body><p>only</p></body></html>");
 
