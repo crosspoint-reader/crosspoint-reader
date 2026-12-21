@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Utf8.h>
+#include <strings.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -10,32 +11,23 @@
 
 namespace VisibleTextUtils {
 
-inline bool equalsTag(const std::string_view name, const std::string_view tag) {
-  if (name.size() != tag.size()) return false;
-  for (std::size_t i = 0; i < name.size(); i++) {
-    const char c = name[i] >= 'A' && name[i] <= 'Z' ? static_cast<char>(name[i] + ('a' - 'A')) : name[i];
-    if (c != tag[i]) return false;
-  }
-  return true;
-}
-
-inline bool isNonVisibleElement(const std::string_view name) {
-  return equalsTag(name, "head") || equalsTag(name, "style") || equalsTag(name, "script") || equalsTag(name, "title") ||
-         equalsTag(name, "rp");
+inline bool isNonVisibleElement(const char* name) {
+  return strcasecmp(name, "head") == 0 || strcasecmp(name, "style") == 0 || strcasecmp(name, "script") == 0 ||
+         strcasecmp(name, "title") == 0 || strcasecmp(name, "rp") == 0;
 }
 
 // Which text counts toward a visible-text offset. Page starts are recorded with this rule,
 // so every scanner that maps an offset to or from a page must apply it to the raw expat names.
 class Scope {
  public:
-  void enterElement(const std::string_view name) {
-    if (equalsTag(name, "body")) insideBody = true;
+  void enterElement(const char* name) {
+    if (strcasecmp(name, "body") == 0) insideBody = true;
     if (insideBody && (hiddenDepth > 0 || isNonVisibleElement(name))) hiddenDepth++;
   }
 
-  void leaveElement(const std::string_view name) {
+  void leaveElement(const char* name) {
     if (hiddenDepth > 0) hiddenDepth--;
-    if (equalsTag(name, "body")) insideBody = false;
+    if (strcasecmp(name, "body") == 0) insideBody = false;
   }
 
   bool inBody() const { return insideBody; }

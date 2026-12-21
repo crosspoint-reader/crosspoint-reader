@@ -393,7 +393,7 @@ class XPathTextLocator final : public XhtmlPathWalker {
       case Target::BodyText:
         return path.empty();
       case Target::Paragraph:
-        return VisibleTextUtils::equalsTag(rawName, "p") && paragraphCount >= paragraph;
+        return strcasecmp(rawName, "p") == 0 && paragraphCount >= paragraph;
       case Target::Path:
       case Target::RelaxedPath:
         break;
@@ -425,12 +425,12 @@ class XPathTextLocator final : public XhtmlPathWalker {
     if (!scope.counts()) return;
     const bool namesElement = target == Target::Path || target == Target::RelaxedPath;
     // A link target inside the element refines its page through the anchor map.
-    if (namesElement && targetDepth >= 0 && targetAnchorId.empty() && VisibleTextUtils::equalsTag(rawName, "a")) {
+    if (namesElement && targetDepth >= 0 && targetAnchorId.empty() && strcasecmp(rawName, "a") == 0) {
       targetAnchorId = idAttribute(atts);
     }
     if (located) return;
-    if (VisibleTextUtils::equalsTag(rawName, "p")) paragraphCount++;
-    if (VisibleTextUtils::equalsTag(rawName, "li")) listItemCount++;
+    if (strcasecmp(rawName, "p") == 0) paragraphCount++;
+    if (strcasecmp(rawName, "li") == 0) listItemCount++;
     if (targetDepth >= 0 || !isTarget(rawName)) return;
 
     targetDepth = static_cast<int>(path.size());
