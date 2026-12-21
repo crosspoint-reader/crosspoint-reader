@@ -117,6 +117,7 @@ STR_DBL_CLICK_PWR_LIGHT: "Double-clic sur le bouton d'alimentation pour l'éclai
 STR_ORIENTATION: "Orientation de lecture"
 STR_SIDE_BTN_LAYOUT: "Disposition (lecture uniquement)"
 STR_TOUCH_READER_CONTROLS: "Commandes tactiles pendant la lecture"
+STR_EDGE_LIGHT_SWIPES: "Balayages sur les bords pour l'éclairage"
 STR_VIBRATION: "Retour haptique"
 STR_VIBRATION_TOUCH: "Au toucher"
 STR_VIBRATION_TOUCH_PAGE: "Au toucher + tour de page"
