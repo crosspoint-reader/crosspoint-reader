@@ -225,7 +225,7 @@ void CatalogActivity::render(RenderLock&& lock) {
   }
 
   // The cancel button moves when a transfer switches from byte count to bar.
-  const auto margin = catalogContentMargin();
+  const auto margin = fullWidthContentMargin();
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight() - margin.top - margin.bottom;
   renderer.fillRect(0, margin.top, width, height, false);
@@ -235,7 +235,7 @@ void CatalogActivity::render(RenderLock&& lock) {
 
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
   if (downloadVisit) {
-    screen.setContentMarginFromScreen(catalogContentMargin());
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
     return;
   }
   const bool search = state == State::BROWSING && hasSearch();

@@ -855,11 +855,7 @@ void FontDownloadActivity::activateSelected() {
 }
 
 void FontDownloadActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   if (state_ == FAMILY_LIST && filteredIndices_.empty()) {
     screen.centeredText(tr(STR_NO_FONTS_AVAILABLE), screen.theme().bodyText);
@@ -871,12 +867,11 @@ void FontDownloadActivity::buildScreen(UiScreen& screen) {
     rowsDirty_ = false;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the status and the row edge
+  props.valueInset = 8;  // air between the status and the row edge
   syncListViewport(screen, props);
   screen.list(props);
 }

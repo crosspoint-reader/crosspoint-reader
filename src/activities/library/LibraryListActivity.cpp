@@ -855,7 +855,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   const bool authorGrouped = isAuthorSort(sortOrder);
   const bool grouped = !isRecentSort(sortOrder);
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.count = static_cast<uint16_t>(count);
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch | fui::InputLongPress;

@@ -57,12 +57,13 @@ class MyListActivity final : public UiListActivity {
   }
 
   void buildScreen(UiScreen& screen) override {
-    // set content margin from the theme safe area, then:
-    fui::ListProps props;
+    // If the screen can rotate, use safeAreaContentMargin(renderer) and draw the
+    // header in UITheme's getHeaderRect().
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
+    fui::ListProps props = makeListProps();  // touch only; physical buttons stay in the base loop
     props.items = rows.data();
     props.count = rows.size();
     props.action = ACTION_ROW;
-    props.inputMask = fui::InputTouch;  // physical buttons stay in the base loop
     syncListViewport(screen, props);    // selection/viewport handoff, always right before list()
     screen.list(props);
   }
