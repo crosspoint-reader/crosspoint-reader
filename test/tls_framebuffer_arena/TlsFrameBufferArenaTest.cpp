@@ -136,16 +136,18 @@ TEST_F(TlsFrameBufferArenaTest, OperatorNewUsesTheArenaOnlyForTheBorrowingTask) 
   LentArena lent;
   ASSERT_TRUE(lent.active());
 
+  // Called directly: a new-expression whose memory is never used may be
+  // left out by the compiler, and the allocator with it.
   testCurrentTask = BORROWER;
-  auto* mine = new uint32_t[16];
+  void* mine = ::operator new(64);
   testCurrentTask = OTHER_TASK;
-  auto* theirs = new uint32_t[16];
+  void* theirs = ::operator new(64);
 
   EXPECT_TRUE(inFrame(mine));
   EXPECT_FALSE(inFrame(theirs));
   EXPECT_EQ(blocksInArena(), 1u);
-  delete[] mine;  // operator delete finds the arena from any task
-  delete[] theirs;
+  ::operator delete(mine);  // finds the arena from any task
+  ::operator delete(theirs);
   EXPECT_EQ(blocksInArena(), 0u);
 }
 
@@ -155,11 +157,11 @@ TEST_F(TlsFrameBufferArenaTest, WithoutAnArenaEverythingIsOnTheSystemHeap) {
   }
   testCurrentTask = BORROWER;
   void* p = testWolfMalloc(256);
-  auto* q = new uint8_t[256];
+  void* q = ::operator new(256);
   EXPECT_FALSE(inFrame(p));
   EXPECT_FALSE(inFrame(q));
   testWolfFree(p);
-  delete[] q;
+  ::operator delete(q);
 }
 
 TEST_F(TlsFrameBufferArenaTest, NoArenaWhenTheFramebufferIsAlreadyClaimed) {
