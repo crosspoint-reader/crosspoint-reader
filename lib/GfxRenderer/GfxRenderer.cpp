@@ -645,18 +645,22 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
 void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const int height,
                                   const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
                                   const bool state) const {
-  // Text Darkness 2/3: draw each row widened by 1 px from a small stack buffer
-  // (no heap). Rows are at most 256 px (scaled drop-cap runs), so a widened
-  // row fits in 65 bytes at 2bpp.
+  // Text Darkness 2/3: widen rows by 1 px in a small stack buffer (no heap) and
+  // draw as many at a time as fit, so the placement math runs per batch. Rows
+  // are at most 256 px (65 bytes), so at least one always fits.
   if (textDarkness_ >= 2 && width > 0 && width <= 256) {
-    uint8_t row[65];
-    const int rowBytes = twoBit ? (width + 1 + 3) / 4 : (width + 1 + 7) / 8;
-    for (int y = 0; y < height; ++y) {
-      memset(row, 0, rowBytes);
-      glyphBitmap::emboldenRow(bitmap, width, y, twoBit, textDarkness_, row);
-      const glyphBitmap::Frame rowFrame{
+    uint8_t rows[128];
+    const int rowBytes = glyphBitmap::emboldenedRowBytes(width, twoBit);
+    const int paddedWidth = rowBytes * (twoBit ? 4 : 8);
+    const int batch = static_cast<int>(sizeof(rows)) / rowBytes;
+    for (int y = 0; y < height; y += batch) {
+      const int count = std::min(batch, height - y);
+      for (int i = 0; i < count; ++i) {
+        glyphBitmap::emboldenRow(bitmap, width, y + i, twoBit, textDarkness_, rows + i * rowBytes);
+      }
+      const glyphBitmap::Frame batchFrame{
           frame.x + y * frame.dyX, frame.y + y * frame.dyY, frame.dxX, frame.dxY, frame.dyX, frame.dyY};
-      drawGlyphBitmapPlain(row, width + 1, 1, rowFrame, twoBit, mode, state, 0);  // row is already mapped
+      drawGlyphBitmapPlain(rows, paddedWidth, count, batchFrame, twoBit, mode, state, 0);  // already mapped
     }
     return;
   }

@@ -220,23 +220,44 @@ class Emboldener {
   uint8_t previous_ = 0;
 };
 
-// Text Darkness 2/3: widen one glyph row by 1 px to the right (see Emboldener).
-// dst holds width + 1 zeroed pixels in the source's packing.
+// Bytes emboldenRow() writes for a row: width + 1 pixels, padded to whole bytes.
+constexpr int emboldenedRowBytes(int width, bool twoBit) { return twoBit ? (width + 4) / 4 : (width + 8) / 8; }
+
+// Text Darkness 2/3: widen one glyph row by 1 px to the right. Same result as
+// feeding the row through Emboldener, but a byte (4 or 8 pixels) at a time.
+// Writes emboldenedRowBytes() bytes; the padding pixels are 0, so consecutive
+// rows can be drawn as one glyph of the padded width.
 inline void emboldenRow(const uint8_t* bitmap, int width, int row, bool twoBit, uint8_t darkness, uint8_t* dst) {
-  const int base = row * width;
-  Emboldener embolden(darkness, twoBit);
-  for (int x = 0; x <= width; ++x) {
-    uint8_t value = 0;
-    if (x < width) {
-      const int source = base + x;
-      value = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
-                     : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
+  const int bits = twoBit ? 2 : 1;
+  const int firstBit = row * width * bits;
+  const uint8_t* source = bitmap + (firstBit >> 3);
+  const int shift = firstBit & 7;
+  const int bytes = emboldenedRowBytes(width, twoBit);
+  int remaining = width * bits;  // source bits left in the row
+  unsigned carry = 0;            // last mapped pixel of the previous byte
+  for (int i = 0; i < bytes; ++i, remaining -= 8) {
+    // Next 8 row bits; rows are not byte-aligned. Never read past the row.
+    unsigned value = 0;
+    if (remaining > 0) {
+      value = static_cast<unsigned>(source[i]) << shift;
+      if (remaining > 8 - shift) value |= source[i + 1] >> (8 - shift);
+      value &= remaining < 8 ? (0xff00u >> remaining) & 0xffu : 0xffu;
     }
-    const uint8_t out = embolden.next(value);
-    if (twoBit)
-      dst[x >> 2] = static_cast<uint8_t>(dst[x >> 2] | (out << (6 - (x & 3) * 2)));
-    else
-      dst[x >> 3] = static_cast<uint8_t>(dst[x >> 3] | (out << (7 - (x & 7))));
+    if (!twoBit) {
+      dst[i] = static_cast<uint8_t>(value | (value >> 1) | (carry << 7));
+      carry = value & 1;
+      continue;
+    }
+    // DARKNESS_VALUE_MAP {0, 2, 3, 3}: any ink sets the high bit, and the old
+    // high bit becomes the low one.
+    const unsigned high = (value >> 1) & 0x55;
+    const unsigned ink = high | (value & 0x55);
+    const unsigned mapped = (ink << 1) | high;
+    const unsigned neighbour = (mapped >> 2) | (carry << 6);
+    carry = mapped & 3;
+    // Mapped values are 0, 2 or 3, so OR is their maximum (level 3). Level 2
+    // only turns white pixels right of ink into light gray.
+    dst[i] = static_cast<uint8_t>(mapped | (darkness >= 3 ? neighbour : (neighbour >> 1) & 0x55 & ~ink));
   }
 }
 

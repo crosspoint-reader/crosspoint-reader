@@ -247,3 +247,30 @@ TEST(TextDarkness, SplitRowsMatchUnsplitRowsInEveryPlane) {
     }
   }
 }
+
+TEST(TextDarkness, EmboldenRowMatchesPerPixelReference) {
+  uint32_t seed = 1;
+  const auto random = [&seed] { return static_cast<uint8_t>((seed = seed * 1103515245u + 12345u) >> 16); };
+  for (bool twoBit : {false, true}) {
+    const int perByte = twoBit ? 4 : 8;
+    for (int width = 1; width <= 256; ++width) {
+      constexpr int HEIGHT = 5;  // consecutive rows start at different bit offsets
+      std::vector<uint8_t> bitmap((width * HEIGHT + perByte - 1) / perByte);
+      for (auto& byte : bitmap) byte = random();
+      const auto source = unpack(bitmap, width * HEIGHT, twoBit);
+      for (uint8_t darkness : {2, 3}) {
+        for (int row = 0; row < HEIGHT; ++row) {
+          const int rowBytes = glyphBitmap::emboldenedRowBytes(width, twoBit);
+          std::vector<uint8_t> expected(rowBytes * perByte);  // padding stays 0
+          glyphBitmap::Emboldener reference(darkness, twoBit);
+          for (int x = 0; x <= width; ++x) expected[x] = reference.next(x < width ? source[row * width + x] : 0);
+          std::vector<uint8_t> actual(rowBytes + 1, 0xa5);  // dirty, with a guard byte
+          glyphBitmap::emboldenRow(bitmap.data(), width, row, twoBit, darkness, actual.data());
+          EXPECT_EQ(0xa5, actual[rowBytes]);
+          EXPECT_EQ(expected, unpack(actual, rowBytes * perByte, twoBit))
+              << "width=" << width << " row=" << row << " darkness=" << int(darkness) << " twoBit=" << twoBit;
+        }
+      }
+    }
+  }
+}
