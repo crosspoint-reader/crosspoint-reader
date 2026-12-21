@@ -1282,19 +1282,22 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
         }
 
         if (ruleGrowthStopped_) {
-          // Continue the cascade for stored selectors without retrying failed
-          // allocations for new rules.
+          // Past the cap or after an allocation failure, only stored selectors are retried;
+          // new selectors are dropped.
           bool exact = false;
           const size_t matchingIndex = lowerBound(key, exact);
           if (!exact || matchingIndex >= entryCount_) return;
         }
         const RuleInsertResult result = insertOrMerge(key, style);
+        // Log the first refusal only: later rules in the same parse would repeat the same line.
         if (result == RuleInsertResult::Limit) {
-          LOG_ERR("CSS", "CSS rule store limit reached at %u rules", entryCount_);
+          if (!ruleGrowthStopped_) LOG_ERR("CSS", "CSS rule store limit reached at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
+          ruleLimitReached_ = true;
         } else if (result == RuleInsertResult::OutOfMemory) {
-          LOG_ERR("CSS", "OOM while growing CSS rule store at %u rules", entryCount_);
+          if (!ruleGrowthStopped_) LOG_ERR("CSS", "OOM while growing CSS rule store at %u rules", entryCount_);
           ruleGrowthStopped_ = true;
+          partialForOtherReasons_ = true;
         }
       });
 }
@@ -1331,6 +1334,7 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
   bool selectorTruncated = false;
   bool declarationTruncated = false;
   bool inputTruncated = false;
+  bool readInterrupted = false;
   CssStyle currentStyle;
 
   auto handleChar = [&](const char c) {
@@ -1435,7 +1439,11 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
   char buffer[READ_BUFFER_SIZE];
   while (source.available()) {
     int bytesRead = source.read(buffer, sizeof(buffer));
-    if (bytesRead <= 0) break;
+    if (bytesRead <= 0) {
+      // Zero at end of file is normal; a read error or a stop before the end leaves rules out.
+      if (bytesRead < 0 || source.available() > 0) readInterrupted = true;
+      break;
+    }
 
     totalRead += static_cast<size_t>(bytesRead);
 
@@ -1481,8 +1489,10 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::str
     LOG_ERR("CSS", "CSS input exceeded parser buffer; cache will remain partial");
   }
   const bool incompleteInput = bodyDepth > 0 || inAtRule || inComment || !selector.empty();
+  if (inputTruncated || incompleteInput || readInterrupted) partialForOtherReasons_ = true;
   LOG_DBG("CSS", "Parsed %zu rules from %zu bytes", ruleCount(), totalRead);
-  return ruleGrowthStopped_ || inputTruncated || incompleteInput ? ParseResult::Partial : ParseResult::Complete;
+  return ruleGrowthStopped_ || inputTruncated || incompleteInput || readInterrupted ? ParseResult::Partial
+                                                                                    : ParseResult::Complete;
 }
 
 uint32_t CssParser::hashFontFamily(const std::string_view name) { return hashIgnoringAsciiCase(name); }
@@ -1718,6 +1728,28 @@ void CssParser::deleteCache() const {
   Storage.remove((cachePath + fontFacesCache).c_str());
   Storage.remove((cachePath + rulesCacheTmp).c_str());
   Storage.remove((cachePath + rulesCacheBackup).c_str());
+  clearRetryMarker();
+}
+
+// Present when the rules cache is complete but its @font-face list could not be saved.
+constexpr char rulesRetryMarker[] = "/css_rules.retry";
+
+void CssParser::markForRetry() const {
+  if (cachePath.empty()) return;
+  HalFile marker;
+  if (!Storage.openFileForWrite("CSS", cachePath + rulesRetryMarker, marker)) {
+    LOG_ERR("CSS", "Failed to mark CSS rules for retry");
+    return;
+  }
+  marker.close();
+}
+
+bool CssParser::needsRetry() const {
+  return !cachePath.empty() && Storage.exists((cachePath + rulesRetryMarker).c_str());
+}
+
+void CssParser::clearRetryMarker() const {
+  if (!cachePath.empty()) Storage.remove((cachePath + rulesRetryMarker).c_str());
 }
 
 CssParser::CacheStatus CssParser::inspectCache() const {

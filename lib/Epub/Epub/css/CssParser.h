@@ -152,6 +152,7 @@ class CssParser {
     selectorPoolSize_ = selectorPoolCapacity_ = 0;
     styleCount_ = styleCapacity_ = 0;
     ruleGrowthStopped_ = false;
+    ruleLimitReached_ = partialForOtherReasons_ = false;
     hasIdRules_ = hasCompoundRules_ = hasContextualRules_ = hasPseudoElementRules_ = false;
     fontFaces_.clear();
   }
@@ -169,8 +170,25 @@ class CssParser {
    */
   void deleteCache() const;
 
+  /** Mark the stored rules to be reparsed on the next open. The file stays for this session. */
+  void markForRetry() const;
+  /** True while the stored rules are marked for a reparse. */
+  bool needsRetry() const;
+  /** Drop the retry mark once the @font-face list was saved. */
+  void clearRetryMarker() const;
+
+  /**
+   * True when the only reason the parse stopped early is the fixed rule-store cap.
+   * A retry would stop at the same rule, so such a result can be cached as complete.
+   */
+  bool partialOnlyByRuleLimit() const { return ruleLimitReached_ && !partialForOtherReasons_; }
+
+  /** Record a stylesheet skipped for lack of heap: a retry with more heap may add its rules. */
+  void markStylesheetSkipped() { partialForOtherReasons_ = true; }
+
   /**
    * Save parsed CSS rules to a cache file.
+   * @param complete true when no retry of the source stylesheets can add rules
    * @return true if cache was written successfully
    */
   bool saveToCache(bool complete) const;
@@ -233,6 +251,10 @@ class CssParser {
   uint16_t styleCount_ = 0;
   uint16_t styleCapacity_ = 0;
   bool ruleGrowthStopped_ = false;
+  // Why the parse stopped early: the fixed cap is deterministic, memory pressure and input
+  // problems are not.
+  bool ruleLimitReached_ = false;
+  bool partialForOtherReasons_ = false;
   // Let resolveStyle skip lookups no stored rule can satisfy.
   bool hasIdRules_ = false;
   bool hasCompoundRules_ = false;

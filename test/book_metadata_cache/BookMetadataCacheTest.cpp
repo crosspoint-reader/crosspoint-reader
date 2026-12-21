@@ -194,3 +194,95 @@ TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
   ASSERT_TRUE(cache.load());
   EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
 }
+
+namespace {
+
+uint32_t readU32At(const std::string& path, const std::streamoff at) {
+  std::ifstream file(path, std::ios::binary);
+  file.seekg(at);
+  uint32_t value = 0;
+  file.read(reinterpret_cast<char*>(&value), sizeof(value));
+  return value;
+}
+
+void writeU32At(const std::string& path, const std::streamoff at, const uint32_t value) {
+  std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+  file.seekp(at);
+  file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+}  // namespace
+
+// book.bin layout: version (1 byte), then the spine LUT offset (u32 at byte 1).
+TEST(BookMetadataCacheCorruption, SpinePointerIntoHeaderIsRejected) {
+  const ScopedTempDir tempDir;
+  const auto cacheDir = tempDir.path().string();
+  buildBook(cacheDir, 1);
+  const std::string bookBin = cacheDir + "/book.bin";
+  writeU32At(bookBin, readU32At(bookBin, 1), 9);  // spine LUT slot 0 points at the metadata header
+
+  BookMetadataCache cache(cacheDir);
+  EXPECT_FALSE(cache.load());
+}
+
+TEST(BookMetadataCacheCorruption, OversizedLazyHrefIsRejectedWithoutAffectingSparseReads) {
+  const ScopedTempDir tempDir;
+  const auto cacheDir = tempDir.path().string();
+  const std::vector<uint32_t> cumulative = buildBook(cacheDir, 64);
+  const std::string bookBin = cacheDir + "/book.bin";
+  const uint32_t lutOffset = readU32At(bookBin, 1);
+  const uint32_t entryOneOffset = readU32At(bookBin, lutOffset + sizeof(uint32_t) * 1);
+  writeU32At(bookBin, entryOneOffset, 0xffffffffu);  // href length of spine 1
+
+  BookMetadataCache cache(cacheDir);
+  // Sparse reads only touch the window anchors (entries SIZE_WINDOW-1 and 63), which stay intact.
+  ASSERT_TRUE(cache.load());
+  EXPECT_EQ(cache.getSpineEntry(0).href, chapterHref(0));
+  EXPECT_EQ(cache.getCumulativeSize(63), cumulative[63]);
+  // A window whose entry is corrupt answers the total before the window (0 for window 0).
+  EXPECT_EQ(cache.getCumulativeSize(1), 0u);
+  EXPECT_TRUE(cache.getSpineEntry(1).href.empty());
+  // The damaged book.bin is discarded and this session is unloaded: later reads answer empty.
+  EXPECT_EQ(cache.getCumulativeSize(63), 0u);
+  EXPECT_TRUE(cache.getSpineEntry(0).href.empty());
+  EXPECT_TRUE(cache.getTocEntry(0).title.empty());
+  EXPECT_FALSE(BookMetadataCache(cacheDir).load());
+}
+
+// Spine 1 is not a window anchor, so load() does not read it; the lazy read must still refuse it.
+TEST(BookMetadataCacheCorruption, LazySpinePointerIntoHeaderIsRejected) {
+  const ScopedTempDir tempDir;
+  const auto cacheDir = tempDir.path().string();
+  buildBook(cacheDir, 64);
+  const std::string bookBin = cacheDir + "/book.bin";
+  writeU32At(bookBin, readU32At(bookBin, 1) + sizeof(uint32_t), 9);  // spine LUT slot 1 -> header
+
+  BookMetadataCache cache(cacheDir);
+  ASSERT_TRUE(cache.load());
+  EXPECT_EQ(cache.getSpineEntry(0).href, chapterHref(0));
+  EXPECT_TRUE(cache.getSpineEntry(1).href.empty());
+  EXPECT_TRUE(cache.getSpineEntry(0).href.empty());
+  EXPECT_FALSE(BookMetadataCache(cacheDir).load());
+}
+
+// Long hrefs from valid EPUBs must round-trip: the lazy read is bounded by the file, not a fixed cap.
+TEST(BookMetadataCacheCorruption, LongSpineHrefRoundTrips) {
+  const ScopedTempDir tempDir;
+  const auto cacheDir = tempDir.path().string();
+  const std::string longHref = "OEBPS/" + std::string(2100, 'a') + ".xhtml";
+  zipEntrySizes.clear();
+  zipEntrySizes[longHref] = 100;
+  {
+    BookMetadataCache cache(cacheDir);
+    ASSERT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+    cache.createSpineEntry(longHref);
+    ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+    ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
+    ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
+    ASSERT_TRUE(cache.cleanupTmpFiles());
+  }
+  BookMetadataCache reader(cacheDir);
+  ASSERT_TRUE(reader.load());
+  EXPECT_EQ(reader.getSpineEntry(0).href, longHref);
+  EXPECT_EQ(reader.getCumulativeSize(0), 100u);
+}
