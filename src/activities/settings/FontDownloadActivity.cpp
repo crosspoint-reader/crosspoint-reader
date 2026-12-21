@@ -408,11 +408,14 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     }
     family.fileCount = fileEntryCount_ - family.fileStart;
 
-    family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
+    const auto* localFamily = fontInstaller_.findFamily(str(family.name));
+    family.installed = localFamily != nullptr;
+    family.loose = localFamily && localFamily->loose && !SdCardFontRegistry::findFamilyRoot(str(family.name));
 
     // Detect updates by comparing manifest file sizes with files on disk.
     // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
-    if (family.installed) {
+    // A TTF/OTF family only shares the name: the catalog's .cpfont files do not update it.
+    if (localFamily && !localFamily->vector) {
       for (uint32_t i = 0; i < family.fileCount; i++) {
         const ManifestFile& file = files_[family.fileStart + i];
         char path[128];
@@ -793,9 +796,13 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to delete font";
+    downloadingFamilyIndex_ = -1;  // Retry reloads the list instead of downloading
   } else {
     sdFontSystem.refreshRegistry();
-    family.installed = false;
+    // A loose TTF/OTF file with the same name can remain after the folder is gone.
+    const auto* remaining = fontInstaller_.findFamily(str(family.name));
+    family.installed = remaining != nullptr;
+    family.loose = remaining && remaining->loose;
     family.hasUpdate = false;
     // Unlike the other family_ mutations, this one stays in FAMILY_LIST (no
     // state_ transition to hang the rebuild off), so it must set the flag
@@ -810,7 +817,7 @@ bool FontDownloadActivity::isSelectedFamilyDeletable() const {
   if (isDownloadAllRow(nav.selected) || isUpdateAllRow(nav.selected)) return false;
   if (nav.selected < specialRowCount() || nav.selected >= listItemCount()) return false;
   const auto& family = families_[familyIndexFromList(nav.selected)];
-  return family.installed && !family.hasUpdate;
+  return family.installed && !family.hasUpdate && !family.loose;
 }
 
 void FontDownloadActivity::activateSelected() {
@@ -839,7 +846,7 @@ void FontDownloadActivity::activateSelected() {
       currentFileIndex_ = 0;
       currentFileTotal_ = family.fileCount;
       downloadFamily(family);
-    } else {
+    } else if (!family.loose) {
       promptDeleteSelectedFamily();
       return;
     }
@@ -1019,10 +1026,12 @@ void FontDownloadActivity::drawFooter() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state_ == FAMILY_LIST) {
     const bool hasVisibleFamilies = !filteredIndices_.empty();
-    const char* confirmLabel = !hasVisibleFamilies            ? ""
-                               : isSelectedFamilyDeletable()  ? tr(STR_DELETE)
-                               : isUpdateAllRow(nav.selected) ? tr(STR_UPDATE)
-                                                              : tr(STR_DOWNLOAD);
+    const int familyIndex = familyIndexFromList(nav.selected);
+    const bool looseRow = familyIndex >= 0 && families_[familyIndex].loose;
+    const char* confirmLabel = !hasVisibleFamilies || looseRow ? ""
+                               : isSelectedFamilyDeletable()   ? tr(STR_DELETE)
+                               : isUpdateAllRow(nav.selected)  ? tr(STR_UPDATE)
+                                                               : tr(STR_DOWNLOAD);
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, hasVisibleFamilies ? tr(STR_DIR_UP) : "",
                                               hasVisibleFamilies ? tr(STR_DIR_DOWN) : "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

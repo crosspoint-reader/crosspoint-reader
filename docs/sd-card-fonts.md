@@ -83,6 +83,10 @@ file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
+**Manage Fonts** shows a direct font family as installed when its name matches a
+downloadable family. It does not offer to update it with `.cpfont` files, or to
+delete a loose font file.
+
 Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
 with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
 uploads as well as `.cpfont` files. To remove a loose font file, delete that
