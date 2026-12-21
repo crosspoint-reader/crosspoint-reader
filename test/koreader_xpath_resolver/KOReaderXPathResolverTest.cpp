@@ -155,6 +155,14 @@ TEST(KOReaderXPathResolver, KeepsParagraphOnlyResolutionUnchanged) {
             "/body/DocFragment[1]/body/div[1]/section[1]/p[2]");
 }
 
+TEST(KOReaderXPathResolver, CountsOnlyParagraphElementsLikeTheLayoutParser) {
+  const auto epub = epubWith("<html><body><p>One</p><ul><li>a</li><li><p>Two</p></li></ul><p>Three</p></body></html>");
+
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 2), "/body/DocFragment[1]/body/ul[1]/li[2]/p[1]");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 3), "/body/DocFragment[1]/body/p[2]");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 4), "");
+}
+
 TEST(KOReaderXPathResolver, ResolvesTextOutsideParagraphElements) {
   const auto epub = epubWith(kKindleDivSpanFixture);
 

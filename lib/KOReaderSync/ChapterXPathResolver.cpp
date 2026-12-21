@@ -74,240 +74,6 @@ std::string buildParagraphXPath(const int spineIndex, const std::vector<PathSegm
   return xpath;
 }
 
-class ParagraphTextCounter final : public Print {
- public:
-  ParagraphTextCounter() {
-    parser = XML_ParserCreate(nullptr);
-    if (!parser) {
-      LOG_ERR("KOX", "Failed to create XML parser");
-      return;
-    }
-
-    XML_SetUserData(parser, this);
-    XML_SetElementHandler(parser, &ParagraphTextCounter::startElement, &ParagraphTextCounter::endElement);
-    XML_SetCharacterDataHandler(parser, &ParagraphTextCounter::characterData);
-    XML_SetDefaultHandlerExpand(parser, &ParagraphTextCounter::defaultData);
-  }
-
-  ~ParagraphTextCounter() override { destroyXmlParser(parser); }
-
-  bool ok() const { return parser != nullptr && parseOk; }
-
-  bool finish() {
-    if (!parser || !parseOk || stopped) {
-      return parseOk;
-    }
-
-    if (XML_Parse(parser, "", 0, XML_TRUE) == XML_STATUS_ERROR) {
-      LOG_ERR("KOX", "Final XML parse error: %s", XML_ErrorString(XML_GetErrorCode(parser)));
-      parseOk = false;
-    }
-    return parseOk;
-  }
-
-  size_t write(uint8_t c) override { return write(&c, 1); }
-
-  size_t write(const uint8_t* buffer, size_t size) override {
-    if (!parser || !parseOk || stopped) {
-      return size;
-    }
-
-    if (XML_Parse(parser, reinterpret_cast<const char*>(buffer), static_cast<int>(size), XML_FALSE) != XML_STATUS_OK) {
-      const enum XML_Error error = XML_GetErrorCode(parser);
-      if (error != XML_ERROR_ABORTED) {
-        LOG_ERR("KOX", "XML parse error: %s", XML_ErrorString(error));
-        parseOk = false;
-      }
-    }
-
-    return size;
-  }
-
-  // Visible codepoints up to the end of the last non-whitespace run. Trailing formatting
-  // whitespace is excluded so a 100% target still resolves inside real text.
-  size_t totalVisibleChars() const { return lastTextEndChars; }
-
- private:
-  static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char**) {
-    static_cast<ParagraphTextCounter*>(userData)->scope.enterElement(name);
-  }
-
-  static void XMLCALL endElement(void* userData, const XML_Char* name) {
-    static_cast<ParagraphTextCounter*>(userData)->scope.leaveElement(name);
-  }
-
-  static void XMLCALL characterData(void* userData, const XML_Char* data, const int len) {
-    auto* self = static_cast<ParagraphTextCounter*>(userData);
-    self->onCharacterData(data, len);
-  }
-
-  static void XMLCALL defaultData(void* userData, const XML_Char* data, const int len) {
-    const auto text = VisibleTextUtils::entityText(data, len);
-    if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
-  }
-
-  void onCharacterData(const XML_Char* data, const int len) {
-    if (!scope.counts() || len <= 0) {
-      return;
-    }
-
-    visibleChars += VisibleTextUtils::countCodepoints(data, len);
-    if (!isWhitespaceOnly(data, len)) {
-      // Trailing whitespace inside this run is single-byte, so bytes equal codepoints here.
-      int trailing = 0;
-      while (trailing < len && isWhitespaceOnly(data + len - 1 - trailing, 1)) {
-        trailing++;
-      }
-      lastTextEndChars = visibleChars - static_cast<size_t>(trailing);
-    }
-  }
-
- private:
-  XML_Parser parser = nullptr;
-  bool parseOk = true;
-  bool stopped = false;
-  VisibleTextUtils::Scope scope;
-  size_t visibleChars = 0;
-  size_t lastTextEndChars = 0;
-};
-
-class XPathParagraphResolver final : public Print {
- public:
-  explicit XPathParagraphResolver(const int targetParagraph) : targetParagraph(targetParagraph) {
-    parser = XML_ParserCreate(nullptr);
-    if (!parser) {
-      LOG_ERR("KOX", "Failed to create XML parser");
-      return;
-    }
-
-    XML_SetUserData(parser, this);
-    XML_SetElementHandler(parser, &XPathParagraphResolver::startElement, &XPathParagraphResolver::endElement);
-  }
-
-  ~XPathParagraphResolver() override { destroyXmlParser(parser); }
-
-  bool ok() const { return parser != nullptr && parseOk; }
-
-  bool finish() {
-    if (!parser || !parseOk || stopped) {
-      return parseOk;
-    }
-
-    if (XML_Parse(parser, "", 0, XML_TRUE) == XML_STATUS_ERROR) {
-      LOG_ERR("KOX", "Final XML parse error: %s", XML_ErrorString(XML_GetErrorCode(parser)));
-      parseOk = false;
-    }
-    return parseOk;
-  }
-
-  bool hasMatch() const { return !xpath.empty(); }
-  const std::string& getXPath() const { return xpath; }
-
-  size_t write(uint8_t c) override { return write(&c, 1); }
-
-  // A short write after the match asks the zip reader to stop inflating the rest of the chapter.
-  size_t write(const uint8_t* buffer, size_t size) override {
-    if (stopped) {
-      return 0;
-    }
-    if (!parser || !parseOk) {
-      return size;
-    }
-
-    if (XML_Parse(parser, reinterpret_cast<const char*>(buffer), static_cast<int>(size), XML_FALSE) != XML_STATUS_OK) {
-      const enum XML_Error error = XML_GetErrorCode(parser);
-      if (error != XML_ERROR_ABORTED) {
-        LOG_ERR("KOX", "XML parse error: %s", XML_ErrorString(error));
-        parseOk = false;
-      }
-    }
-
-    return stopped ? 0 : size;
-  }
-
-  int spineIndex = 0;
-
- private:
-  static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char**) {
-    auto* self = static_cast<XPathParagraphResolver*>(userData);
-    self->onStartElement(name);
-  }
-
-  static void XMLCALL endElement(void* userData, const XML_Char* name) {
-    auto* self = static_cast<XPathParagraphResolver*>(userData);
-    self->onEndElement(name);
-  }
-
-  void onStartElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    if (!insideBody) {
-      if (name == "body") {
-        insideBody = true;
-        bodyDepth = depth;
-        parentStates.emplace_back();
-      }
-      depth++;
-      return;
-    }
-
-    const int siblingIndex = parentStates.back().nextIndex(name);
-    path.push_back({name, siblingIndex});
-    parentStates.emplace_back();
-
-    // Count both <p> and <li> as paragraph-like positions, matching how the section
-    // layout tracks them (xpathParagraphIndex and xpathListItemIndex). This ensures
-    // KOReader progress in list items maps to the correct XPath.
-    if (name == "p") {
-      paragraphCount++;
-    } else if (name == "li") {
-      paragraphCount++;
-    }
-    if (paragraphCount == targetParagraph) {
-      xpath = buildParagraphXPath(spineIndex, path, 0, 0);
-      stopped = true;
-      XML_StopParser(parser, XML_FALSE);
-    }
-
-    depth++;
-  }
-
-  void onEndElement(const XML_Char* rawName) {
-    const std::string name = stripPrefix(rawName);
-
-    depth--;
-    if (!insideBody) {
-      return;
-    }
-
-    if (depth == bodyDepth && name == "body") {
-      insideBody = false;
-      parentStates.clear();
-      path.clear();
-      return;
-    }
-
-    if (!path.empty()) {
-      path.pop_back();
-    }
-    if (!parentStates.empty()) {
-      parentStates.pop_back();
-    }
-  }
-
-  XML_Parser parser = nullptr;
-  const int targetParagraph;
-  bool parseOk = true;
-  bool insideBody = false;
-  bool stopped = false;
-  int depth = 0;
-  int bodyDepth = -1;
-  int paragraphCount = 0;
-  std::vector<ParentState> parentStates;
-  std::vector<PathSegment> path;
-  std::string xpath;
-};
-
 // Walks body markup the way KOReader indexes it: element paths with per-name sibling indices,
 // and text()[N] numbering only non-empty runs, which elements, comments, PIs and CDATA split.
 // Visible offsets follow VisibleTextUtils::Scope, so they match the page LUT.
@@ -373,7 +139,7 @@ class XhtmlPathWalker : public Print {
   // The body or an element in it is about to close; path still includes it.
   virtual void onLeave() {}
   // A visible run of `count` codepoints in the current text node, starting at visibleChars.
-  virtual void onText(const XML_Char* data, int len, size_t count) = 0;
+  virtual void onText(const XML_Char* /*data*/, int /*len*/, size_t /*count*/) {}
 
   void stop() {
     stopped = true;
@@ -503,6 +269,51 @@ class XhtmlPathWalker : public Print {
   bool stopped = false;
   bool pendingTextNode = true;
   std::vector<ParentState> parentStates;
+};
+
+// Total visible text of a chapter.
+class ParagraphTextCounter final : public XhtmlPathWalker {
+ public:
+  // Visible codepoints up to the end of the last non-whitespace run. Trailing formatting
+  // whitespace is excluded so a 100% target still resolves inside real text.
+  size_t totalVisibleChars() const { return lastTextEndChars; }
+
+ private:
+  void onText(const XML_Char* data, const int len, const size_t count) override {
+    if (isWhitespaceOnly(data, len)) return;
+    // Trailing whitespace inside this run is single-byte, so bytes equal codepoints here.
+    int trailing = 0;
+    while (trailing < len && isWhitespaceOnly(data + len - 1 - trailing, 1)) {
+      trailing++;
+    }
+    lastTextEndChars = visibleChars + count - static_cast<size_t>(trailing);
+  }
+
+  size_t lastTextEndChars = 0;
+};
+
+// Nth <p> of the body -> KOReader XPath. Counts <p> only, like the paragraph index stored per page.
+class XPathParagraphResolver final : public XhtmlPathWalker {
+ public:
+  explicit XPathParagraphResolver(const int targetParagraph) : targetParagraph(targetParagraph) {}
+
+  bool hasMatch() const { return !xpath.empty(); }
+  const std::string& getXPath() const { return xpath; }
+
+  int spineIndex = 0;
+
+ private:
+  void onEnter(const XML_Char* rawName, const XML_Char** /*atts*/) override {
+    if (!scope.counts() || !VisibleTextUtils::equalsTag(rawName, "p")) return;
+    if (++paragraphCount == targetParagraph) {
+      xpath = buildParagraphXPath(spineIndex, path, 0, 0);
+      stop();
+    }
+  }
+
+  const int targetParagraph;
+  int paragraphCount = 0;
+  std::string xpath;
 };
 
 // Visible offset -> KOReader XPath.

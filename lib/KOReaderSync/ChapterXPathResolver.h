@@ -18,7 +18,7 @@ struct XPathTextPosition {
 class ChapterXPathResolver {
  public:
   /**
-   * Resolve the Nth paragraph in a spine item to its real XHTML ancestry path.
+   * Resolve the Nth <p> in a spine item (1-based) to its real XHTML ancestry path.
    *
    * Returns a KOReader-compatible path like:
    * /body/DocFragment[8]/body/div[2]/section[1]/p[4]
