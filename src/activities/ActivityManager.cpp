@@ -5,6 +5,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <HalPowerManager.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
@@ -152,6 +153,16 @@ void ActivityManager::loop() {
 
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    // Reading screens only.
+    if (SETTINGS.edgeLightSwipes && mappedInput.hasTouch() && Frontlight.present() &&
+        currentActivity->isReaderActivity()) {
+      edgeLightSlide.update(mappedInput, renderer);
+    } else {
+      edgeLightSlide.cancel(mappedInput);
+    }
+#endif
+
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -184,6 +195,12 @@ void ActivityManager::loop() {
     currentActivity->loop();
   }
 
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // A screen change or sleep ends a slide in progress and saves its level,
+  // including a change the activity requested in this pass.
+  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
+#endif
+
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
@@ -204,14 +221,15 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // Destroy the current activity
+      // A missing book can pop the reader before it paints over the A4 splash.
+      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
       if (stackActivities.empty()) {
         LOG_DBG("ACT", "No more activities on stack, going home");
         lock.unlock();  // goHome may acquire its own lock
-        goHome();
+        goHome(HomeMenuItem::NONE, cleanHome);
         continue;  // Will launch goHome immediately
 
       } else {

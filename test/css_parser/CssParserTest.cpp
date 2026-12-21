@@ -551,25 +551,42 @@ TEST_F(CssParserTest, StoresFirstLetterRulesSeparately) {
                     "p { text-indent: 1em; }\n"
                     "p::before { content: 'x'; font-weight: bold; }\n"),
             CssParser::ParseResult::Complete);
-  EXPECT_TRUE(writer.hasFirstLetterRules());
+  EXPECT_TRUE(writer.hasPseudoElementRules());
   ASSERT_TRUE(writer.saveToCache(true));
 
   CssParser reader(cachePath());
   ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
-  EXPECT_TRUE(reader.hasFirstLetterRules());
+  EXPECT_TRUE(reader.hasPseudoElementRules());
   const CssStyle paragraph = reader.resolveStyle("p", "");
   EXPECT_TRUE(paragraph.hasTextIndent());
   EXPECT_FALSE(paragraph.hasFontSize());
   EXPECT_FALSE(paragraph.hasFontWeight());
 
-  const CssStyle letter = reader.resolveStyle("p", "", "", nullptr, 0, true);
+  const CssStyle letter = reader.resolveStyle("p", "", "", nullptr, 0, CssPseudo::FirstLetter);
   EXPECT_TRUE(letter.floatLeft);
   EXPECT_FLOAT_EQ(letter.fontSize.value, 3.0f);
   EXPECT_FALSE(letter.hasTextIndent());
   EXPECT_EQ(letter.initialLetter, 0);
 
   const CssAncestor chapter[] = {CssParser::makeAncestor("div", "chapter", "")};
-  EXPECT_EQ(reader.resolveStyle("p", "", "", chapter, 1, true).initialLetter, 4);
+  EXPECT_EQ(reader.resolveStyle("p", "", "", chapter, 1, CssPseudo::FirstLetter).initialLetter, 4);
+}
+
+TEST_F(CssParserTest, StoresFirstLineRulesApartFromFirstLetter) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".lead:first-line { font-variant: small-caps; }\n"
+                    ".lead::first-letter { font-weight: bold; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_FALSE(reader.resolveStyle("p", "lead").hasSmallCaps());
+  const CssStyle line = reader.resolveStyle("p", "lead", "", nullptr, 0, CssPseudo::FirstLine);
+  EXPECT_TRUE(line.hasSmallCaps() && line.smallCaps);
+  EXPECT_FALSE(line.hasFontWeight());
+  EXPECT_FALSE(reader.resolveStyle("p", "lead", "", nullptr, 0, CssPseudo::FirstLetter).hasSmallCaps());
 }
 
 TEST_F(CssParserTest, CacheHydrationRejectsNonFiniteStyleLengths) {

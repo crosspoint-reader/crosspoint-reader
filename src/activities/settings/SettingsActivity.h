@@ -36,12 +36,17 @@ enum class SettingAction {
   HomeApp,
 #endif
   UiFont,
+#if FREEINK_CAP_TOUCH
   HomeButton,
+#endif
   ControlsPower,
   ControlsFront,
   ControlsSide,
   ControlsTouch,
   About,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -204,7 +209,7 @@ class SettingsActivity final : public UiListActivity {
   bool quickResumeTimeoutAutoEnabled = false;
 
   OptionPopup optionPopup;
-  bool redrawFontPopupBackground = false;
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every

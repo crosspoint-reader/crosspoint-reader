@@ -147,6 +147,7 @@ inline uint32_t utf8ToLower(const uint32_t cp) {
   if (cp >= 0x391 && cp <= 0x3AB) return cp == 0x3A2 ? cp : cp + 0x20;  // Greek
   if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;                     // Cyrillic
   if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+  if (cp == 0x490) return 0x491;  // Ukrainian Ghe
   return cp;
 }
 
