@@ -1007,8 +1007,8 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     const int statusTextLeftX = metrics.statusBarHorizontalMargin + orientedMarginLeft;
     const int statusTextRightX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - orientedMarginRight;
     // Keep 30px between the title and either side cluster.
-    const int titleMinX = std::max(statusTextLeftX, leftClusterX + leftClusterWidth + 30);
-    const int titleMaxX = std::min(statusTextRightX, rightClusterX - rightClusterWidth - 30);
+    const int titleMinX = leftClusterX + leftClusterWidth + 30;
+    const int titleMaxX = rightClusterX - rightClusterWidth - 30;
     const int titleAvailableWidth = titleMaxX - titleMinX;
 
     if (titleAvailableWidth > 0) {
