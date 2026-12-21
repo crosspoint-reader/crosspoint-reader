@@ -72,7 +72,7 @@ class FontDownloadActivity final : public UiListActivity {
     uint32_t scriptMask = 0;
     bool installed = false;
     bool hasUpdate = false;
-    // Loose TTF/OTF file in the font root: deleteFamily() cannot remove it.
+    // Loose TTF/OTF file with no family folder: deleteFamily() has nothing to remove.
     bool loose = false;
   };
 

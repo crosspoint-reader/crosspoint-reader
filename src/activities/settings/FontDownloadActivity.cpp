@@ -410,7 +410,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 
     const auto* localFamily = fontInstaller_.findFamily(str(family.name));
     family.installed = localFamily != nullptr;
-    family.loose = localFamily && localFamily->loose;
+    family.loose = localFamily && localFamily->loose && !SdCardFontRegistry::findFamilyRoot(str(family.name));
 
     // Detect updates by comparing manifest file sizes with files on disk.
     // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
