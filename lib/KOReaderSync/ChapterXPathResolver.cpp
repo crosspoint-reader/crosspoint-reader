@@ -41,22 +41,6 @@ bool isWhitespaceOnly(const XML_Char* data, const int len) {
   return true;
 }
 
-struct ParentState {
-  std::vector<NameCounter> children;
-
-  int nextIndex(const std::string& name) {
-    for (auto& child : children) {
-      if (child.name == name) {
-        child.count++;
-        return child.count;
-      }
-    }
-
-    children.push_back({name, 1});
-    return 1;
-  }
-};
-
 struct PathSegment {
   std::string name;
   int index;
@@ -80,6 +64,12 @@ std::string buildParagraphXPath(const int spineIndex, const std::vector<PathSegm
 class XhtmlPathWalker : public Print {
  public:
   XhtmlPathWalker() {
+    // Typical chapter nesting; deeper markup still grows them.
+    path.reserve(16);
+    textNodeIndexStack.reserve(16);
+    siblingStarts.reserve(16);
+    siblings.reserve(32);
+
     parser = XML_ParserCreate(nullptr);
     if (!parser) {
       LOG_ERR("KOX", "Failed to create XML parser");
@@ -185,7 +175,7 @@ class XhtmlPathWalker : public Print {
     scope.enterElement(rawName);
     if (!wasInBody) {
       if (scope.inBody()) {
-        parentStates.emplace_back();
+        siblingStarts.push_back(siblings.size());
         textNodeIndexStack.push_back(0);
         onEnter(rawName, atts);
       }
@@ -194,9 +184,9 @@ class XhtmlPathWalker : public Print {
 
     const std::string name = stripPrefix(rawName);
     pendingTextNode = true;
-    const int siblingIndex = parentStates.back().nextIndex(name);
+    const int siblingIndex = nextSiblingIndex(name);
     path.push_back({name, siblingIndex});
-    parentStates.emplace_back();
+    siblingStarts.push_back(siblings.size());
     textNodeIndexStack.push_back(0);
     onEnter(rawName, atts);
   }
@@ -210,7 +200,8 @@ class XhtmlPathWalker : public Print {
     }
 
     if (!scope.inBody()) {
-      parentStates.clear();
+      siblings.clear();
+      siblingStarts.clear();
       path.clear();
       textNodeIndexStack.clear();
       return;
@@ -223,9 +214,18 @@ class XhtmlPathWalker : public Print {
     if (!path.empty()) {
       path.pop_back();
     }
-    if (!parentStates.empty()) {
-      parentStates.pop_back();
+    if (!siblingStarts.empty()) {
+      siblings.erase(siblings.begin() + siblingStarts.back(), siblings.end());
+      siblingStarts.pop_back();
     }
+  }
+
+  int nextSiblingIndex(const std::string& name) {
+    for (size_t i = siblingStarts.back(); i < siblings.size(); i++) {
+      if (siblings[i].name == name) return ++siblings[i].count;
+    }
+    siblings.push_back({name, 1});
+    return 1;
   }
 
   void onCharacterData(const XML_Char* data, const int len) {
@@ -268,7 +268,9 @@ class XhtmlPathWalker : public Print {
   bool parseOk = true;
   bool stopped = false;
   bool pendingTextNode = true;
-  std::vector<ParentState> parentStates;
+  // Child-name counters of all open elements, stacked in one buffer to avoid an allocation per element.
+  std::vector<NameCounter> siblings;
+  std::vector<size_t> siblingStarts;  // where each open element's counters begin
 };
 
 // Total visible text of a chapter.
