@@ -359,7 +359,7 @@ struct XPathStep {
   int siblingIndex;
 };
 
-constexpr int MAX_XPATH_DEPTH = 16;
+constexpr int MAX_XPATH_DEPTH = 32;
 
 // KOReader XPath -> visible offset: the inverse of XPathProgressResolver.
 class XPathTextLocator final : public XhtmlPathWalker {
@@ -650,7 +650,8 @@ int parseXPathSteps(const std::string& xpath, XPathStep steps[MAX_XPATH_DEPTH]) 
     count++;
     pos = (slash < stepsEnd) ? slash + 1 : stepsEnd;
   }
-  return count;
+  // A path cut off at the depth limit would name an ancestor, not the target.
+  return pos < stepsEnd ? 0 : count;
 }
 
 }  // namespace

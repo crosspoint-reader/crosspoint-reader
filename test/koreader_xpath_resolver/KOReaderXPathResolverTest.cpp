@@ -354,6 +354,22 @@ TEST(KOReaderXPathLocator, ResolvesElementXPathsWithoutAnOffset) {
   EXPECT_EQ(paragraph->visibleTextOffset, 6u);
 }
 
+TEST(KOReaderXPathLocator, ResolvesDeeplyNestedElementXPaths) {
+  // 20 wrappers fit the step limit; 40 do not and fall back to the paragraph number.
+  for (const int depth : {20, 40}) {
+    std::string open, close;
+    for (int i = 0; i < depth; i++) {
+      open += "<div>";
+      close += "</div>";
+    }
+    const auto epub = epubWith("<html><body>" + open + "lead<p>one</p>" + close + "</body></html>");
+
+    const auto position = locate(epub, ChapterXPathResolver::findXPathForParagraph(epub, 0, 1));
+    ASSERT_TRUE(position.has_value()) << depth;
+    EXPECT_EQ(position->visibleTextOffset, 4u) << depth;
+  }
+}
+
 TEST(KOReaderXPathLocator, ReturnsNothingForAMissingTarget) {
   const auto epub = epubWith("<html><body><p>only</p></body></html>");
 
