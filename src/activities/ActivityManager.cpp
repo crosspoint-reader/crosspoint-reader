@@ -182,8 +182,9 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // A missing book can pop the reader before it paints over the A4 splash.
-      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
+      // Returning from a reader to Home must promote FULL_REFRESH so heavy book
+      // text/images do not ghost on Home (and on A4 also clears an early pop).
+      const bool cleanHome = stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
@@ -220,6 +221,14 @@ void ActivityManager::loop() {
     } else if (pendingActivity) {
       // Current activity has requested a new activity to be launched
       RenderLock lock;
+
+      // Leaving Home for any non-sleep screen (Replace or Push) must clear with
+      // FULL_REFRESH so high-contrast Home cover cards do not ghost on the next UI.
+      const bool leavingHome = currentActivity && currentActivity->isHomeActivity();
+      if ((pendingAction == PendingAction::Replace && leavingHome) ||
+          (pendingAction == PendingAction::Push && leavingHome)) {
+        renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
+      }
 
       if (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep) {
         // Destroy the current activity
@@ -389,9 +398,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
-  // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
+  // After a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
-  if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+  if (isReaderActivity()) cleanInitialRefresh = true;
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
@@ -528,6 +537,15 @@ void ActivityManager::requestUpdateAndWait() {
 
   xTaskNotify(renderTaskHandle, 1, eIncrement);
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+}
+
+void ActivityManager::drainPendingRenders(int maxPasses) {
+  for (int i = 0; i < maxPasses; ++i) {
+    const bool pending = requestedUpdate.exchange(false, std::memory_order_acq_rel);
+    const bool busy = RenderLock::peek();
+    if (!pending && !busy) break;
+    requestUpdateAndWait();
+  }
 }
 
 // RenderLock

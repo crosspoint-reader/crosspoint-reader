@@ -133,6 +133,11 @@ class ActivityManager {
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
+
+  // Drain any in-flight or queued render (including a follow-up repaint queued
+  // after a transient popup) without starting a fresh render when already idle.
+  // Must NOT be called from the render task or while holding a RenderLock.
+  void drainPendingRenders(int maxPasses = 2);
 };
 
 extern ActivityManager activityManager;  // singleton, to be defined in main.cpp

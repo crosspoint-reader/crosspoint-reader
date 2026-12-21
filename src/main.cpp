@@ -619,6 +619,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   APP_STATE.saveToFile();
 
+  // Drain any in-flight or queued render (e.g. a follow-up repaint clearing a
+  // transient Loading... popup) without forcing an unnecessary render when idle.
+  activityManager.drainPendingRenders(2);
   activityManager.goToSleep(fromTimeout);
 
   if (isQuickResumeSleep) {

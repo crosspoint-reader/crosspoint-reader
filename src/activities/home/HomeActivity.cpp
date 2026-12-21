@@ -216,9 +216,14 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
       if (!Storage.exists(coverPath.c_str())) {
         // If epub/txt/md, try to load the metadata for title/author and cover
         if (FsHelpers::hasReflowableBookExtension(book.path)) {
-          Epub epub(book.path, "/.crosspoint");
+          auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+          if (!epub) {
+            LOG_ERR("HOME", "OOM: cover EPUB");
+            progress++;
+            continue;
+          }
           // Skip loading css since we only need metadata here
-          const bool cacheLoaded = epub.load(false, true);
+          const bool cacheLoaded = epub->load(false, true);
 
           // Try to generate thumbnail image for Continue Reading card
           if (!showingLoading) {
@@ -229,23 +234,28 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // Without a book cache (e.g. after "Delete Book Cache") there is no cached metadata,
           // so read the cover location straight from the EPUB.
           bool success =
-              cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
+              cacheLoaded ? epub->generateThumbBmp(thumbHeight) : epub->generateThumbBmpFromSource(thumbHeight);
           // A cache moved from older firmware leaves the stored path stale.
-          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          book.coverBmpPath = success ? epub->getThumbBmpPath() : "";
           RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
           // Handle XTC file
-          Xtc xtc(book.path, "/.crosspoint");
-          if (xtc.load()) {
+          auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
+          if (!xtc) {
+            LOG_ERR("HOME", "OOM: cover XTC");
+            progress++;
+            continue;
+          }
+          if (xtc->load()) {
             // Try to generate thumbnail image for Continue Reading card
             if (!showingLoading) {
               showingLoading = true;
               popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
             }
             GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
-            bool success = xtc.generateThumbBmp(thumbHeight);
+            bool success = xtc->generateThumbBmp(thumbHeight);
             if (!success) {
               RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
               book.coverBmpPath = "";
@@ -546,7 +556,7 @@ void HomeActivity::render(RenderLock&&) {
         requestUpdate();
       }
     }
-    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::FULL_REFRESH
                                                                    : HalDisplay::FAST_REFRESH);
     firstRenderDone = true;
     return;
@@ -609,7 +619,7 @@ void HomeActivity::render(RenderLock&&) {
                                             tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 
   firstRenderDone = true;
   if (!recentsLoaded && !recentsLoading) {
