@@ -1,13 +1,16 @@
 #pragma once
 
 #include <IndicScripts.h>
+#include <TextScan.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
-// OpenType shaping of complex-script runs (the Indic scripts listed in
-// IndicScripts.h) for one font face.
+// OpenType shaping of complex-script runs for one font face: the Indic scripts
+// listed in IndicScripts.h, and Hebrew and Arabic words with marks when the
+// font has anchors for them. Those come in visual order (BidiUtils), each base
+// followed by its marks, with Arabic letters already in their joined forms.
 //
 // shape() rewrites each run as ShapingTokens.h tokens — glyph IDs with their
 // advances and mark offsets — and copies all other text unchanged, so the
@@ -26,6 +29,10 @@
 //
 // Thread safety: all shapers share one lock, so shape() and release() may be
 // called from any task.
+namespace ot {
+enum class Script : uint8_t;
+}
+
 class ComplexShaper {
  public:
   // A whole layout font (.cpfont shaping section). `release(data)` runs when
@@ -75,11 +82,11 @@ class ComplexShaper {
   void release();
 
   // True when `utf8` may contain a run shape() would rewrite: a byte scan
-  // for the Indic blocks.
-  static bool containsComplexScript(const char* utf8) { return indic::containsIndic(utf8); }
-  // containsComplexScript() for the UTF-8 sequence at `p`, for callers that
-  // scan text for other things too.
-  static bool startsComplexScript(const unsigned char* p) { return indic::startsIndic(p); }
+  // for the Indic blocks and for Hebrew and Arabic marks.
+  static bool containsComplexScript(const char* utf8) { return utf8ScanText(utf8).complexScript; }
+  // Whether the UTF-8 sequence at `p` is Indic, for callers that scan text for
+  // other things too.
+  static bool startsIndic(const unsigned char* p) { return indic::startsIndic(p); }
 
   // The language shaped text is written in (BCP 47, e.g. the book's
   // dc:language; empty = unknown). Fonts can draw a script differently per
@@ -136,10 +143,10 @@ class ComplexShaper {
   static void releaseEveryFaceLocked();
   // Whether this font's layout tables map `script`; Unknown when the face
   // cannot be built right now.
-  Coverage coverage(const indic::ScriptInfo& script);
+  Coverage coverage(ot::Script script);
   // shape() without the layout memo's record of failures.
   bool shapeRuns(const char* utf8, std::string& out);
-  bool appendShapedRun(const char* run, size_t length, const indic::ScriptInfo& script, std::string& out);
+  bool appendShapedRun(const char* run, size_t length, ot::Script script, std::string& out);
   void releaseLocked();
 
   BlobLoader blobLoader_ = nullptr;
@@ -162,11 +169,10 @@ class ComplexShaper {
   uint16_t retryBackoff_ = 0;
   uint32_t backoffStartMs_ = 0;
   bool unusable_ = false;  // the source was read but is malformed
-  // One bit per indic::SCRIPTS entry. Coverage is a property of the source,
+  // One bit per ot::Script. Coverage is a property of the source,
   // so it survives release().
   uint16_t coverageChecked_ = 0;
   uint16_t coverageMask_ = 0;
-  static_assert(indic::SCRIPT_COUNT <= 16, "coverage bits");
 
   // Intrusive list of live shapers for releaseAll().
   ComplexShaper* prev_ = nullptr;

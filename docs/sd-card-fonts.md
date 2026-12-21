@@ -218,8 +218,8 @@ With **UI Font** set to **Default**, book titles and other interface text in
 these scripts can use the selected reader family as a size-matched fallback.
 That is why these families include 8 and 10 pt files.
 
-On the X3 and X4, the first time an Indic font is used its shaping tables
-(5-80 KB per style, depending on the script) are copied once into a reserved
+On the X3 and X4, the first time a font with shaping data is used its tables
+(3-80 KB per style, depending on the script) are copied once into a reserved
 area of the device's internal flash and read from there, keeping the reader's
 RAM free. The converter warns when a font's tables exceed the 128 KB that
 area holds per font; such a font may not be shaped on those devices. That area
@@ -231,6 +231,28 @@ word is shaped while the chapter is laid out. Page turns do no shaping: the
 shaped words are stored with the chapter's cached layout. If the device runs
 short of memory while a chapter is laid out, some of its words may stay
 unshaped; **Delete Book Cache** lays the chapter out again.
+
+## Hebrew and Arabic marks
+
+Hebrew niqqud and cantillation marks, and Arabic harakat, sit where the font
+places them when the font has mark anchors: an OpenType `GPOS` table with a
+`mark` feature for the script (`hebr` or `arab`). With other fonts CrossPoint
+estimates a position from the letter alone, so two marks on one letter can
+overlap. Text without marks is not affected.
+
+- **`.cpfont` files** must be converted by a script version that adds the
+  anchors. Convert the font again, or download it again once the font page has been
+  updated; a file made earlier still works but keeps the estimated positions. The `hebrew` and `arabic` presets add the
+  anchors automatically, and `--no-shaping` leaves them out.
+- **TTF/OTF/TTC fonts** (devices with external RAM) need no conversion.
+- **X3 and X4** store the anchors like Indic shaping data, with the same size
+  and memory limits (see [Indic scripts](#indic-scripts)). When they do not fit,
+  marks keep the estimated positions.
+- **Focus Reading** leaves words with marks unchanged.
+- **Marks the font does not contain** are not drawn. Many Hebrew fonts have
+  niqqud but no cantillation marks.
+- **Arabic letters** still use CrossPoint's own joining, so only the marks
+  follow the font; its extra ligatures and letter variants are not used.
 
 ## Available Pre-Built Fonts
 
@@ -282,8 +304,8 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `latin-ext` | European languages (Latin + Extended-A/B + combining diacritical marks + punctuation + currency + letterlike symbols such as ™ and № + minus sign + ligatures) |
 | `greek` | Greek + Extended Greek |
 | `cyrillic` | Cyrillic + Supplement |
-| `hebrew` | Hebrew + Alphabetic Presentation Forms |
-| `arabic` | Arabic + Supplement + Extended-A + Presentation Forms A/B (RTL, contextual shaping) |
+| `hebrew` | Hebrew + Alphabetic Presentation Forms; embeds mark anchors (see [Hebrew and Arabic marks](#hebrew-and-arabic-marks)) |
+| `arabic` | Arabic + Supplement + Extended-A + Presentation Forms A/B (RTL, contextual shaping); embeds mark anchors |
 | `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`, `telugu`, `kannada`, `malayalam`, `sinhala` | One Indic script's block + dandas + joiners; embeds OpenType shaping data (see [Indic scripts](#indic-scripts)) |
 | `georgian` | Georgian + Georgian Supplement |
 | `armenian` | Armenian |

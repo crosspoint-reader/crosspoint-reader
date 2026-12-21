@@ -10,14 +10,18 @@
 #include <cstdio>
 #include <vector>
 
-static const hb_codepoint_t kFirst = 0x0900, kLast = 0x0DFF;
-static const hb_codepoint_t kExtras[] = {0x200C, 0x200D, 0x25CC};
+struct Range {
+  hb_codepoint_t first, last;
+};
+// Hebrew and Arabic, the Indic blocks, Hebrew presentation forms.
+static const Range kRanges[] = {{0x0590, 0x06FF}, {0x0900, 0x0DFF}, {0xFB1D, 0xFB4F}};
+static const hb_codepoint_t kExtras[] = {0x034F, 0x200C, 0x200D, 0x25CC};
 
 // Languages written in the scripts the shaper handles (BCP 47 primary subtags).
 static const char* kLanguages[] = {
     "as", "awa", "bh", "bho", "bn", "bpy", "bra", "brx", "doi", "dv", "gbm", "gom", "gu", "hi", "hne", "kfr", "kn",
     "kok", "kru", "ks", "mag", "mai", "ml", "mni", "mr", "mwr", "ne", "new", "or", "pa", "pi", "raj", "sa", "sat",
-    "sck", "sd", "si", "ta", "tcy", "te", "xnr", "en"};
+    "sck", "sd", "si", "ta", "tcy", "te", "xnr", "en", "he", "yi", "ar", "fa", "ur"};
 
 static uint32_t pack(hb_codepoint_t u) {
   hb_unicode_funcs_t* uf = hb_unicode_funcs_get_default();
@@ -35,7 +39,8 @@ static uint32_t pack(hb_codepoint_t u) {
 }
 
 static bool inSet(hb_codepoint_t u) {
-  if (u >= kFirst && u <= kLast) return true;
+  for (const Range& r : kRanges)
+    if (u >= r.first && u <= r.last) return true;
   for (hb_codepoint_t e : kExtras)
     if (u == e) return true;
   return false;
@@ -54,11 +59,21 @@ int main() {
   printf("constexpr unsigned INDIC_POS_SHIFT = 19, INDIC_POS_BITS = 4;\n");
   printf("constexpr unsigned USE_CAT_SHIFT = 23, USE_CAT_BITS = 6;\n");
   printf("constexpr unsigned IGNORABLE_SHIFT = 29;\n");
-  printf("constexpr uint32_t FIRST = 0x%04X;\nconstexpr uint32_t LAST = 0x%04X;\n", kFirst, kLast);
+  printf("// Codepoint ranges with properties; `index` is where a range starts in PROPS_INDEX.\n");
+  printf("struct Range {\n  uint16_t first, last, index;\n};\nconstexpr Range RANGES[] = {\n");
+  unsigned start = 0;
+  for (const Range& r : kRanges) {
+    printf("    {0x%04X, 0x%04X, %u},\n", r.first, r.last, start);
+    start += r.last - r.first + 1;
+  }
+  printf("};\n");
   // Few distinct values: each codepoint stores an index into PROPS.
   std::vector<uint32_t> props;
   std::vector<uint8_t> index;
-  for (hb_codepoint_t u = kFirst; u <= kLast; u++) {
+  std::vector<hb_codepoint_t> all;
+  for (const Range& r : kRanges)
+    for (hb_codepoint_t u = r.first; u <= r.last; u++) all.push_back(u);
+  for (hb_codepoint_t u : all) {
     const uint32_t p = pack(u);
     size_t i = 0;
     while (i < props.size() && props[i] != p) i++;
@@ -72,18 +87,17 @@ int main() {
   printf("constexpr uint32_t PROPS[] = {");
   for (size_t i = 0; i < props.size(); i++) printf("%s0x%08X,", i % 8 ? " " : "\n    ", props[i]);
   printf("\n};\n");
-  printf("// Per codepoint FIRST..LAST, its PROPS index.\n");
+  printf("// Per codepoint of RANGES, its PROPS index.\n");
   printf("constexpr uint8_t PROPS_INDEX[] = {");
   for (size_t i = 0; i < index.size(); i++) printf("%s%u,", i % 16 ? " " : "\n    ", index[i]);
   printf("\n};\n");
+  printf("constexpr uint32_t CGJ_PROPS = 0x%08X;\n", pack(0x034F));
   printf("constexpr uint32_t ZWNJ_PROPS = 0x%08X;\n", pack(0x200C));
   printf("constexpr uint32_t ZWJ_PROPS = 0x%08X;\n", pack(0x200D));
   printf("constexpr uint32_t DOTTED_CIRCLE_PROPS = 0x%08X;\n\n", pack(0x25CC));
 
   // Canonical decompositions within the set (one step, as hb_unicode_decompose).
   printf("struct Decomposition {\n  uint16_t ab, a, b;\n};\nconstexpr Decomposition DECOMPOSITIONS[] = {\n");
-  std::vector<hb_codepoint_t> all;
-  for (hb_codepoint_t u = kFirst; u <= kLast; u++) all.push_back(u);
   for (hb_codepoint_t e : kExtras) all.push_back(e);
   for (hb_codepoint_t u : all) {
     hb_codepoint_t a = 0, b = 0;

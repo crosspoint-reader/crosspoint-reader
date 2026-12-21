@@ -171,11 +171,16 @@ namespace {
 // dnom and the private Harf/HARF/Buzz/BUZZ tags do nothing for Indic text;
 // they are requested because HarfBuzz requests them, which fixes the stage
 // and mask bit of every other feature.
-void collectDefaultFeatures(FeatureBuilder& b) {
+void collectDefaultFeatures(FeatureBuilder& b, const bool rtl) {
   b.enable(tag("rvrn"));
   b.pause(GSUB, Pause::None);
-  b.enable(tag("ltra"));
-  b.enable(tag("ltrm"));
+  if (rtl) {
+    b.enable(tag("rtla"));
+    b.add(tag("rtlm"));
+  } else {
+    b.enable(tag("ltra"));
+    b.enable(tag("ltrm"));
+  }
   b.add(tag("frac"));
   b.add(tag("numr"));
   b.add(tag("dnom"));
@@ -253,6 +258,12 @@ void overrideIndicFeatures(FeatureBuilder& b) {
   b.pause(GSUB, Pause::None);
 }
 
+// Arabic arrives as the presentation forms MiniBidi chose, so only its marks
+// (and kerning) are left to the font: no joining, ligature or cursive features.
+void overrideArabicFeatures(FeatureBuilder& b) {
+  for (const uint32_t t : {tag("calt"), tag("clig"), tag("curs"), tag("liga"), tag("rlig")}) b.disable(t);
+}
+
 // collect_features_use().
 void collectUseFeatures(FeatureBuilder& b) {
   b.pause(GSUB, Pause::UseSetupSyllables);
@@ -298,7 +309,7 @@ class PlanBuilder {
     chooseShaper();
 
     FeatureBuilder b;
-    collectDefaultFeatures(b);
+    collectDefaultFeatures(b, isRtl(script));
     if (plan_.shaper == ShaperKind::Indic) {
       b.isSimple = false;
       collectIndicFeatures(b);
@@ -308,6 +319,10 @@ class PlanBuilder {
     }
     collectCommonFeatures(b);
     if (plan_.shaper == ShaperKind::Indic) overrideIndicFeatures(b);
+    if (script == Script::Arabic) {
+      b.isSimple = false;
+      overrideArabicFeatures(b);
+    }
     b.sortAndMerge();
 
     unsigned requiredStage[2] = {0, 0};
@@ -344,7 +359,7 @@ class PlanBuilder {
   // hb_ot_shaper_categorize().
   void chooseShaper() {
     const uint32_t chosen = plan_.chosenScript;
-    if (chosen == tag("DFLT") || chosen == tag("latn")) {
+    if (isRtl(plan_.script) || chosen == tag("DFLT") || chosen == tag("latn")) {
       plan_.shaper = ShaperKind::Default;
     } else if (plan_.script == Script::Sinhala || (chosen & 0xFF) == '3') {
       plan_.shaper = ShaperKind::Use;

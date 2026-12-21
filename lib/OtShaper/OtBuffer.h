@@ -87,6 +87,7 @@ struct GlyphInfo {
   uint8_t genCat() const { return unicodeProps & uprops::GEN_CAT; }
   bool isUnicodeMark() const { return gc::isMark(genCat()); }
   uint8_t combiningClass() const { return isUnicodeMark() ? unicodeProps >> 8 : 0; }
+  void setCombiningClass(const uint8_t cc) { unicodeProps = (unicodeProps & 0xFF) | (cc << 8); }
   bool isDefaultIgnorable() const { return (unicodeProps & uprops::IGNORABLE) && !(glyphProps & props::SUBSTITUTED); }
   bool isZwnj() const { return genCat() == gc::FORMAT && (unicodeProps & uprops::CF_ZWNJ); }
   bool isZwj() const { return genCat() == gc::FORMAT && (unicodeProps & uprops::CF_ZWJ); }

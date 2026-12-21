@@ -492,6 +492,71 @@ TEST_F(ComplexShaperTest, ShapesARunLongerThanTheBufferInSyllablesWhenTheHeapIsT
   EXPECT_EQ(out, whole);
 }
 
+class HebrewShaperTest : public ComplexShaperTest {
+ protected:
+  void SetUp() override {
+    ComplexShaperTest::SetUp();
+    layout = readLayout("NotoSerifHebrew-Regular.layout");
+    ASSERT_FALSE(layout.empty());
+    shaper.setBlobSource(loadFixture, &layout, kFixtureKey + 100);
+    shaper.setScale(kFixturePpem26_6);
+  }
+
+  std::vector<uint8_t> layout;
+};
+
+TEST_F(HebrewShaperTest, LeavesWordsWithoutMarksAlone) {
+  std::string out;
+  EXPECT_FALSE(shaper.shape("םולש", out));
+  EXPECT_EQ(gLoads, 0);
+}
+
+TEST_F(HebrewShaperTest, SkipsMarksAndLeavesLettersTheFontLacks) {
+  // U+05C8 is a mark and U+05EF a letter this font does not map.
+  std::string expected, out, plain;
+  ASSERT_TRUE(shaper.shape("\xD7\x91\xD6\xB7", expected));  // bet, patah
+  ASSERT_TRUE(shaper.shape("\xD7\x91\xD6\xB7\xD7\x88", out));
+  EXPECT_EQ(out, expected);
+  ASSERT_TRUE(shaper.shape("\xD7\xAF\xD6\xB7", out));
+  EXPECT_TRUE(decode(out, &plain).empty());
+  EXPECT_EQ(plain, "\xD7\xAF\xD6\xB7");
+}
+
+TEST_F(HebrewShaperTest, LeavesMarksOnOtherBasesInPlace) {
+  // A dotted circle and a digit are outside the run; their qamats must not
+  // move to the bet that follows.
+  const std::string bet = "\xD7\x91", qamats = "\xD6\xB8", patah = "\xD6\xB7";
+  std::string expected, out, plain;
+  ASSERT_TRUE(shaper.shape((bet + patah).c_str(), expected));
+  for (const std::string base : {"\xE2\x97\x8C", "1"}) {
+    EXPECT_FALSE(shaper.shape((base + qamats).c_str(), out)) << base;
+    ASSERT_TRUE(shaper.shape((base + qamats + bet + patah).c_str(), out)) << base;
+    EXPECT_EQ(out, base + qamats + expected);
+  }
+}
+
+TEST_F(HebrewShaperTest, LeavesMarksToTheRendererWithoutAnchors) {
+  ComplexShaper bengali;
+  bengali.setBlobSource(loadFixture, nullptr, kFixtureKey);
+  bengali.setScale(kFixturePpem26_6);
+  std::string out;
+  EXPECT_FALSE(bengali.shape("\xD7\x91\xD6\xB7", out));
+}
+
+TEST_F(HebrewShaperTest, PiecesOfALongWordKeepTheirOrderWhenTheHeapIsTight) {
+  const std::string word =
+      std::string(kHebrewShaping[4].utf8) + kHebrewShaping[3].utf8 + kHebrewShaping[0].utf8 + kHebrewShaping[2].utf8;
+  std::string whole, out;
+  ASSERT_TRUE(shaper.shape(word.c_str(), whole));
+  ComplexShaper::releaseAll();
+  ASSERT_TRUE(shaper.shape(kHebrewShaping[0].utf8, out));  // sizes the buffer
+  ESP.empty = true;
+  const bool shaped = shaper.shape(word.c_str(), out);
+  ESP.empty = false;
+  ASSERT_TRUE(shaped);
+  EXPECT_EQ(out, whole);
+}
+
 TEST_F(ComplexShaperTest, MakesRoomForANewFaceWhenTheBudgetHoldsOnlyOne) {
   // Two faces of the Bengali tables (distinct keys, so not shared) do not fit
   // together; the second shaper must drop the first face rather than give up.

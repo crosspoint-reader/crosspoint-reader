@@ -702,8 +702,7 @@ int applyTextTransform(char* word, const CssTextTransform transform, bool& capit
 // shaped: a drop cap draws codepoints one by one, which would split the cluster.
 bool ChapterHtmlSlimParser::captureDropCapCodepoint(const char* bytes, const int length) {
   constexpr uint8_t MAX_DROP_CAP_CODEPOINTS = 3;
-  const bool needsShaping =
-      length >= 3 && ComplexShaper::startsComplexScript(reinterpret_cast<const unsigned char*>(bytes));
+  const bool needsShaping = length >= 3 && ComplexShaper::startsIndic(reinterpret_cast<const unsigned char*>(bytes));
   if (needsShaping || dropCap.length + length > static_cast<int>(MAX_DROP_CAP_BYTES) ||
       dropCap.codepoints >= MAX_DROP_CAP_CODEPOINTS) {
     cancelDropCapToWord();

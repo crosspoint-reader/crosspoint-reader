@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "BidiUtils.h"
+#include "RtlMarks.h"
 #include "Utf8.h"
 
 namespace {
@@ -232,6 +233,26 @@ TEST(MixedDirection, SpaceCountPreserved) {
 }
 
 /* ── Regression: existing behaviour unchanged ────────────────────────── */
+
+// The shaper undoes the visual order, so both must agree on what a mark is and
+// on what runs right to left.
+TEST(HebrewShaping, ClassesAgreeWithTheShaper) {
+  for (uint32_t cp = 0x0590; cp <= 0xFEFC; cp++) {
+    EXPECT_EQ(rtlmarks::isMark(cp), BidiUtils::isTransparentMark(cp)) << std::hex << cp;
+  }
+  // Precomposed letters alone set the direction.
+  EXPECT_EQ(shapeVisual({0xFB2A, 0x05B8, 0xFB31}), (CP{0xFB31, 0xFB2A, 0x05B8}));
+}
+
+// Marks missing from the class table would be drawn as letters of their own.
+TEST(HebrewShaping, EveryMarkFollowsItsBase) {
+  for (uint32_t mark = 0x0591; mark <= 0x05C7; mark++) {
+    if (mark == 0x05BE || mark == 0x05C0 || mark == 0x05C3 || mark == 0x05C6) continue;  // punctuation
+    EXPECT_EQ(shapeVisual({0x05D7, mark, 0x05DB}), (CP{0x05DB, 0x05D7, mark})) << std::hex << mark;
+  }
+  // U+034F between two marks stays between them.
+  EXPECT_EQ(shapeVisual({0x05DC, 0x05B7, 0x034F, 0x05B4, 0x05DD}), (CP{0x05DD, 0x05DC, 0x05B7, 0x034F, 0x05B4}));
+}
 
 // Hebrew reorders but never shapes.
 TEST(Regression, HebrewUntouchedByShaper) {

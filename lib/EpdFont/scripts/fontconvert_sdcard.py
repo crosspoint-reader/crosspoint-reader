@@ -795,7 +795,7 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
     scripts = [name for name in requested if shaping_blob.font_supports_script(fontfile, name)]
     if len(scripts) < len(requested):
         unsupported = ", ".join(name for name in requested if name not in scripts)
-        print(f"  [{style_label}] Shaping: font has no GSUB for {unsupported}, skipped", file=sys.stderr)
+        print(f"  [{style_label}] Shaping: font has no layout data for {unsupported}, skipped", file=sys.stderr)
     if scripts:
         shaped_glyphs, shaped_count, shaping_section = rasterize_shaping_glyphs(
             fontfile, size, load_flags, total_bitmap_size, scripts)
@@ -1061,7 +1061,7 @@ def main():
     parser.add_argument("--list-presets", action="store_true",
                         help="List available interval presets and exit.")
     parser.add_argument("--no-shaping", dest="shaping", action="store_false",
-                        help="Skip the complex-script shaping section even when the intervals include an Indic script.")
+                        help="Skip the complex-script shaping section even when the intervals include a script that uses one.")
 
     # Multi-style mode: per-style font file arguments (generates v4 .cpfont)
     parser.add_argument("--regular", dest="font_regular",

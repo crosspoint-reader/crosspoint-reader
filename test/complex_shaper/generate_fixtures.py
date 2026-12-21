@@ -9,13 +9,17 @@ firmware's shaper (lib/OtShaper) and token encoding reproduce HarfBuzz's shaping
 exactly.
 
     pip install fonttools uharfbuzz
-    python3 test/complex_shaper/generate_fixtures.py <dir with NotoSans<Script>-Regular.ttf>
+    python3 test/complex_shaper/generate_fixtures.py <dir with the Regular.ttf files>
 
-Noto Sans Bengali, Devanagari, Tamil and Sinhala:
+A script whose font is not in the directory keeps its committed layout blob.
+
+
+Noto Sans Bengali, Devanagari, Tamil and Sinhala, Noto Serif Hebrew:
 https://github.com/notofonts (SIL OFL 1.1, see data/OFL.txt).
 """
 
 import sys
+import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,7 +87,32 @@ FIXTURES = [
         "කෝ", "කෞ",        # multi-part vowels
         "ලංකාව",           # aa-sign after anusvara
     ]),
+    ("hebrew", "Hebr", [
+        "שָׁלוֹם",           # shin dot, qamats, holam on vav
+        "דְּבַר",            # dagesh with sheva
+        "וַֽיְהִי",           # patah and meteg side by side under a narrow vav
+        "אֲמִתַּ֖י",           # dagesh, patah and tipeha on one letter
+        "יוֹנָ֥ה",           # qamats and merkha
+        "לֶ֧ךְ", "לֵ֣ךְ",      # sheva in a final kaf
+        "יְרוּשָׁלַ͏ִם",        # CGJ keeps the patah before the hiriq
+        "אֶל־נִֽינְוֵ֛ה",        # maqaf joins the run
+        "חׇכְמָה",           # qamats qatan
+    ]),
 ]
+
+RTL = {"Hebr"}
+SERIF = {"hebrew"}
+
+
+def visual(text):
+    """The order BidiUtils gives the shaper: letters right to left, each before its marks."""
+    clusters = []
+    for ch in text:
+        if clusters and unicodedata.category(ch) == "Mn":
+            clusters[-1] += ch
+        else:
+            clusters.append(ch)
+    return "".join(reversed(clusters))
 
 
 def round_px(v):
@@ -130,9 +159,13 @@ def main():
     fixtures = []
     for script, hb_script, words in FIXTURES:
         name = script.capitalize()
-        layout_file = f"NotoSans{name}-Regular.layout"
-        _, layout, _ = shaping_blob.build(str(font_dir / f"NotoSans{name}-Regular.ttf"), [script])
-        (HERE / "data" / layout_file).write_bytes(layout)
+        family = f"Noto{'Serif' if script in SERIF else 'Sans'}{name}"
+        layout_file = f"{family}-Regular.layout"
+        source = font_dir / f"{family}-Regular.ttf"
+        if source.exists():
+            _, layout, _ = shaping_blob.build(str(source), [script])
+            (HERE / "data" / layout_file).write_bytes(layout)
+        layout = (HERE / "data" / layout_file).read_bytes()
 
         font = hb.Font(hb.Face(layout))
         font.scale = (PPEM_26_6, PPEM_26_6)
@@ -143,7 +176,7 @@ def main():
             text, language = word if isinstance(word, tuple) else (word, "")
             buf = hb.Buffer()
             buf.add_str(text)
-            buf.direction = "ltr"
+            buf.direction = "rtl" if hb_script in RTL else "ltr"
             buf.script = hb_script
             if language:
                 buf.language = language
@@ -154,7 +187,8 @@ def main():
             ]
             lines.append(f"constexpr ExpectedGlyph k{name}Glyphs{i}[] = {{{', '.join(glyphs)}}};")
             comment = f"{text} ({language})" if language else text
-            table.append(f'    {{"{c_string(text)}", "{language}", k{name}Glyphs{i}, {len(glyphs)}}},  // {comment}')
+            shaped_text = visual(text) if hb_script in RTL else text
+            table.append(f'    {{"{c_string(shaped_text)}", "{language}", k{name}Glyphs{i}, {len(glyphs)}}},  // {comment}')
         lines += ["", f"constexpr ExpectedShaping k{name}Shaping[] = {{", *table, "};", ""]
         fixtures.append(f'    {{"{name}", "{layout_file}", k{name}Shaping, sizeof(k{name}Shaping) / sizeof(k{name}Shaping[0])}},')
         print(f"{layout_file}: {len(layout)} bytes, {len(words)} expected words")

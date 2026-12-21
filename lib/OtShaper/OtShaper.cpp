@@ -103,7 +103,7 @@ void position(const Face& face, const Scale& scale, const Plan& plan, Buffer& bu
       }
     }
   }
-  propagateAttachmentOffsets(buffer);
+  propagateAttachmentOffsets(buffer, isRtl(plan.script));
 }
 
 // hb_ot_hide_default_ignorables(): joiners become an invisible space (or go,
@@ -224,6 +224,10 @@ bool shape(const Face& face, const Scale& scale, const Plan& plan, const uint32_
     }
     buffer.info.resize(kept);
     buffer.pos.resize(kept);
+  }
+  if (isRtl(plan.script)) {
+    std::reverse(buffer.info.begin(), buffer.info.end());
+    std::reverse(buffer.pos.begin(), buffer.pos.end());
   }
   return buffer.successful;
 }

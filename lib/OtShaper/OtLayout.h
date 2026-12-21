@@ -47,6 +47,6 @@ bool wouldSubstitute(const Face& face, uint32_t lookupIndex, const Digest& diges
                      unsigned count, bool zeroContext);
 
 // Joins mark and cursive attachment offsets once GPOS is done.
-void propagateAttachmentOffsets(Buffer& buffer);
+void propagateAttachmentOffsets(Buffer& buffer, bool rtl);
 
 }  // namespace ot

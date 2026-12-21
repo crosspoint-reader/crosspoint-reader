@@ -7,6 +7,8 @@ vowel sign), reph forms, joiner variants, three-consonant clusters, and a
 seeded random sample of arbitrary character sequences (broken clusters,
 stray marks, repeated signs).
 
+Hebrew gets every letter with every mark and pair of marks instead.
+
     python3 test/ot_shaper/generate_corpus.py <out dir>
 """
 
@@ -26,9 +28,30 @@ def block(i):
     return [chr(c) for c in range(first, first + 0x80) if unicodedata.category(chr(c)) != "Cn"]
 
 
+def hebrew():
+    """Letters with every mark and pair of marks, presentation forms, and random runs."""
+    rng = random.Random(1757)
+    chars = [chr(c) for c in range(0x0591, 0x05F5) if unicodedata.category(chr(c)) != "Cn"]
+    letters = [c for c in chars if unicodedata.category(c) == "Lo"]
+    marks = [c for c in chars if unicodedata.category(c) == "Mn"]
+    composed = [chr(c) for c in range(0xFB1D, 0xFB50) if unicodedata.category(chr(c)) != "Cn"]
+    cgj = "\u034f"
+    lines = set(chars + composed)
+    lines.update(c + m for c in letters + composed for m in marks)
+    lines.update(c + a + b for c in letters for a in marks for b in marks)
+    lines.update("ל" + a + cgj + b + "ם" for a in marks for b in marks)
+    pool = letters + marks * 2 + composed + ["־", cgj]
+    for _ in range(6000):
+        lines.add("".join(rng.choice(pool) for _ in range(rng.randint(2, 12))))
+    return lines
+
+
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
+    lines = hebrew()
+    (out / "hebrew.txt").write_text("\n".join(sorted(lines)) + "\n", encoding="utf-8")
+    print(f"hebrew: {len(lines)} strings")
     rng = random.Random(1757)
     for i, name in enumerate(SCRIPTS):
         chars = block(i)

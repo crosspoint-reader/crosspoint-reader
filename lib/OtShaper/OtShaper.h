@@ -7,7 +7,7 @@
 #include "OtLayout.h"
 #include "OtPlan.h"
 
-// OpenType shaping of the Indic scripts (Devanagari, Bengali, Gurmukhi,
+// OpenType shaping of Hebrew, Arabic marks and the Indic scripts (Devanagari, Bengali, Gurmukhi,
 // Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala) without
 // HarfBuzz.
 //
@@ -21,7 +21,8 @@ namespace ot {
 
 // Shapes one run of a single script (plus the joiners, dandas and dotted
 // circle any Indic run may contain) into buffer.info[].codepoint glyph IDs
-// and buffer.pos[] advances/offsets in scaled units. Returns false when the
+// and buffer.pos[] advances/offsets in scaled units, left to right. A Hebrew
+// or Arabic run is passed in logical order. Returns false when the
 // run could not be shaped: the heap check refused the buffer's reservation
 // (buffer.successful stays true), or the font's lookups failed the run by
 // growing it past its limit, nesting too deep or running too long.

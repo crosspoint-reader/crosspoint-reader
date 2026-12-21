@@ -46,6 +46,16 @@ class Script(NamedTuple):
         return range(self.first, self.first + 0x80)
 
 
+class RtlScript(NamedTuple):
+    ranges: tuple          # first and last codepoints of its characters
+    ot_tags: tuple
+    probe: int
+    layout_features: tuple
+
+    def unicodes(self):
+        return [cp for first, last in self.ranges for cp in range(first, last + 1)]
+
+
 # Mirrors indic::SCRIPTS in lib/Utf8/IndicScripts.h.
 SCRIPTS = {
     "devanagari": Script(0x0900, ("deva", "dev2"), 0x0915),
@@ -60,6 +70,19 @@ SCRIPTS = {
     "sinhala":    Script(0x0D80, ("sinh",), 0x0D9A),
 }
 
+# The scripts whose marks the font's anchors place (lib/Utf8/RtlMarks.h).
+# Arabic letters reach the shaper as presentation forms, so the font's joining
+# and ligature features are left out: they would pull in thousands of glyphs.
+RTL_SCRIPTS = {
+    "hebrew": RtlScript(((0x034F, 0x034F), (0x0591, 0x05F4), (0xFB1D, 0xFB4F)), ("hebr",), 0x05D0, ("*",)),
+    "arabic": RtlScript(((0x0610, 0x061A), (0x0620, 0x065F), (0x066E, 0x06D5), (0x06D6, 0x06ED), (0x06EE, 0x06EF),
+                         (0x06FA, 0x06FF), (0xFB50, 0xFDFB), (0xFE70, 0xFEFC)), ("arab",), 0x0627,
+                        ("ccmp", "locl", "mark", "mkmk", "kern")),
+}
+
+# Every shaped script, in ot::Script order.
+ALL_SCRIPTS = {**SCRIPTS, **RTL_SCRIPTS}
+
 # Codepoints every Indic script shares (indic::isShared): dandas, ZWNJ/ZWJ
 # (which steer conjunct formation) and the dotted circle the shaper inserts for
 # broken clusters. The Vedic stress signs U+0951-U+0954 are shared too, but
@@ -71,29 +94,60 @@ _LAYOUT_TABLES = {"head", "hhea", "maxp", "hmtx", "cmap", "GDEF", "GSUB", "GPOS"
 
 
 def scripts_in_intervals(intervals):
-    """Names of the SCRIPTS whose letter KA the intervals include, in SCRIPTS order."""
-    return [name for name, script in SCRIPTS.items()
+    """Names of the ALL_SCRIPTS whose probe letter the intervals include, in order."""
+    return [name for name, script in ALL_SCRIPTS.items()
             if any(start <= script.probe <= end for start, end in intervals)]
 
 
 def font_supports_script(fontfile, script):
-    """True when the font maps the script's letter KA and carries a GSUB table."""
+    """True when the font maps the script's probe letter and carries its layout data:
+    a GSUB table, or for RTL_SCRIPTS a GPOS table that places the script's marks."""
     from fontTools.ttLib import TTFont
 
     font = TTFont(fontfile, fontNumber=0, lazy=True)
-    if "GSUB" not in font:
+    if script in RTL_SCRIPTS:
+        if "GPOS" not in font or not _positions_marks(font["GPOS"].table, RTL_SCRIPTS[script].ot_tags[0]):
+            return False
+    elif "GSUB" not in font:
         return False
-    return SCRIPTS[script].probe in (font.getBestCmap() or {})
+    return ALL_SCRIPTS[script].probe in (font.getBestCmap() or {})
+
+
+def _positions_marks(gpos, script_tag):
+    """Mirrors ot::positionsMarks()."""
+    for record in gpos.ScriptList.ScriptRecord if gpos.ScriptList else ():
+        if record.ScriptTag == script_tag and record.Script.DefaultLangSys:
+            features = gpos.FeatureList.FeatureRecord
+            return any(features[i].FeatureTag == "mark" for i in record.Script.DefaultLangSys.FeatureIndex)
+    return False
 
 
 def _unicodes(scripts):
     """Characters that belong to a shaped run of these scripts, plus the space."""
     unicodes = {0x0020}
     for name in scripts:
-        unicodes.update(SCRIPTS[name].unicodes())
-    for start, end in SHARED_INTERVALS:
-        unicodes.update(range(start, end + 1))
+        unicodes.update(ALL_SCRIPTS[name].unicodes())
+    if any(name in SCRIPTS for name in scripts):
+        for start, end in SHARED_INTERVALS:
+            unicodes.update(range(start, end + 1))
     return sorted(unicodes)
+
+
+def _drop_unused_features(font, script):
+    """Remove the script's features that RTL_SCRIPTS does not list. The subsetter's own
+    feature option is global, so another script in the font would bring them back."""
+    keep = RTL_SCRIPTS[script].layout_features
+    for table in (font[tag].table for tag in ("GSUB", "GPOS") if tag in font):
+        if "*" in keep or not table.ScriptList or not table.FeatureList:
+            continue
+        for record in table.ScriptList.ScriptRecord:
+            if record.ScriptTag not in RTL_SCRIPTS[script].ot_tags:
+                continue
+            systems = [record.Script.DefaultLangSys] + [r.LangSys for r in record.Script.LangSysRecord]
+            for system in filter(None, systems):
+                system.FeatureIndex = [i for i in system.FeatureIndex
+                                       if table.FeatureList.FeatureRecord[i].FeatureTag in keep]
+                system.FeatureCount = len(system.FeatureIndex)
 
 
 def _subset(fontfile, scripts):
@@ -104,9 +158,13 @@ def _subset(fontfile, scripts):
     # size its own blob hash, and the firmware shares flash slots and faces
     # between sizes by that hash.
     font = TTFont(fontfile, fontNumber=0, recalcTimestamp=False)
+    for name in scripts:
+        if name in RTL_SCRIPTS:
+            _drop_unused_features(font, name)
     opts = subset.Options()
-    opts.layout_features = ["*"]
-    opts.layout_scripts = [tag for name in scripts for tag in SCRIPTS[name].ot_tags] + ["DFLT"]
+    features = {f for name in scripts for f in (RTL_SCRIPTS[name].layout_features if name in RTL_SCRIPTS else ("*",))}
+    opts.layout_features = ["*"] if "*" in features else sorted(features)
+    opts.layout_scripts = [tag for name in scripts for tag in ALL_SCRIPTS[name].ot_tags] + ["DFLT"]
     opts.name_IDs = ["*"]
     opts.name_languages = ["*"]
     opts.notdef_outline = True
@@ -326,13 +384,14 @@ _SHAPER_DEFAULT, _SHAPER_INDIC, _SHAPER_USE = 0, 1, 2
 (_P_NONE, _P_INDIC_SETUP, _P_INDIC_INITIAL, _P_INDIC_FINAL, _P_USE_SETUP, _P_USE_CLEAR,
  _P_USE_RPHF, _P_USE_PREF, _P_USE_REORDER) = range(9)
 
-# Mirrors SCRIPT_TAGS in lib/OtShaper/OtPlan.cpp (v3, v2, v1), in SCRIPTS order.
+# Mirrors SCRIPT_TAGS in lib/OtShaper/OtPlan.cpp (v3, v2, v1), in ALL_SCRIPTS order.
 _PLAN_SCRIPT_TAGS = {
     "devanagari": ("dev3", "dev2", "deva"), "bengali": ("bng3", "bng2", "beng"),
     "gurmukhi": ("gur3", "gur2", "guru"), "gujarati": ("gjr3", "gjr2", "gujr"),
     "oriya": ("ory3", "ory2", "orya"), "tamil": ("tml3", "tml2", "taml"),
     "telugu": ("tel3", "tel2", "telu"), "kannada": ("knd3", "knd2", "knda"),
     "malayalam": ("mlm3", "mlm2", "mlym"), "sinhala": ("sinh",),
+    "hebrew": ("hebr",), "arabic": ("arab",),
 }
 
 # ot::MASKED_FEATURE_TAGS and the would-substitute features, in order.
@@ -488,13 +547,17 @@ class _FeatureBuilder:
         self.infos = merged
 
 
-def _collect_features(b, shaper):
+def _collect_features(b, shaper, script):
     """collect_features() for the shaper, as Plan::build requests them."""
     gm = _FF_GLOBAL | _FF_MANUAL_JOINERS
     b.enable("rvrn")
     b.pause(_GSUB, _P_NONE)
-    for t in ("ltra", "ltrm"):
-        b.enable(t)
+    if script in RTL_SCRIPTS:
+        b.enable("rtla")
+        b.add("rtlm")
+    else:
+        b.enable("ltra")
+        b.enable("ltrm")
     for t in ("frac", "numr", "dnom"):
         b.add(t)
     b.enable("rand", _FF_RANDOM, _MAX_FEATURE_VALUE)
@@ -550,6 +613,10 @@ def _collect_features(b, shaper):
     if shaper == _SHAPER_INDIC:
         b.disable("liga")
         b.pause(_GSUB, _P_NONE)
+    if script == "arabic":
+        b.simple = False
+        for t in ("calt", "clig", "curs", "liga", "rlig"):
+            b.disable(t)
 
 
 def _plan(layouts, script, language_tags):
@@ -562,7 +629,7 @@ def _plan(layouts, script, language_tags):
         required_tag = 0 if required == _NOT_FOUND else _feature_tag(layout, required)
         systems.append((chosen, lang_sys, required, required_tag))
     chosen = systems[_GSUB][0]
-    if chosen in (_tag("DFLT"), _tag("latn")):
+    if script in RTL_SCRIPTS or chosen in (_tag("DFLT"), _tag("latn")):
         shaper = _SHAPER_DEFAULT
     elif script == "sinhala" or (chosen & 0xFF) == ord("3"):
         shaper = _SHAPER_USE
@@ -570,7 +637,7 @@ def _plan(layouts, script, language_tags):
         shaper = _SHAPER_INDIC
 
     b = _FeatureBuilder()
-    _collect_features(b, shaper)
+    _collect_features(b, shaper, script)
     b.sort_and_merge()
 
     # mapFeatures()
@@ -697,7 +764,7 @@ def compiled_plans(layout_bytes, scripts):
         layouts.append(layout if layout.u16(0) == 1 else _View())
     records, bodies = [], []
     for script in scripts:
-        script_index = list(SCRIPTS).index(script)
+        script_index = list(ALL_SCRIPTS).index(script)
         script_tables = [_select_script(layout, [_tag(t) for t in _PLAN_SCRIPT_TAGS[script]])[0] for layout in layouts]
         language_tags = sorted({script_table.at(2).u32(2 + 6 * i) for script_table in script_tables
                                 for i in range(script_table.at(2).u16(0))})
@@ -743,7 +810,7 @@ def _add_tables(layout_bytes, tables):
 
 def build(fontfile, scripts):
     """Returns (render_font_bytes, layout_blob_bytes, glyph_count) for shaping
-    the named SCRIPTS with this font.
+    the named ALL_SCRIPTS with this font.
 
     render_font_bytes is the outline subset FreeType rasterizes by glyph ID.
     """

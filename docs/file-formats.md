@@ -91,6 +91,14 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+Binary layout unchanged from Version 77. Hebrew and Arabic words with vowel marks or
+cantillation are placed by the font's own anchors when the font has them, so those
+words now also have a `display[]` entry. U+05A2, U+05BA, U+05C5 and U+05C7 (qamats
+qatan) are now marks that take no width. Both change word widths, so older sections
+rebuild.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
@@ -813,7 +821,8 @@ truncation guard: a build cut short by a power failure cannot pass.
 
 ## `.cpfont` shaping section
 
-A style that shapes an Indic script carries a shaping section after every
+A style that shapes an Indic script, or places Hebrew or Arabic marks, carries
+a shaping section after every
 style's bitmap data. Its absolute file offset is the style TOC's last `u32`
 (`shapingOffset`); 0 means the style has none. Readers that predate the
 section never look past the bitmaps.
@@ -877,7 +886,7 @@ Each plan record is 14 bytes:
 
 | Field | Type | Meaning |
 |---|---|---|
-| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala) |
+| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala, 10 Hebrew, 11 Arabic) |
 | reserved | `u8` | 0 |
 | gsubKey, gposKey | `u32` each | the language system chosen in GSUB and GPOS: its tag, `dflt`, or 0 for the script's default |
 | offset | `u32` | from the start of `CPpl` to the plan |

@@ -7,13 +7,20 @@ namespace {
 constexpr unsigned NOT_FOUND = 0xFFFF;
 
 // OpenType script tags tried in order: Indic v3 (shaped by USE), v2, v1.
-// Sinhala has one.
+// Sinhala, Hebrew and Arabic have one.
 constexpr uint32_t SCRIPT_TAGS[][3] = {
-    {tag("dev3"), tag("dev2"), tag("deva")}, {tag("bng3"), tag("bng2"), tag("beng")},
-    {tag("gur3"), tag("gur2"), tag("guru")}, {tag("gjr3"), tag("gjr2"), tag("gujr")},
-    {tag("ory3"), tag("ory2"), tag("orya")}, {tag("tml3"), tag("tml2"), tag("taml")},
-    {tag("tel3"), tag("tel2"), tag("telu")}, {tag("knd3"), tag("knd2"), tag("knda")},
-    {tag("mlm3"), tag("mlm2"), tag("mlym")}, {tag("sinh"), 0, 0},
+    {tag("dev3"), tag("dev2"), tag("deva")},
+    {tag("bng3"), tag("bng2"), tag("beng")},
+    {tag("gur3"), tag("gur2"), tag("guru")},
+    {tag("gjr3"), tag("gjr2"), tag("gujr")},
+    {tag("ory3"), tag("ory2"), tag("orya")},
+    {tag("tml3"), tag("tml2"), tag("taml")},
+    {tag("tel3"), tag("tel2"), tag("telu")},
+    {tag("knd3"), tag("knd2"), tag("knda")},
+    {tag("mlm3"), tag("mlm2"), tag("mlym")},
+    {tag("sinh"), 0, 0},
+    {tag("hebr"), 0, 0},
+    {tag("arab"), 0, 0},
 };
 
 // Binary search in a RecordList (count, then tag + offset records), as
@@ -98,6 +105,18 @@ LanguageSystem selectLanguageSystem(const Table& layout, const Script script, co
   return ls;
 }
 
+bool positionsMarks(const Face& face, const Script script) {
+  const Table& gpos = face.layout(GPOS);
+  const LanguageSystem ls = selectLanguageSystem(gpos, script, nullptr);
+  if (ls.chosenScript != SCRIPT_TAGS[static_cast<unsigned>(script)][0]) return false;
+  const Table features = gpos.offset16(6);
+  for (uint16_t i = 0; i < ls.langSys.u16(4); i++) {
+    const uint16_t index = ls.langSys.u16(6 + 2 * i);
+    if (index < features.u16(0) && features.u32(2 + 6 * index) == tag("mark")) return true;
+  }
+  return false;
+}
+
 bool Plan::load(const Face& face, const Script s, const uint32_t* languageTags) {
   if (read(face, s, languageTags)) return true;
   *this = Plan();  // safe to shape with: no lookups, no shaper
@@ -178,7 +197,7 @@ void Plan::finish(const Face& face) {
   applyGpos = !face.layout(GPOS).empty();
   fallbackGlyphClasses = !face.hasGlyphClasses();
   zeroMarks = shaper != ShaperKind::Indic;
-  adjustMarkPositioningWhenZeroing = !applyGpos;
+  adjustMarkPositioningWhenZeroing = !applyGpos && !isRtl(script);
   buildFilters(face);
   if (shaper == ShaperKind::Indic) {
     indicConfig = &INDIC_CONFIGS[static_cast<unsigned>(script)];

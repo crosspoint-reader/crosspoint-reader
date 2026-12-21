@@ -29,6 +29,10 @@ def script_of(text):
     return "Deva"
 
 
+def is_hebrew(text):
+    return any(0x0590 <= ord(ch) <= 0x05FF or 0xFB1D <= ord(ch) <= 0xFB4F for ch in text)
+
+
 def harfbuzz_lines(font_path, lines, scale, ppem, lang):
     blob = hb.Blob.from_file_path(font_path)
     font = hb.Font(hb.Face(blob))
@@ -38,8 +42,8 @@ def harfbuzz_lines(font_path, lines, scale, ppem, lang):
     for text in lines:
         buf = hb.Buffer()
         buf.add_str(text)
-        buf.direction = "ltr"
-        buf.script = script_of(text)
+        buf.direction = "rtl" if is_hebrew(text) else "ltr"
+        buf.script = "Hebr" if is_hebrew(text) else script_of(text)
         if lang:
             buf.language = lang
         hb.shape(font, buf, {})

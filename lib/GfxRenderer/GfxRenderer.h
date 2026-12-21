@@ -406,7 +406,8 @@ class GfxRenderer {
   // draws as it is: a font that cannot shape needs no reordering, or the font
   // does not draw the script. Tied to this font and style; layout stores it
   // in the page cache as a LaidOutText display form.
-  bool resolveForDisplay(int fontId, const char* text, EpdFontFamily::Style style, std::string& out) const;
+  bool resolveForDisplay(int fontId, const char* text, EpdFontFamily::Style style, std::string& out,
+                         BidiUtils::BidiBaseDir baseDir) const;
 
   // While one of these is alive, repeated runs shape once (see
   // ComplexShaper::beginMemo). Scope it to a paragraph's layout.
@@ -424,10 +425,11 @@ class GfxRenderer {
   // drawText and getTextAdvanceX once `text` is the visual stream (bidi
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
-  void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                      EpdFontFamily::Style style, int8_t tracking) const;
-  int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
-                        int8_t tracking, TextMeasureMode mode) const;
+  // `lettersSpaced`: letter spacing applies between the letters of shaped text.
+  void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText,
+                      bool lettersSpaced, bool black, EpdFontFamily::Style style, int8_t tracking) const;
+  int measureVisualText(int resolvedFontId, const char* text, bool shapedText, bool lettersSpaced,
+                        EpdFontFamily::Style style, int8_t tracking, TextMeasureMode mode) const;
 
  public:
   int getFontAscenderSize(int fontId) const;

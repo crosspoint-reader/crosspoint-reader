@@ -1894,7 +1894,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     const size_t logical = lastBreakAt + (willReorder ? visualOrderScratch[i] : i);
     const int wordFont = wordFontId(logical, fontId);
     const EpdFontFamily::Style wordStyle = getWordStyleAt(logical);
-    if (!renderer.resolveForDisplay(wordFont, lineWords[i].c_str(), wordStyle, form)) continue;
+    // The direction TextBlock::render() draws the word in.
+    const auto baseDir = static_cast<BidiUtils::BidiBaseDir>(
+        BidiUtils::detectParagraphLevel(lineWords[i].c_str(), blockStyle.isRtl ? 1 : 0));
+    if (!renderer.resolveForDisplay(wordFont, lineWords[i].c_str(), wordStyle, form, baseDir)) continue;
     const int measured = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
     const int formWidth = renderer.getTextAdvanceX(
         wordFont, GfxRenderer::LaidOutText{lineWords[i].c_str(), form.c_str()}, wordStyle, blockStyle.characterSpacing);
