@@ -6,6 +6,7 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <cstring>
@@ -128,6 +129,10 @@ inline constexpr char DICTIONARY_SETTING_KEY[] = "dictionaryName";
 // name persists in SETTINGS.dictionaryName (saved/loaded manually in
 // CrossPointSettings::toJson/fromJson — the generic loop skips dynamic entries).
 inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& dictionaries) {
+  // Every listed folder name must fit the settings field whole: a name stored
+  // cut short no longer names a folder, so its dictionary is never found.
+  static_assert(sizeof(CrossPointSettings::dictionaryName) >= DictionaryRegistry::MAX_NAME_BYTES,
+                "dictionaryName must hold any folder name DictionaryRegistry lists");
   std::vector<std::string> folderNames;
   folderNames.reserve(dictionaries.size());
   std::transform(dictionaries.begin(), dictionaries.end(), std::back_inserter(folderNames),
@@ -144,9 +149,7 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
 
   s.valueGetter = [folderNames]() -> uint8_t {
     for (size_t i = 0; i < folderNames.size(); i++) {
-      // Compare within the settings field capacity: an over-long folder name is
-      // stored truncated, and must still match its list entry.
-      if (strncmp(folderNames[i].c_str(), SETTINGS.dictionaryName, sizeof(SETTINGS.dictionaryName) - 1) == 0) {
+      if (folderNames[i] == SETTINGS.dictionaryName) {
         return static_cast<uint8_t>(i + 1);
       }
     }
@@ -307,6 +310,11 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // switch's position owns its bound function (the light at boot too).
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+    case StrId::STR_BRIGHTNESS:
+    case StrId::STR_FRONTLIGHT:
+      return !Frontlight.present();
+    case StrId::STR_WARMTH:
+      return !Frontlight.present() || !Frontlight.hasColorTemperature();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
     case StrId::STR_TOUCH_READER_CONTROLS:

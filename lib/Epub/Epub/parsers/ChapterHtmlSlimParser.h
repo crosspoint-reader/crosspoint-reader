@@ -13,6 +13,7 @@
 
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
+#include "Epub/ReaderRenderSpec.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -58,6 +59,7 @@ class ChapterHtmlSlimParser {
   uint8_t paragraphIndentSpaces = 2;
   int8_t characterSpacing = 0;
   uint8_t wordSpacingPercent = 100;
+  PublisherFonts publisherFonts = PublisherFonts::Off;
   uint8_t paragraphAlignment;
   uint16_t viewportWidth;
   uint16_t viewportHeight;
@@ -85,10 +87,14 @@ class ChapterHtmlSlimParser {
     bool hasSup = false, sup = false;
     bool hasSub = false, sub = false;
     bool hasSmallCaps = false, smallCaps = false;
+    bool hasTextTransform = false;
+    CssTextTransform textTransform = CssTextTransform::None;
     bool hasWhiteSpace = false, preserveWhitespace = false;
     // Inline font size: a multiple of the parent size, or of the body size when rem.
     bool hasFontScale = false, fontScaleRem = false;
     float fontScale = 1.0f;
+    bool hasFontFamily = false;
+    uint32_t fontFamily = 0;  // CssStyle::fontFamily
   };
   std::vector<StyleStackEntry> inlineStyleStack;
   std::vector<BlockStyle> blockStyleStack;  // accumulated block styles from open ancestor elements
@@ -107,7 +113,15 @@ class ChapterHtmlSlimParser {
   bool effectiveSup = false;
   bool effectiveSub = false;
   bool effectiveSmallCaps = false;
+  CssTextTransform effectiveTextTransform = CssTextTransform::None;
+  bool capitalizePending = false;  // text-transform: capitalize has not reached this word's first letter
   bool effectivePreserveWhitespace = false;
+  // Embedded font-family for the next word after PublisherFonts filtering; 0 = reader font.
+  uint32_t effectiveFontFamily = 0;
+  // Root-declared or predominant prose family, kept in the reader font in Accents mode.
+  uint32_t bodyFontFamily = 0;
+  bool bodyFontDetected = false;
+  bool detectBodyFont();
   bool pendingPageBreak = false;  // set when a page-break-after element closes
 
   // Initial letter captured from a ::first-letter block or a leading float/initial-letter span,
@@ -256,6 +270,8 @@ class ChapterHtmlSlimParser {
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
   void armFirstLetterDropCap(const char* tagName, const std::string& classAttr, const char* idAttr);
+  // Applies the element's ::first-line small caps to the block it starts.
+  void applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr);
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   void layoutCurrentBlock(bool includeLastLine);
@@ -277,6 +293,8 @@ class ChapterHtmlSlimParser {
   void makePages(bool includeLastLine = true, bool paragraphEnd = true);
   void applyBlockFontScale(BlockStyle& blockStyle, const CssStyle& cssStyle, const char* tagName) const;
   int fontIdForScale(float scale) const;
+  // The embedded family's font at `scale` when the book provides it, else fontIdForScale.
+  int fontIdFor(float scale, uint32_t family) const;
   int prepareBlockFont(ParsedText& text, float scale);
   static EpdFontFamily::Style fontStyleForTextDecoration(CssTextDecoration decoration);
   static void applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css);
@@ -329,6 +347,7 @@ class ChapterHtmlSlimParser {
     wordSpacingPercent = wordPercent;
   }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setPublisherFonts(const PublisherFonts mode) { publisherFonts = mode; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();

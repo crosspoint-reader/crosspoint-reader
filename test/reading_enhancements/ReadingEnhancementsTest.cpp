@@ -1,3 +1,4 @@
+#include <Epub.h>
 #include <Epub/EpubSearch.h>
 #include <gtest/gtest.h>
 
@@ -36,7 +37,7 @@ bool isValidUtf8(const std::string& s) {
 TEST(InBookSearchTest, StripsTagsAndMatchesText) {
   const std::string html = "<p>The quick <b>brown</b> fox jumps over the lazy dog.</p>";
   std::vector<EpubSearchResult> matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "brown", 0, "Ch 1", matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "brown", 0, matches));
 
   ASSERT_EQ(matches.size(), 1u);
   EXPECT_EQ(matches[0].match, "brown");
@@ -49,12 +50,12 @@ TEST(InBookSearchTest, CaseInsensitiveSearch) {
   const std::string html = "<h1>CHAPTER ONE</h1><p>Captain Nemo looked out the window.</p>";
 
   std::vector<EpubSearchResult> matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "nemo", 0, "Ch 1", matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "nemo", 0, matches));
   ASSERT_EQ(matches.size(), 1u);
   EXPECT_EQ(matches[0].match, "Nemo");
 
   std::vector<EpubSearchResult> matches2;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "CAPTAIN", 0, "Ch 1", matches2));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "CAPTAIN", 0, matches2));
   ASSERT_EQ(matches2.size(), 1u);
   EXPECT_EQ(matches2[0].match, "Captain");
 }
@@ -63,18 +64,18 @@ TEST(InBookSearchTest, DoesNotMatchInsideHtmlTags) {
   const std::string html = "<div class=\"important-class\" id=\"chapter_box\">Normal text here.</div>";
 
   std::vector<EpubSearchResult> matches;
-  EXPECT_FALSE(EpubSearch::searchHtml(html, "important", 0, "Ch 1", matches));
+  EXPECT_FALSE(EpubSearch::searchHtml(html, "important", 0, matches));
   EXPECT_EQ(matches.size(), 0u);
 
   std::vector<EpubSearchResult> matches2;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "Normal", 0, "Ch 1", matches2));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "Normal", 0, matches2));
   EXPECT_EQ(matches2.size(), 1u);
 }
 
 TEST(InBookSearchTest, MatchesConsecutiveOccurrencesInsideTrailingContext) {
   const std::string html = "<p>cat dog cat.</p>";
   std::vector<EpubSearchResult> matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "cat", 0, "Ch 1", matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "cat", 0, matches));
   ASSERT_EQ(matches.size(), 2u);
   EXPECT_EQ(matches[0].visibleTextOffset, 0u);
   EXPECT_EQ(matches[1].visibleTextOffset, 8u);
@@ -87,7 +88,7 @@ TEST(InBookSearchTest, SkipsHeadStyleAndDecodesEntitiesForVisibleOffset) {
       "<body><p>Wait&mdash;stop&#x21;<rp><span>(margin)</span></rp> Now margin here.</p></body></html>";
 
   std::vector<EpubSearchResult> matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "margin", 2, "Chapter 3", matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "margin", 2, matches));
   ASSERT_EQ(matches.size(), 1u);
   // "Wait" (4) + "—" (1) + "stop" (4) + "!" (1) + " Now " (5) = 15 codepoints before "margin"
   EXPECT_EQ(matches[0].visibleTextOffset, 15u);
@@ -97,14 +98,14 @@ TEST(InBookSearchTest, SkipsHeadStyleAndDecodesEntitiesForVisibleOffset) {
 TEST(InBookSearchTest, MatchesOverlappingPrefixAndPreservesUtf8Boundaries) {
   const std::string html = "<p>Mississippi river</p>";
   std::vector<EpubSearchResult> matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(html, "issip", 0, "Ch 1", matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "issip", 0, matches));
   ASSERT_EQ(matches.size(), 1u);
   EXPECT_EQ(matches[0].visibleTextOffset, 4u);
 
   // Multi-byte UTF-8 characters (3-byte em-dashes) straddling the 24-byte leading/trailing context edges
   const std::string utf8Html = "<p>———————alpha———————</p>";
   std::vector<EpubSearchResult> utf8Matches;
-  ASSERT_TRUE(EpubSearch::searchHtml(utf8Html, "alpha", 0, "Ch 1", utf8Matches));
+  ASSERT_TRUE(EpubSearch::searchHtml(utf8Html, "alpha", 0, utf8Matches));
   ASSERT_EQ(utf8Matches.size(), 1u);
   EXPECT_EQ(utf8Matches[0].visibleTextOffset, 7u);
   EXPECT_TRUE(isValidUtf8(utf8Matches[0].preContext));
@@ -113,6 +114,101 @@ TEST(InBookSearchTest, MatchesOverlappingPrefixAndPreservesUtf8Boundaries) {
   // Respects maxResults even when a (maxResults + 1)-th match occurs inside trailing context
   const std::string manyHtml = "<p>cat cat cat.</p>";
   std::vector<EpubSearchResult> cappedMatches;
-  ASSERT_TRUE(EpubSearch::searchHtml(manyHtml, "cat", 0, "Ch 1", cappedMatches, 2));
+  ASSERT_TRUE(EpubSearch::searchHtml(manyHtml, "cat", 0, cappedMatches, 2));
   EXPECT_EQ(cappedMatches.size(), 2u);
+}
+
+TEST(InBookSearchTest, SearchesFromCurrentChapterAndOffsetWithWrapAround) {
+  const Epub epub(
+      {
+          "<p>alpha one. alpha two.</p>",
+          "<p>before alpha. at-page alpha. after alpha.</p>",
+          "<p>later alpha.</p>",
+      },
+      {"Chapter 1", "Chapter 2", ""});
+
+  // Start in spine 1 at visible offset 14 ("at-page alpha. after alpha."):
+  // Order should be:
+  // 1) spine 1 offset >= 14 ("at-page alpha", "after alpha")
+  // 2) spine 2 ("later alpha", fallback title "Section 3")
+  // 3) wrap to spine 0 ("alpha one", "alpha two")
+  // 4) earlier part of spine 1 ("before alpha")
+  EpubSearchOutput out;
+  ASSERT_TRUE(EpubSearch::search(epub, "alpha", out, /*startSpineIndex=*/1, /*startVisibleTextOffset=*/14));
+  EXPECT_FALSE(out.truncated);
+  ASSERT_EQ(out.results.size(), 6u);
+
+  EXPECT_EQ(out.results[0].spineIndex, 1);
+  EXPECT_EQ(out.results[0].visibleTextOffset, 22u);
+  EXPECT_EQ(out.chapterTitles[out.results[0].chapterTitleIndex], "Chapter 2");
+
+  EXPECT_EQ(out.results[1].spineIndex, 1);
+  EXPECT_EQ(out.results[1].visibleTextOffset, 35u);
+  EXPECT_EQ(out.chapterTitles[out.results[1].chapterTitleIndex], "Chapter 2");
+
+  EXPECT_EQ(out.results[2].spineIndex, 2);
+  EXPECT_EQ(out.results[2].visibleTextOffset, 6u);
+  EXPECT_EQ(out.chapterTitles[out.results[2].chapterTitleIndex], "Section 3");
+
+  EXPECT_EQ(out.results[3].spineIndex, 0);
+  EXPECT_EQ(out.results[3].visibleTextOffset, 0u);
+  EXPECT_EQ(out.chapterTitles[out.results[3].chapterTitleIndex], "Chapter 1");
+
+  EXPECT_EQ(out.results[4].spineIndex, 0);
+  EXPECT_EQ(out.results[4].visibleTextOffset, 11u);
+
+  EXPECT_EQ(out.results[5].spineIndex, 1);
+  EXPECT_EQ(out.results[5].visibleTextOffset, 7u);
+  EXPECT_EQ(out.chapterTitles[out.results[5].chapterTitleIndex], "Chapter 2");
+  // Deduplicated chapter titles: "Chapter 2", "Section 3", "Chapter 1"
+  EXPECT_EQ(out.chapterTitles.size(), 3u);
+}
+
+TEST(InBookSearchTest, HighOccurrenceWordPrioritizesCurrentChapterAndReportsTruncation) {
+  std::string ch0 = "<p>";
+  for (int i = 0; i < 40; ++i) ch0 += "word ";
+  ch0 += "</p>";
+
+  const Epub epub(
+      {
+          ch0,
+          "<p>early word. target word here.</p>",
+          "<p>next chapter word.</p>",
+      },
+      {"Prologue", "Chapter 20", "Chapter 21"});
+
+  // Even when Prologue has 40 occurrences and maxResults is 5, searching from Chapter 20
+  // at offset 12 surfaces Chapter 20 + Chapter 21 first before wrapping into Prologue.
+  EpubSearchOutput out;
+  ASSERT_TRUE(EpubSearch::search(epub, "word", out, /*startSpineIndex=*/1, /*startVisibleTextOffset=*/12,
+                                 /*maxResults=*/5));
+  EXPECT_TRUE(out.truncated);
+  ASSERT_EQ(out.results.size(), 5u);
+  EXPECT_EQ(out.results[0].spineIndex, 1);
+  EXPECT_EQ(out.results[0].visibleTextOffset, 19u);
+  EXPECT_EQ(out.results[1].spineIndex, 2);
+  EXPECT_EQ(out.results[2].spineIndex, 0);
+  EXPECT_EQ(out.results[3].spineIndex, 0);
+  EXPECT_EQ(out.results[4].spineIndex, 0);
+
+  // When a single chapter contains fewer matches than maxResults (or exact matches at EOF),
+  // truncated is false; when a single chapter stops mid-stream after hitting maxResults, truncated is true.
+  const Epub exactEpub({"<p>rare one. rare two</p>"}, {"Only Chapter"});
+  EpubSearchOutput exactOut;
+  ASSERT_TRUE(EpubSearch::search(exactEpub, "rare", exactOut, 0, 0, /*maxResults=*/2));
+  ASSERT_EQ(exactOut.results.size(), 2u);
+  EXPECT_FALSE(exactOut.truncated);
+
+  const Epub midStreamStopEpub({"<p>rare one. rare two. much more chapter text following.</p>"}, {"Only Chapter"});
+  EpubSearchOutput midStopOut;
+  ASSERT_TRUE(EpubSearch::search(midStreamStopEpub, "rare", midStopOut, 0, 0, /*maxResults=*/2));
+  ASSERT_EQ(midStopOut.results.size(), 2u);
+  EXPECT_TRUE(midStopOut.truncated);
+
+  // Match #maxResults+1 completing on the exact last byte while match #maxResults is still collectingTrailing.
+  const Epub exactBoundaryOverflowEpub({"cat cat cat"}, {"Only Chapter"});
+  EpubSearchOutput boundaryOut;
+  ASSERT_TRUE(EpubSearch::search(exactBoundaryOverflowEpub, "cat", boundaryOut, 0, 0, /*maxResults=*/2));
+  ASSERT_EQ(boundaryOut.results.size(), 2u);
+  EXPECT_TRUE(boundaryOut.truncated);
 }

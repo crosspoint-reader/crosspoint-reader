@@ -33,9 +33,10 @@ bool CatalogActivity::wifiConnected() {
   return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
 }
 
-void CatalogActivity::fail(const StrId message) {
+void CatalogActivity::fail(const StrId message, const std::string& detail) {
   state = State::ERROR;
-  errorMessage = I18N.get(message);
+  // One assignment: a render may read errorMessage once the state is ERROR.
+  errorMessage = detail.empty() ? std::string(I18N.get(message)) : std::string(I18N.get(message)) + " (" + detail + ")";
   requestUpdate();
 }
 
@@ -175,6 +176,7 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
                                                             const std::vector<HttpDownloader::Header>& headers,
                                                             const std::string* postBody, const char* postContentType) {
   downloadProgress = downloadTotal = 0;
+  lastDownloadStatus = 0;
   lastRenderedPercent = -1;
   lastProgressUpdateMs = 0;
   // Rebuildable SD-font caches can hold tens of KB the TLS session needs for
@@ -192,23 +194,50 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
         url, *postBody, postContentType ? postContentType : "application/octet-stream", dest,
         [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload);
   }
-  return HttpDownloader::downloadToFile(
+  const auto result = HttpDownloader::downloadToFile(
       url, dest, [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload,
       user, password, headers);
+  // lastStatus() is only fresh when this request reached the server.
+  if (result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED) {
+    lastDownloadStatus = HttpDownloader::lastStatus();
+  }
+  return result;
 }
 
-void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result) {
+void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result, const std::string& detail) {
   if (result == HttpDownloader::ABORTED && goHomeAfterCancel) {
     onGoHome();
   } else if (result == HttpDownloader::OK || result == HttpDownloader::ABORTED) {
     downloadFinished(result == HttpDownloader::ABORTED);
   } else {
-    LOG_ERR("CAT", "Download failed: %d", static_cast<int>(result));
-    fail(StrId::STR_DOWNLOAD_FAILED);
+    LOG_ERR("CAT", "Download failed: %d %s", static_cast<int>(result), detail.c_str());
+    fail(StrId::STR_DOWNLOAD_FAILED, detail);
   }
 }
 
+void CatalogActivity::render(RenderLock&& lock) {
+  const auto visit = state == State::DOWNLOADING ? activityManager.visit() : 0;
+  if (!visit || downloadVisit != visit) {
+    downloadVisit = 0;
+    UiListActivity::render(std::move(lock));
+    downloadVisit = visit;
+    return;
+  }
+
+  // The cancel button moves when a transfer switches from byte count to bar.
+  const auto margin = catalogContentMargin();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight() - margin.top - margin.bottom;
+  renderer.fillRect(0, margin.top, width, height, false);
+  renderUi();
+  renderer.displayWindow(0, margin.top, width, height);
+}
+
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
+  if (downloadVisit) {
+    screen.setContentMarginFromScreen(catalogContentMargin());
+    return;
+  }
   const bool search = state == State::BROWSING && hasSearch();
   catalogScreenHeader(screen, renderer, title,
                       search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},

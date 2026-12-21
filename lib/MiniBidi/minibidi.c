@@ -346,6 +346,9 @@ static ucschar shape_form(ucschar c, uchar form) {
     else
       return form < xshapeforms[k].forms ? xshapeforms[k].isolated + form : c;
   }
+  /* AE (U+06D5) has no Unicode presentation form; keep its base codepoint
+    when isolated and borrow Heh final (U+FEEA) when right-joined. */
+  if (c == 0x06D5 && form == SHAPE_FINAL) return 0xFEEA;
   return c;
 }
 
