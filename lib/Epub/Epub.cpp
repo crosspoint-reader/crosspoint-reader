@@ -30,6 +30,24 @@ namespace {
 std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
   return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
 }
+
+// Remembers a short write, so a source that reports it as a failure can be told apart from a real error.
+class StopTrackingSink final : public Print {
+ public:
+  explicit StopTrackingSink(Print& out) : out(out) {}
+
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    const size_t written = out.write(buffer, size);
+    if (written != size) stopped = true;
+    return written;
+  }
+
+  bool stopped = false;
+
+ private:
+  Print& out;
+};
 }  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
@@ -1211,8 +1229,9 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     return false;
   }
 
+  StopTrackingSink sink(out);
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::streamTxtToHtml(filepath, out);
+    return Txt::streamTxtToHtml(filepath, sink) || (allowEarlyStop && sink.stopped);
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);
@@ -1221,7 +1240,8 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     auto append = [](void* context, const uint8_t* data, size_t size) {
       return static_cast<Print*>(context)->write(data, size) == size;
     };
-    if (!decryptor->decryptToSink(path, append, &out)) {
+    if (!decryptor->decryptToSink(path, append, static_cast<Print*>(&sink))) {
+      if (allowEarlyStop && sink.stopped) return true;
       LOG_ERR("EBP", "content read failed for %s", path.c_str());
       return false;
     }
