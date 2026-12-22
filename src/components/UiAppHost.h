@@ -31,6 +31,16 @@ class UiAppHost {
 
   explicit UiAppHost(const GfxRenderer& renderer);
 
+  // Touch-only rows; the activity handles physical buttons. Out of line because
+  // the ListProps defaults cost about 500 bytes of flash at each inlined site.
+  static freeink::ui::ListProps makeListProps();
+
+  // For setContentMarginFromScreen(): content starts one verticalSpacing below
+  // the header and ends at the button hints. Full width assumes portrait, with
+  // hints at the bottom; the safe-area form follows the hints when rotated.
+  static freeink::ui::Insets fullWidthContentMargin();
+  static freeink::ui::Insets safeAreaContentMargin(const GfxRenderer& renderer);
+
   // Screen-entry reset: close the routing gate and rebind the shared theme
   // tokens (refreshed for the active UITheme + this target's fonts). Call from
   // onEnter/loadOnce before registering actions and the screen fn.

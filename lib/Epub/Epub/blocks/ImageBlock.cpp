@@ -1,5 +1,6 @@
 #include "ImageBlock.h"
 
+#include <Fnv1a.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <ImageOpsConfig.h>
@@ -71,14 +72,7 @@ constexpr size_t MAX_RENDER_IMAGE_FAILURES = 16;
 uint64_t failedImageHashes[MAX_RENDER_IMAGE_FAILURES];
 size_t failedImageCount = 0;
 
-uint64_t imagePathHash(const std::string& path) {
-  uint64_t hash = 14695981039346656037ull;
-  for (const char c : path) {
-    hash ^= static_cast<uint8_t>(c);
-    hash *= 1099511628211ull;
-  }
-  return hash;
-}
+uint64_t imagePathHash(const std::string& path) { return fnv1a::hash64(path.data(), path.size()); }
 
 bool imageFailedThisRender(const std::string& path) {
   const uint64_t hash = imagePathHash(path);

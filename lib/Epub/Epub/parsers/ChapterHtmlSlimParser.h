@@ -14,6 +14,7 @@
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
 #include "Epub/ReaderRenderSpec.h"
+#include "Epub/VisibleTextUtils.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -230,10 +231,9 @@ class ChapterHtmlSlimParser {
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
-  bool insideBody = false;
   bool htmlEnded_ = false;
   bool syntheticCharacterData = false;
-  uint16_t nonVisibleTextDepth = 0;
+  VisibleTextUtils::Scope visibleTextScope;
 
   // Footnote link tracking
   bool insideFootnoteLink = false;

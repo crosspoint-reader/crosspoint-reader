@@ -1,9 +1,11 @@
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <Epub/converters/ImageDimsProbe.h>
+#include <Epub/parsers/AnchorTextOffset.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -2930,4 +2932,67 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
     const bool indic = std::strstr(word, "कि") != nullptr;
     EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
   }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, SpanFootnoteTargetsResolveToTheirPage) {
+  constexpr int NOTES = 40;
+  std::string html = "<html><head><title>Notes</title></head><body>";
+  for (int i = 0; i < NOTES; ++i) {
+    const auto n = std::to_string(i);
+    html +=
+        "<span id=\"id" + n + "\">\n  <div><p>NOTE" + n + "</p></div>\r\n  <p>caf\u00e9 &#233; &amp; text</p></span>\n";
+  }
+  html += "<span id=\"end\"/></body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "span-notes.xhtml").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 60;
+  std::vector<uint32_t> pageStarts;
+  std::vector<std::string> pageWords;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, const uint32_t offset) {
+    pageStarts.push_back(offset);
+    auto& words = pageWords.emplace_back(" ");
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      for (uint16_t i = 0; i < block.wordCount(); ++i) words += std::string(block.wordText(i)) + " ";
+    }
+  };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_GT(pageStarts.size(), 10u);
+  EXPECT_TRUE(parser.getAnchors().empty());
+  for (int i = 0; i < NOTES; ++i) {
+    const auto n = std::to_string(i);
+    const auto offset = findAnchorTextOffset(filepath, "id" + n);
+    ASSERT_TRUE(offset.has_value()) << n;
+    const size_t page = std::upper_bound(pageStarts.begin(), pageStarts.end(), *offset) - pageStarts.begin() - 1;
+    EXPECT_NE(pageWords[page].find(" NOTE" + n + " "), std::string::npos) << n << " -> page " << page;
+  }
+  EXPECT_FALSE(findAnchorTextOffset(filepath, "missing").has_value());
+  EXPECT_FALSE(findAnchorTextOffset(filepath, "end").has_value());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorBeforeByteOrderMarkResolvesToItsPage) {
+  const std::string html =
+      "<html><body><p>Before</p>"
+      "<p style=\"page-break-before:always\"><span id=\"fn\">&#xfeff;NOTE</span></p></body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "bom-note.xhtml").string();
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+  std::vector<uint32_t> pageStarts;
+  parser.completePageFn = [&](auto, auto, auto, const uint32_t offset) { pageStarts.push_back(offset); };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_EQ(pageStarts.size(), 2u);
+  const auto offset = findAnchorTextOffset(filepath, "fn");
+  ASSERT_TRUE(offset.has_value());
+  EXPECT_EQ(*offset, pageStarts[1]);
 }

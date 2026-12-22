@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <CoverToBmpConverter.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -54,6 +55,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     if (RecentBooksStore::isMissing(book)) {
       continue;
     }
+
+    // Keep the current file on its card; other recents follow Library eligibility.
+    if (!recentBooks.empty() && !library::isLibraryBookFile(book.path)) continue;
 
     recentBooks.push_back(book);
   }
@@ -171,7 +175,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     showLoadingOnce();
     if (isTextBook) {
       epub->setupCacheDir();
-      if (Txt::convertCoverImageToBmp(companionCover, thumbPath, height)) return;
+      if (CoverToBmpConverter::coverFileToBmpFile(companionCover, thumbPath, height)) return;
     } else if (epub->generateThumbBmpFromSource(height)) {
       return;
     }
@@ -230,10 +234,9 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           // so read the cover location straight from the EPUB.
           bool success =
               cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
-          if (!success) {
-            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
-            book.coverBmpPath = "";
-          }
+          // A cache moved from older firmware leaves the stored path stale.
+          book.coverBmpPath = success ? epub.getThumbBmpPath() : "";
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath);
           coverRendered = false;
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {

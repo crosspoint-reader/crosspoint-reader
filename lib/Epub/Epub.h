@@ -58,8 +58,12 @@ class Epub {
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
 
  public:
+  // Computes the cache key only; never creates or moves a cache folder.
+  // identityRead reports whether the size and date came from the book.
   static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                   const std::string& identitySourcePath);
+                                   const std::string& identitySourcePath, bool* identityRead = nullptr);
+  // Cache of the book now at filepath. Moves its path-only cache from older firmware to the new key.
+  static std::string findCachePath(const std::string& filepath, const std::string& cacheDir);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
@@ -84,6 +88,7 @@ class Epub {
   bool generateThumbBmpFromSource(int height);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
+  // allowEarlyStop: a short write from `out` means it has what it needs, and counts as success.
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize,
                                 bool allowEarlyStop = false) const;
   // Extract an item to a file on SD. On failure the partial file is removed.

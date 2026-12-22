@@ -314,13 +314,13 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
   // Smooths block boundaries that would otherwise create visible banding
   // on progressive JPEG DC-only decode (1/8 resolution upscaled to target).
   if (fineScaleFPX > FP_ONE && fineScaleFPY > FP_ONE) {
-    // Pre-compute safe X range where lx0 and lx0+1 are both in [0, validW-1].
-    // Only the left/right edge pixels (typically 0-2 and 1-8 respectively) need clamping.
-    int safeXStart = (int)(((int64_t)blockX * fineScaleFPX + FP_MASK) >> FP_SHIFT);
-    int safeXEnd = (int)((int64_t)(blockX + validW - 1) * fineScaleFPX >> FP_SHIFT);
-    if (safeXStart < dstXStart) safeXStart = dstXStart;
-    if (safeXEnd > dstXEnd) safeXEnd = dstXEnd;
-    if (safeXStart > safeXEnd) safeXEnd = safeXStart;
+    // The rounded forward and inverse scales aren't exact reciprocals. Use the
+    // sampler's inverse scale to keep both interior taps inside this block.
+    const auto sourceX = [&](int x) { return (int64_t{x} * invScaleFPX) >> FP_SHIFT; };
+    int safeXStart = dstXStart;
+    int safeXEnd = dstXEnd;
+    while (safeXStart < safeXEnd && sourceX(safeXStart) < blockX) ++safeXStart;
+    while (safeXEnd > safeXStart && sourceX(safeXEnd - 1) >= srcXEnd - 1) --safeXEnd;
 
     for (int dstY = dstYStart; dstY < dstYEnd; dstY++) {
       const int outY = cfgY + dstY;
@@ -335,6 +335,7 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       int ly0 = (srcFyFP >> FP_SHIFT) - blockY;
       int ly1 = ly0 + 1;
       if (ly0 < 0) ly0 = 0;
+      if (ly1 < 0) ly1 = 0;
       if (ly0 >= blockH) ly0 = blockH - 1;
       if (ly1 >= blockH) ly1 = blockH - 1;
 
