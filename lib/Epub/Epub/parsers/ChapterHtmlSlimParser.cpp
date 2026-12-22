@@ -2355,6 +2355,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
       self->currentCssStyle = cssStyle;
       auto blockStyle = userAlignmentBlockStyle;
+      if (self->insideTableCell) blockStyle.proseAlignment = CssTextAlign::None;
       self->applyBlockFontScale(blockStyle, cssStyle, name);
       self->openBoxScope(blockStyle, cssStyle);
       const auto accumulated =

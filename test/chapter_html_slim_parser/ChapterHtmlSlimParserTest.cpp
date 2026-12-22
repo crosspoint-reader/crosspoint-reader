@@ -1682,6 +1682,29 @@ TEST_F(ChapterTableBorderTest, UnborderedTableKeepsRowRule) {
   EXPECT_EQ(elementsWithTag(TAG_PageHorizontalRule).size(), 1u);
 }
 
+TEST_F(ChapterTableBorderTest, PreferJustifyKeepsPlainAndParagraphWrappedCellsLeftAligned) {
+  parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::PreferJustify);
+  open("table", nullptr);
+  open("tr", nullptr);
+  open("td", nullptr);
+  text("Cell text");
+  const auto plain = parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment();
+  EXPECT_EQ(plain, CssTextAlign::Left);
+  close("td");
+  open("td", nullptr);
+  open("p", nullptr);
+  text("Cell text");
+  EXPECT_EQ(parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment(), plain);
+  close("p");
+  close("td");
+  close("tr");
+  close("table");
+
+  open("p", nullptr);
+  EXPECT_EQ(parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment(), CssTextAlign::Justify);
+  close("p");
+}
+
 TEST_F(ChapterTableBorderTest, RichCellsPreserveParagraphStylesAndFollowingFlow) {
   parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::None);  // Book's Style honors CSS alignment.
   const size_t initialDepth = parser.blockStyleStack.size();
