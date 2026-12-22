@@ -28,10 +28,8 @@ struct ScriptInfo {
   bool spaceless;   // words are written without spaces between them (lines break between syllables)
 
   constexpr bool contains(const uint32_t cp) const {
-    for (const CodepointRange& b : blocks) {
-      if (b.last != 0 && cp >= b.first && cp <= b.last) return true;
-    }
-    return false;
+    return std::any_of(std::begin(blocks), std::end(blocks),
+                       [cp](const CodepointRange& b) { return b.last != 0 && cp >= b.first && cp <= b.last; });
   }
 };
 

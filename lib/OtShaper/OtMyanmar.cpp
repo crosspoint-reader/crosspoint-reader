@@ -43,7 +43,7 @@ void reorderConsonantSyllable(Buffer& buffer, const unsigned start, const unsign
   uint8_t pos = ipos::AFTER_MAIN;
   for (; i < end; i++) {
     const uint8_t c = info[i].category;
-    if (c == mcat::MR) {  // pre-base medial Ra
+    if (c == mcat::MedialRa) {  // pre-base medial Ra
       info[i].position = ipos::PRE_C;
     } else if (c == mcat::VPre) {  // left matra
       info[i].position = ipos::PRE_M;
