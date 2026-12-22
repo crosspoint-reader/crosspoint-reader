@@ -609,7 +609,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
     if (status == WL_NO_SSID_AVAIL) {
       connectionError = tr(STR_ERROR_NETWORK_NOT_FOUND);
     } else if (isAuthFailureReason(reason)) {
-      connectionError = std::string(tr(STR_ERROR_MSG)) + " Authentication failed";
+      connectionError = std::string(tr(STR_ERROR_MSG)) + " " + tr(STR_AUTH_FAILED);
     }
     if (autoConnecting) {
       handleAutoConnectFailure();
@@ -629,7 +629,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
                                : 0;
     g_wifiAttemptActive.store(false, std::memory_order_release);
     WiFi.disconnect();
-    connectionError = isAuthFailureReason(reason) ? std::string(tr(STR_ERROR_MSG)) + " Authentication failed"
+    connectionError = isAuthFailureReason(reason) ? std::string(tr(STR_ERROR_MSG)) + " " + tr(STR_AUTH_FAILED)
                                                   : std::string(tr(STR_ERROR_CONNECTION_TIMEOUT));
     if (autoConnecting) {
       handleAutoConnectFailure();

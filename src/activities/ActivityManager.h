@@ -67,6 +67,13 @@ class ActivityManager {
   // This variable must only be set by the main loop, to avoid race conditions
   std::atomic<bool> requestedUpdate{false};
 
+  // Tracks submitted render notifications vs. the latest count covered by a
+  // completed render pass so drainPendingRenders() closes the gap between
+  // clearing requestedUpdate and renderTaskLoop() acquiring RenderLock.
+  std::atomic<uint32_t> submittedRenderCount{0};
+  std::atomic<uint32_t> completedRenderCount{0};
+  void notifyRenderTask();
+
   // Counts screen changes, so the Bluetooth page turner can tell one visit of a book from the next.
   // Written by the main loop under RenderLock; the render task captures it under that lock.
   uint32_t screenVisit = 0;

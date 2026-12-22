@@ -77,9 +77,18 @@ void ActivityManager::renderTaskTrampoline(void* param) {
   self->renderTaskLoop();
 }
 
+void ActivityManager::notifyRenderTask() {
+  if (!renderTaskHandle) {
+    return;
+  }
+  submittedRenderCount.fetch_add(1, std::memory_order_release);
+  xTaskNotify(renderTaskHandle, 1, eIncrement);
+}
+
 void ActivityManager::renderTaskLoop() {
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    const uint32_t targetRenderCount = submittedRenderCount.load(std::memory_order_acquire);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
@@ -92,6 +101,7 @@ void ActivityManager::renderTaskLoop() {
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
+    completedRenderCount.store(targetRenderCount, std::memory_order_release);
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&activityManagerSpinlock);
@@ -122,8 +132,8 @@ void ActivityManager::loop() {
     // An exclusive-storage activity must restart rather than navigate away:
     // processing a pending action here could re-enable filesystem users while
     // the USB host still owns the raw SD card.
-    if (requestedUpdate.exchange(false) && renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
+    if (requestedUpdate.exchange(false)) {
+      notifyRenderTask();
     }
     return;
   }
@@ -261,9 +271,7 @@ void ActivityManager::loop() {
   if (requestedUpdate.exchange(false)) {
     // Using direct notification to signal the render task to update
     // Increment counter so multiple rapid calls won't be lost
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    notifyRenderTask();
   }
 }
 
@@ -500,9 +508,7 @@ void ActivityManager::prepareForSleep() {
 
 void ActivityManager::requestUpdate(bool immediate) {
   if (immediate) {
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    notifyRenderTask();
   } else {
     // Deferring the update until current loop is finished
     // This is to avoid multiple updates being requested in the same loop
@@ -535,15 +541,17 @@ void ActivityManager::requestUpdateAndWait() {
   // Cannot call while holding RenderLock or it will cause a deadlock
   assert(!holdingRenderLock && "Cannot call requestUpdateAndWait() while holding RenderLock");
 
-  xTaskNotify(renderTaskHandle, 1, eIncrement);
+  notifyRenderTask();
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
 void ActivityManager::drainPendingRenders(int maxPasses) {
   for (int i = 0; i < maxPasses; ++i) {
     const bool pending = requestedUpdate.exchange(false, std::memory_order_acq_rel);
+    const bool queued = static_cast<int32_t>(submittedRenderCount.load(std::memory_order_acquire) -
+                                             completedRenderCount.load(std::memory_order_acquire)) > 0;
     const bool busy = RenderLock::peek();
-    if (!pending && !busy) break;
+    if (!pending && !queued && !busy) break;
     requestUpdateAndWait();
   }
 }
