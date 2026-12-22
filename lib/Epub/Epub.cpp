@@ -1,6 +1,7 @@
 #include "Epub.h"
 
 #include <BitmapHelpers.h>
+#include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
@@ -365,7 +366,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
   }
   if (dedupEntries) {
     for (size_t i = 0; i < cssFiles.size(); i++) {
-      dedupEntries[i].pathHash = ZipFile::fnvHash64(cssFiles[i].data(), cssFiles[i].size());
+      dedupEntries[i].pathHash = fnv1a::hash64(cssFiles[i].data(), cssFiles[i].size());
       dedupEntries[i].cssIndex = i;
     }
     std::sort(dedupEntries.get(), dedupEntries.get() + cssFiles.size(),
@@ -376,7 +377,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
         return;
       }
 
-      const uint64_t pathHash = ZipFile::fnvHash64(entryPath.data(), entryPath.size());
+      const uint64_t pathHash = fnv1a::hash64(entryPath.data(), entryPath.size());
       auto* match = std::lower_bound(
           dedupEntries.get(), dedupEntries.get() + cssFiles.size(), pathHash,
           [](const CssDedupEntry& candidate, const uint64_t hash) { return candidate.pathHash < hash; });

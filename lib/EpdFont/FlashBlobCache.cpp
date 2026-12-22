@@ -9,13 +9,12 @@
 
 #if CROSSPOINT_FLASH_BLOBS
 
+#include <Fnv1a.h>
 #include <Logging.h>
 
 #include <cstring>
 #include <memory>
 #include <new>
-
-#include "Fnv1a.h"
 
 // Partition access. The device build maps these onto esp_partition; a host
 // test can supply its own by defining FLASH_BLOB_CACHE_EXTERNAL_BACKEND.

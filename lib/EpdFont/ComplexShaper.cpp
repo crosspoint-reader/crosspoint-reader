@@ -1,6 +1,7 @@
 #include "ComplexShaper.h"
 
 #include <Arduino.h>
+#include <Fnv1a.h>
 #include <FontAlloc.h>
 #include <Logging.h>
 #include <OtShaper.h>
@@ -12,7 +13,6 @@
 #include <new>
 #include <vector>
 
-#include "Fnv1a.h"
 #include "ShapingTokens.h"
 
 namespace {

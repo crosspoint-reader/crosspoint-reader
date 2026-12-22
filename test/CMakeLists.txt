@@ -32,6 +32,7 @@ add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
+  ${REPO_ROOT}/lib/Fnv1a
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -58,6 +59,7 @@ add_subdirectory(opds_filename)
 add_subdirectory(url_utils)
 add_subdirectory(opds_feed_error)
 add_subdirectory(html_to_plain_text)
+add_subdirectory(fnv1a)
 add_subdirectory(library_text)
 add_subdirectory(library_format)
 add_subdirectory(library_index_file)
