@@ -37,7 +37,8 @@ class GfxRenderer {
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
   enum class DitherMode { Replace, PreserveInk };
 
-  // Logical screen orientation from the perspective of callers
+  // Logical screen orientation from the perspective of callers, named by device rotation.
+  // CrossPointSettings::ORIENTATION names text rotation; see ReaderUtils::applyOrientation.
   enum Orientation {
     Portrait,                  // 480x800 logical coordinates (current default)
     LandscapeClockwise,        // 800x480 logical coordinates, rotated 180° (swap top/bottom)
