@@ -46,21 +46,6 @@ bool Xtc::load() {
   return true;
 }
 
-bool Xtc::clearCache() const {
-  if (!Storage.exists(cachePath.c_str())) {
-    LOG_DBG("XTC", "Cache does not exist, no action needed");
-    return true;
-  }
-
-  if (!Storage.removeDir(cachePath.c_str())) {
-    LOG_ERR("XTC", "Failed to clear cache");
-    return false;
-  }
-
-  LOG_DBG("XTC", "Cache cleared successfully");
-  return true;
-}
-
 void Xtc::setupCacheDir() const {
   if (Storage.exists(cachePath.c_str())) {
     return;
