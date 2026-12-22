@@ -1,8 +1,8 @@
+#include <CoverToBmpConverter.h>
 #include <GifToBmpConverter.h>
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <PngToBmpConverter.h>
-#include <Txt.h>
 #include <gtest/gtest.h>
 
 #include <string>
@@ -68,7 +68,7 @@ bool GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(HalFile&, Print& out, int
 
 TEST_P(CoverImageTest, PublishesOnlyTheFinishedFile) {
   fake::files[TEMP] = "left by an interrupted run";
-  ASSERT_TRUE(Txt::convertCoverImageToBmp(source, BMP, 0, true, true));
+  ASSERT_TRUE(CoverToBmpConverter::coverFileToBmpFile(source, BMP, 0, true, true));
   EXPECT_EQ(request, coverRequest(GetParam(), true, true));
   EXPECT_FALSE(finalNameDuringConversion);
   EXPECT_EQ(fake::files[BMP], "done");
@@ -77,13 +77,13 @@ TEST_P(CoverImageTest, PublishesOnlyTheFinishedFile) {
 }
 
 TEST_P(CoverImageTest, ThumbnailUsesThreeFifthsWidth) {
-  ASSERT_TRUE(Txt::convertCoverImageToBmp(source, BMP, 226));
+  ASSERT_TRUE(CoverToBmpConverter::coverFileToBmpFile(source, BMP, 226));
   EXPECT_EQ(request, thumbRequest(GetParam(), 135, 226));
 }
 
 TEST_P(CoverImageTest, FailureLeavesNoOutput) {
   const auto expectNoOutput = [&](const char* reason) {
-    EXPECT_FALSE(Txt::convertCoverImageToBmp(source, BMP)) << reason;
+    EXPECT_FALSE(CoverToBmpConverter::coverFileToBmpFile(source, BMP)) << reason;
     EXPECT_EQ(fake::files.size(), 1u) << reason;
     EXPECT_TRUE(Storage.exists(source.c_str())) << reason;
   };
@@ -108,11 +108,11 @@ TEST(CoverImage, CopiesBmpThroughTheTemporaryFile) {
   fake::files["/books/cover.bmp"] = std::string(300, 'x');
 
   fake::writeLimit = 200;
-  EXPECT_FALSE(Txt::convertCoverImageToBmp("/books/cover.bmp", BMP));
+  EXPECT_FALSE(CoverToBmpConverter::coverFileToBmpFile("/books/cover.bmp", BMP));
   EXPECT_EQ(fake::files.size(), 1u);
 
   fake::writeLimit = SIZE_MAX;
-  EXPECT_TRUE(Txt::convertCoverImageToBmp("/books/cover.bmp", BMP));
+  EXPECT_TRUE(CoverToBmpConverter::coverFileToBmpFile("/books/cover.bmp", BMP));
   EXPECT_EQ(fake::files[BMP], std::string(300, 'x'));
   EXPECT_FALSE(Storage.exists(TEMP.c_str()));
 }

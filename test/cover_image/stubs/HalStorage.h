@@ -25,8 +25,6 @@ class HalFile : public Print {
   HalFile() = default;
   HalFile(std::string* bytes, bool writing) : bytes(bytes), writing(writing) {}
   explicit operator bool() const { return bytes != nullptr; }
-  size_t size() const { return bytes ? bytes->size() : 0; }
-  int available() const { return static_cast<int>(size() - pos); }
   int read(void* out, size_t count) {
     count = std::min(count, bytes->size() - pos);
     std::memcpy(out, bytes->data() + pos, count);
@@ -53,8 +51,6 @@ class HalStorage {
     return instance;
   }
   bool exists(const char* path) const { return fake::files.count(path) != 0; }
-  bool mkdir(const char*) { return true; }
-  bool removeDir(const char*) { return true; }
   bool remove(const char* path) { return fake::files.erase(path) != 0; }
   bool rename(const char* from, const char* to) {
     if (fake::failRename || !exists(from) || exists(to)) return false;
@@ -75,5 +71,3 @@ class HalStorage {
 };
 
 #define Storage HalStorage::getInstance()
-
-inline uint32_t millis() { return 0; }

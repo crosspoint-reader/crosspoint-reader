@@ -1,6 +1,7 @@
 #include "Epub.h"
 
 #include <BitmapHelpers.h>
+#include <CoverToBmpConverter.h>
 #include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
@@ -907,7 +908,8 @@ bool generateBmpFromCover(const Epub& epub, const std::string& href, const char*
                                                           : epub.extractItemToFile(href, imagePath);
   if (!extracted) return false;
 
-  const bool success = Txt::convertCoverImageToBmp(imagePath, bmpPath, thumbHeight, cropped, originalThresholds);
+  const bool success =
+      CoverToBmpConverter::coverFileToBmpFile(imagePath, bmpPath, thumbHeight, cropped, originalThresholds);
   removeCoverTemporaryFile(imagePath);
   LOG_DBG("EBP", "Generated %s, success: %s", bmpPath.c_str(), success ? "yes" : "no");
   return success;
@@ -932,8 +934,8 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped,
-                                       originalThresholds);
+    return CoverToBmpConverter::coverFileToBmpFile(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0,
+                                                   cropped, originalThresholds);
   }
 
   if (const char* tempName = coverTempName(coverImageHref)) {
@@ -1006,7 +1008,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
+    return CoverToBmpConverter::coverFileToBmpFile(coverImageHref, getThumbBmpPath(height), height);
   }
 
   if (const char* tempName = coverTempName(coverImageHref)) {
