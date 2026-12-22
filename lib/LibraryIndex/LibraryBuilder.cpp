@@ -189,11 +189,7 @@ void clearLibraryIndexDirty() {
 }
 
 bool isHiddenOrSidecar(const std::string_view name) {
-  if (!name.empty() && name.front() == '.') return true;
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (name == item) return true;
-  }
-  return false;
+  return (!name.empty() && name.front() == '.') || FsHelpers::isHiddenItem(name);
 }
 
 std::string_view normalizeLibraryRootAliases(std::string_view path) {

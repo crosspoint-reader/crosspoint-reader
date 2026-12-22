@@ -166,35 +166,9 @@ void closeIdleWsClients(WebSocketsServer& ws) {
   }
 }
 
-String normalizeWebPath(const String& inputPath) {
-  if (inputPath.isEmpty() || inputPath == "/") {
-    return "/";
-  }
-  std::string normalized = FsHelpers::normalisePath(inputPath.c_str());
-  String result = normalized.c_str();
-  if (result.isEmpty()) {
-    return "/";
-  }
-  if (!result.startsWith("/")) {
-    result = "/" + result;
-  }
-  if (result.length() > 1 && result.endsWith("/")) {
-    result = result.substring(0, result.length() - 1);
-  }
-  return result;
-}
+using FsHelpers::normalizeWebPath;
 
-bool isProtectedItemName(const String& name) {
-  if (name.startsWith(".")) {
-    return true;
-  }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (name.equals(item)) {
-      return true;
-    }
-  }
-  return false;
-}
+bool isProtectedItemName(const String& name) { return protectedpaths::isProtectedName(name.c_str()); }
 
 // Collects a streamed reply into ~1 KB chunks. Each sendContent() is three
 // socket writes; hundreds of tiny writes fill lwIP's send queue (errno 11) and
@@ -805,18 +779,7 @@ void CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     file.getName(name, sizeof(name));
     auto fileName = String(name);
 
-    // Skip hidden items (starting with ".")
-    bool shouldHide = !SETTINGS.showHiddenFiles && fileName.startsWith(".");
-
-    // Check against explicitly hidden items list
-    if (!shouldHide) {
-      for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-        if (fileName.equals(item)) {
-          shouldHide = true;
-          break;
-        }
-      }
-    }
+    const bool shouldHide = (!SETTINGS.showHiddenFiles && fileName.startsWith(".")) || FsHelpers::isHiddenItem(name);
 
     if (!shouldHide) {
       FileInfo info;
@@ -923,15 +886,9 @@ void CrossPointWebServer::handleDownload() const {
   }
 
   const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
-  if (itemName.startsWith(".") || protectedpaths::isSensitivePath(itemPath.c_str())) {
+  if (isProtectedItemName(itemName) || protectedpaths::isSensitivePath(itemPath.c_str())) {
     server->send(403, "text/plain", "Cannot access system files");
     return;
-  }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (itemName.equals(item)) {
-      server->send(403, "text/plain", "Cannot access protected items");
-      return;
-    }
   }
 
   if (!Storage.exists(itemPath.c_str())) {
@@ -1512,22 +1469,9 @@ void CrossPointWebServer::handleDelete() const {
     // Security check: prevent deletion of protected items
     const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
 
-    // Credential stores are protected. Hidden (dot-named) items can be deleted.
-    if (protectedpaths::isSensitivePath(itemPath.c_str())) {
-      failedItems += itemPath + " (protected file); ";
-      allSuccess = false;
-      continue;
-    }
-
-    // Check against explicitly protected items
-    bool isProtected = false;
-    for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-      if (itemName.equals(item)) {
-        isProtected = true;
-        break;
-      }
-    }
-    if (isProtected) {
+    // Credential stores and system folders are protected. Hidden (dot-named) items can be deleted.
+    if (protectedpaths::isSensitivePath(itemPath.c_str()) ||
+        FsHelpers::isHiddenItem(protectedpaths::openedName(itemName.c_str()))) {
       failedItems += itemPath + " (protected file); ";
       allSuccess = false;
       continue;
