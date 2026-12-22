@@ -29,6 +29,27 @@ namespace {
 std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
   return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
 }
+
+// The TXT/MD converter always runs to the end and reports a short write as an error. After an allowed
+// early stop, this drops the rest instead.
+class EarlyStopSink final : public Print {
+ public:
+  EarlyStopSink(Print& out, const bool allowEarlyStop) : out(out), allowEarlyStop(allowEarlyStop) {}
+
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    if (stopped) return size;
+    const size_t written = out.write(buffer, size);
+    if (written == size || !allowEarlyStop) return written;
+    stopped = true;
+    return size;
+  }
+
+ private:
+  Print& out;
+  const bool allowEarlyStop;
+  bool stopped = false;
+};
 }  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
@@ -1079,16 +1100,24 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::streamTxtToHtml(filepath, out);
+    EarlyStopSink sink(out, allowEarlyStop);
+    return Txt::streamTxtToHtml(filepath, sink);
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);
 
   if (decryptor && decryptor->isEncrypted(path)) {
+    struct PrintSink {
+      Print& out;
+      bool stopped;
+    } state{out, false};
     auto append = [](void* context, const uint8_t* data, size_t size) {
-      return static_cast<Print*>(context)->write(data, size) == size;
+      auto* target = static_cast<PrintSink*>(context);
+      target->stopped = target->out.write(data, size) != size;
+      return !target->stopped;
     };
-    if (!decryptor->decryptToSink(path, append, &out)) {
+    if (!decryptor->decryptToSink(path, append, &state)) {
+      if (allowEarlyStop && state.stopped) return true;
       LOG_ERR("EBP", "content read failed for %s", path.c_str());
       return false;
     }
