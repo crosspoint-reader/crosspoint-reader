@@ -94,7 +94,8 @@ namespace {
 // v79: Keep closing punctuation attached after explicit hyphens and em dashes.
 // v80: Small caps measure with a smaller font size when one exists.
 // v81: Support final shaping of Arabic ae (U+06D5)
-constexpr uint8_t SECTION_FILE_VERSION = 81;
+// v82: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
+constexpr uint8_t SECTION_FILE_VERSION = 82;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -558,7 +559,8 @@ std::optional<uint16_t> Section::findUnindexedAnchor(const std::string& anchor) 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
   if (!build_ || !build_->parser) return std::nullopt;
   for (const auto& [key, page] : build_->parser->getAnchors()) {
-    if (key == anchor) return page;
+    // Wait until the anchor's page is emitted so page-break carry-over has finalized its index.
+    if (key == anchor && page < builtPageCount_) return page;
   }
   return std::nullopt;
 }

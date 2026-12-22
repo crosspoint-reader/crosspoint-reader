@@ -2996,3 +2996,183 @@ TEST_F(ChapterHtmlSlimParserTest, AnchorBeforeByteOrderMarkResolvesToItsPage) {
   ASSERT_TRUE(offset.has_value());
   EXPECT_EQ(*offset, pageStarts[1]);
 }
+
+namespace {
+
+std::vector<std::string> parseHtmlToPageWords(ChapterHtmlSlimParser& parser, std::string& filepath,
+                                              const std::string& html, const uint16_t width, const uint16_t height) {
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "anchors.xhtml").string();
+  HalFile file;
+  EXPECT_TRUE(file.open(filepath.c_str(), "wb"));
+  EXPECT_EQ(file.write(html.data(), html.size()), html.size());
+  file.close();
+
+  parser.viewportWidth = width;
+  parser.viewportHeight = height;
+  std::vector<std::string> pageWords;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+    auto& words = pageWords.emplace_back(" ");
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      for (uint16_t i = 0; i < block.wordCount(); ++i) words += std::string(block.wordText(i)) + " ";
+    }
+  };
+  EXPECT_TRUE(parser.parseAndBuildPages());
+  return pageWords;
+}
+
+std::optional<uint16_t> findRecordedAnchor(const ChapterHtmlSlimParser& parser, const std::string& id) {
+  for (const auto& [key, page] : parser.getAnchors()) {
+    if (key == id) return page;
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+TEST_F(ChapterHtmlSlimParserTest, InlineFootnoteAnchorsInMultiPageParagraphResolveToExactPage) {
+  std::string body = "<p>Intro <a id=\"ref0\" href=\"#fn0\">[0]</a> ";
+  for (int i = 0; i < 30; ++i) body += "word" + std::to_string(i) + " ";
+  body += "<a id=\"ref1\" href=\"#fn1\">[1]</a> ";
+  for (int i = 30; i < 60; ++i) body += "word" + std::to_string(i) + " ";
+  body += "<a id=\"ref2\" href=\"#fn2\">[2]</a> tail.</p>";
+
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, "<html><body>" + body + "</body></html>", 160, 60);
+  ASSERT_GE(pageWords.size(), 3u);
+  for (int n = 0; n < 3; ++n) {
+    const auto recorded = findRecordedAnchor(parser, "ref" + std::to_string(n));
+    ASSERT_TRUE(recorded.has_value());
+    ASSERT_LT(*recorded, pageWords.size());
+    EXPECT_NE(pageWords[*recorded].find(" [" + std::to_string(n) + "] "), std::string::npos);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, BlockAnchorPushedToNextPageAndCarriedHeadingResolveToActualPage) {
+  const std::string html =
+      "<html><body>"
+      "<p>Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</p>"
+      "<h2 id=\"carried-h2\">Heading</h2>"
+      "<p id=\"pushed-p\">Body one two three four five six seven eight</p>"
+      "<p id=\"forced-p\" style=\"page-break-before:always\">Forced page text</p>"
+      "</body></html>";
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 160, 72);
+  ASSERT_GE(pageWords.size(), 3u);
+
+  const auto h2Page = findRecordedAnchor(parser, "carried-h2");
+  const auto pushedPage = findRecordedAnchor(parser, "pushed-p");
+  const auto forcedPage = findRecordedAnchor(parser, "forced-p");
+  ASSERT_TRUE(h2Page && pushedPage && forcedPage);
+  ASSERT_LT(*h2Page, pageWords.size());
+  ASSERT_LT(*pushedPage, pageWords.size());
+  ASSERT_LT(*forcedPage, pageWords.size());
+  EXPECT_GT(*h2Page, 0u);
+  EXPECT_EQ(*pushedPage, *h2Page);
+  EXPECT_GT(*forcedPage, *pushedPage);
+  EXPECT_NE(pageWords[*h2Page].find(" Heading "), std::string::npos);
+  EXPECT_NE(pageWords[*pushedPage].find(" Body "), std::string::npos);
+  EXPECT_NE(pageWords[*forcedPage].find(" Forced "), std::string::npos);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, BareBodyTocAnchorDoesNotEmitTrailingBlankPage) {
+  parser.tocAnchors = {"chapter"};
+  const auto pageWords =
+      parseHtmlToPageWords(parser, filepath, "<html><body id=\"chapter\">Chapter text</body></html>", 160, 60);
+  ASSERT_EQ(pageWords.size(), 1u);
+  EXPECT_NE(pageWords[0].find(" Chapter "), std::string::npos);
+  EXPECT_EQ(findRecordedAnchor(parser, "chapter"), std::optional<uint16_t>(0));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, InlineTocAnchorWithSiblingIdStaysOnItsContentPage) {
+  parser.tocAnchors = {"target"};
+  const auto pageWords = parseHtmlToPageWords(
+      parser, filepath, "<html><body><p><a id=\"target\">MARK</a> chapter <a id=\"note\">note</a></p></body></html>",
+      160, 60);
+  ASSERT_EQ(pageWords.size(), 1u);
+  EXPECT_NE(pageWords[0].find(" MARK "), std::string::npos);
+  EXPECT_EQ(findRecordedAnchor(parser, "target"), std::optional<uint16_t>(0));
+  EXPECT_EQ(findRecordedAnchor(parser, "note"), std::optional<uint16_t>(0));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TerminalEmptyInlineTocAnchorDoesNotEmitTrailingBlankPage) {
+  parser.tocAnchors = {"target"};
+  const auto pageWords =
+      parseHtmlToPageWords(parser, filepath, "<html><body><p>Text</p><a id=\"target\"/></body></html>", 160, 60);
+  ASSERT_EQ(pageWords.size(), 1u);
+  EXPECT_NE(pageWords[0].find(" Text "), std::string::npos);
+  EXPECT_EQ(findRecordedAnchor(parser, "target"), std::optional<uint16_t>(0));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, StackedTableFallbackRetainsPerClosedCellAnchors) {
+  std::string cell0;
+  for (int i = 0; i < 40; ++i) cell0 += "alpha" + std::to_string(i) + " ";
+  const std::string html =
+      "<html><body><table><tr><td>a</td><td>b</td><td>c</td></tr>"
+      "<tr><td>" +
+      cell0 + "</td><td>Before <a id=\"cell2-anchor\">TARGET</a> after</td></tr></table></body></html>";
+  // Unplanned 2-cell row in a narrow viewport falls back to stacked layout after both cells close.
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 60, 60);
+  ASSERT_GE(pageWords.size(), 2u);
+  const auto recorded = findRecordedAnchor(parser, "cell2-anchor");
+  ASSERT_TRUE(recorded.has_value());
+  ASSERT_LT(*recorded, pageWords.size());
+  EXPECT_GT(*recorded, 0u);
+  EXPECT_NE(pageWords[*recorded].find(" TARGET "), std::string::npos);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, InlineAnchorWithLeadingSpaceAfterBufferedWordResolvesToLinkPage) {
+  std::string html = "<html><body><p>";
+  for (int i = 0; i < 40; ++i) {
+    html += "word" + std::to_string(i) + "<a id=\"ref" + std::to_string(i) + "\" href=\"#fn" + std::to_string(i) +
+            "\"> [N" + std::to_string(i) + "]</a> ";
+  }
+  html += "tail1 tail2 tail3 tail4 tail5 tail6 tail7 tail8.</p></body></html>";
+
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 140, 60);
+  ASSERT_GE(pageWords.size(), 4u);
+  int crossPageSplits = 0;
+  for (int i = 0; i < 40; ++i) {
+    const auto recorded = findRecordedAnchor(parser, "ref" + std::to_string(i));
+    ASSERT_TRUE(recorded.has_value());
+    ASSERT_LT(*recorded, pageWords.size());
+    EXPECT_NE(pageWords[*recorded].find(" [N" + std::to_string(i) + "] "), std::string::npos);
+    if (*recorded > 0 && pageWords[*recorded - 1].find(" word" + std::to_string(i) + " ") != std::string::npos) {
+      ++crossPageSplits;
+    }
+  }
+  EXPECT_GT(crossPageSplits, 0);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, OversizedSplitWordBeforeInlineAnchorResolvesToMarkerPage) {
+  const std::string html =
+      "<html><body><p>"
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "
+      "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "
+      "<a id=\"after-split\" href=\"#fn\">[MARK]</a> "
+      "follow1 follow2 follow3 follow4 follow5 follow6</p></body></html>";
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 64, 36);
+  ASSERT_GE(pageWords.size(), 2u);
+  const auto recorded = findRecordedAnchor(parser, "after-split");
+  ASSERT_TRUE(recorded.has_value());
+  ASSERT_LT(*recorded, pageWords.size());
+  EXPECT_GT(*recorded, 0u);
+  EXPECT_NE(pageWords[*recorded].find(" [MARK] "), std::string::npos);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorOnDropCapParagraphResolvesToDropCapPage) {
+  parser.embeddedStyle = true;
+  const std::string html =
+      "<html><body>"
+      "<p>Before one two three four five six seven eight nine ten eleven twelve</p>"
+      "<p id=\"dropcap-anchor\"><span style=\"float:left;font-size:3em\">T</span>he "
+      "drop cap paragraph wraps beside the large initial letter on the next page.</p>"
+      "</body></html>";
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 140, 60);
+  ASSERT_GE(pageWords.size(), 2u);
+  const auto recorded = findRecordedAnchor(parser, "dropcap-anchor");
+  ASSERT_TRUE(recorded.has_value());
+  ASSERT_LT(*recorded, pageWords.size());
+  EXPECT_GT(*recorded, 0u);
+  EXPECT_NE(pageWords[*recorded].find(" he "), std::string::npos);
+}

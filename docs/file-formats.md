@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
