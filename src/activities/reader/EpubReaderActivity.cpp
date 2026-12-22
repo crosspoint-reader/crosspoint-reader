@@ -1349,17 +1349,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::TEXT_SETTINGS: {
       startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
                                                                     TextSettingsActivity::Tab::Family),
-                             [this](const ActivityResult&) {
-                               {
-                                 RenderLock lock;
-                                 if (section) {
-                                   rememberCurrentContentOffset();
-                                   cachedSpineIndex = currentSpineIndex;
-                                   cachedChapterTotalPageCount = section->pageCount;
-                                   nextPageNumber = section->currentPage;
-                                 }
-                                 section.reset();
-                               }
+                             [this](const ActivityResult& result) {
+                               onTextSettingsResult(result);
                                openReaderMenu();
                              });
       break;
@@ -2909,6 +2900,7 @@ std::string EpubReaderActivity::textRowValue(int row) const {
 // the open panel back on top -- the book itself is the preview.
 void EpubReaderActivity::applyTextSettingLive() {
   applyReaderTextSettings();
+  SETTINGS.saveToFile();
   discardOverlayPage();  // the stored page is laid out with the old settings
   requestUpdate();
 }
@@ -3288,12 +3280,11 @@ void EpubReaderActivity::handleOverlayInput() {
         }
         startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
                                                                       TextSettingsActivity::Tab::Family),
-                               [this](const ActivityResult&) {
-                                 applyReaderTextSettings();
+                               [this](const ActivityResult& result) {
+                                 onTextSettingsResult(result);
                                  overlay = Overlay::Text;  // back to the Text panel
                                  panelIndex = 0;
                                  if (toolbarUi) toolbarUi->begin();  // the picker drew its own FUI screen
-                                 requestUpdate();                    // re-render page + Text panel
                                });
       } else if (panelIndex == 4) {
         // Focus Reading is a genuine on/off: a tap toggles and applies live.
@@ -3451,24 +3442,23 @@ void EpubReaderActivity::paintOverlayPopup() {
   pushOverlayRefresh();
 }
 
+void EpubReaderActivity::onTextSettingsResult(const ActivityResult& result) {
+  const auto* edit = std::get_if<TextSettingsResult>(&result.data);
+  if (!edit) return;
+  applyReaderTextSettings();
+  // Retry a failed write once the picker and chapter buffers are gone.
+  if (!edit->saved) SETTINGS.saveToFile();
+}
+
 void EpubReaderActivity::applyReaderTextSettings() {
-  {
-    RenderLock lock;
-    if (section) {
-      rememberCurrentContentOffset();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = section->pageCount;
-      nextPageNumber = section->currentPage;
-    }
-    // Release the old parser and page table before settings serialization needs heap.
-    section.reset();  // force re-pagination with the new settings
-  }
-  SETTINGS.saveToFile();
-  // (Re)load or unload the selected SD-card font for the current family/size.
-  // The reader otherwise only loads SD fonts on book open, so without this an
-  // in-reader font change wouldn't take effect until re-opening the book.
-  // Locked because the render task can load or unload SD font variants too.
   RenderLock lock;
+  if (section) {
+    rememberCurrentContentOffset();
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+    section.reset();
+  }
   sdFontSystem.ensureLoaded(renderer);
 }
 

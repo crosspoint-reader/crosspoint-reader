@@ -12,7 +12,7 @@ bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& 
   String json;
   serializeJson(doc, json);
   // String drops text it cannot allocate; a short result must not replace the file.
-  if (json.length() != measureJson(doc)) {
+  if (doc.overflowed() || json.length() != measureJson(doc)) {
     LOG_ERR("PERSIST", "Out of memory writing %s", path);
     return false;
   }
