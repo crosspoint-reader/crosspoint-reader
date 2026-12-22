@@ -25,7 +25,7 @@ SavedProgressPosition ProgressMapper::toSavedProgress(const std::shared_ptr<Epub
   if (result.xpath.empty()) {
     result.xpath = ChapterXPathResolver::findXPathForProgress(epub, pos.spineIndex, intra);
   }
-  // Reached when the chapter does not parse or has no text to anchor, so its start is the best position.
+  // Reached when the chapter cannot be read or has no text or paragraph to anchor.
   if (result.xpath.empty()) {
     result.xpath = "/body/DocFragment[" + std::to_string(pos.spineIndex + 1) + "]/body";
   }

@@ -275,14 +275,19 @@ class XhtmlPathWalker : public Print {
   std::vector<size_t> siblingStarts;  // where each open element's counters begin
 };
 
-// Total visible text of a chapter.
+// Total visible text and <p> count of a chapter.
 class ParagraphTextCounter final : public XhtmlPathWalker {
  public:
   // Visible codepoints up to the end of the last non-whitespace run. Trailing formatting
   // whitespace is excluded so a 100% target still resolves inside real text.
   size_t totalVisibleChars() const { return lastTextEndChars; }
+  int paragraphs() const { return paragraphCount; }
 
  private:
+  void onEnter(const XML_Char* rawName, const XML_Char** /*atts*/) override {
+    if (scope.counts() && strcmp(rawName, "p") == 0) paragraphCount++;
+  }
+
   void onText(const XML_Char* data, const int len, const size_t count) override {
     if (isWhitespaceOnly(data, len)) return;
     // Trailing whitespace inside this run is single-byte, so bytes equal codepoints here.
@@ -294,6 +299,7 @@ class ParagraphTextCounter final : public XhtmlPathWalker {
   }
 
   size_t lastTextEndChars = 0;
+  int paragraphCount = 0;
 };
 
 // Nth <p> of the body -> KOReader XPath. Counts <p> only, like the paragraph index stored per page.
@@ -741,12 +747,13 @@ std::string ChapterXPathResolver::findXPathForProgress(const std::shared_ptr<Epu
     return "";
   }
 
+  const float clamped = std::min(1.0f, intraSpineProgress);
   const size_t totalVisibleChars = counter.totalVisibleChars();
   if (totalVisibleChars == 0) {
-    return "";
+    // Images only: estimate by paragraph.
+    return findXPathForParagraph(epub, spineIndex, static_cast<uint16_t>(std::ceil(clamped * counter.paragraphs())));
   }
 
-  const float clamped = std::max(0.0f, std::min(1.0f, intraSpineProgress));
   const size_t targetVisibleChar =
       std::max<size_t>(1, std::min(totalVisibleChars, static_cast<size_t>(std::ceil(clamped * totalVisibleChars))));
 

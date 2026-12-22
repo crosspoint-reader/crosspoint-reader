@@ -49,7 +49,8 @@ class ChapterXPathResolver {
    * Progress is measured over all visible body text (see findXPathForVisibleTextOffset).
    *
    * Returns a KOReader-compatible path like:
-   * /body/DocFragment[8]/body/div[2]/section[1]/p[4]/text().96
+   * /body/DocFragment[8]/body/div[2]/section[1]/p[4]/text()[1].96
+   * A chapter without visible text is estimated by paragraph and returns .../p[4].0
    *
    * An empty string means parsing failed or the location could not be resolved.
    */

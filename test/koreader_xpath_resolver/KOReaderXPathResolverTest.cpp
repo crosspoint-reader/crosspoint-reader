@@ -220,6 +220,15 @@ TEST(KOReaderXPathResolver, ProgressEndExcludesTrailingWhitespaceInsideRun) {
   EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[1]/text()[1].4");
 }
 
+TEST(KOReaderXPathResolver, EstimatesProgressByParagraphWithoutText) {
+  std::string body;
+  for (int i = 0; i < 10; i++) body += "<p><img src=\"i.jpg\"/></p>";
+  const auto epub = epubWith("<html><body>" + body + "</body></html>");
+
+  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 0.67f), "/body/DocFragment[1]/body/p[7].0");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[10].0");
+}
+
 TEST(KOReaderXPathResolver, AcceptsPlainAndIndexedBodiesFromSync) {
   for (const auto* root : {"/body", "/body[1]"}) {
     for (const auto* body : {"/body", "/body[1]"}) {
