@@ -1,9 +1,11 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
+#include <HalMemory.h>
 
 #include <atomic>
 #include <memory>
@@ -21,6 +23,11 @@
 #include "components/OptionPopup.h"
 
 class EpubReaderActivity final : public ReaderActivity {
+#ifdef BOARD_HAS_PSRAM
+  // Reused for this reader's lifetime; never consumes internal RAM.
+  HalMemory::PsramBuffer grayPlanes;
+  size_t grayPlaneCapacity = 0;
+#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   std::unique_ptr<Section> section = nullptr;
@@ -56,7 +63,30 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmSpine = -1;
   int idlePrewarmPage = -1;
   int idlePrewarmOffset = 0;
+  bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+
+  // The page a turn is most likely to land on, rendered into PSRAM
+  // while the panel runs the current turn's waveform. Trusted only by the
+  // render that directly follows a page turn, so anything else that repaints
+  // the page (menus, clippings, settings) drops it.
+  struct PagePrerender {
+    HalMemory::PsramBuffer bw;
+    size_t planeBytes = 0;
+    bool valid = false;
+    int page = -1;
+    uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+  };
+  PagePrerender pagePrerender;
+  // Boards with a panel driver that can leave the waveform time free; false
+  // folds the prerender code out of the build.
+  static constexpr bool PRERENDER_BUILT = FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC;
+  // Direction (+1 or -1) of the page turn that the next render follows; 0 for
+  // any other repaint, such as a jump. A turn into another chapter reloads the
+  // chapter, so only a turn inside the chapter can use the prerendered page.
+  int8_t pendingTurnDirection = 0;
+  bool ensurePrerenderBuffer(size_t planeBytes);
+  void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;
@@ -67,7 +97,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // over the page instead of pushing the full-screen list menu. Select opens the
   // Toolbar; its tools open the Contents/Text/More bottom-sheet panels.
   enum class Overlay { None, Toolbar, Contents, Text, More };
-  Overlay overlay = Overlay::None;
+  // Written by the loop task and read by the render task, which paints the
+  // overlay as soon as it sees it open.
+  std::atomic<Overlay> overlay{Overlay::None};
   int focusedTool = 0;  // toolbar tool focus: 0=Contents, 1=Text, 2=More
   int panelIndex = 0;   // selected row within the active panel
   // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
@@ -91,6 +123,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // overlay, letting panel->toolbar steps restore the page without a full
   // re-render. Discarded on close / whenever the page under the overlay changes.
   bool overlayPageStored = false;
+  // Counts the overlay paints renderBook() makes after rendering a page. It
+  // tells openOverlay() that the render task painted the overlay it was
+  // opening while it waited for the RenderLock.
+  std::atomic<uint32_t> overlayPaintsAfterRender{0};
   // A background build step lent the framebuffer: it came back white while the panel still shows the
   // page. Until renderBook() redraws, nothing may be painted straight onto it. Set by the loop task,
   // cleared by the render task.
@@ -129,6 +165,8 @@ class EpubReaderActivity final : public ReaderActivity {
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
+  // The last save was the end-of-book position.
+  bool lastSavedAtEnd = false;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -169,6 +207,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void showBuildPopup(GfxRenderer& renderer, int& pagesUntilFullRefresh);
   bool applyDeferredReposition();
   void clearDeferredReposition();
+  bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
   void jumpToPercent(int percent);
@@ -224,7 +263,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft);
-  void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft,
+                              int pageIndex = -1) const;
   void renderStatusBar() const;
   void applyOrientation(uint8_t orientation);
   void applyInitialOrientation() override;
@@ -251,6 +291,10 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
+  // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
+  bool onLastPageOfBook() const;
+  // The book percent at the end of the current page: as the status bar and toolbar show it.
+  int pageEndPercent() const;
   void renderBook() override;
   void onEndOfBookRendered() override;
 
@@ -261,6 +305,7 @@ class EpubReaderActivity final : public ReaderActivity {
   ~EpubReaderActivity() override;
 
   void loop() override;
+  void prepareForSleep() override;
   void render(RenderLock&& lock) override;
 
   bool pageTurn(bool isForward) override;
@@ -270,6 +315,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void onReturnFromEndOfBook() override;
 
   bool skipLoopDelay() override;
+  // Auto page turn is reading without input, so it must not trip the sleep timeout.
+  bool preventAutoSleep() override { return automaticPageTurnActive; }
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;

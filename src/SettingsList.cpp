@@ -104,6 +104,12 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_EMBEDDED_STYLE, &CrossPointSettings::embeddedStyle, "embeddedStyle",
                            StrId::STR_CAT_READER)
            .withTextSettings());
+#if CROSSPOINT_VECTOR_FONTS
+  emit(SettingInfo::Enum(StrId::STR_PUBLISHER_FONTS, &CrossPointSettings::publisherFonts,
+                         {StrId::STR_STATE_OFF, StrId::STR_PUBLISHER_FONTS_ACCENTS, StrId::STR_PUBLISHER_FONTS_ALL},
+                         "publisherFonts", StrId::STR_CAT_READER)
+           .withTextSettings());
+#endif
   emit(SettingInfo::Toggle(StrId::STR_FOCUS_READING, &CrossPointSettings::focusReadingEnabled, "focusReadingEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());
@@ -152,6 +158,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #endif
   // The reader menu style stays available on button boards (the toolbar
   // chrome is button-navigable); only the touch controls are hidden.
+#if FREEINK_CAP_TOUCH
   if (BoardConfig::hasTouch()) {
     emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
                              "touchReaderControls", StrId::STR_CAT_CONTROLS));
@@ -163,17 +170,23 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
                             StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
                            "previousPageGesture", StrId::STR_CAT_CONTROLS));
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    emit(SettingInfo::Toggle(StrId::STR_EDGE_LIGHT_SWIPES, &CrossPointSettings::edgeLightSwipes, "edgeLightSwipes",
+                             StrId::STR_CAT_CONTROLS));
+#endif
   }
   // The reader-menu gesture choice only makes sense where the menu stays
   // reachable without the tap and the bottom edge is free (the capacitive
   // Home key); everywhere else the bottom-edge up-swipe is Home and the
   // center tap is the primary path, so the setting stays at its Tap default.
   // Persisted under the legacy "tapForReaderMenu" key: old saves map
-  // 0 = Off, 1 = Tap.
+  // 0 = Off, 1 = Tap. Only touch builds have the Home key, because the touch
+  // controller reports it.
   if (BoardConfig::hasHomeKey())
     emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
                            {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
                            StrId::STR_CAT_CONTROLS));
+#endif
   if (!BoardConfig::hasTouch())
     emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,
                              "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
@@ -190,8 +203,6 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
-                           "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
   if (!BoardConfig::hasTouch())
     emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
                              "backShortToFileBrowser", StrId::STR_CAT_CONTROLS));
@@ -219,24 +230,25 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_MOVE_FINISHED_TO_READ, &CrossPointSettings::moveFinishedToReadFolder,
                            "moveFinishedToReadFolder", StrId::STR_CAT_SYSTEM));
 
-  // OPDS download folder: persisted + web-exposed, but category-less so it
-  // is hidden from the on-device Settings screen (edited via OPDS UI).
+  // OPDS download options: category-less, so neither the device Settings
+  // screen nor the web settings cards list them; both OPDS server screens do.
   emit(SettingInfo::String(StrId::STR_OPDS_DOWNLOAD_FOLDER, &SETTINGS.opdsDownloadFolder[0],
                            sizeof(SETTINGS.opdsDownloadFolder), "opdsDownloadFolder"));
-  // OPDS download filename format: persisted + web-exposed, category-less so it
-  // is hidden from the on-device Settings screen (cycled from the OPDS UI).
-  emit(SettingInfo::Enum(StrId::STR_OPDS_FILENAME_FORMAT, &CrossPointSettings::opdsFilenameFormat,
-                         {StrId::STR_FMT_AUTHOR_TITLE, StrId::STR_FMT_TITLE_AUTHOR, StrId::STR_FMT_TITLE},
-                         "opdsFilenameFormat"));
+  emit(SettingInfo::Enum(
+      StrId::STR_OPDS_FILENAME_FORMAT, &CrossPointSettings::opdsFilenameFormat,
+      {StrId::STR_FMT_AUTHOR_TITLE, StrId::STR_FMT_TITLE_AUTHOR, StrId::STR_FMT_TITLE, StrId::STR_FMT_SERVER_FILENAME},
+      "opdsFilenameFormat"));
 
-  // Frontlight quick-panel state: persisted and web-exposed, but hidden
-  // from the on-device Settings screen because the swipe panel owns it.
+  // Frontlight quick-panel state: the swipe panel owns it on the device, and
+  // its category is a web group only, so the device Settings screen leaves it out.
   emit(SettingInfo::Value(StrId::STR_BRIGHTNESS, &CrossPointSettings::frontlightBrightness, {0, 100, 5},
-                          "frontlightBrightness"));
+                          "frontlightBrightness", StrId::STR_FRONTLIGHT));
 #if FREEINK_CAP_WARMLIGHT
-  emit(SettingInfo::Value(StrId::STR_WARMTH, &CrossPointSettings::frontlightWarmth, {0, 100, 5}, "frontlightWarmth"));
+  emit(SettingInfo::Value(StrId::STR_WARMTH, &CrossPointSettings::frontlightWarmth, {0, 100, 5}, "frontlightWarmth",
+                          StrId::STR_FRONTLIGHT));
 #endif
-  emit(SettingInfo::Toggle(StrId::STR_FRONTLIGHT, &CrossPointSettings::frontlightOn, "frontlightOn"));
+  emit(SettingInfo::Toggle(StrId::STR_FRONTLIGHT, &CrossPointSettings::frontlightOn, "frontlightOn",
+                           StrId::STR_FRONTLIGHT));
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
   emit(SettingInfo::DynamicString(
@@ -332,6 +344,15 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
         KOREADER_STORE.saveToFile();
       },
       "koSyncClippings", StrId::STR_KOREADER_SYNC));
+  emit(SettingInfo::DynamicEnum(
+      StrId::STR_SYNC_ON_SLEEP, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+      [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncOnSleep()); },
+      [](uint8_t v) {
+        if (KOREADER_STORE.getSyncOnSleep() == (v != 0)) return;
+        KOREADER_STORE.setSyncOnSleep(v != 0);
+        KOREADER_STORE.saveToFile();
+      },
+      "koSyncOnSleep", StrId::STR_KOREADER_SYNC));
   // --- Status Bar Settings (web-only, uses StatusBarSettingsActivity) ---
   emit(SettingInfo::Toggle(StrId::STR_CHAPTER_PAGE_COUNT, &CrossPointSettings::statusBarChapterPageCount,
                            "statusBarChapterPageCount", StrId::STR_CUSTOMISE_STATUS_BAR));
@@ -377,12 +398,14 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // on next WiFi connect, which is useful when crossing time zones.
   emit(SettingInfo::Toggle(StrId::STR_CLOCK_SYNCED, &CrossPointSettings::clockHasBeenSynced, "clockHasBeenSynced",
                            StrId::STR_CUSTOMISE_STATUS_BAR));
+#if FREEINK_CAP_TOUCH
   if (BoardConfig::hasHomeKey()) {
     for (unsigned i = 0; i < 3; ++i) {
       emit(SettingInfo::StaticEnum(home_button::GESTURE_LABELS[i], home_button::FIELDS[i], home_button::ACTION_LABELS,
                                    home_button::KEYS[i], StrId::STR_CAT_CONTROLS));
     }
   }
+#endif
 }
 
 size_t countBaseSettings() {

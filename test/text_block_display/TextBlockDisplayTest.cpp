@@ -8,13 +8,13 @@
 #include <vector>
 
 #include "blocks/TextBlock.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 
-std::string tempPath(const char* name) { return testing::TempDir() + name; }
-
 std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
-  const std::string path = tempPath(name);
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / name;
   {
     HalFile out;
     EXPECT_TRUE(out.open(path.c_str(), "wb"));
@@ -22,9 +22,7 @@ std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
   }
   HalFile in;
   EXPECT_TRUE(in.open(path.c_str(), "rb"));
-  auto restored = TextBlock::deserialize(in);
-  std::remove(path.c_str());
-  return restored;
+  return TextBlock::deserialize(in);
 }
 
 // A shaped word as the renderer stores it: arbitrary bytes that are not the logical text.
@@ -68,7 +66,8 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   const std::vector<std::string> words = {"\xE0\xA6\x95", "\xE0\xA6\x96"};
   TextBlock block(words, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {}, {}, {},
                   UINT16_MAX, {kShaped, kShaped});
-  const std::string path = tempPath("corrupt.bin");
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "corrupt.bin";
   {
     HalFile out;
     ASSERT_TRUE(out.open(path.c_str(), "wb"));
@@ -87,7 +86,6 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   HalFile in;
   ASSERT_TRUE(in.open(path.c_str(), "rb"));
   EXPECT_EQ(TextBlock::deserialize(in), nullptr);
-  std::remove(path.c_str());
 }
 
 TEST(TextBlockDisplay, ComplexScriptLineWithNothingToRedrawRoundTrips) {
@@ -126,6 +124,38 @@ TEST(TextBlockDisplay, RenderDrawsTheStoredDisplayForm) {
   ASSERT_EQ(renderer.textDraws.size(), 2u);
   EXPECT_EQ(renderer.textDraws[0].text, "hello");
   EXPECT_EQ(renderer.textDraws[1].text, kShaped);
+}
+
+// Gray strip passes skip a line whose ink cannot reach the active band. The
+// fixture ascender is 12 px, so a line at y=100 can ink from y=87 (a raised
+// combining mark: ascender + MIN_GAP_PX above the top) down to y=124.
+TEST(TextBlockDisplay, StripPassSkipsAnOutOfBandLine) {
+  TextBlock block({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 300, 480, 340};
+  block.render(renderer, 0, 0, 100);
+  EXPECT_TRUE(renderer.textDraws.empty());
+}
+
+TEST(TextBlockDisplay, StripPassDrawsALineWhoseRaisedMarksReachTheBand) {
+  TextBlock block({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 80, 480, 88};
+  block.render(renderer, 0, 0, 100);
+  EXPECT_EQ(renderer.textDraws.size(), 1u);
+}
+
+TEST(TextBlockDisplay, StripPassDrawsHangingIndentInkLeftOfTheBlock) {
+  // A negative text-indent puts the first word left of the block's x; in
+  // portrait the bands run along logical X.
+  TextBlock block({"word"}, {-20}, {EpdFontFamily::REGULAR}, {}, {});
+  ASSERT_TRUE(block.valid());
+  GfxRenderer renderer;
+  renderer.strip = GfxRenderer::StripBand{0, 0, 10, 800};
+  block.render(renderer, 0, 20, 100);
+  EXPECT_EQ(renderer.textDraws.size(), 1u);
 }
 
 class TextBlockDisplayLayout : public testing::TestWithParam<std::tuple<uint16_t, bool>> {};

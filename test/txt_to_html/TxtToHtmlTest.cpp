@@ -23,7 +23,7 @@ class StringPrint : public Print {
 
 const std::string kHeader =
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-    "<!-- TXT_CACHE_VERSION: 1 -->\n"
+    "<!-- TXT_CACHE_VERSION: 2 -->\n"
     "<!DOCTYPE html>\n<html>\n<head><title>test</title></head>\n<body>\n";
 const std::string kFooter = "\n</body>\n</html>\n";
 
@@ -50,11 +50,30 @@ TEST(TxtToHtmlTest, PreservesCacheVersionTagsForBothFormats) {
   StringPrint out;
   ASSERT_TRUE(TxtToHtml::stream("test.MD", "text", out));
   EXPECT_EQ(out.str,
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- MD_CACHE_VERSION: 1 -->\n"
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- MD_CACHE_VERSION: 2 -->\n"
             "<!DOCTYPE html>\n<html>\n<head><title>test</title></head>\n<body>\ntext" +
                 kFooter);
   EXPECT_NE(out.str.find(TxtToHtml::cacheVersionTag("test.MD")), std::string::npos);
   EXPECT_NE(convert("text").find(TxtToHtml::cacheVersionTag("test.txt")), std::string::npos);
+}
+
+TEST(TxtToHtmlTest, RepairsEncodingForExpat) {
+  // Windows-1252, a stray continuation byte, a cut-off sequence, an overlong
+  // form, a surrogate and U+FFFF each become one U+FFFD; valid text is kept.
+  const std::string fffd = "\xEF\xBF\xBD";
+  EXPECT_EQ(convert("caf\xE9 \x80 \xE2\x82 x \xC0\xAF \xED\xA0\x80 \xEF\xBF\xBF \xE2\x82\xAC"),
+            kHeader + "caf" + fffd + " " + fffd + " " + fffd + " x " + fffd + fffd + " " + fffd + " " + fffd +
+                " \xE2\x82\xAC" + kFooter);
+  EXPECT_EQ(convert("end \xE2\x82"), kHeader + "end " + fffd + kFooter);
+}
+
+TEST(TxtToHtmlTest, KeepsSequencesSplitAcrossReads) {
+  // The streamer reads 8 KB at a time; put a euro sign across the boundary.
+  std::string content(8191, 'a');
+  content += "\xE2\x82\xAC";
+  const std::string html = convert(content);
+  EXPECT_NE(html.find("a\xE2\x82\xAC" + kFooter), std::string::npos);
+  EXPECT_EQ(html.find("\xEF\xBF\xBD"), std::string::npos);
 }
 
 }  // namespace

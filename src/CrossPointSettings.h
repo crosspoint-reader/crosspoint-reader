@@ -5,6 +5,8 @@
 #include <BoardConfig.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <PersistableStore.h>
+#include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 
@@ -345,7 +347,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // SettingsList.h, so it stays out of the on-device Settings screen.
   char opdsDownloadFolder[64] = "";
   // On-disk filename format for OPDS downloads (0=Author-Title default, 1=Title-Author,
-  // 2=Title). See OpdsFilenameFormat. Persisted via a category-less SettingInfo::Enum,
+  // 2=Title, 3=server file name). See OpdsFilenameFormat. Persisted via a category-less SettingInfo::Enum,
   // edited from the OPDS server list; hidden from the on-device Settings screen.
   uint8_t opdsFilenameFormat = 0;
   // Hide battery percentage
@@ -365,17 +367,23 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return board == BoardConfig::Board::XteinkX4 || board == BoardConfig::Board::XteinkX3 ||
            board == BoardConfig::Board::XteinkX3Uc8279;
   }
-  // Power button return from footnotes (1 = enabled, 0 = disabled)
-  uint8_t pwrBtnFootnoteBack = 1;
   // Use book's embedded CSS styles for EPUB rendering (1 = enabled, 0 = disabled)
   uint8_t embeddedStyle = 1;
+  // Book-embedded @font-face fonts (PublisherFonts); PSRAM boards only.
+  uint8_t publisherFonts = 1;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
-  // Dictionary folder name under /dictionaries (empty = no dictionary)
-  char dictionaryName[32] = "";
+  // SD card font family to use for the whole UI (menus, home);
+  // empty = the built-in UI font. Bound to the UI font slots at boot and on
+  // change. Independent of the reader font above.
+  char uiFontFamilyName[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";
+  // Dictionary folder name under /dictionaries (empty = no dictionary).
+  // Sized to DictionaryRegistry::MAX_NAME_BYTES (checked in SettingsList.h):
+  // a UTF-8 folder name can take 2 or 3 bytes per character.
+  char dictionaryName[128] = "";
   // Save successful dictionary lookups to vocabulary history (default off).
   uint8_t vocabularyHistoryEnabled = 0;
   // Master switch for all SD-card plugin discovery/execution. New installs keep
@@ -420,6 +428,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
   uint8_t frontlightRestoreOnWake = 1;
+  // Slide along the left/right screen edge to set frontlight brightness/warmth.
+  uint8_t edgeLightSwipes = 0;
   // What the slide switch controls (boards with one): frontlight on/off or
   // night mode. The switch's position is applied at boot and on each change.
   enum SLIDE_SWITCH_ACTION : uint8_t {
@@ -467,6 +477,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
   }
   int getReaderFontId() const;
+  // The reader font nearest pointSize (an SD family has one size).
+  int getReaderFontId(uint8_t pointSize) const;
 
   // Drop the SD font selection and fall back to the built-in family. The reader
   // point size comes back into BUILTIN_READER_POINT_SIZES with it, since that is

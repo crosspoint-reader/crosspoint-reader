@@ -72,6 +72,8 @@ class FontDownloadActivity final : public UiListActivity {
     uint32_t scriptMask = 0;
     bool installed = false;
     bool hasUpdate = false;
+    // Loose TTF/OTF file with no family folder: deleteFamily() has nothing to remove.
+    bool loose = false;
   };
 
   static constexpr size_t MAX_SCRIPT_GROUPS = 32;
@@ -137,11 +139,14 @@ class FontDownloadActivity final : public UiListActivity {
 
   void onWifiSelectionComplete(bool success);
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
   // cppcheck-suppress arithOperationsOnVoidPointer // unique_ptr<char[]>::get() is char*, not void*
   const char* str(StrRef ref) const { return stringArena_ ? stringArena_.get() + ref : ""; }
   // Returns false if the string does not fit the arena reserved for the manifest.
   bool internString(const char* text, StrRef& outRef);
   void clearManifest();
+  bool fontsSuspended_ = false;
+  void suspendFontsForMutation(const char* familyName);
   void downloadFamily(ManifestFamily& family);
   void downloadAll();
   void updateAll();
