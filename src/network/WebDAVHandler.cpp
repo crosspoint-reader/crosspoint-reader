@@ -744,7 +744,7 @@ void WebDAVHandler::urlEncodePath(const String& path, String& out) const {
   }
 }
 
-bool WebDAVHandler::isProtectedPath(const String& path) const { return protectedpaths::isProtectedPath(path.c_str()); }
+bool WebDAVHandler::isProtectedPath(const String& path) { return protectedpaths::isProtectedPath(path.c_str()); }
 
 int WebDAVHandler::getDepth(WebServer& s) const {
   String depth = s.header("Depth");

@@ -426,8 +426,11 @@
       });
     }
 
+    // Adding a saved SSID replaces its password, so do not offer Add without the list.
     html += '<div style="margin-top:12px;text-align:center;">' +
-      '<button class="btn-small btn-add" onclick="addWifiNetwork()">+ Add Network</button>' +
+      (loadFailed
+        ? '<button class="btn-small btn-add" onclick="this.disabled=true;loadWifiNetworks()">Retry</button>'
+        : '<button class="btn-small btn-add" onclick="addWifiNetwork()">+ Add Network</button>') +
     '</div></div>';
     container.innerHTML = html;
   }
