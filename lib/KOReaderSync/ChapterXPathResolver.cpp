@@ -16,13 +16,14 @@
 #include <vector>
 
 namespace {
-std::string stripPrefix(const XML_Char* name) {
-  if (!name) {
-    return "";
-  }
-
+// Element name as KOReader records it: without the prefix, in lowercase.
+std::string xpathName(const XML_Char* name) {
   const char* local = std::strrchr(name, ':');
-  return local ? std::string(local + 1) : std::string(name);
+  std::string result(local ? local + 1 : name);
+  for (char& c : result) {
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  }
+  return result;
 }
 
 struct NameCounter {
@@ -184,7 +185,7 @@ class XhtmlPathWalker : public Print {
       return;
     }
 
-    const std::string name = stripPrefix(rawName);
+    const std::string name = xpathName(rawName);
     pendingTextNode = true;
     const int siblingIndex = nextSiblingIndex(name);
     path.push_back({name, siblingIndex});

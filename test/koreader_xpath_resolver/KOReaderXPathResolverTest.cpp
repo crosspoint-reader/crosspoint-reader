@@ -298,6 +298,14 @@ TEST(KOReaderXPathLocator, RoundTripsAroundHiddenText) {
   expectRoundTrips("<html><head><title>T</title></head><body><p><rp>(</rp>Base<rp>)</rp> after</p></body></html>");
 }
 
+TEST(KOReaderXPathLocator, CountsMixedCaseTagsAsSiblings) {
+  const std::string xhtml = "<html><body><p>one</p><P>two</P><p>three</p></body></html>";
+
+  EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epubWith(xhtml), 0, 3),
+            "/body/DocFragment[1]/body/p[2]/text()[1].0");
+  expectRoundTrips(xhtml);
+}
+
 TEST(KOReaderXPathLocator, RoundTripsLists) {
   expectRoundTrips("<html><body><ul><li>one</li><li>two <b>bold</b> end</li></ul><p>tail</p></body></html>");
 }
