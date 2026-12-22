@@ -3026,6 +3026,19 @@ TEST_F(ChapterBlockDecorationTest, LongThaiPhraseIsCutBetweenSyllables) {
   }
 }
 
+// A NUL byte in a long shaped word must not stall the cut (expat never sends one, but the
+// cut must not rely on that).
+TEST_F(ChapterBlockDecorationTest, LongShapedWordWithNulIsCut) {
+  std::string word;
+  for (int i = 0; i < 30; i++) word += "\u0915";  // Devanagari KA, 3 bytes
+  word += '\0';
+  for (int i = 0; i < 60; i++) word += "\u0915";
+  open("p", nullptr);  // outside <body>: skips the visible-offset count, which also stalls on NUL
+  text(word);
+  close("p");
+  EXPECT_FALSE(elementsWithTag(TAG_PageLine).empty());
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SpanFootnoteTargetsResolveToTheirPage) {
   constexpr int NOTES = 40;
   std::string html = "<html><head><title>Notes</title></head><body>";

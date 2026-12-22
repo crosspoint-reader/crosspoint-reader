@@ -1010,7 +1010,7 @@ void ChapterHtmlSlimParser::cutFullWord() {
       const auto* const end = p + safeLen;
       uint32_t prev = utf8NextCodepoint(&p);
       int lastBoundary = 0;
-      while (p < end) {
+      while (p < end && *p) {  // utf8NextCodepoint does not advance past NUL
         const int offset = static_cast<int>(p - reinterpret_cast<const unsigned char*>(partWordBuffer));
         const uint32_t cur = utf8NextCodepoint(&p);
         if (indic::syllableBreakAllowed(prev, cur)) lastBoundary = offset;
@@ -1028,7 +1028,7 @@ void ChapterHtmlSlimParser::cutFullWord() {
   uint32_t tailVisibleOffset = partWordVisibleOffset;
   const auto* p = reinterpret_cast<const unsigned char*>(partWordBuffer);
   const auto* const cutEnd = p + cut;
-  while (p < cutEnd) {
+  while (p < cutEnd && *p) {
     utf8NextCodepoint(&p);
     tailVisibleOffset++;
   }
