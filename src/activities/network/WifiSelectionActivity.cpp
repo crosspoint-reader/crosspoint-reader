@@ -960,7 +960,7 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
 
   // networkStatuses/networkRowItems are built once per processWifiScanResults()
   // call (see rebuildNetworkRowItems()) and reused here on every repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = networkRowItems.data();
   props.count = static_cast<uint16_t>(networkRowItems.size());
   props.action = ACTION_ROW;

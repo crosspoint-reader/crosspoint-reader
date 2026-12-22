@@ -207,12 +207,10 @@ bool EpubReaderMenuActivity::handleButtons() {
 
 void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  // Content: the safe area minus the header band GUI.drawHeader paints.
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
+  // The sub-header band touches the header, so remove the gap below it.
+  auto margin = safeAreaContentMargin(renderer);
+  margin.top = static_cast<int16_t>(margin.top - metrics.verticalSpacing);
+  screen.setContentMarginFromScreen(margin);
 
   // Progress summary where the old sub-header band sat.
   std::string progressLine;
@@ -243,12 +241,11 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
     }
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = menuRowItems;
   props.count = static_cast<uint16_t>(menuItems.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the value and the row edge
+  props.valueInset = 8;  // air between the value and the row edge
   // Label at the value's font size: both sides of the row read as one unit.
   // maxLines=2 also marks the style caller-owned (see textStyleUnset).
   props.labelText = screen.theme().smallText;

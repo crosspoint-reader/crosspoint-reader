@@ -273,12 +273,11 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
 
   // rowItems is built whenever entries changes (see rebuildRowItems(), called
   // from fetchFeed()/releaseEntries()) and reused here on every repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems.data();
   props.count = static_cast<uint16_t>(rowItems.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the nav chevron and the row edge
+  props.valueInset = 8;  // air between the nav chevron and the row edge
   syncListViewport(screen, props);
   screen.list(props);
 }
