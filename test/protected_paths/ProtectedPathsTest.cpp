@@ -65,7 +65,8 @@ TEST(ProtectedPaths, DotfilesAndSystemFoldersAreProtectedNames) {
     EXPECT_TRUE(isProtectedName(name)) << name;
   }
   // Spellings that open the same item.
-  for (const char* name : {" .crosspoint", "  .", "XTCache.", " XTCache ", "System Volume Information. ."}) {
+  for (const char* name : {" .crosspoint", "  .", "XTCache.", " XTCache ", "System Volume Information. .", "xtcache",
+                           "SYSTEM VOLUME INFORMATION"}) {
     EXPECT_TRUE(isProtectedName(name)) << name;
   }
   for (const char* name : {"", " ", "Books", "a.epub", "XTCacheArchive", "My XTCache", "System Volume"}) {
@@ -79,6 +80,7 @@ TEST(ProtectedPaths, ProtectedPathChecksEverySegment) {
   EXPECT_TRUE(isProtectedPath("/Books/ .hidden/book.epub"));
   EXPECT_TRUE(isProtectedPath("/System Volume Information/IndexerVolumeGuid"));
   EXPECT_TRUE(isProtectedPath("/XTCache./fontPos.txt"));
+  EXPECT_TRUE(isProtectedPath("/xtcache/fontPos.txt"));
   EXPECT_TRUE(isProtectedPath("/CROSSP~1/settings.json"));
   EXPECT_FALSE(isProtectedPath(""));
   EXPECT_FALSE(isProtectedPath("/"));
