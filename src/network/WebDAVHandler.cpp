@@ -6,7 +6,6 @@
 #include <LibraryBuilder.h>
 #include <Logging.h>
 
-#include "ClippingStore.h"
 #include "ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
 #include "util/TaskWatchdog.h"
@@ -552,23 +551,7 @@ void WebDAVHandler::handleMove(WebServer& s) {
     return;
   }
 
-  if (dstExists && !removeBookFile(dstPath.c_str())) {
-    s.send(500, "text/plain", "Failed to remove destination");
-    return;
-  }
-
-  HalFile file = Storage.open(srcPath.c_str());
-  if (!file) {
-    s.send(500, "text/plain", "Failed to open source");
-    return;
-  }
-
-  clearBookCache(srcPath.c_str());
-  file.close();
-  const bool success = ClippingStore::moveBook(srcPath.c_str(), dstPath.c_str());
-
-  if (success) {
-    if (!dstExists) sleepImageChanged(dstPath.c_str());
+  if (moveBookWithState(srcPath.c_str(), dstPath.c_str(), dstExists)) {
     s.send(dstExists ? 204 : 201);
   } else {
     s.send(500, "text/plain", "Move failed");

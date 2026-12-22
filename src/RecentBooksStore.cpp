@@ -90,11 +90,16 @@ bool RecentBooksStore::removeByPath(const std::string& path) {
 
 void RecentBooksStore::updatePath(const std::string& oldPath, const std::string& newPath,
                                   const std::string& oldCachePath, const std::string& newCachePath) {
-  auto it = std::find_if(recentBooks.begin(), recentBooks.end(),
-                         [&](const RecentBook& book) { return book.path == oldPath; });
-  if (it == recentBooks.end()) {
+  const auto find = [this](const std::string& path) {
+    return std::find_if(recentBooks.begin(), recentBooks.end(),
+                        [&](const RecentBook& book) { return book.path == path; });
+  };
+  if (find(oldPath) == recentBooks.end()) {
     return;
   }
+  // The moved book may have replaced another recent book.
+  if (const auto replaced = find(newPath); replaced != recentBooks.end()) recentBooks.erase(replaced);
+  const auto it = find(oldPath);
   it->path = newPath;
   if (!oldCachePath.empty() && !it->coverBmpPath.empty() && it->coverBmpPath.rfind(oldCachePath, 0) == 0) {
     it->coverBmpPath = newCachePath + it->coverBmpPath.substr(oldCachePath.size());

@@ -102,6 +102,8 @@ class HalFile : public Print {
   size_t fileSize();
   uint64_t fileSize64();
   uint32_t modificationTime();
+  // Where the data starts on the card: equal for two names of one file. 0 if empty or closed.
+  uint32_t firstSector();
   bool seek(size_t pos);
   bool seek64(uint64_t pos);
   bool seekCur(int64_t offset);

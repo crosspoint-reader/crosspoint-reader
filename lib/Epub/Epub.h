@@ -62,7 +62,9 @@ class Epub {
   // identityRead reports whether the size and date came from the book.
   static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir,
                                    const std::string& identitySourcePath, bool* identityRead = nullptr);
-  // Cache of the book now at filepath. Moves its path-only cache from older firmware to the new key.
+  // Key without size and date. Used by older firmware, and by moveBookWithState() during a move.
+  static std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir);
+  // Cache of the book now at filepath. Moves its path-only cache to the full key.
   static std::string findCachePath(const std::string& filepath, const std::string& cacheDir);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
