@@ -2,6 +2,7 @@
 
 #include <Epub/BookMetadataCache.h>
 #include <FsHelpers.h>
+#include <GifToBmpConverter.h>
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
@@ -47,10 +48,13 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
   const bool isBmp = FsHelpers::hasBmpExtension(imagePath);
   const bool isJpg = FsHelpers::hasJpgExtension(imagePath);
   const bool isPng = FsHelpers::hasPngExtension(imagePath);
-  if (!isBmp && !isJpg && !isPng) return false;
+  const bool isGif = FsHelpers::hasGifExtension(imagePath);
+  if (!isBmp && !isJpg && !isPng && !isGif) return false;
 
+  // Callers treat an existing destBmpPath as complete, so only a finished file may get that name.
+  const std::string tempPath = destBmpPath + ".tmp";
   HalFile src, dst;
-  if (!Storage.openFileForRead("TXT", imagePath, src) || !Storage.openFileForWrite("TXT", destBmpPath, dst)) {
+  if (!Storage.openFileForRead("TXT", imagePath, src) || !Storage.openFileForWrite("TXT", tempPath, dst)) {
     return false;
   }
 
@@ -69,26 +73,33 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
       success = false;
     }
   } else if (thumbHeight > 0) {
+    // 1-bit thumbnails let Home draw without gray passes.
     const int targetWidth = thumbHeight * 0.6;
     const int targetHeight = thumbHeight;
     if (isJpg) {
       success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(src, dst, targetWidth, targetHeight);
     } else if (isPng) {
       success = PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(src, dst, targetWidth, targetHeight);
+    } else if (isGif) {
+      success = GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(src, dst, targetWidth, targetHeight);
     }
   } else {
     if (isJpg) {
       success = JpegToBmpConverter::jpegFileToBmpStream(src, dst, cropped, originalThresholds);
     } else if (isPng) {
       success = PngToBmpConverter::pngFileToBmpStream(src, dst, cropped, originalThresholds);
+    } else if (isGif) {
+      success = GifToBmpConverter::gifFileToBmpStream(src, dst, cropped, originalThresholds);
     }
   }
 
   src.close();
-  dst.close();
+  success = dst.close() && success;
+  success = success && Storage.rename(tempPath.c_str(), destBmpPath.c_str());
 
   if (!success) {
-    Storage.remove(destBmpPath.c_str());
+    LOG_ERR("CVR", "Failed to generate cover BMP: %s", destBmpPath.c_str());
+    Storage.remove(tempPath.c_str());
   }
 
   return success;
