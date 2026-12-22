@@ -155,8 +155,10 @@ class CrossPointWebServer {
   void handlePostWifiNetwork();
   void handleDeleteWifiNetwork();
 
-  // Missing or malformed JSON sends a 400 response and returns false.
-  bool readJsonBody(JsonDocument& out) const;
+  // Missing or malformed JSON sends a 400 response and returns false. The settings
+  // page shows the reply to the user, so its routes ask for text.
+  enum class ErrorFormat : uint8_t { Json, Text };
+  bool readJsonBody(JsonDocument& out, ErrorFormat format = ErrorFormat::Json) const;
   void sendJson(const JsonDocument& doc) const;
   bool rejectIfPluginsDisabled() const;
   void handlePluginList() const;  // GET  /api/plugins   -> discovered plugins
