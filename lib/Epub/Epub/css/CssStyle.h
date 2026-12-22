@@ -88,6 +88,7 @@ struct CssBorderSide {
 
 // Bitmask for tracking which properties have been explicitly set.
 // Declaration order is the bit order in the CSS cache: reordering needs a CSS_CACHE_VERSION bump.
+// A new flag also needs its line in CssStyle::applyOver(), or its value is not merged.
 struct CssPropertyFlags {
   uint16_t textAlign : 1;
   uint16_t fontStyle : 1;
