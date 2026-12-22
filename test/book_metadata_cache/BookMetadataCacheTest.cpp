@@ -159,7 +159,9 @@ TEST(BookMetadataCacheSizes, CachedProgressReadsOnlyRequiredSpines) {
     const auto cumulative = buildBook(dir, count);
     uint32_t before = 0, through = 0, total = 0, first = 0;
     for (const int spine : {0, 5, count - 1, count}) {
-      ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, spine, before, through, total, first));
+      uint16_t spineCount = 0;
+      ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, spine, before, through, total, first, &spineCount));
+      EXPECT_EQ(spineCount, count);
       EXPECT_EQ(first, cumulative.front());
       EXPECT_EQ(total, cumulative.back());
       EXPECT_EQ(before, spine ? cumulative[spine - 1] : 0);
@@ -191,4 +193,24 @@ TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
   ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
   ASSERT_TRUE(cache.load());
   EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
+}
+
+// Books with 400 or more spine items find a TOC entry's chapter through the hash index.
+TEST(BookMetadataCacheToc, EntriesPointAtTheirSpineItemWithAndWithoutTheIndex) {
+  for (const int spineCount : {30, 1000}) {
+    const ScopedTempDir tempDir;
+    BookMetadataCache cache(tempDir.path().string());
+    ASSERT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+    for (int i = 0; i < spineCount; i++) cache.createSpineEntry(chapterHref(i));
+    ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+    for (int i = spineCount - 1; i >= 0; i--) cache.createTocEntry("Chapter", chapterHref(i), "", 1);
+    cache.createTocEntry("Missing", "OEBPS/Text/missing.xhtml", "", 1);
+    ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
+    ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
+    ASSERT_TRUE(cache.load());
+    for (int i = 0; i < spineCount; i++) {
+      EXPECT_EQ(cache.getTocEntry(i).spineIndex, spineCount - 1 - i) << spineCount << " chapters, entry " << i;
+    }
+    EXPECT_EQ(cache.getTocEntry(spineCount).spineIndex, -1) << spineCount << " chapters";
+  }
 }

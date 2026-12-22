@@ -464,8 +464,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // the FUI header's leading slot (applyHeaderStatus set the size/offset) so
   // the recorded rect matches the drawn button.
   const int16_t backBtnSize = props.leadingSize;
-  const bool showBackButton = backButton && title != nullptr && gpio.hasTouch();
-  if (showBackButton) {
+  if (backButton && title != nullptr && gpio.hasTouch()) {
     props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
     HeaderBackTapTarget::set(band.x + 4, band.y + 4 + props.actionOffsetY, backBtnSize, backBtnSize);
@@ -980,11 +979,13 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       int clockX = 0;
       // Position to the left or right of the progress text (with a small gap)
       if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_LEFT) {
-        clockX = leftClusterX + leftClusterWidth + (leftClusterWidth > 0 ? 10 : 0);
-        leftClusterWidth += clockTextWidth + 10;
+        const int clockGap = leftClusterWidth > 0 ? 10 : 0;
+        clockX = leftClusterX + leftClusterWidth + clockGap;
+        leftClusterWidth += clockTextWidth + clockGap;
       } else if (sb.clockMode == CrossPointSettings::STATUS_BAR_CLOCK_RIGHT) {
-        clockX = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? 10 : 0) - clockTextWidth;
-        rightClusterWidth += clockTextWidth + 10;
+        const int clockGap = rightClusterWidth > 0 ? 10 : 0;
+        clockX = rightClusterX - rightClusterWidth - clockGap - clockTextWidth;
+        rightClusterWidth += clockTextWidth + clockGap;
       }
       renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
     }
@@ -1002,35 +1003,36 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   // Draw Title
   if (!title.empty()) {
     textY -= textYOffset;
-    // Centered chapter title text
-    // Page width minus existing content with 30px padding on each side
-    const int rendererableScreenWidth =
-        renderer.getScreenWidth() - (metrics.statusBarHorizontalMargin * 2) - orientedMarginLeft - orientedMarginRight;
+    // Use the cluster edges, not just viewable insets: rounded corners can move them inward.
+    const int statusTextLeftX = metrics.statusBarHorizontalMargin + orientedMarginLeft;
+    const int statusTextRightX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - orientedMarginRight;
+    // Keep 30px between the title and either side cluster.
+    const int titleMinX = leftClusterX + leftClusterWidth + 30;
+    const int titleMaxX = rightClusterX - rightClusterWidth - 30;
+    const int titleAvailableWidth = titleMaxX - titleMinX;
 
-    const int titleMarginLeft = leftClusterWidth + 30;
-    const int titleMarginRight = rightClusterWidth + 30;
+    if (titleAvailableWidth > 0) {
+      const int leftTitleMargin = titleMinX - statusTextLeftX;
+      const int rightTitleMargin = statusTextRightX - titleMaxX;
+      const int centeredTitleWidth =
+          statusTextRightX - statusTextLeftX - 2 * std::max(leftTitleMargin, rightTitleMargin);
+      int titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+      int titleX;
 
-    // Attempt to center title on the screen, but if title is too wide then later we will center it within the
-    // available space.
-    int titleMarginLeftAdjusted = std::max(titleMarginLeft, titleMarginRight);
-    int availableTitleSpace = rendererableScreenWidth - 2 * titleMarginLeftAdjusted;
+      // Keep short titles screen-centered; long titles use the gap between the clusters.
+      if (titleWidth <= centeredTitleWidth) {
+        titleX = statusTextLeftX + std::max(leftTitleMargin, rightTitleMargin) + (centeredTitleWidth - titleWidth) / 2;
+      } else {
+        if (titleWidth > titleAvailableWidth) {
+          title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), titleAvailableWidth);
+          titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+        }
+        if (titleWidth > titleAvailableWidth) return;
+        titleX = titleMinX + (titleAvailableWidth - titleWidth) / 2;
+      }
 
-    int titleWidth;
-    titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    if (titleWidth > availableTitleSpace) {
-      // Not enough space to center on the screen, center it within the remaining space instead
-      availableTitleSpace = rendererableScreenWidth - titleMarginLeft - titleMarginRight;
-      titleMarginLeftAdjusted = titleMarginLeft;
+      renderer.drawText(SMALL_FONT_ID, titleX, textY, title.c_str());
     }
-    if (titleWidth > availableTitleSpace) {
-      title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), availableTitleSpace);
-      titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    }
-
-    renderer.drawText(SMALL_FONT_ID,
-                      titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + orientedMarginLeft +
-                          (availableTitleSpace - titleWidth) / 2,
-                      textY, title.c_str());
   }
 }
 

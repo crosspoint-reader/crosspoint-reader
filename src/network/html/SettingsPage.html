@@ -253,7 +253,7 @@
       ['Power button', ['shortPwrBtn', 'doublePwrBtn']],
       ['Front buttons', ['frontButtonFollowOrientation', 'backShortToFileBrowser']],
       ['Side buttons', ['sideButtonLayout', 'sideButtonFollowOrientation']],
-      ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu']]
+      ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu', 'edgeLightSwipes']]
     ];
     const assigned = new Set();
     let grouped = '';
@@ -412,11 +412,13 @@
     '</div>';
   }
 
-  function renderWifiSection() {
+  function renderWifiSection(loadFailed) {
     const container = document.getElementById('wifi-container');
     let html = '<div class="card"><h2>Wi-Fi Networks</h2>';
 
-    if (wifiNetworks.length === 0) {
+    if (loadFailed) {
+      html += '<p style="color:var(--danger-color);text-align:center;">Failed to load Wi-Fi networks</p>';
+    } else if (wifiNetworks.length === 0) {
       html += '<p style="color:var(--label-color);text-align:center;">No Wi-Fi networks saved</p>';
     } else {
       wifiNetworks.forEach(function(net, idx) {
@@ -424,8 +426,11 @@
       });
     }
 
+    // Adding a saved SSID replaces its password, so do not offer Add without the list.
     html += '<div style="margin-top:12px;text-align:center;">' +
-      '<button class="btn-small btn-add" onclick="addWifiNetwork()">+ Add Network</button>' +
+      (loadFailed
+        ? '<button class="btn-small btn-add" onclick="this.disabled=true;initialLoad.then(loadWifiNetworks)">Retry</button>'
+        : '<button class="btn-small btn-add" onclick="addWifiNetwork()">+ Add Network</button>') +
     '</div></div>';
     container.innerHTML = html;
   }
@@ -438,6 +443,7 @@
       renderWifiSection();
     } catch (e) {
       console.error('Wi-Fi load error:', e);
+      renderWifiSection(true);
     }
   }
 
@@ -693,7 +699,8 @@
   // Sequential, not concurrent: the device's web server handles one client
   // connection at a time, and simultaneous fetches on page load can
   // stall long enough inside a single response to trip the firmware watchdog.
-  (async () => {
+  // Retry waits for this too.
+  const initialLoad = (async () => {
     await loadSettings();
     await loadWifiNetworks();
     await loadOpdsServers();

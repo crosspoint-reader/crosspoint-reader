@@ -29,11 +29,13 @@ int loadBookProgress(const std::string& path) {
     const int page = data[2] | (data[3] << 8);
     const int total = size >= 6 ? data[4] | (data[5] << 8) : 0;
     uint32_t before, through, bookSize, first;
-    if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first)) return -1;
+    uint16_t spineCount = 0;
+    if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first, &spineCount)) return -1;
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
-    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page) / total, 0.0f, 1.0f) : 0;
+    // Measured at the page end, like the reader. Only the end-of-book position (spine == count) reads 100%.
+    const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
     const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);
-    return std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 100);
+    return spine == spineCount ? 100 : std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 99);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");

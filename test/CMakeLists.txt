@@ -32,6 +32,7 @@ add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
+  ${REPO_ROOT}/lib/Fnv1a
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -58,6 +59,7 @@ add_subdirectory(opds_filename)
 add_subdirectory(url_utils)
 add_subdirectory(opds_feed_error)
 add_subdirectory(html_to_plain_text)
+add_subdirectory(fnv1a)
 add_subdirectory(library_text)
 add_subdirectory(library_format)
 add_subdirectory(library_index_file)
@@ -97,6 +99,7 @@ add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
 add_subdirectory(png_to_bmp)
+add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(sd_font_registry)
@@ -108,10 +111,13 @@ add_subdirectory(clipping_store)
 add_subdirectory(reader_session)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_event_budget)
+add_subdirectory(chunked_reply)
 add_subdirectory(font_manifest_reader)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
+add_subdirectory(ota_version)
+add_subdirectory(edge_light_slide)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
@@ -134,7 +140,9 @@ add_subdirectory(${REPO_ROOT}/lib/BlePageTurner/test BlePageTurnerTests)
 add_test(NAME selection_buttons COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_selection_buttons.py)
 add_test(NAME button_remap_release COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_button_remap_release.py)
 add_test(NAME list_viewport COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_list_viewport.py)
+add_test(NAME wifi_scan_retry COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_scan_retry.py)
 add_test(NAME clipping_highlight_planes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_highlight_planes.py)
+add_test(NAME page_prerender_invalidation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_page_prerender_invalidation.py)
 add_test(NAME clipping_selection_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_selection_text.py)
 
 add_test(NAME recursive_dictionary COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_recursive_dictionary.py)

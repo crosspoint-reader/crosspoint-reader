@@ -225,7 +225,7 @@ void CatalogActivity::render(RenderLock&& lock) {
   }
 
   // The cancel button moves when a transfer switches from byte count to bar.
-  const auto margin = catalogContentMargin();
+  const auto margin = fullWidthContentMargin();
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight() - margin.top - margin.bottom;
   renderer.fillRect(0, margin.top, width, height, false);
@@ -235,13 +235,13 @@ void CatalogActivity::render(RenderLock&& lock) {
 
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
   if (downloadVisit) {
-    screen.setContentMarginFromScreen(catalogContentMargin());
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
     return;
   }
   const bool search = state == State::BROWSING && hasSearch();
-  catalogScreenHeader(screen, renderer, title,
-                      search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
-                      search ? ACTION_SEARCH : freeink::ui::NO_ACTION);
+  CatalogHeaderButton searchButton;
+  if (search) searchButton = {freeink::ui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
+  catalogScreenHeader(screen, renderer, title, searchButton);
 }
 
 bool CatalogActivity::buildStatusScreen(UiScreen& screen, const bool boldError, const bool showDownloadTotal) {
@@ -251,11 +251,13 @@ bool CatalogActivity::buildStatusScreen(UiScreen& screen, const bool boldError, 
                             ACTION_CANCEL);
       break;
     case State::ERROR:
+#if FREEINK_CAP_TOUCH
       if (mappedInput.hasTouch()) {
         catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}, {tr(STR_TAP_TO_RETRY)}});
-      } else {
-        catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}});
+        break;
       }
+#endif
+      catalogCenteredBlock(screen, {{tr(STR_ERROR_MSG), boldError}, {errorMessage.c_str()}});
       break;
     case State::CHECK_WIFI:
     case State::WIFI_SELECTION:
