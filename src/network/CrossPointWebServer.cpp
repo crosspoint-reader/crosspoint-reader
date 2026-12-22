@@ -1687,18 +1687,8 @@ void CrossPointWebServer::handleGetSettings() const {
 }
 
 void CrossPointWebServer::handlePostSettings() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::vector<DictionaryEntry> dictionaries;
   DictionaryRegistry::discover(dictionaries);
@@ -1825,18 +1815,8 @@ void CrossPointWebServer::handleGetOpdsServers() const {
 }
 
 void CrossPointWebServer::handlePostOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   OpdsServer opdsServer;
   opdsServer.name = doc["name"] | std::string("");
@@ -1917,18 +1897,8 @@ void CrossPointWebServer::handlePostOpdsServer() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");
@@ -1983,18 +1953,8 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
 }
 
 void CrossPointWebServer::handlePostWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::string ssid = doc["ssid"] | std::string("");
   if (ssid.empty()) {
@@ -2050,18 +2010,8 @@ void CrossPointWebServer::handlePostWifiNetwork() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");
@@ -2110,16 +2060,21 @@ const char* pluginContentType(const String& file) {
 
 }  // namespace
 
-bool CrossPointWebServer::readJsonBody(JsonDocument& out) const {
+bool CrossPointWebServer::readJsonBody(JsonDocument& out, const ErrorFormat format) const {
+  const bool text = format == ErrorFormat::Text;
   if (!server->hasArg("plain")) {
-    server->send(400, "application/json", "{\"error\":\"missing body\"}");
+    server->send(400, text ? "text/plain" : "application/json",
+                 text ? "Missing JSON body" : "{\"error\":\"missing body\"}");
     return false;
   }
-  if (deserializeJson(out, server->arg("plain")) != DeserializationError::Ok) {
+  const DeserializationError err = deserializeJson(out, server->arg("plain"));
+  if (!err) return true;
+  if (text) {
+    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
+  } else {
     server->send(400, "application/json", "{\"error\":\"bad json\"}");
-    return false;
   }
-  return true;
+  return false;
 }
 
 void CrossPointWebServer::sendJson(const JsonDocument& doc) const {
