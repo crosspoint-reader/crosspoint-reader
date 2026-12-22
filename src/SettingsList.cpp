@@ -3,6 +3,8 @@
 #include <array>
 #include <utility>
 
+#include "SettingLabels.h"
+
 void forEachBaseSetting(SettingVisitor visit, void* context) {
   // Load and save walk this list, so every condition here must be fixed before
   // settings load. Runtime probes belong in isHiddenOnDevice().
@@ -20,13 +22,6 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::QUICK_RESUME] = StrId::STR_QUICK_RESUME;
     values[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     values[CrossPointSettings::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
-    return values;
-  }();
-  static constexpr auto STATUS_BAR_CLOCK_VALUES = [] {
-    std::array<StrId, CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT> values{};
-    values[CrossPointSettings::STATUS_BAR_CLOCK_HIDE] = StrId::STR_HIDE;
-    values[CrossPointSettings::STATUS_BAR_CLOCK_RIGHT] = StrId::STR_DIR_RIGHT;
-    values[CrossPointSettings::STATUS_BAR_CLOCK_LEFT] = StrId::STR_DIR_LEFT;
     return values;
   }();
 
@@ -86,20 +81,16 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            CrossPointSettings::WORD_SPACING_STEP},
                           "wordSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
-  emit(SettingInfo::Enum(StrId::STR_CHARACTER_SPACING, &CrossPointSettings::characterSpacing,
-                         {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1, StrId::STR_SPACING_ZERO,
-                          StrId::STR_SPACING_PLUS_1, StrId::STR_SPACING_PLUS_2},
-                         "characterSpacing", StrId::STR_CAT_READER)
+  emit(SettingInfo::StaticEnum(StrId::STR_CHARACTER_SPACING, &CrossPointSettings::characterSpacing,
+                               CHARACTER_SPACING_IDS, "characterSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
   emit(SettingInfo::Value(StrId::STR_SCREEN_MARGIN, &CrossPointSettings::screenMargin,
                           {CrossPointSettings::SCREEN_MARGIN_MIN, CrossPointSettings::SCREEN_MARGIN_MAX,
                            CrossPointSettings::SCREEN_MARGIN_STEP},
                           "screenMargin", StrId::STR_CAT_READER)
            .withTextSettings());
-  emit(SettingInfo::Enum(StrId::STR_PARA_ALIGNMENT, &CrossPointSettings::paragraphAlignment,
-                         {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
-                          StrId::STR_BOOK_S_STYLE},
-                         "paragraphAlignment", StrId::STR_CAT_READER)
+  emit(SettingInfo::StaticEnum(StrId::STR_PARA_ALIGNMENT, &CrossPointSettings::paragraphAlignment, ALIGNMENT_IDS,
+                               "paragraphAlignment", StrId::STR_CAT_READER)
            .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_EMBEDDED_STYLE, &CrossPointSettings::embeddedStyle, "embeddedStyle",
                            StrId::STR_CAT_READER)
@@ -116,10 +107,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_HYPHENATION, &CrossPointSettings::hyphenationEnabled, "hyphenationEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());
-  emit(SettingInfo::Enum(
-      StrId::STR_ORIENTATION, &CrossPointSettings::orientation,
-      {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW},
-      "orientation", StrId::STR_CAT_READER));
+  emit(SettingInfo::StaticEnum(StrId::STR_ORIENTATION, &CrossPointSettings::orientation, ORIENTATION_IDS, "orientation",
+                               StrId::STR_CAT_READER));
   emit(SettingInfo::Toggle(StrId::STR_EXTRA_SPACING, &CrossPointSettings::extraParagraphSpacing,
                            "extraParagraphSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
@@ -358,23 +347,20 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            "statusBarChapterPageCount", StrId::STR_CUSTOMISE_STATUS_BAR));
   emit(SettingInfo::Toggle(StrId::STR_BOOK_PROGRESS_PERCENTAGE, &CrossPointSettings::statusBarBookProgressPercentage,
                            "statusBarBookProgressPercentage", StrId::STR_CUSTOMISE_STATUS_BAR));
-  emit(SettingInfo::Enum(StrId::STR_PROGRESS_BAR, &CrossPointSettings::statusBarProgressBar,
-                         {StrId::STR_BOOK, StrId::STR_CHAPTER, StrId::STR_HIDE}, "statusBarProgressBar",
-                         StrId::STR_CUSTOMISE_STATUS_BAR));
-  emit(SettingInfo::Enum(StrId::STR_PROGRESS_BAR_THICKNESS, &CrossPointSettings::statusBarProgressBarThickness,
-                         {StrId::STR_PROGRESS_BAR_THIN, StrId::STR_PROGRESS_BAR_MEDIUM, StrId::STR_PROGRESS_BAR_THICK},
-                         "statusBarProgressBarThickness", StrId::STR_CUSTOMISE_STATUS_BAR));
-  emit(SettingInfo::Enum(StrId::STR_TITLE, &CrossPointSettings::statusBarTitle,
-                         {StrId::STR_BOOK, StrId::STR_CHAPTER, StrId::STR_HIDE}, "statusBarTitle",
-                         StrId::STR_CUSTOMISE_STATUS_BAR));
+  emit(SettingInfo::StaticEnum(StrId::STR_PROGRESS_BAR, &CrossPointSettings::statusBarProgressBar, PROGRESS_BAR_IDS,
+                               "statusBarProgressBar", StrId::STR_CUSTOMISE_STATUS_BAR));
+  emit(SettingInfo::StaticEnum(StrId::STR_PROGRESS_BAR_THICKNESS, &CrossPointSettings::statusBarProgressBarThickness,
+                               PROGRESS_BAR_THICKNESS_IDS, "statusBarProgressBarThickness",
+                               StrId::STR_CUSTOMISE_STATUS_BAR));
+  emit(SettingInfo::StaticEnum(StrId::STR_TITLE, &CrossPointSettings::statusBarTitle, STATUS_BAR_TITLE_IDS,
+                               "statusBarTitle", StrId::STR_CUSTOMISE_STATUS_BAR));
   emit(SettingInfo::Toggle(StrId::STR_BATTERY, &CrossPointSettings::statusBarBattery, "statusBarBattery",
                            StrId::STR_CUSTOMISE_STATUS_BAR));
-  emit(SettingInfo::Enum(StrId::STR_XTC_STATUS_BAR, &CrossPointSettings::xtcStatusBarMode,
-                         {StrId::STR_HIDE, StrId::STR_BOTTOM, StrId::STR_TOP}, "xtcStatusBarMode",
-                         StrId::STR_CUSTOMISE_STATUS_BAR));
+  emit(SettingInfo::StaticEnum(StrId::STR_XTC_STATUS_BAR, &CrossPointSettings::xtcStatusBarMode, XTC_STATUS_BAR_IDS,
+                               "xtcStatusBarMode", StrId::STR_CUSTOMISE_STATUS_BAR));
   // Clock entries (persistence + web settings; the device UI is
   // ClockSettingsActivity under System settings).
-  emit(SettingInfo::StaticEnum(StrId::STR_CLOCK, &CrossPointSettings::statusBarClock, STATUS_BAR_CLOCK_VALUES,
+  emit(SettingInfo::StaticEnum(StrId::STR_CLOCK, &CrossPointSettings::statusBarClock, STATUS_BAR_CLOCK_IDS,
                                "statusBarClock", StrId::STR_CUSTOMISE_STATUS_BAR));
   // LEGACY: retired quarter-hour UTC offset (biased by 48). Persisted so
   // timezones::activeIndex() can migrate it into clockTimezone.
