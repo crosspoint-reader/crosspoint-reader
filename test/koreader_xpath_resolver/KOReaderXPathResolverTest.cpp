@@ -152,14 +152,14 @@ TEST(KOReaderXPathResolver, KeepsParagraphOnlyResolutionUnchanged) {
   const auto epub = epubWith(kNestedFixture);
 
   EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 2),
-            "/body/DocFragment[1]/body/div[1]/section[1]/p[2]");
+            "/body/DocFragment[1]/body/div[1]/section[1]/p[2].0");
 }
 
 TEST(KOReaderXPathResolver, CountsOnlyParagraphElementsLikeTheLayoutParser) {
   const auto epub = epubWith("<html><body><p>One</p><ul><li>a</li><li><p>Two</p></li></ul><p>Three</p></body></html>");
 
-  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 2), "/body/DocFragment[1]/body/ul[1]/li[2]/p[1]");
-  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 3), "/body/DocFragment[1]/body/p[2]");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 2), "/body/DocFragment[1]/body/ul[1]/li[2]/p[1].0");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 3), "/body/DocFragment[1]/body/p[2].0");
   EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 4), "");
 }
 
@@ -343,8 +343,8 @@ TEST(KOReaderXPathLocator, ResolvesElementXPathsWithoutAnOffset) {
       epubWith("<html><body><div><p>one</p><p>two</p></div><div><p>three</p><p>four</p></div></body></html>");
 
   const std::string uploaded = ChapterXPathResolver::findXPathForParagraph(epub, 0, 4);
-  EXPECT_EQ(uploaded, "/body/DocFragment[1]/body/div[2]/p[2]");
-  const auto element = locate(epub, uploaded);
+  EXPECT_EQ(uploaded, "/body/DocFragment[1]/body/div[2]/p[2].0");
+  const auto element = locate(epub, "/body/DocFragment[1]/body/div[2]/p[2]");
   ASSERT_TRUE(element.has_value());
   EXPECT_EQ(element->visibleTextOffset, 11u);
 
@@ -352,6 +352,16 @@ TEST(KOReaderXPathLocator, ResolvesElementXPathsWithoutAnOffset) {
   const auto paragraph = locate(epub, "/body/DocFragment[1]/body/p[3]");
   ASSERT_TRUE(paragraph.has_value());
   EXPECT_EQ(paragraph->visibleTextOffset, 6u);
+}
+
+TEST(KOReaderXPathLocator, RoundTripsParagraphAfterNestedParagraphs) {
+  const auto epub =
+      epubWith("<html><body><div><p>one</p><p>two</p></div><p>three</p><p><img src=\"i.jpg\"/></p></body></html>");
+
+  const auto position = locate(epub, ChapterXPathResolver::findXPathForParagraph(epub, 0, 4));
+  ASSERT_TRUE(position.has_value());
+  EXPECT_EQ(position->visibleTextOffset, 11u);
+  EXPECT_EQ(position->paragraphIndex, 4u);
 }
 
 TEST(KOReaderXPathLocator, IgnoresListItemXPathsWithoutAnOffset) {

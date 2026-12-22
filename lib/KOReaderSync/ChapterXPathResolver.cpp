@@ -53,8 +53,10 @@ std::string buildParagraphXPath(const int spineIndex, const std::vector<PathSegm
     xpath += "/" + segment.name + "[" + std::to_string(segment.index) + "]";
   }
   if (textNodeIndex > 0) {
-    xpath += "/text()[" + std::to_string(textNodeIndex) + "]." + std::to_string(charOffset);
+    xpath += "/text()[" + std::to_string(textNodeIndex) + "]";
   }
+  // Without an offset, a lone p[N] reads back as the Nth paragraph of the chapter, not the Nth sibling.
+  xpath += "." + std::to_string(charOffset);
   return xpath;
 }
 

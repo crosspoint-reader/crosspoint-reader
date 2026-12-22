@@ -21,7 +21,7 @@ class ChapterXPathResolver {
    * Resolve the Nth <p> in a spine item (1-based) to its real XHTML ancestry path.
    *
    * Returns a KOReader-compatible path like:
-   * /body/DocFragment[8]/body/div[2]/section[1]/p[4]
+   * /body/DocFragment[8]/body/div[2]/section[1]/p[4].0
    *
    * An empty string means parsing failed or the paragraph index was not found.
    */
