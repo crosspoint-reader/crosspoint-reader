@@ -7,12 +7,23 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/reader/ClipSelectionActivity.cpp").read_text()
 header = (ROOT / "src/activities/reader/ClipSelectionActivity.h").read_text()
-# Compile the production poller with a controllable render lock and button clock.
+# Compile the production input loop with controllable button and touch frames.
 shared = (ROOT / "src/util/WordSelectionInput.h").read_text()
 helpers = "class WordSelectionInput" + shared.split("class WordSelectionInput", 1)[1] + "\nusing Input = WordSelectionInput;\n"
-method = "void ClipSelectionActivity::loopButtons()" + source.split(
-    "void ClipSelectionActivity::loopButtons()", 1
-)[1].split("void ClipSelectionActivity::loop()", 1)[0]
+
+
+def section(text, start, end):
+    offset = text.index(start)
+    return text[offset:text.index(end, offset)]
+
+
+methods = (
+    section(source, "void ClipSelectionActivity::loopButtons()", "Rect ClipSelectionActivity::handleRect")
+    + section(source, "int ClipSelectionActivity::dragWordAt", "bool ClipSelectionActivity::selectionContains")
+    + section(source, "void ClipSelectionActivity::selectIndex", "void ClipSelectionActivity::moveToPage")
+)
+drag_members = section(header, "enum class TouchDrag", "int lastRenderedSelected")
+drag_constants = section(source, "constexpr int TOUCH_DRAG_MOVEMENT_PX", "constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX")
 members = "std::array<uint8_t, 16> pendingButtons" + header.split(
     "std::array<uint8_t, 16> pendingButtons", 1
 )[1].split("  int fontId", 1)[0]
@@ -22,6 +33,10 @@ harness = r"""
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include "clippings/SelectionGeometry.h"
+using selectionGeometry::HandleHit;
+""" + drag_constants + r"""
 uint32_t clockMs = 0;
 uint32_t millis() { return clockMs; }
 int overflows = 0;
@@ -29,6 +44,7 @@ int overflows = 0;
 struct RenderLock {
   enum class Mode { Try };
   static inline bool busy = true;
+  RenderLock() = default;
   explicit RenderLock(Mode) {}
   bool ownsLock() const { return !busy; }
 };
@@ -38,20 +54,156 @@ struct MappedInputManager {
   bool wasPressed(Button b) const { return pressed & (1 << static_cast<int>(b)); }
   bool wasReleased(Button b) const { return released & (1 << static_cast<int>(b)); }
   bool isPressed(Button b) const { return held & (1 << static_cast<int>(b)); }
+  enum class SwipeDir { None, Left, Right, Up, Down };
+  enum class Touch { None, Press, Hold, Tap, Swipe };
+  Touch touch = Touch::None;
+  int x = 0, y = 0;
+  bool suppressed = false;
+  void suppressTouchContact() { suppressed = true; }
+  bool hasTouch() const { return true; }
+  bool point(bool active, int& tx, int& ty) const {
+    if (suppressed) return false;
+    if (active) { tx = x; ty = y; }
+    return active;
+  }
+  bool wasScreenTouchPressed(int& tx, int& ty) const { return point(touch == Touch::Press, tx, ty); }
+  bool isScreenTouchHeld(int& tx, int& ty) const { return point(touch == Touch::Press || touch == Touch::Hold, tx, ty); }
+  bool wasScreenTapped(int& tx, int& ty) const { return point(touch == Touch::Tap, tx, ty); }
+  SwipeDir wasSwipe() const { return !suppressed && touch == Touch::Swipe ? SwipeDir::Left : SwipeDir::None; }
 };
 """ + helpers + r"""
+struct ClippingResult { enum class Action { Clip, Lookup, Bookmark }; };
+constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Bookmark};
 struct ClipSelectionActivity {
   MappedInputManager mappedInput;
-  int selected = 5, confirmed = -1;
-  bool handleButtons(uint8_t buttons) {
-    if (buttons & Input::INPUT_CONFIRM) { confirmed = selected; return true; }
-    selected += bool(buttons & Input::INPUT_RIGHT) - bool(buttons & Input::INPUT_LEFT);
-    return false;
-  }
+  int selected = 3, confirmed = -1;
+  enum class Mode { Clip, DefinitionLookup };
+  Mode mode = Mode::Clip;
+  bool isLookup() const { return false; }
+  void moveVertical(int) {}
+  bool handleButtons(uint8_t);
   void loopButtons();
-""" + members + "};\n" + method + r"""
+  void loop();
+  void tryGrabHandle(int, int);
+  void beginTouchDrag(int, int);
+  HandleHit handleHit(int, int, int, int) const;
+  int dragWordAt(int, int) const;
+  void selectIndex(int);
+  struct Popup {
+    bool handleButtons(bool, bool, bool, bool, const std::function<void()>&) { return false; }
+    bool isActive() const { return false; }
+    bool handleInput(const MappedInputManager&, const std::function<void()>&) { return false; }
+  } actionPopup;
+  struct WordBox { int x, y = 80, width = 40, height = 20, pageOffset = 0; bool isRtl = false; };
+  WordBox words[24] = {{40}, {100}, {160}, {220}, {280}};
+  size_t wordCount = 5;
+  int rangeStart = 1, currentPageOffset = 0, pageRequest = -1;
+  bool cancelled = false;
+  Rect handleRect(int index, bool start) const {
+    return Rect{words[index].x + (start ? -24 : words[index].width), 100, 24, 24};
+  }
+  int textOffset() const { return 0; }
+  int actionAt(int x, int y) const { return x == 70 && y == 100 ? 0 : -1; }
+  int firstAction() const { return 0; }
+  ClippingResult::Action confirmedAction = ClippingResult::Action::Lookup;
+  void confirmSelection(ClippingResult::Action action) { confirmed = selected; confirmedAction = action; }
+  int wordAt(int, int) const { return -1; }
+  bool selectionContains(int, int) const { return false; }
+  int nextPageStartIndexForTouchDrag() const { return -1; }
+  bool isWithinCurrentPageEndDwellSlop(int, int) const { return false; }
+  void moveToPage(int page) { pageRequest = page; }
+  void requestUpdate() {}
+  void cancel() { cancelled = true; }
+""" + members + drag_members + "};\n" + methods + r"""
+static void checkHandleCapture() {
+  using Touch = MappedInputManager::Touch;
+  using Drag = ClipSelectionActivity::TouchDrag;
+  ClipSelectionActivity a;
+  auto frame = [&](Touch touch, int x = 0, int y = 110) {
+    if (touch == Touch::Press) a.mappedInput.suppressed = false;
+    a.mappedInput.touch = touch;
+    a.mappedInput.x = x;
+    a.mappedInput.y = y;
+    a.loop();
+    a.mappedInput.pressed = a.mappedInput.released = 0;
+  };
+  // Slide onto the start of [1,3]. Movement before capture must not move the word.
+  frame(Touch::Press, 50);
+  assert(a.touchDrag == Drag::Seeking && a.selected == 3 && a.rangeStart == 1);
+  frame(Touch::Hold, 80);
+  assert(a.touchDrag == Drag::Selecting && a.selected == 1 && a.rangeStart == 3);
+  frame(Touch::Hold, 80);
+  assert(!a.touchDragHasMoved && a.selected == 1);
+  frame(Touch::Hold, 20);
+  assert(a.selected == 0 && a.rangeStart == 3);
+  frame(Touch::Swipe);
+  assert(a.touchDrag == Drag::Idle && a.pageRequest == -1);
+
+  // Grab the opposite end directly, with the selection now reversed.
+  frame(Touch::Press, 270);
+  assert(a.touchDrag == Drag::Selecting && a.selected == 3 && a.rangeStart == 0);
+  frame(Touch::Hold, 315);
+  frame(Touch::Tap, 270);
+  assert(a.touchDrag == Drag::Idle && a.selected == 4 && a.rangeStart == 0 && !a.cancelled);
+
+  frame(Touch::Press, 180);
+  frame(Touch::Hold, 330);
+  assert(a.touchDrag == Drag::Idle);
+  frame(Touch::None);
+  frame(Touch::Press, 370);
+  assert(a.touchDrag == Drag::Seeking);
+  frame(Touch::Swipe);
+  assert(a.touchDrag == Drag::Idle && a.pageRequest == 1);
+
+  // The fake action button overlaps the start target's padding.
+  a = ClipSelectionActivity{};
+  frame(Touch::Press, 70, 100);
+  assert(a.touchDrag == Drag::Idle);
+  frame(Touch::Tap, 70, 100);
+  assert(a.confirmedAction == SELECTION_ACTIONS[0]);
+  a = ClipSelectionActivity{};
+  frame(Touch::Press, 50);
+  frame(Touch::Tap, 50);
+  assert(a.touchDrag == Drag::Idle && a.cancelled);
+
+  // A button that moves the selection owns the rest of this contact.
+  a = ClipSelectionActivity{};
+  frame(Touch::Press, 50);
+  a.mappedInput.pressed = Input::INPUT_RIGHT;
+  frame(Touch::Hold, 50);
+  assert(a.selected == 4 && a.touchDrag == Drag::Idle && a.mappedInput.suppressed);
+  frame(Touch::Hold, 80);
+  frame(Touch::Swipe);
+  assert(a.selected == 4 && a.rangeStart == 1 && a.pageRequest == -1);
+
+  // A fresh contact can still capture after a direction key hits the boundary.
+  frame(Touch::Press, 50);
+  a.mappedInput.pressed = Input::INPUT_RIGHT;
+  frame(Touch::Hold, 50);
+  assert(a.touchDrag == Drag::Seeking && !a.mappedInput.suppressed);
+  frame(Touch::Hold, 80);
+  a.mappedInput.released = Input::INPUT_BACK;
+  frame(Touch::Hold, 80);
+  assert(a.touchDrag == Drag::Selecting && a.rangeStart == 4 && !a.mappedInput.suppressed);
+
+  for (auto button : {Input::INPUT_BACK, Input::INPUT_CONFIRM}) {
+    a = ClipSelectionActivity{};
+    frame(Touch::Press, 50);
+    a.mappedInput.released = button;
+    frame(Touch::Hold, 50);
+    assert(a.touchDrag == Drag::Idle && a.mappedInput.suppressed);
+    if (button == Input::INPUT_BACK) assert(a.rangeStart == -1);
+    else assert(a.confirmed == 3 && a.confirmedAction == ClippingResult::Action::Clip);
+    frame(Touch::Hold, 80);
+    frame(Touch::Tap, 50);
+    assert(!a.cancelled && a.touchDrag == Drag::Idle);
+  }
+}
 int main() {
+  checkHandleCapture();
   ClipSelectionActivity activity;
+  activity.wordCount = std::size(activity.words);
+  activity.selected = 5;
   auto poll = [&](uint32_t time, uint8_t pressed, uint8_t held, uint8_t released = 0) {
     clockMs = time;
     activity.mappedInput = {pressed, released, held};
@@ -194,9 +346,9 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "selection.cpp"
     executable = Path(directory) / "selection"
     cpp.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", str(cpp), "-o", str(executable)], check=True)
+    subprocess.run(["c++", "-std=c++20", "-I", str(ROOT / "src"), str(cpp), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
     cpp.write_text(popup_harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
-print("Selection button and popup regression checks passed")
+print("Selection button, touch and popup regression checks passed")

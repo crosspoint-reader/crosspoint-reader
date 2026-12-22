@@ -311,7 +311,8 @@ struct ClipSelectionActivity {
   uint16_t rowCount = 0;
   int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0;
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
-  bool touchDragSelecting = false;
+  enum class TouchDrag : uint8_t { Idle, Seeking, Selecting };
+  TouchDrag touchDrag = TouchDrag::Idle;
   bool isLookup() const { return mode != Mode::Clip; }
   struct Popup { bool isActive() const { return false; } } actionPopup;
   int lastRenderedPageOffset = 0, lastRenderedSelected = 0, lastRenderedRangeStart = -1;

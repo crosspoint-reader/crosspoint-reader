@@ -62,6 +62,42 @@ inline bool contains(const Rect rect, const int x, const int y) {
   return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 }
 
+enum class HandleHit { Miss, Eligible, Start, End };
+
+inline HandleHit handleHit(const Rect start, const Rect end, const int downX, const int downY, const int x,
+                           const int y) {
+  constexpr int HIT_PADDING = 10;    // Extra pixels per side for an immediate grab.
+  constexpr int NEARBY_RADIUS = 30;  // Maximum distance in pixels from the padded target to start a slide-in grab.
+  const auto target = [](const Rect handle) {
+    if (handle.width <= 0 || handle.height <= 0) return Rect{};
+    return Rect{handle.x - HIT_PADDING, handle.y - HIT_PADDING, handle.width + 2 * HIT_PADDING,
+                handle.height + 2 * HIT_PADDING};
+  };
+  const auto pressedNearby = [downX, downY](const Rect rect) {
+    if (rect.width == 0) return false;
+    const int dx = downX - std::clamp(downX, rect.x, rect.x + rect.width - 1);
+    const int dy = downY - std::clamp(downY, rect.y, rect.y + rect.height - 1);
+    return dx * dx + dy * dy <= NEARBY_RADIUS * NEARBY_RADIUS;
+  };
+  const Rect startTarget = target(start);
+  const Rect endTarget = target(end);
+  const bool nearStart = pressedNearby(startTarget);
+  const bool nearEnd = pressedNearby(endTarget);
+  if (!nearStart && !nearEnd) return HandleHit::Miss;
+  const bool onStart = nearStart && contains(startTarget, x, y);
+  const bool onEnd = nearEnd && contains(endTarget, x, y);
+  if (!onStart && !onEnd) return HandleHit::Eligible;
+  if (!onStart) return HandleHit::End;
+  if (!onEnd) return HandleHit::Start;
+
+  const auto distanceSquared = [x, y](const Rect handle) {
+    const int dx = handle.x + handle.width / 2 - x;
+    const int dy = handle.y + handle.height / 2 - y;
+    return dx * dx + dy * dy;
+  };
+  return distanceSquared(start) <= distanceSquared(end) ? HandleHit::Start : HandleHit::End;
+}
+
 inline int actionAt(const Rect actions, const int padding, const int x, const int y, const int count = 3) {
   for (int i = 0; i < count; ++i) {
     if (contains(button(actions, i, padding, count), x, y)) return i;

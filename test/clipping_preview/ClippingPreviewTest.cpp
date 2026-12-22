@@ -4,12 +4,32 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <ostream>
 #include <string>
 
 #include "ClippingStore.h"
 #include "clippings/ClippingPreview.h"
 #include "clippings/ClippingText.h"
 #include "clippings/SelectionGeometry.h"
+
+namespace selectionGeometry {
+void PrintTo(HandleHit hit, std::ostream* out) {
+  switch (hit) {
+    case HandleHit::Miss:
+      *out << "Miss";
+      return;
+    case HandleHit::Eligible:
+      *out << "Eligible";
+      return;
+    case HandleHit::Start:
+      *out << "Start";
+      return;
+    case HandleHit::End:
+      *out << "End";
+      return;
+  }
+}
+}  // namespace selectionGeometry
 
 namespace {
 struct Reader {
@@ -212,6 +232,103 @@ TEST(SelectionGeometry, FirstButtonFollowsStartHandleUntilScreenEdge) {
   EXPECT_EQ(atRight.x + atRight.width, safe.x + safe.width);
   const Rect atLeft = selectionGeometry::actions(safe, 200, 48, 10, 260, 0);
   EXPECT_EQ(atLeft.x, safe.x);
+}
+
+TEST(SelectionGeometry, HandlePaddingIsTenPixelsOnEachSide) {
+  using namespace selectionGeometry;
+  constexpr int padding = 10;
+  for (const int size : {24, 32}) {
+    const Rect handle{100, 100, size, size};
+    const int firstPixel = handle.x - padding;
+    const int lastPixel = handle.x + size + padding - 1;
+    SCOPED_TRACE(testing::Message() << "handle size=" << size);
+    for (const int edge : {firstPixel, lastPixel}) {
+      SCOPED_TRACE(testing::Message() << "edge=" << edge);
+      EXPECT_EQ(handleHit(handle, Rect{}, edge, edge, edge, edge), HandleHit::Start);
+    }
+    for (const int outside : {firstPixel - 1, lastPixel + 1}) {
+      SCOPED_TRACE(testing::Message() << "outside=" << outside);
+      EXPECT_EQ(handleHit(handle, Rect{}, outside, handle.y, outside, handle.y), HandleHit::Eligible);
+      EXPECT_EQ(handleHit(handle, Rect{}, handle.x, outside, handle.x, outside), HandleHit::Eligible);
+    }
+  }
+}
+
+TEST(SelectionGeometry, OnlyNearbyPressesCanCatchTheSameVisibleHandle) {
+  using namespace selectionGeometry;
+  const Rect start{100, 100, 24, 24};
+  const Rect end{200, 100, 24, 24};
+  constexpr int grabLeft = 90;
+  constexpr int nearbyLeft = grabLeft - 30;
+  constexpr int y = 110;
+  const auto slide = [&](int downX, int x) { return handleHit(start, end, downX, y, x, y); };
+
+  EXPECT_EQ(slide(nearbyLeft, nearbyLeft), HandleHit::Eligible);
+  EXPECT_EQ(slide(nearbyLeft, grabLeft), HandleHit::Start);
+  EXPECT_EQ(slide(nearbyLeft, end.x + 10), HandleHit::Eligible);
+  EXPECT_EQ(slide(nearbyLeft - 1, start.x + 10), HandleHit::Miss);
+
+  // A hidden start handle must neither capture at the origin nor block the end handle.
+  EXPECT_EQ(handleHit(Rect{}, end, 0, 0, 0, 0), HandleHit::Miss);
+  const int endGrabRight = end.x + end.width + 10 - 1;
+  EXPECT_EQ(handleHit(Rect{}, end, endGrabRight + 2, y, end.x + 10, y), HandleHit::End);
+}
+
+TEST(SelectionGeometry, NearbyRadiusRoundsOnlyTheCornersOfThePaddedTarget) {
+  using namespace selectionGeometry;
+  constexpr int padding = 10;
+  for (const int size : {24, 32}) {
+    const Rect handle{100, 100, size, size};
+    for (const int sx : {-1, 1}) {
+      for (const int sy : {-1, 1}) {
+        const int x = sx < 0 ? handle.x - padding : handle.x + size + padding - 1;
+        const int y = sy < 0 ? handle.y - padding : handle.y + size + padding - 1;
+        SCOPED_TRACE(testing::Message() << "handle size=" << size << ", corner=(" << x << ", " << y << ")");
+        const auto slideToCorner = [&](int dx, int dy) {
+          return handleHit(handle, Rect{}, x + sx * dx, y + sy * dy, x, y);
+        };
+
+        EXPECT_EQ(slideToCorner(30, 0), HandleHit::Start);
+        // The 18-24-30 triangle lands exactly on the circular boundary.
+        EXPECT_EQ(slideToCorner(18, 24), HandleHit::Start);
+        EXPECT_EQ(slideToCorner(19, 24), HandleHit::Miss);
+        EXPECT_EQ(slideToCorner(30, 30), HandleHit::Miss);
+      }
+    }
+  }
+}
+
+TEST(SelectionGeometry, SharedNearbyAreaAllowsEitherHandleAfterThirtyPixelMove) {
+  using namespace selectionGeometry;
+  const Rect left{100, 100, 24, 24};
+  const Rect right{128, 100, 24, 24};
+  constexpr int midpoint = 126;
+  constexpr int downY = 76;
+  const auto moveBy = [&](int dx, int dy) {
+    return handleHit(left, right, midpoint, downY, midpoint + dx, downY + dy);
+  };
+
+  EXPECT_EQ(moveBy(0, 0), HandleHit::Eligible);
+  // Both diagonals travel 30 pixels from the same press.
+  EXPECT_EQ(moveBy(-18, 24), HandleHit::Start);
+  EXPECT_EQ(moveBy(18, 24), HandleHit::End);
+  EXPECT_EQ(handleHit(right, left, midpoint, downY, midpoint + 18, downY + 24), HandleHit::Start);
+  EXPECT_EQ(moveBy(0, 30), HandleHit::Start);
+}
+
+TEST(SelectionGeometry, OverlappingTargetsPreferCloserHandleInEitherReadingDirection) {
+  using namespace selectionGeometry;
+  const Rect left{100, 100, 24, 24};
+  const Rect right{128, 100, 24, 24};
+  constexpr int midpoint = 126;
+  constexpr int y = 110;
+  const auto press = [&](int x) { return handleHit(left, right, x, y, x, y); };
+
+  EXPECT_EQ(press(midpoint - 1), HandleHit::Start);
+  EXPECT_EQ(press(midpoint), HandleHit::Start);
+  EXPECT_EQ(press(midpoint + 1), HandleHit::End);
+  EXPECT_EQ(handleHit(right, left, midpoint - 1, y, midpoint - 1, y), HandleHit::End);
+  EXPECT_EQ(handleHit(right, left, midpoint, y, midpoint, y), HandleHit::Start);
 }
 
 TEST(SelectionGeometry, VerticalDragFindsTheNextLineAcrossWhitespace) {
