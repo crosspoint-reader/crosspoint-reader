@@ -124,7 +124,8 @@ bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
     atkinson1BitDitherer->nextRow();
   } else {
     for (int x = 0; x < width; x++) {
-      packedRow[(x * 2) / 8] |= atkinsonDitherer->processPixel(grayRow[x], x) << (6 - (x * 2) % 8);
+      const uint8_t gray = adjustPixel(grayRow[x]);
+      packedRow[(x * 2) / 8] |= atkinsonDitherer->processPixel(gray, x) << (6 - (x * 2) % 8);
     }
     atkinsonDitherer->nextRow();
   }

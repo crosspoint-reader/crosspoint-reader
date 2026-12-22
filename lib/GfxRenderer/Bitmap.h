@@ -101,7 +101,12 @@ class Bitmap {
   uint8_t paletteLum[256] = {};
 
   // Dithering state (mutable for const methods)
+  mutable int16_t* errorCurRow = nullptr;
+  mutable int16_t* errorNextRow = nullptr;
+  mutable int prevRowY = -1;  // Track row progression for error propagation
+
   mutable AtkinsonDitherer* atkinsonDitherer = nullptr;
+  mutable FloydSteinbergDitherer* fsDitherer = nullptr;
 
   // Read-ahead window over the raw pixel rows (see RowWindow.h): one file
   // read serves many rows, so a per-row read's ~0.1ms FS-call overhead

@@ -7,6 +7,8 @@
 #include "BitmapHelpers.h"
 #include "BmpStreamWriter.h"
 
+int adjustPixel(const int gray) { return gray; }
+
 namespace {
 
 class VectorPrint final : public Print {
