@@ -429,7 +429,7 @@
     // Adding a saved SSID replaces its password, so do not offer Add without the list.
     html += '<div style="margin-top:12px;text-align:center;">' +
       (loadFailed
-        ? '<button class="btn-small btn-add" onclick="this.disabled=true;loadWifiNetworks()">Retry</button>'
+        ? '<button class="btn-small btn-add" onclick="this.disabled=true;initialLoad.then(loadWifiNetworks)">Retry</button>'
         : '<button class="btn-small btn-add" onclick="addWifiNetwork()">+ Add Network</button>') +
     '</div></div>';
     container.innerHTML = html;
@@ -699,7 +699,8 @@
   // Sequential, not concurrent: the device's web server handles one client
   // connection at a time, and simultaneous fetches on page load can
   // stall long enough inside a single response to trip the firmware watchdog.
-  (async () => {
+  // Retry waits for this too.
+  const initialLoad = (async () => {
     await loadSettings();
     await loadWifiNetworks();
     await loadOpdsServers();
