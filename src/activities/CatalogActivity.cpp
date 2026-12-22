@@ -239,9 +239,9 @@ void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
     return;
   }
   const bool search = state == State::BROWSING && hasSearch();
-  catalogScreenHeader(screen, renderer, title,
-                      search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
-                      search ? ACTION_SEARCH : freeink::ui::NO_ACTION);
+  CatalogHeaderButton searchButton;
+  if (search) searchButton = {freeink::ui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
+  catalogScreenHeader(screen, renderer, title, searchButton);
 }
 
 bool CatalogActivity::buildStatusScreen(UiScreen& screen, const bool boldError, const bool showDownloadTotal) {
