@@ -99,6 +99,7 @@ add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
 add_subdirectory(png_to_bmp)
+add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(sd_font_registry)
