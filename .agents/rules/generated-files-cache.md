@@ -57,11 +57,15 @@ Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.
 The directory key combines the path hash with the source file size and FAT modification time.
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.
-`Epub::makeCachePath()` only computes a key; rename and move targets use it.
-`Epub::findCachePath()` looks up the book's own cache. When the book can be read, an older
-path-only `epub_<hash>` folder exists, and the new key does not, it deletes that
-folder's `sections/` (section files store absolute image paths), then renames the
-folder to the new key.
+`moveBookWithState()` in `src/util/BookCacheUtils` owns file moves and renames. An
+exFAT rename changes the file date, so the full key is not known before the move.
+The function therefore moves the cache to the path-only key `epub_<hash>`, and
+`findCachePath()` then moves it to the full key. Keep that step in `findCachePath()`.
+`Epub::makeCachePath()` only computes a key.
+`Epub::findCachePath()` looks up the book's own cache. It moves a path-only folder
+(from a move or from older firmware) when the book can be read and no folder has the
+full key. It first deletes `sections/`, because section files store absolute image
+paths, and then renames the folder to the full key.
 
 ### Cache Invalidation Rules
 

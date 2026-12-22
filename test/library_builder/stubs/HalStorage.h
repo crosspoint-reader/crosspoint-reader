@@ -24,6 +24,8 @@ inline int failWrite = -1;
 inline int shortWrite = -1;
 inline int failTruncate = -1;
 inline int failRename = -1;
+inline int failOpen = -1;
+inline bool renameResetsTime = false;  // as SdFat does on exFAT
 inline int failAlloc = -1;
 inline std::string failClosePath;
 inline std::string failWritePath;
@@ -56,6 +58,8 @@ inline void reset() {
   shortWrite = -1;
   failTruncate = -1;
   failRename = -1;
+  failOpen = -1;
+  renameResetsTime = false;
   failAlloc = -1;
   failClosePath.clear();
   failWritePath.clear();
@@ -144,6 +148,11 @@ class HalFile {
     return name.size();
   }
   uint32_t modificationTime() const { return node ? node->time : 0; }
+  uint32_t firstSector() const {
+    return node && (node->directory || !node->bytes.empty())
+               ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(node.get()) >> 3)
+               : 0;
+  }
   uint64_t fileSize64() const { return node ? node->bytes.size() : 0; }
   size_t fileSize() const { return static_cast<size_t>(fileSize64()); }
   size_t position() const { return pos; }
@@ -203,16 +212,21 @@ class HalStorage {
     return storage;
   }
 
-  bool exists(const char* path) const { return fake::files.count(path) != 0; }
+  // openPathAliases also holds second names for one file, as FAT letter case does.
+  static std::string realPath(const char* path) {
+    const auto alias = fake::openPathAliases.find(path);
+    return alias == fake::openPathAliases.end() ? path : alias->second;
+  }
+  bool exists(const char* path) const { return fake::files.count(realPath(path)) != 0; }
   bool mkdir(const char* path) {
     if (!exists(path)) fake::add(path, "");
     fake::files[path]->directory = true;
     return true;
   }
   HalFile open(const char* path) {
+    if (fake::fail(fake::failOpen)) return {};
     HalFile file;
-    const auto alias = fake::openPathAliases.find(path);
-    const auto found = fake::files.find(alias == fake::openPathAliases.end() ? path : alias->second);
+    const auto found = fake::files.find(realPath(path));
     if (found != fake::files.end()) {
       file.node = found->second;
       file.path = found->first;
@@ -242,8 +256,17 @@ class HalStorage {
   bool openFileForWrite(const char* module, const std::string& path, HalFile& file) {
     return openFileForWrite(module, path.c_str(), file);
   }
-  bool remove(const char* path) { return fake::files.erase(path) != 0; }
-  bool rename(const char* from, const char* to) {
+  bool remove(const char* path) { return fake::files.erase(realPath(path)) != 0; }
+  bool removeDir(const char* path) {
+    const std::string prefix = std::string(path) + "/";
+    std::erase_if(fake::files, [&](const auto& file) { return file.first.starts_with(prefix); });
+    return remove(path);
+  }
+  bool rename(const char* source, const char* target) {
+    const std::string realSource = realPath(source);
+    const std::string realTarget = realPath(target);
+    const char* from = realSource.c_str();
+    const char* to = realTarget.c_str();
     if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;
     moved.reserve(fake::files.size());
@@ -255,6 +278,7 @@ class HalStorage {
       } else
         ++it;
     }
+    if (fake::renameResetsTime) moved.front().second->time = 0x5021;
     for (auto& [path, node] : moved) fake::files[path] = std::move(node);
     return true;
   }

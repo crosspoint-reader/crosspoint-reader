@@ -186,8 +186,17 @@ Form parameters:
 | `path` | Yes | Existing file path |
 | `name` | Yes | New file name, not a path |
 
-Only files can be renamed through this endpoint. The old EPUB cache path is
-cleared before the rename.
+Only files can be renamed through this endpoint. A book keeps its saved data:
+reading position, bookmarks, clippings, its place in Recent Books, and its
+`.key`, `.rights`, and `.meta.json` files. If the new name has a different
+extension, only clippings move; the other saved data stays under the old name.
+
+The rename fails with `500` and changes nothing if it would overwrite saved data
+under the new name. This can happen after a book with that name was deleted: its
+bookmarks and its `.key`, `.rights`, and `.meta.json` files stay on the card. If
+the renamed book has no bookmarks or no file of the same kind, the rename succeeds
+and the book uses the one already stored under the new name. Clippings stored under
+the new name always stop the rename.
 
 ### `POST /move`
 
@@ -204,8 +213,10 @@ Form parameters:
 | `path` | Yes | Existing file path |
 | `dest` | Yes | Existing destination folder |
 
-Only files can be moved through this endpoint. The old EPUB cache path is
-cleared before the move.
+Only files can be moved through this endpoint. A book keeps its saved data, with
+the same rules as `POST /rename`. The `.key`, `.rights`, and `.meta.json` files
+move with the book. A later request to move one of them returns `404`, because it
+is no longer at the old path.
 
 ### `POST /delete`
 
@@ -529,6 +540,17 @@ Notes:
 
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
 - Protected paths are rejected.
+- `MOVE` of a book file follows the same saved-data rules as `POST /rename`. If the
+  destination exists, `Overwrite: T` (the default) replaces it. The `MOVE` fails with
+  `500` and changes neither book if both have bookmarks or the same kind of `.key`,
+  `.rights`, or `.meta.json` file. After these checks, the destination book is deleted
+  before the move. It is not restored if the move then fails with `500`.
+- With `Overwrite: T`, a `MOVE` that changes only the letter case of a name, or that
+  replaces an empty file with another empty file, fails with `500` and changes nothing.
+- `MOVE` of a folder moves the files inside it and the clippings of its books.
+  Reading positions, bookmarks, and Recent Books entries stay under the old paths,
+  so the moved books do not use them. A folder cannot be moved into itself; the
+  request fails with `500`.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server
   does not implement full WebDAV Class 2 locking semantics such as persistent
   locks or lock discovery.

@@ -27,11 +27,9 @@
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 
-namespace {
-std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
+std::string Epub::pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
   return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
 }
-}  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
                                 const std::string& identitySourcePath, bool* identityRead) {
