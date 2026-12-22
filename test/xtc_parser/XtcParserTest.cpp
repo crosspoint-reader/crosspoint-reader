@@ -75,18 +75,6 @@ TEST_P(XtcParserDepth, BitDepthFollowsPagesAndPageLoads) {
 
   EXPECT_EQ(parser.loadPage(0, buffer, expected - 1), 0u);
   EXPECT_EQ(parser.getLastError(), XtcError::MEMORY_ERROR);
-
-  size_t streamed = 0;
-  const XtcError status = parser.loadPageStreaming(
-      0,
-      [&](const uint8_t* data, size_t size, size_t offset) {
-        EXPECT_EQ(offset, streamed);
-        for (size_t i = 0; i < size; i++) EXPECT_EQ(data[i], kFill);
-        streamed += size;
-      },
-      3);
-  EXPECT_EQ(status, XtcError::OK);
-  EXPECT_EQ(streamed, expected);
 }
 
 INSTANTIATE_TEST_SUITE_P(Containers, XtcParserDepth,

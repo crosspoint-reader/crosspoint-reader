@@ -9,7 +9,6 @@
 
 #include <HalStorage.h>
 
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,7 +21,7 @@ namespace xtc {
  * XTC File Parser
  *
  * Reads XTC files from SD card and extracts page data.
- * Designed for ESP32-C3's limited RAM (~380KB) using streaming.
+ * Designed for ESP32-C3's limited RAM (~380KB).
  *
  * The source file is kept closed between reads to free heap for rendering.
  * It is reopened on-demand for page table lookups and bitmap data reads.
@@ -54,19 +53,6 @@ class XtcParser {
    * @return Number of bytes read on success, 0 on failure
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize);
-
-  /**
-   * Streaming page load
-   * Memory-efficient method that reads page data in chunks.
-   *
-   * @param pageIndex Page index
-   * @param callback Callback function to receive data chunks
-   * @param chunkSize Chunk size (default: 1024 bytes)
-   * @return Error code
-   */
-  XtcError loadPageStreaming(uint32_t pageIndex,
-                             std::function<void(const uint8_t* data, size_t size, size_t offset)> callback,
-                             size_t chunkSize = 1024);
 
   // Get title/author from metadata
   const std::string& getTitle() const { return m_title; }
