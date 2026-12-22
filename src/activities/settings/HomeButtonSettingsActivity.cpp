@@ -3,8 +3,6 @@
 #if FREEINK_CAP_TOUCH
 #include <utility>
 
-#include "components/UITheme.h"
-
 namespace fui = freeink::ui;
 
 bool HomeButtonSettingsActivity::handleCustomInput() {
@@ -33,10 +31,7 @@ void HomeButtonSettingsActivity::render(RenderLock&& lock) {
 }
 
 void HomeButtonSettingsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
   for (int i = 0; i < listCount(); ++i) {
     rows[i].label = I18N.get(home_button::GESTURE_LABELS[i]);
     rows[i].actionValue = static_cast<int16_t>(i);
@@ -44,11 +39,10 @@ void HomeButtonSettingsActivity::buildScreen(UiScreen& screen) {
     rows[i].value = value < static_cast<uint8_t>(HomeButtonAction::Count) ? I18N.get(home_button::ACTION_LABELS[value])
                                                                           : I18N.get(home_button::ACTION_LABELS[0]);
   }
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rows;
   props.count = listCount();
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
   // Keep the gesture name and its current action at the same visual weight.
   props.labelText = screen.theme().smallText;
   // A default smallText style is treated as inherited by screen.list().

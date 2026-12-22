@@ -177,6 +177,86 @@ TEST_F(CssParserTest, CanonicalCacheRoundTripPreservesStyles) {
   EXPECT_FLOAT_EQ(paragraph.marginTop.value, 2.0f);
 }
 
+TEST_F(CssParserTest, DefinedFlagsKeepCacheBitsAndCascade) {
+  struct FlagCase {
+    uint8_t bit;
+    std::string css;
+    std::string overridden;
+  };
+  const std::vector<FlagCase> cases = {
+      {0, "text-align:center;", "text-align:right;"},
+      {1, "font-style:italic;", "font-style:inherit;"},
+      {2, "font-weight:bold;", "font-weight:inherit;"},
+      {3, "text-decoration:underline;", "text-decoration:line-through;"},
+      {4, "text-indent:1em;", "text-indent:2px;"},
+      {5, "margin-top:1em;", "margin-top:2px;"},
+      {6, "margin-bottom:1em;", "margin-bottom:2px;"},
+      {7, "margin-left:1em;", "margin-left:2px;"},
+      {8, "margin-right:1em;", "margin-right:2px;"},
+      {9, "padding-top:1em;", "padding-top:2px;"},
+      {10, "padding-bottom:1em;", "padding-bottom:2px;"},
+      {11, "padding-left:1em;", "padding-left:2px;"},
+      {12, "padding-right:1em;", "padding-right:2px;"},
+      {13, "height:1em;", "height:2px;"},
+      {14, "width:1em;", "width:2px;"},
+      {15, "display:none;", "display:block;"},
+      {16, "direction:rtl;", "direction:ltr;"},
+      {17, "vertical-align:super;", "vertical-align:sub;"},
+      {18, "list-style-type:none;", "list-style-type:disc;"},
+      {19, "font-size:2em;", "font-size:3em;"},
+      {20, "font-variant:small-caps;", "font-variant:normal;"},
+      {21, "page-break-before:always;", "page-break-before:auto;"},
+      {22, "page-break-after:always;", "page-break-after:auto;"},
+      {23, "border-top:1px solid;", "border-top:2px dashed;"},
+      {24, "border-right:1px solid;", "border-right:2px dashed;"},
+      {25, "border-bottom:1px solid;", "border-bottom:2px dashed;"},
+      {26, "border-left:1px solid;", "border-left:2px dashed;"},
+      {27, "background-color:silver;", "background-color:white;"},
+      {28, "float:left;", "float:none;"},
+      {29, "initial-letter:2;", "initial-letter:3;"},
+      {30, "white-space:pre;", "white-space:normal;"},
+      {31, "font-family:first;", "font-family:second;"},
+  };
+
+  const auto cacheOf = [this](const std::string& css) {
+    CssParser parser(cachePath());
+    EXPECT_EQ(loadCss(parser, css), CssParser::ParseResult::Complete);
+    EXPECT_TRUE(parser.saveToCache(true));
+    return readCache();
+  };
+  const auto check = [&](const std::string& css, const std::string& overridden, const uint32_t expectedBits) {
+    SCOPED_TRACE(css);
+    const auto cache = cacheOf(".a{" + css + "}");
+    uint32_t bits = 0;
+    ASSERT_GT(cache.size(), sizeof(bits) + sizeof(CssStyle::fontFamily));
+    memcpy(&bits, cache.data() + cache.size() - sizeof(CssStyle::fontFamily) - sizeof(bits), sizeof(bits));
+    EXPECT_EQ(bits, expectedBits);
+
+    // Adjacent rules with the same selector merge, so the later value must win.
+    EXPECT_NE(cacheOf(".a{" + overridden + "}"), cache);
+    EXPECT_EQ(cacheOf(".a{" + overridden + "}.a{" + css + "}"), cache);
+
+    writeCache(cache);
+    CssParser reader(cachePath());
+    ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+    fs::remove(cacheFile());
+    ASSERT_TRUE(reader.saveToCache(true));
+    EXPECT_EQ(readCache(), cache);
+  };
+
+  std::string allCss;
+  std::string allOverridden;
+  uint32_t allBits = 0;
+  for (const FlagCase& flag : cases) {
+    check(flag.css, flag.overridden, 1u << flag.bit);
+    allCss += flag.css;
+    allOverridden += flag.overridden;
+    allBits |= 1u << flag.bit;
+  }
+  EXPECT_EQ(allBits, 0xffffffffu);
+  check(allCss, allOverridden, allBits);
+}
+
 TEST_F(CssParserTest, FontInheritanceSurvivesCascadeAndCacheRoundTrip) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer,

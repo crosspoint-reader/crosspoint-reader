@@ -2266,9 +2266,6 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->inRuby = true;
     self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
-    if (self->currentTextBlock) {
-      self->currentTextBlock->ensureRubyCapacity();
-    }
     self->rubyTextBuffer.clear();
     self->depth += 1;
     return;

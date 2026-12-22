@@ -30,9 +30,12 @@ style_labels = re.sub(
 )
 enter = activity.split("  metrics_ =", 1)[1].split("\n  fonts_.clear();", 1)[0]
 build = activity.split("void TextSettingsActivity::buildScreen(UiScreen& screen) {", 1)[1]
-rows = "  fui::ListProps props;" + build.split("  fui::ListProps props;", 1)[1]
+rows_start = "  fui::ListProps props = makeListProps();"
+rows = rows_start + build.split(rows_start, 1)[1]
 rows = rows.split("\nconst char* TextSettingsActivity::confirmLabelText", 1)[0]
 build = build.split("\n  // rowItems_", 1)[0]
+host = (ROOT / "src/components/UiAppHost.cpp").read_text()
+make_props = method(host, "fui::ListProps UiAppHost::makeListProps() {").replace("UiAppHost::", "")
 sync = lists.split("void UiListActivity::syncListViewport(", 1)[1]
 sync = "void TextSettingsActivity::syncListViewport(" + sync.split(
     "\nvoid UiListActivity::drawChrome", 1
@@ -104,6 +107,7 @@ struct UITheme {
 constexpr const char* STR_TEXT_SETTINGS = "Text Settings";
 constexpr const char* STR_PREVIEW = """ + english.split("STR_PREVIEW: ", 1)[1].splitlines()[0] + r""";
 constexpr int UI_10_FONT_ID = 0, TOUCH_TAB_BAR_HEIGHT = 50, ACTION_TAB = 1, ACTION_ROW = 2;
+""" + make_props + r"""
 namespace textsettings {
   struct PreviewLayout {};
 """ + preview_caption + r"""

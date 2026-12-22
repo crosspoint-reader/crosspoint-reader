@@ -1,5 +1,6 @@
 add_executable(BmpStreamWriterTest
   BmpStreamWriterTest.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BmpStreamWriter.cpp
 )
 

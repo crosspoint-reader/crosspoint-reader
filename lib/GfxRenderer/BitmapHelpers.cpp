@@ -1,9 +1,9 @@
 #include "BitmapHelpers.h"
 
+#include <Print.h>
+
 #include <cstdint>
 #include <cstring>  // Added for memset
-
-#include "Bitmap.h"
 
 // Brightness/Contrast adjustments:
 constexpr bool USE_BRIGHTNESS = false;       // true: apply brightness/gamma adjustments
@@ -108,43 +108,27 @@ uint8_t quantize1bit(int gray, int x, int y) {
   return (gray >= adjustedThreshold) ? 1 : 0;
 }
 
-void createBmpHeader(BmpHeader* bmpHeader, int width, int height, BmpRowOrder rowOrder) {
-  if (!bmpHeader) return;
+bool writeBmpHeader(Print& out, const int width, const int height, const int bitsPerPixel, const BmpRowOrder rowOrder) {
+  if (bitsPerPixel != 1 && bitsPerPixel != 2) return false;
+  const uint32_t colors = 1u << bitsPerPixel;
+  const uint32_t headerSize = 54 + colors * 4;
+  const uint32_t imageSize = (static_cast<uint32_t>(width) * bitsPerPixel + 31) / 32 * 4 * height;
 
-  // Zero out the memory to ensure no garbage data if called on uninitialized stack memory
-  std::memset(bmpHeader, 0, sizeof(BmpHeader));
+  uint8_t header[70] = {'B', 'M'};
+  const auto put32 = [&header](const size_t offset, const uint32_t value) { memcpy(header + offset, &value, 4); };
+  put32(2, headerSize + imageSize);
+  put32(10, headerSize);
+  put32(14, 40);  // info header size
+  put32(18, width);
+  put32(22, rowOrder == BmpRowOrder::TopDown ? -height : height);
+  header[26] = 1;  // planes
+  header[28] = bitsPerPixel;
+  put32(34, imageSize);
+  put32(38, 2835);  // 72 DPI
+  put32(42, 2835);
+  put32(46, colors);
+  put32(50, colors);
+  for (uint32_t i = 0; i < colors; ++i) memset(header + 54 + i * 4, i * 255 / (colors - 1), 3);
 
-  uint32_t rowSize = (width + 31) / 32 * 4;
-  uint32_t imageSize = rowSize * height;
-  uint32_t fileSize = sizeof(BmpHeader) + imageSize;
-
-  bmpHeader->fileHeader.bfType = 0x4D42;
-  bmpHeader->fileHeader.bfSize = fileSize;
-  bmpHeader->fileHeader.bfReserved1 = 0;
-  bmpHeader->fileHeader.bfReserved2 = 0;
-  bmpHeader->fileHeader.bfOffBits = sizeof(BmpHeader);
-
-  bmpHeader->infoHeader.biSize = sizeof(bmpHeader->infoHeader);
-  bmpHeader->infoHeader.biWidth = width;
-  bmpHeader->infoHeader.biHeight = (rowOrder == BmpRowOrder::TopDown) ? -height : height;
-  bmpHeader->infoHeader.biPlanes = 1;
-  bmpHeader->infoHeader.biBitCount = 1;
-  bmpHeader->infoHeader.biCompression = 0;
-  bmpHeader->infoHeader.biSizeImage = imageSize;
-  bmpHeader->infoHeader.biXPelsPerMeter = 2835;  // 72 DPI
-  bmpHeader->infoHeader.biYPelsPerMeter = 2835;  // 72 DPI
-  bmpHeader->infoHeader.biClrUsed = 2;
-  bmpHeader->infoHeader.biClrImportant = 2;
-
-  // Color 0 (black)
-  bmpHeader->colors[0].rgbBlue = 0;
-  bmpHeader->colors[0].rgbGreen = 0;
-  bmpHeader->colors[0].rgbRed = 0;
-  bmpHeader->colors[0].rgbReserved = 0;
-
-  // Color 1 (white)
-  bmpHeader->colors[1].rgbBlue = 255;
-  bmpHeader->colors[1].rgbGreen = 255;
-  bmpHeader->colors[1].rgbRed = 255;
-  bmpHeader->colors[1].rgbReserved = 0;
+  return out.write(header, headerSize) == headerSize;
 }

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <BufferedFile.h>
 #include <Epub.h>
+#include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <HiddenItems.h>
@@ -259,15 +260,6 @@ bool priorPathLess(const PriorEntry& a, const PriorEntry& b) {
 
 bool priorSizeLess(const PriorEntry& a, const PriorEntry& b) {
   return a.fileSize < b.fileSize || (a.fileSize == b.fileSize && priorOrdinal(a) < priorOrdinal(b));
-}
-
-uint32_t fnv1a32(const char* data, const size_t len) {
-  uint32_t hash = 2166136261u;
-  for (size_t i = 0; i < len; i++) {
-    hash ^= static_cast<unsigned char>(data[i]);
-    hash *= 16777619u;
-  }
-  return hash;
 }
 
 // Sentinel written into a staged record whose book matched no previous path. A
@@ -547,7 +539,7 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
       st.unreadableSkipped++;
       continue;
     }
-    const uint64_t key = (static_cast<uint64_t>(fnv1a32(name.data(), name.size())) << 32) | size;
+    const uint64_t key = (static_cast<uint64_t>(fnv1a::hash(name.data(), name.size())) << 32) | size;
     if (st.dedupKeys != nullptr) {
       uint64_t* const end = st.dedupKeys + st.activeDedupCount;
       uint64_t* const slot = std::lower_bound(st.dedupKeys + dedupBase, end, key);

@@ -7,8 +7,6 @@
 #include "BitmapHelpers.h"
 #include "BmpStreamWriter.h"
 
-int adjustPixel(const int gray) { return gray; }
-
 namespace {
 
 class VectorPrint final : public Print {
@@ -24,6 +22,28 @@ class VectorPrint final : public Print {
 uint32_t read32(const std::vector<uint8_t>& bytes, const size_t offset) {
   return bytes[offset] | static_cast<uint32_t>(bytes[offset + 1]) << 8 |
          static_cast<uint32_t>(bytes[offset + 2]) << 16 | static_cast<uint32_t>(bytes[offset + 3]) << 24;
+}
+
+// Complete headers of a 9x3 bitmap; saved screenshots and cached covers depend on every byte.
+TEST(BmpHeader, MatchesReferenceBytes) {
+  // clang-format off
+  const std::vector<uint8_t> oneBitBottomUp = {
+      'B', 'M', 74, 0, 0, 0, 0, 0, 0, 0, 62, 0, 0, 0,
+      40, 0, 0, 0, 9, 0, 0, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 12, 0, 0, 0,
+      0x13, 0x0B, 0, 0, 0x13, 0x0B, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0,
+      0, 0, 0, 0, 255, 255, 255, 0};
+  const std::vector<uint8_t> twoBitTopDown = {
+      'B', 'M', 82, 0, 0, 0, 0, 0, 0, 0, 70, 0, 0, 0,
+      40, 0, 0, 0, 9, 0, 0, 0, 0xFD, 0xFF, 0xFF, 0xFF, 1, 0, 2, 0, 0, 0, 0, 0, 12, 0, 0, 0,
+      0x13, 0x0B, 0, 0, 0x13, 0x0B, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,
+      0, 0, 0, 0, 0x55, 0x55, 0x55, 0, 0xAA, 0xAA, 0xAA, 0, 255, 255, 255, 0};
+  // clang-format on
+  VectorPrint output;
+  ASSERT_TRUE(writeBmpHeader(output, 9, 3, 1, BmpRowOrder::BottomUp));
+  EXPECT_EQ(output.bytes, oneBitBottomUp);
+  output.bytes.clear();
+  ASSERT_TRUE(writeBmpHeader(output, 9, 3, 2, BmpRowOrder::TopDown));
+  EXPECT_EQ(output.bytes, twoBitTopDown);
 }
 
 TEST(BmpStreamWriter, WritesTwoBitTopDownBitmap) {
