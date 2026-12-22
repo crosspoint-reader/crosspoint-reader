@@ -805,7 +805,7 @@ volume keep title order in both directions. The no-series group is first when
 descending, with its books still in title order.
 
 The sort key holds the first 16 folded bytes; equal runs are refined in
-16-byte chunks up to the stored 128 bytes, so series sharing a long prefix do
+16-byte chunks up to the stored 255 bytes, so series sharing a long prefix do
 not interleave. Identical stored names are one series.
 
 ### Freshness and unchanged rebuilds
@@ -815,10 +815,11 @@ book identity. Metadata is reused only when the fingerprint, size, nonzero FAT
 timestamp, fold version, metadata mode, and expected extraction status agree.
 EPUBs with a zero timestamp or a previous extraction failure are parsed again.
 
-If every current record reuses metadata, the old and new counts agree, and no
-unreadable entry was seen, the staging files are discarded and the live index is
+If every current record reuses metadata, the old and new counts agree, no
+unreadable entry was seen, and the previous index has neither `RANKS_DEGRADED`
+nor `SERIES_DEGRADED` set, the staging files are discarded and the live index is
 left byte-for-byte unchanged. A normal rebuild action is therefore a freshness
-check, not a forced metadata reread.
+check, not a forced metadata reread, while a degraded index retries its sorts.
 
 ### Header flags
 

@@ -10,6 +10,7 @@
 #include "Epub.h"
 #include "LibraryBuilder.h"
 #include "LibraryIndexFile.h"
+#include "LibraryText.h"
 
 using namespace library;
 
@@ -616,6 +617,51 @@ TEST_F(LibraryBuilderTest, SharedLongSeriesPrefixDoesNotInterleaveVolumes) {
   }
 }
 
+TEST_F(LibraryBuilderTest, LongSeriesNamesKeepFullDisplayGroupingAndSearch) {
+  fake::reset();
+  bookMetadata.clear();
+  const std::string sharedPrefix(160, 'L');
+  const std::string alpha = sharedPrefix + " Alpha Needle";
+  const std::string beta = sharedPrefix + " Beta Second";
+  ASSERT_GT(alpha.size(), 128u);
+  ASSERT_GT(beta.size(), 128u);
+
+  fake::add("/a1.epub");
+  fake::add("/a2.epub");
+  fake::add("/b1.epub");
+  fake::add("/b2.epub");
+  bookMetadata["/a1.epub"] = {"Alpha Two", "Author", true, alpha, 2.0f};
+  bookMetadata["/a2.epub"] = {"Alpha One", "Author", true, alpha, 1.0f};
+  bookMetadata["/b1.epub"] = {"Beta Two", "Author", true, beta, 2.0f};
+  bookMetadata["/b2.epub"] = {"Beta One", "Author", true, beta, 1.0f};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_FALSE(stats.seriesDegraded);
+  EXPECT_NE(seriesGroupKey(alpha), seriesGroupKey(beta));
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  const char* ascending[] = {"/a2.epub", "/a1.epub", "/b2.epub", "/b1.epub"};
+  const char* descending[] = {"/b1.epub", "/b2.epub", "/a1.epub", "/a2.epub"};
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, row), ascending[row]) << row;
+    EXPECT_EQ(pathAt(index, SortOrder::SeriesDesc, row), descending[row]) << row;
+  }
+
+  std::string storedName;
+  std::string storedIndex;
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, 0), record));
+  ASSERT_TRUE(index.readSeries(record, storedName, storedIndex));
+  EXPECT_EQ(storedName, alpha);
+  EXPECT_EQ(storedIndex, "1");
+  EXPECT_TRUE(library::matchesQuery(library::fold(storedName), library::fold("needle")));
+  ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::SeriesAsc, 2), record));
+  ASSERT_TRUE(index.readSeriesName(record, storedName));
+  EXPECT_EQ(storedName, beta);
+  EXPECT_TRUE(library::matchesQuery(library::fold(storedName), library::fold("second")));
+}
+
 TEST_F(LibraryBuilderTest, SeriesFractionalVolumesSortNumericallyInShuffledOrder) {
   fake::reset();
   bookMetadata.clear();
@@ -1174,4 +1220,29 @@ TEST_F(LibraryBuilderTest, SortAllocationFailureProducesValidDegradedIndex) {
   LibraryIndexFile index;
   ASSERT_TRUE(index.open(INDEX));
   EXPECT_EQ(index.bookCount(), 513);
+}
+
+TEST_F(LibraryBuilderTest, DegradedRanksIndexRetriesAfterMemoryRecovers) {
+  fake::reset();
+  for (unsigned i = 0; i < 513; i++) fake::add("/book" + numbered("", i) + ".txt");
+  fake::failAlloc = 6;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_TRUE(fake::failureTriggered);
+  EXPECT_TRUE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+  const auto degradedBytes = fake::files[INDEX]->bytes;
+
+  fake::failAlloc = -1;
+  fake::failureTriggered = false;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_FALSE(fake::failureTriggered);
+  EXPECT_FALSE(stats.ranksDegraded);
+  EXPECT_TRUE(stats.indexReplaced);
+  EXPECT_NE(fake::files[INDEX]->bytes, degradedBytes);
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_FALSE(index.ranksDegraded());
+  EXPECT_EQ(index.bookCount(), 513u);
 }

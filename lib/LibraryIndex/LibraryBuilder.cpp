@@ -47,7 +47,9 @@ constexpr size_t NAME_BUF_SIZE = 512;
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
 constexpr size_t STAGE_NAME_BYTES = 255;
 constexpr size_t STAGE_AUTHOR_BYTES = 128;
-constexpr size_t STAGE_SERIES_BYTES = 128;
+// The name blob's series field has a one-byte length, so 255 bytes is the
+// largest name the existing format can store without changing its layout.
+constexpr size_t STAGE_SERIES_BYTES = 255;
 constexpr size_t STAGE_SERIES_INDEX_BYTES = 24;
 // A folder path is stored behind one length byte in the folder section.
 constexpr size_t FOLDER_PATH_BYTES = 255;
@@ -1123,10 +1125,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     if (!readStageAt(static_cast<uint64_t>(stagingIndex) * STAGE_STRIDE, &dest, STAGE_STRIDE)) return false;
     // The stage is builder-written, but a damaged sector must not turn a corrupt
     // field length into an out-of-bounds blob write later.
-    if (dest.seriesLen > STAGE_SERIES_BYTES || dest.seriesFoldLen > STAGE_SERIES_BYTES ||
-        dest.seriesIndexLen > STAGE_SERIES_INDEX_BYTES) {
-      LOG_ERR("LIBIDX", "staging series lengths invalid: %u/%u/%u", static_cast<unsigned>(dest.seriesLen),
-              static_cast<unsigned>(dest.seriesFoldLen), static_cast<unsigned>(dest.seriesIndexLen));
+    if (dest.seriesIndexLen > STAGE_SERIES_INDEX_BYTES) {
+      LOG_ERR("LIBIDX", "staging series index length invalid: %u", static_cast<unsigned>(dest.seriesIndexLen));
       ioFailed = true;
       return false;
     }
@@ -1246,9 +1246,9 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
       // A 16-byte prefix alone interleaves distinct series that share it (for
       // example "The Chronicles of Narnia" and "The Chronicles of Prydain").
       // Refine every tied run by the next 16 bytes of the full stored fold,
-      // recursing until the run splits or the stored 128 bytes are exhausted.
+      // recursing until the run splits or the stored 255 bytes are exhausted.
       // The parent run already proved the preceding bytes equal, so the same
-      // comparator is exact at every level. Stack depth is at most 8.
+      // comparator is exact at every level. Stack depth is at most 16.
       const auto refineSeries = [&](auto&& self, const uint16_t begin, const uint16_t end,
                                     const uint16_t offset) -> bool {
         if (end - begin <= 1 || offset >= STAGE_SERIES_BYTES) return true;
@@ -1599,8 +1599,8 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && !previous.seriesDegraded() && st.books == priorCount && st.reused == priorCount &&
-      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
+  if (previous.isOpen() && !previous.ranksDegraded() && !previous.seriesDegraded() && st.books == priorCount &&
+      st.reused == priorCount && stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
