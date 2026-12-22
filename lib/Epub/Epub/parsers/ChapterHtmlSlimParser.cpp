@@ -564,6 +564,8 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     // Its spacing still sits on the empty text block; consume it here instead.
     const int height = box.padTop + box.padBottom;
     if (height <= 0) return;
+    applyPendingPageBreak();
+    if (stopRequested) return;
     int above = 0;
     int below = 0;
     if (currentTextBlock && currentTextBlock->isEmpty()) {
@@ -586,6 +588,8 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     box.top = static_cast<int16_t>(top + box.padTop);
     box.bottom = box.top;
     currentPageNextY = static_cast<int16_t>(top + height + below);
+    setCurrentPageVisibleOffset(visibleTextOffset);
+    flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
     noteContent(top, top + height);
   }
   emitBoxSegment(box, true);
