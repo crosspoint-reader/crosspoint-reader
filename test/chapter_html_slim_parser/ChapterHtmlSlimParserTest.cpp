@@ -3176,3 +3176,55 @@ TEST_F(ChapterHtmlSlimParserTest, AnchorOnDropCapParagraphResolvesToDropCapPage)
   EXPECT_GT(*recorded, 0u);
   EXPECT_NE(pageWords[*recorded].find(" he "), std::string::npos);
 }
+
+TEST_F(ChapterHtmlSlimParserTest, EmptyBorderedTocBlockBreaksBeforeBorder) {
+  parser.embeddedStyle = true;
+  parser.tocAnchors = {"chapter"};
+  const std::string html =
+      "<html><body><p>Before</p>"
+      "<div id=\"chapter\" style=\"border-top:1px solid;padding-top:4px\"></div>"
+      "<p>After</p></body></html>";
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "bordered-toc.xhtml").string();
+  HalFile file;
+  ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+  ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  file.close();
+
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 80;
+  std::vector<bool> pageHasBorder;
+  std::vector<std::string> pageWords;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+    bool hasBorder = false;
+    auto& words = pageWords.emplace_back(" ");
+    for (const auto& element : page->elements) {
+      if (element->getTag() == TAG_PageBorderBox) hasBorder = true;
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      for (uint16_t i = 0; i < block.wordCount(); ++i) words += std::string(block.wordText(i)) + " ";
+    }
+    pageHasBorder.push_back(hasBorder);
+  };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_EQ(pageWords.size(), 2u);
+  EXPECT_FALSE(pageHasBorder[0]);
+  EXPECT_TRUE(pageHasBorder[1]);
+  EXPECT_NE(pageWords[1].find(" After "), std::string::npos);
+  EXPECT_EQ(findRecordedAnchor(parser, "chapter"), std::optional<uint16_t>(1));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBlocksKeepsItsPage) {
+  parser.embeddedStyle = true;
+  const std::string html =
+      "<html><body><p><a id=\"text-anchor\">Lead</a></p>"
+      "<div style=\"border:1px solid;padding-top:20px;padding-bottom:20px\"></div>"
+      "<div style=\"border:1px solid;padding-top:20px;padding-bottom:20px\"></div>"
+      "<p>Tail</p></body></html>";
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, html, 160, 50);
+  ASSERT_GE(pageWords.size(), 3u);
+  const auto recorded = findRecordedAnchor(parser, "text-anchor");
+  ASSERT_TRUE(recorded.has_value());
+  EXPECT_EQ(*recorded, 0u);
+  EXPECT_NE(pageWords[0].find(" Lead "), std::string::npos);
+}
