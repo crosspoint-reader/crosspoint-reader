@@ -161,12 +161,10 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
     memset(outRow.get(), 0, outRowBytes);
     for (int x = 0; x < dstW; ++x) {
       if (oneBit) {
-        const uint8_t level =
-            directNative ? (adjustPixel(accum[x]) >= 128 ? 1 : 0) : dither1->processPixel(accum[x], x);
+        const uint8_t level = directNative ? (accum[x] >= 128 ? 1 : 0) : dither1->processPixel(accum[x], x);
         outRow[x / 8] |= level << (7 - x % 8);
       } else {
-        const uint8_t level = directNative ? static_cast<uint8_t>(adjustPixel(accum[x]) >> 6)
-                                           : dither2->processPixel(adjustPixel(accum[x]), x);
+        const uint8_t level = directNative ? static_cast<uint8_t>(accum[x] >> 6) : dither2->processPixel(accum[x], x);
         outRow[x / 4] |= level << (6 - (x % 4) * 2);
       }
     }

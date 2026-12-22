@@ -192,7 +192,7 @@ TEST_F(BitmapGrayRowTest, LeavesSequentialDitherStateAlone) {
     ASSERT_EQ(bitmap.readNextRow(packed.data(), raw.data()), BmpReaderError::Ok);
     std::vector<uint8_t> expected(packed.size());
     for (int x = 0; x < width; ++x) {
-      const auto level = reference.processPixel(adjustPixel(luminance(palette[indexAt(bits, y, x)])), x);
+      const auto level = reference.processPixel(luminance(palette[indexAt(bits, y, x)]), x);
       expected[x / 4] |= level << (6 - (x % 4) * 2);
     }
     reference.nextRow();

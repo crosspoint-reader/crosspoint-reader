@@ -23,17 +23,10 @@ TEST(AbsoluteGrayscale, DitherersReportScratchAllocationFailure) {
   Atkinson1BitDitherer failedOneBit(8);
   rowAllocationToFail = -1;
   EXPECT_FALSE(failedOneBit.isValid());
-
-  rowAllocationToFail = 0;
-  FloydSteinbergDitherer failedFloyd(8);
-  rowAllocationToFail = -1;
-  EXPECT_FALSE(failedFloyd.isValid());
   AtkinsonDitherer atkinson(8);
   Atkinson1BitDitherer oneBit(8);
-  FloydSteinbergDitherer floyd(8);
   EXPECT_TRUE(atkinson.isValid());
   EXPECT_TRUE(oneBit.isValid());
-  EXPECT_TRUE(floyd.isValid());
 }
 
 TEST(AbsoluteGrayscale, FullPlanesIncludeBlackWhiteAndBothGrayLevels) {
@@ -68,9 +61,7 @@ TEST(AbsoluteGrayscale, OverlayStillLeavesBlackAndWhiteToTheBase) {
 TEST(AbsoluteGrayscale, ImageQuantizersRetainFourEvenLevels) {
   for (uint8_t level = 0; level < 4; ++level) {
     AtkinsonDitherer atkinson(1, true);
-    FloydSteinbergDitherer floyd(1, true);
     EXPECT_EQ(atkinson.processPixel(level * 85, 0), level);
-    EXPECT_EQ(floyd.processPixel(level * 85, 0), level);
   }
   AtkinsonDitherer overlay(1);
   EXPECT_EQ(overlay.processPixel(85, 0), 2);

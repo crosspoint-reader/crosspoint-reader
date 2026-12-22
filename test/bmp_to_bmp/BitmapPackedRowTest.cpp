@@ -93,7 +93,7 @@ class BitmapPackedRowTest : public ::testing::Test {
           const unsigned index = (source >> (8 - bits - (x * bits % 8))) & ((1u << bits) - 1);
           // parseHeaders initializes unspecified palette entries to their index.
           const unsigned gray = index < palette.size() ? palette[index] : index;
-          expected[x / 4] |= (adjustPixel(gray) >> 6) << (6 - (x % 4) * 2);
+          expected[x / 4] |= (gray >> 6) << (6 - (x % 4) * 2);
         }
         ASSERT_TRUE(std::equal(expected.begin(), expected.end(), output.begin() + 16));
         ASSERT_TRUE(std::all_of(output.begin(), output.begin() + 16, [](uint8_t v) { return v == 0xa5; }));
@@ -141,8 +141,7 @@ class BitmapPackedRowTest : public ::testing::Test {
             index = index * 2 + ((bytes[offset + row * rowBytes + position / 8] & (128 >> (position % 8))) != 0);
           }
           const int gray = index < palette.size() ? palette[index] : index;
-          const auto level = dithering ? reference.processPixel(adjustPixel(gray), x)
-                                       : quantize(adjustPixel(gray), x, pass * HEIGHT + row);
+          const auto level = dithering ? reference.processPixel(gray, x) : quantizeSimple(gray);
           expected[x / 4] |= level << (6 - (x % 4) * 2);
         }
         if (dithering) reference.nextRow();
@@ -239,7 +238,7 @@ TEST_F(BitmapPackedRowTest, ShortReadDoesNotAdvanceDithering) {
     std::vector<uint8_t> expected(output.size());
     for (int x = 0; x < width; ++x) {
       const unsigned index = (raw[x / 2] >> (x % 2 ? 0 : 4)) & 15;
-      const auto level = reference.processPixel(adjustPixel(palette[index]), x);
+      const auto level = reference.processPixel(palette[index], x);
       expected[x / 4] |= level << (6 - (x % 4) * 2);
     }
     reference.nextRow();

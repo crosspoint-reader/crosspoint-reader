@@ -121,8 +121,8 @@ class BitmapBgrRowTest : public ::testing::Test {
       std::vector<uint8_t> expected(outputBytes);
       const int y = topDown ? row : HEIGHT - 1 - row;
       for (int x = 0; x < width; ++x) {
-        const int grayValue = adjustPixel(luminance(pixel(x, y)));
-        const auto level = dithering ? reference.processPixel(grayValue, x) : quantize(grayValue, x, row);
+        const int grayValue = luminance(pixel(x, y));
+        const auto level = dithering ? reference.processPixel(grayValue, x) : quantizeSimple(grayValue);
         expected[x / 4] |= level << (6 - (x % 4) * 2);
       }
       if (dithering) reference.nextRow();
