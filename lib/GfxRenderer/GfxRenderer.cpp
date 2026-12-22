@@ -537,7 +537,10 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // pixel offset from the (already-shifted) cursor position.
   const int baseX = cursorX + glyph->left * scaleNum / scaleDen;
   const int baseY = cursorY - glyph->top * scaleNum / scaleDen;
-  if (!renderer.glyphIntersectsStrip(baseX, baseY, baseX + dstW - 1, baseY + dstH - 1)) return;
+  if (!renderer.glyphIntersectsStrip(baseX, baseY, baseX + dstW - 1 + renderer.textDarknessExtraWidth(),
+                                     baseY + dstH - 1)) {
+    return;
+  }
 
   if (source.index == GlyphBitmapSource::SOLID) {
     renderer.fillRect(baseX, baseY, dstW, dstH, pixelState);
@@ -596,16 +599,18 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   // Tiled-grayscale band culling: if this glyph's physical y-extent is entirely
   // outside the active strip, skip it before the expensive bitmap decode. This
   // is what makes per-band re-rendering cheap. No-op outside strip mode.
+  // The Text Darkness embolden column extends the glyph by one pixel along its x axis.
+  const int extra = renderer.textDarknessExtraWidth();
   if constexpr (rotation == TextRotation::Rotated90CW) {
     const int ob = cursorX + fontData->ascender - top;
     const int ib = cursorY - left;
-    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1), ob + height - 1, ib)) {
+    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1) - extra, ob + height - 1, ib)) {
       return;
     }
   } else {
     const int gx0 = cursorX + left;
     const int gy0 = cursorY - top;
-    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1, gy0 + height - 1)) {
+    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1 + extra, gy0 + height - 1)) {
       return;
     }
   }
@@ -640,6 +645,31 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
 void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const int height,
                                   const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
                                   const bool state) const {
+  // Text Darkness 2/3: widen rows by 1 px in a small stack buffer (no heap) and
+  // draw as many at a time as fit, so the placement math runs per batch. Rows
+  // are at most 256 px (65 bytes), so at least one always fits.
+  if (textDarkness_ >= 2 && width > 0 && width <= 256) {
+    uint8_t rows[128];
+    const int rowBytes = glyphBitmap::emboldenedRowBytes(width, twoBit);
+    const int paddedWidth = rowBytes * (twoBit ? 4 : 8);
+    const int batch = static_cast<int>(sizeof(rows)) / rowBytes;
+    for (int y = 0; y < height; y += batch) {
+      const int count = std::min(batch, height - y);
+      for (int i = 0; i < count; ++i) {
+        glyphBitmap::emboldenRow(bitmap, width, y + i, twoBit, textDarkness_, rows + i * rowBytes);
+      }
+      const glyphBitmap::Frame batchFrame{
+          frame.x + y * frame.dyX, frame.y + y * frame.dyY, frame.dxX, frame.dxY, frame.dyX, frame.dyY};
+      drawGlyphBitmapPlain(rows, paddedWidth, count, batchFrame, twoBit, mode, state, 0);  // already mapped
+    }
+    return;
+  }
+  drawGlyphBitmapPlain(bitmap, width, height, frame, twoBit, mode, state, textDarkness_);
+}
+
+void GfxRenderer::drawGlyphBitmapPlain(const uint8_t* bitmap, const int width, const int height,
+                                       const glyphBitmap::Frame& frame, const bool twoBit, const RenderMode mode,
+                                       const bool state, const uint8_t darkness) const {
   // Apply the logical clip rectangle before rotating, in glyph-local pixels.
   glyphBitmap::Clip clip{0, 0, width, height};
   glyphBitmap::clipToRect(frame, clipLeft_, clipTop_, clipRight_, clipBottom_, clip);
@@ -665,11 +695,12 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
                                                            : glyphBitmap::Plane::GrayLSB;
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
-    glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip);
+    glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip,
+                              darkness);
     return;
   }
 #endif
-  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
+  glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip, darkness);
 }
 
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and
@@ -2617,35 +2648,48 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
   const int left = x + glyph->left * scale256 / 256;
   const int top = baselineY - glyph->top * scale256 / 256;
   // Source position of each destination pixel centre, 16.16 fixed point.
-  if (!glyphIntersectsStrip(left, top, left + dstW - 1, top + dstH - 1)) return advance;
+  if (!glyphIntersectsStrip(left, top, left + dstW - 1 + textDarknessExtraWidth(), top + dstH - 1)) return advance;
   const RenderMode mode = absoluteGrayPlanes ? BW : renderMode;
   const int32_t step = (256 << 16) / scale256;
   const int32_t origin = step / 2 - (1 << 15);
   // Rows are drawn as 2bpp runs of up to 256 pixels (drop caps can scale up).
   constexpr int RUN = 256;
   uint8_t run[RUN / 4];
+  // Text Darkness 2/3: embolden here rather than per run, carrying the left
+  // neighbour across run boundaries so every pixel is drawn exactly once.
+  const bool embolden = textDarkness_ >= 2;
+  const int rowW = dstW + (embolden ? 1 : 0);
   for (int dy = 0; dy < dstH; ++dy) {
     const int32_t sy = origin + dy * step;
     const int y0 = sy >> 16;
     const int fy = (sy >> 8) & 0xFF;
-    for (int runX = 0; runX < dstW; runX += RUN) {
-      const int runW = std::min(RUN, dstW - runX);
+    glyphBitmap::Emboldener emboldener(textDarkness_, /*twoBit=*/true);
+    for (int runX = 0; runX < rowW; runX += RUN) {
+      const int runW = std::min(RUN, rowW - runX);
       memset(run, 0, (runW + 3) / 4);
       bool anyInk = false;
       for (int i = 0; i < runW; ++i) {
-        const int32_t sx = origin + (runX + i) * step;
-        const int x0 = sx >> 16;
-        const int fx = (sx >> 8) & 0xFF;
-        const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
-        const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
-        const int level = scaledGlyph::upscaledLevel(upper * (256 - fy) + lower * fy, scale256);
+        int level = 0;
+        if (runX + i < dstW) {
+          const int32_t sx = origin + (runX + i) * step;
+          const int x0 = sx >> 16;
+          const int fx = (sx >> 8) & 0xFF;
+          const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
+          const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
+          level = scaledGlyph::upscaledLevel(upper * (256 - fy) + lower * fy, scale256);
+        }
+        if (embolden) level = emboldener.next(static_cast<uint8_t>(level));
         if (level == 0) continue;
         run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
         anyInk = true;
       }
       if (!anyInk) continue;
       const glyphBitmap::Frame frame{left + runX, top + dy, 1, 0, 0, 1};
-      drawGlyphBitmap(run, runW, 1, frame, /*twoBit=*/true, mode, true);
+      if (embolden) {
+        drawGlyphBitmapPlain(run, runW, 1, frame, /*twoBit=*/true, mode, true, 0);  // already mapped
+      } else {
+        drawGlyphBitmap(run, runW, 1, frame, /*twoBit=*/true, mode, true);
+      }
     }
   }
   return advance;

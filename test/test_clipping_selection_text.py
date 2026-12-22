@@ -139,6 +139,10 @@ struct Renderer {
   mutable FontCache cache;
   int displays = 0;
   FontCache* getFontCacheManager() const { return &cache; }
+  struct TextDarknessScope {
+    TextDarknessScope(const Renderer&, uint8_t) {}
+    ~TextDarknessScope() {}
+  };
   void displayBuffer(int) { ++displays; }
   auto getClipRect() const { return std::array<int, 4>{clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1]}; }
   void setClipRect(int x, int y, int w, int h) const { clip = {x, y, x + w, y + h}; }
@@ -268,6 +272,7 @@ struct BoardConfig { static bool isEegoA4() { return false; } };
 unsigned long millis() { return 0; }
 struct Settings {
   int screenMargin = 0;
+  uint8_t textDarkness = 0;
   int getReaderFontId() const { return 0; }
   ReaderRenderSpec readerRenderSpec(int width, int height) const {
     ReaderRenderSpec spec;

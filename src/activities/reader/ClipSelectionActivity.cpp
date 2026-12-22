@@ -792,11 +792,14 @@ bool ClipSelectionActivity::renderIncremental() {
   bottom = std::min({bottom, clip[1] + clip[3], safe.y + safe.height});
   if (left < right && top < bottom) {
     renderer.setClipRect(left, top, right - left, bottom - top);
-    auto scope = renderer.getFontCacheManager()->createPrewarmScope();
-    page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
-    scope.endScanAndPrewarm();
-    renderer.fillRect(left, top, right - left, bottom - top, false);
-    page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    {
+      GfxRenderer::TextDarknessScope textDarkness{renderer, SETTINGS.textDarkness};
+      auto scope = renderer.getFontCacheManager()->createPrewarmScope();
+      page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+      scope.endScanAndPrewarm();
+      renderer.fillRect(left, top, right - left, bottom - top, false);
+      page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    }
     drawSelection();
     renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
   }
@@ -852,11 +855,14 @@ void ClipSelectionActivity::render(RenderLock&&) {
   const auto clip = renderer.getClipRect();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   renderer.setClipRect(safe.x, safe.y, safe.width, safe.height);
-  auto* fcm = renderer.getFontCacheManager();
-  auto scope = fcm->createPrewarmScope();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
-  scope.endScanAndPrewarm();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  {
+    GfxRenderer::TextDarknessScope textDarkness{renderer, SETTINGS.textDarkness};
+    auto* fcm = renderer.getFontCacheManager();
+    auto scope = fcm->createPrewarmScope();
+    pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    scope.endScanAndPrewarm();
+    pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  }
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 
