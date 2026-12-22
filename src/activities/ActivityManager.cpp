@@ -86,9 +86,9 @@ void ActivityManager::notifyRenderTask() {
 }
 
 void ActivityManager::renderTaskLoop() {
+  uint32_t consumedRenderCount = 0;
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    const uint32_t targetRenderCount = submittedRenderCount.load(std::memory_order_acquire);
+    consumedRenderCount += ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
@@ -101,7 +101,7 @@ void ActivityManager::renderTaskLoop() {
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
-    completedRenderCount.store(targetRenderCount, std::memory_order_release);
+    completedRenderCount.store(consumedRenderCount, std::memory_order_release);
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&activityManagerSpinlock);
