@@ -743,9 +743,11 @@ std::string ChapterXPathResolver::findXPathForProgress(const std::shared_ptr<Epu
   }
 
   ParagraphTextCounter counter;
-  if (!counter.ok() || !epub->readItemContentsToStream(href, counter, 1024) || !counter.finish()) {
+  if (!counter.ok() || !epub->readItemContentsToStream(href, counter, 1024)) {
     return "";
   }
+  // A parse error, such as data after </html>, only ends the count early; the text before it still resolves.
+  counter.finish();
 
   const float clamped = std::min(1.0f, intraSpineProgress);
   const size_t totalVisibleChars = counter.totalVisibleChars();

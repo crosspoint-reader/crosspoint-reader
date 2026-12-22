@@ -229,6 +229,12 @@ TEST(KOReaderXPathResolver, EstimatesProgressByParagraphWithoutText) {
   EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[10].0");
 }
 
+TEST(KOReaderXPathResolver, ResolvesProgressBeforeDataAfterHtml) {
+  const auto epub = epubWith("<html><body><p>one</p><p>two</p></body></html>\n<junk>");
+
+  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[2]/text()[1].3");
+}
+
 TEST(KOReaderXPathResolver, AcceptsPlainAndIndexedBodiesFromSync) {
   for (const auto* root : {"/body", "/body[1]"}) {
     for (const auto* body : {"/body", "/body[1]"}) {

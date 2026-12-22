@@ -52,7 +52,7 @@ class ChapterXPathResolver {
    * /body/DocFragment[8]/body/div[2]/section[1]/p[4]/text()[1].96
    * A chapter without visible text is estimated by paragraph and returns .../p[4].0
    *
-   * An empty string means parsing failed or the location could not be resolved.
+   * An empty string means the chapter could not be read or the location could not be resolved.
    */
   static std::string findXPathForProgress(const std::shared_ptr<Epub>& epub, int spineIndex, float intraSpineProgress);
 
