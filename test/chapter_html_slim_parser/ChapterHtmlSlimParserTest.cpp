@@ -83,8 +83,8 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
 
   // Lays out a body fragment through the cached-page path and joins its words the way a
   // clipping does: '\n' at a paragraph start, ' ' across a source gap, nothing otherwise.
-  std::string parseToParagraphText(const std::string& body) {
-    const std::string html = "<html><body>" + body + "</body></html>";
+  std::string parseToParagraphText(const std::string& body, const std::string& prolog = "") {
+    const std::string html = prolog + "<html><body>" + body + "</body></html>";
     const ScopedTempDir tempDir;
     filepath = (tempDir.path() / "clipping-paragraphs.xhtml").string();
     {
@@ -3422,4 +3422,102 @@ TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBloc
   ASSERT_TRUE(recorded.has_value());
   EXPECT_EQ(*recorded, 0u);
   EXPECT_NE(pageWords[0].find(" Lead "), std::string::npos);
+}
+
+namespace {
+
+constexpr char XHTML_DOCTYPE[] =
+    R"(<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">)";
+
+// Every prolog a chapter may start with. Only an external DOCTYPE without standalone="yes" let Expat
+// pass an HTML entity on; the others stopped the chapter with "undefined entity".
+const std::string ENTITY_PROLOGS[] = {
+    "",
+    R"(<?xml version="1.0" encoding="utf-8"?>)",
+    "\xEF\xBB\xBF",
+    "<!DOCTYPE html>",
+    R"(<?xml version="1.0" standalone="yes"?>)",
+    std::string(R"(<?xml version="1.0" standalone="yes"?>)") + XHTML_DOCTYPE,
+    R"(<!DOCTYPE html [<!ENTITY own "x">]>)",
+    XHTML_DOCTYPE,
+};
+
+}  // namespace
+
+TEST_F(ChapterHtmlSlimParserTest, HtmlEntitiesResolveWithEveryProlog) {
+  for (const auto& prolog : ENTITY_PROLOGS) {
+    SCOPED_TRACE(prolog);
+    // The no-break space splits "a" and "b" into two words with a gap; unknown names stay as text.
+    EXPECT_EQ(parseToParagraphText("<p>caf&eacute; a&nbsp;b &mdash; &amp; &bogus; end</p>", prolog),
+              "caf\xC3\xA9 a b \xE2\x80\x94 & &bogus; end");
+  }
+}
+
+// Expat drops an undeclared entity from an attribute value, as it did with a DOCTYPE.
+TEST_F(ChapterHtmlSlimParserTest, HtmlEntitiesInAttributesDoNotStopTheChapter) {
+  for (const auto& prolog : ENTITY_PROLOGS) {
+    SCOPED_TRACE(prolog);
+    EXPECT_EQ(parseToParagraphText(R"(<p title="a&nbsp;b &bogus;" id="x&eacute;">text</p>)", prolog), "text");
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, HtmlEntitySplitAcrossReadBuffersResolves) {
+  const std::string head = "<html><body><p>";
+  // The entity starts before, on and after each of the first two read boundaries.
+  for (const size_t boundary : {1024u, 2048u}) {
+    for (size_t start = boundary - 7; start <= boundary + 1; ++start) {
+      SCOPED_TRACE(start);
+      std::string filler;
+      while (filler.size() + head.size() + 5 < start) filler += "word ";
+      filler.append(start - head.size() - filler.size() - 1, 'y');
+      filler += ' ';
+      const std::string text = parseToParagraphText("<p>" + filler + "&eacute; end</p>");
+      ASSERT_GE(text.size(), 6u);
+      EXPECT_EQ(text.substr(text.size() - 6), "\xC3\xA9 end");
+      EXPECT_EQ(text.find('&'), std::string::npos);
+    }
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, HtmlEntitiesResolveWhenTheParserObjectIsReused) {
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_EQ(parseToParagraphText("<p>a&nbsp;b</p>"), "a b");
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, MalformedReferencesStillStopTheChapter) {
+  for (const char* body : {"<p>a&nbsp b</p>", "<p>a & b</p>", "<p title=\"&nbsp\">a</p>"}) {
+    SCOPED_TRACE(body);
+    const ScopedTempDir tempDir;
+    filepath = (tempDir.path() / "malformed.xhtml").string();
+    std::ofstream(filepath, std::ios::binary) << "<html><body>" << body << "</body></html>";
+    parser.completePageFn = [](auto, auto, auto, auto) {};
+    EXPECT_FALSE(parser.parseAndBuildPages());
+  }
+}
+
+// The body font scan parses the chapter first, then resets the same Expat parser for layout.
+TEST_F(PublisherBodyFontTest, HtmlEntitiesWithoutDoctypeSurviveTheParserReset) {
+  parse("<html><body><p class='indent'>a&nbsp;b</p></body></html>");
+  EXPECT_TRUE(parser.bodyFontDetected);
+  EXPECT_NE(parser.bodyFontFamily, 0u);
+}
+
+// If the scan stopped at the entity, it would only have seen the date and pick its family.
+TEST_F(PublisherBodyFontTest, BodyFontScanContinuesPastHtmlEntityWithoutDoctype) {
+  parse(
+      "<html><body><p class='date'>Date&nbsp;line</p>"
+      "<p class='indent'>Ordinary body paragraph with enough narrative text.</p></body></html>");
+  EXPECT_EQ(parser.bodyFontFamily, CssParser::hashFontFamily("EBGaramond"));
+  EXPECT_EQ(fontFor("Ordinary"), 0);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorOffsetCountsHtmlEntitiesWithoutDoctype) {
+  const ScopedTempDir tempDir;
+  const auto path = (tempDir.path() / "anchor.xhtml").string();
+  for (const auto& prolog : ENTITY_PROLOGS) {
+    SCOPED_TRACE(prolog);
+    std::ofstream(path, std::ios::binary) << prolog << R"(<html><body><p>a&nbsp;b</p><p id="t">c</p></body></html>)";
+    EXPECT_EQ(findAnchorTextOffset(path, "t"), std::optional<uint32_t>(3));
+  }
 }

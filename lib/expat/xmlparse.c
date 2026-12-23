@@ -677,6 +677,7 @@ struct XML_ParserStruct {
   OPEN_INTERNAL_ENTITY* m_openValueEntities;
   OPEN_INTERNAL_ENTITY* m_freeValueEntities;
   XML_Bool m_defaultExpandInternalEntities;
+  XML_Bool m_skipUndeclaredEntities;  // CrossPoint addition
   int m_tagLevel;
   ENTITY* m_declEntity;
   const XML_Char* m_doctypeName;
@@ -1468,6 +1469,7 @@ static void parserInit(XML_Parser parser, const XML_Char* encodingName) {
   parser->m_openAttributeEntities = NULL;
   parser->m_openValueEntities = NULL;
   parser->m_defaultExpandInternalEntities = XML_TRUE;
+  parser->m_skipUndeclaredEntities = XML_FALSE;
   parser->m_tagLevel = 0;
   parser->m_tagStack = NULL;
   parser->m_inheritedBindings = NULL;
@@ -1975,6 +1977,11 @@ void XMLCALL XML_SetDefaultHandlerExpand(XML_Parser parser, XML_DefaultHandler h
   if (parser == NULL) return;
   parser->m_defaultHandler = handler;
   parser->m_defaultExpandInternalEntities = XML_TRUE;
+}
+
+void XMLCALL XML_SetSkipUndeclaredEntities(XML_Parser parser, XML_Bool skip) {
+  if (parser == NULL) return;
+  parser->m_skipUndeclaredEntities = skip;
 }
 
 void XMLCALL XML_SetDoctypeDeclHandler(XML_Parser parser, XML_StartDoctypeDeclHandler start,
@@ -3034,7 +3041,7 @@ static enum XML_Error doContent(XML_Parser parser, int startTagLevel, const ENCO
            if yes, check that the entity exists, and that it is internal,
            otherwise call the skipped entity or default handler.
         */
-        if (!dtd->hasParamEntityRefs || dtd->standalone) {
+        if ((!dtd->hasParamEntityRefs || dtd->standalone) && (entity || !parser->m_skipUndeclaredEntities)) {
           if (!entity)
             return XML_ERROR_UNDEFINED_ENTITY;
           else if (!entity->is_internal)
@@ -5945,7 +5952,7 @@ static enum XML_Error appendAttributeValue(XML_Parser parser, const ENCODING* en
               (dtd->standalone ? !parser->m_openInternalEntities : !dtd->hasParamEntityRefs);
         else /* if (pool == &parser->m_tempPool): we are called from content */
           checkEntityDecl = !dtd->hasParamEntityRefs || dtd->standalone;
-        if (checkEntityDecl) {
+        if (checkEntityDecl && (entity || !parser->m_skipUndeclaredEntities)) {
           if (!entity)
             return XML_ERROR_UNDEFINED_ENTITY;
           else if (!entity->is_internal)

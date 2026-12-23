@@ -83,6 +83,7 @@ class XhtmlPathWalker : public Print {
     XML_SetElementHandler(parser, &XhtmlPathWalker::startElement, &XhtmlPathWalker::endElement);
     XML_SetCharacterDataHandler(parser, &XhtmlPathWalker::characterData);
     XML_SetDefaultHandlerExpand(parser, &XhtmlPathWalker::defaultData);
+    XML_SetSkipUndeclaredEntities(parser, XML_TRUE);
     XML_SetCommentHandler(parser, &XhtmlPathWalker::comment);
     XML_SetProcessingInstructionHandler(parser, &XhtmlPathWalker::processingInstruction);
     XML_SetCdataSectionHandler(parser, &XhtmlPathWalker::cdataBoundary, &XhtmlPathWalker::cdataBoundary);

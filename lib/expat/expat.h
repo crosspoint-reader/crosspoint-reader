@@ -667,6 +667,14 @@ XML_UseParserAsHandlerArg(XML_Parser parser);
 XMLPARSEAPI(enum XML_Error)
 XML_UseForeignDTD(XML_Parser parser, XML_Bool useDTD);
 
+/* CrossPoint addition, not in upstream Expat. A reference to an entity that was never
+   declared goes to the default handler (in content) or is dropped (in attribute values),
+   as it does after a DOCTYPE with an external subset, instead of stopping the parse with
+   XML_ERROR_UNDEFINED_ENTITY. XML_ParserReset() turns it off again.
+*/
+XMLPARSEAPI(void)
+XML_SetSkipUndeclaredEntities(XML_Parser parser, XML_Bool skip);
+
 /* Sets the base to be used for resolving relative URIs in system
    identifiers in declarations.  Resolving relative identifiers is
    left to the application: this value will be passed through as the

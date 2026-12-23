@@ -202,6 +202,7 @@ class BodyFontProbe {
     XML_SetElementHandler(parser, start, end);
     XML_SetCharacterDataHandler(parser, text);
     XML_SetDefaultHandlerExpand(parser, entity);
+    XML_SetSkipUndeclaredEntities(parser, XML_TRUE);
   }
 
   uint32_t family() const {
@@ -3172,6 +3173,7 @@ bool ChapterHtmlSlimParser::beginParse() {
 
   // Handle HTML entities (like &nbsp;) that aren't in XML spec or DTD.
   XML_SetDefaultHandlerExpand(xmlParser_, defaultHandlerExpand);
+  XML_SetSkipUndeclaredEntities(xmlParser_, XML_TRUE);  // also without a DOCTYPE
   XML_SetUserData(xmlParser_, this);
   XML_SetElementHandler(xmlParser_, startElement, endElement);
   XML_SetCharacterDataHandler(xmlParser_, characterData);

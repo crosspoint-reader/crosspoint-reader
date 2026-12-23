@@ -75,6 +75,7 @@ std::optional<uint32_t> findAnchorTextOffset(const std::string& htmlPath, const 
   XML_SetElementHandler(parser, onStart, onEnd);
   XML_SetCharacterDataHandler(parser, onText);
   XML_SetDefaultHandlerExpand(parser, onDefault);
+  XML_SetSkipUndeclaredEntities(parser, XML_TRUE);
 
   while (!finder.done && file.available() > 0) {
     void* const buffer = XML_GetBuffer(parser, READ_SIZE);

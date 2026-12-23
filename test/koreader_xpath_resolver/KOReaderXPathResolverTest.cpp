@@ -247,13 +247,21 @@ TEST(KOReaderXPathResolver, AcceptsPlainAndIndexedBodiesFromSync) {
 
 TEST(KOReaderXPathResolver, CountsHtmlEntitiesLikeTheLayoutParser) {
   // Offsets: 0 "a", 1 U+00A0, 2 "b", 3-7 "&zzz;" (unknown, kept as text), 8 "c".
-  // An external DTD is what makes expat hand undeclared entities to the default handler.
+  // A DOCTYPE with an external DTD, where Expat always passed these to the default handler.
   const auto epub = epubWith(
       "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">"
       "<html><body><p>a&nbsp;b&zzz;c</p></body></html>");
 
   EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 2),
             "/body/DocFragment[1]/body/p[1]/text()[1].2");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 8),
+            "/body/DocFragment[1]/body/p[1]/text()[1].8");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[1]/text()[1].9");
+}
+
+TEST(KOReaderXPathResolver, CountsHtmlEntitiesWithoutDoctype) {
+  const auto epub = epubWith("<html><body><p>a&nbsp;b&zzz;c</p></body></html>");
+
   EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 8),
             "/body/DocFragment[1]/body/p[1]/text()[1].8");
   EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/p[1]/text()[1].9");

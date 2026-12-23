@@ -1,3 +1,4 @@
+#include <BidiUtils.h>
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <Epub/TokenBoundary.h>
@@ -7,10 +8,6 @@
 #include <Epub/converters/ImageToFramebufferDecoder.h>
 #include <Epub/hyphenation/Hyphenator.h>
 #include <GfxRenderer.h>
-
-const char* lookupHtmlEntity(const char*, size_t) { return nullptr; }
-
-#include <BidiUtils.h>
 
 std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, bool) { return {}; }
 
