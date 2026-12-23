@@ -6,6 +6,8 @@
 #include <Serialization.h>
 #include <Utf8.h>
 
+#include <climits>
+
 namespace {
 
 template <typename Predicate>
@@ -182,13 +184,15 @@ PageDropCap::PageDropCap(const int32_t fontId, const uint16_t scale256, const Ep
   strncpy(text, utf8, MAX_TEXT_BYTES);
 }
 
-void PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int yOffset, int& top,
-                            int& bottom) const {
+bool PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset,
+                            int& left, int& right, int& top, int& bottom) const {
   const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
   const int baseline = yPos + yOffset;
-  top = baseline;
-  bottom = baseline;
-  bool hasUnmeasuredGlyph = false;
+  int penX = xPos + xOffset;
+  left = INT_MAX;
+  right = INT_MIN;
+  top = bottom = baseline;
+  bool measured = true;
   const auto* cursor = reinterpret_cast<const unsigned char*>(text);
   while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
     int32_t advanceFP = 0;
@@ -197,56 +201,25 @@ void PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId
     int glyphLeft = 0;
     int glyphWidth = 0;
     if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
-      hasUnmeasuredGlyph = true;
+      measured = false;
       continue;
     }
-    const int scaledTop = glyphTop * scale256 / 256;
-    const int scaledHeight = (glyphHeight * scale256 + 255) / 256;
-    top = std::min(top, baseline - scaledTop - 1);
-    bottom = std::max(bottom, baseline - scaledTop + scaledHeight + 1);
-  }
-
-  if (hasUnmeasuredGlyph || top == baseline) {
-    const int ascent = renderer.getFontAscenderSize(drawFontId);
-    const int scaledAscent = (ascent * scale256 + 255) / 256;
-    top = std::min(top, baseline - scaledAscent - 1);
-    bottom = std::max(bottom, baseline + 1);
-  }
-}
-
-bool PageDropCap::horizontalInkBounds(const GfxRenderer& renderer, const int sectionFontId, const int xOffset,
-                                      int& left, int& right) const {
-  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
-  int penX = xPos + xOffset;
-  left = penX;
-  right = penX;
-  bool hasGlyph = false;
-  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
-  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
-    int32_t advanceFP = 0;
-    int glyphTop = 0;
-    int glyphHeight = 0;
-    int glyphLeft = 0;
-    int glyphWidth = 0;
-    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
-      return false;
-    }
-
+    const int inkTop = baseline - glyphTop * scale256 / 256;
+    top = std::min(top, inkTop - 1);
+    bottom = std::max(bottom, inkTop + (glyphHeight * scale256 + 255) / 256 + 1);
     if (glyphWidth > 0 && glyphHeight > 0) {
-      const int scaledLeft = penX + glyphLeft * scale256 / 256;
-      const int scaledRight = scaledLeft + (glyphWidth * scale256 + 255) / 256;
-      if (!hasGlyph) {
-        left = scaledLeft;
-        right = scaledRight;
-        hasGlyph = true;
-      } else {
-        left = std::min(left, scaledLeft);
-        right = std::max(right, scaledRight);
-      }
+      const int inkLeft = penX + glyphLeft * scale256 / 256;
+      left = std::min(left, inkLeft - 1);
+      right = std::max(right, inkLeft + (glyphWidth * scale256 + 255) / 256 + 1);
     }
     penX += fp4::toPixel(advanceFP * scale256 / 256);
   }
-  return hasGlyph;
+
+  if (!measured || top == baseline) {
+    top = std::min(top, baseline - (renderer.getFontAscenderSize(drawFontId) * scale256 + 255) / 256 - 1);
+    bottom = std::max(bottom, baseline + 1);
+  }
+  return measured && left < right;
 }
 
 void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset) {
@@ -444,11 +417,7 @@ PageGuidelines Page::prepareGuidelines(const GfxRenderer& renderer, const int fo
     const bool splitGuide = element->getTag() == TAG_PageDropCap;
     if (splitGuide) {
       const auto& dropCap = static_cast<const PageDropCap&>(*element);
-      dropCap.inkBounds(renderer, fontId, bodyY, top, bottom);
-      if (dropCap.horizontalInkBounds(renderer, fontId, bodyX, left, right)) {
-        --left;
-        ++right;
-      } else {
+      if (!dropCap.inkBounds(renderer, fontId, bodyX, bodyY, left, right, top, bottom)) {
         left = guides.left;
         right = guides.right;
       }

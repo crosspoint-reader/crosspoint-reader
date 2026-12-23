@@ -94,8 +94,9 @@ class PageDropCap final : public PageElement {
   PageDropCap(int32_t fontId, uint16_t scale256, EpdFontFamily::Style style, const char* utf8, int16_t xPos,
               int16_t yPos);
   const char* getText() const { return text; }
-  void inkBounds(const GfxRenderer& renderer, int sectionFontId, int yOffset, int& top, int& bottom) const;
-  bool horizontalInkBounds(const GfxRenderer& renderer, int sectionFontId, int xOffset, int& left, int& right) const;
+  // Ink with a one-pixel guard. Returns false when the horizontal extent is unknown.
+  bool inkBounds(const GfxRenderer& renderer, int sectionFontId, int xOffset, int yOffset, int& left, int& right,
+                 int& top, int& bottom) const;
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageDropCap; }

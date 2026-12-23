@@ -51,7 +51,6 @@ SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
-  if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
   return true;
@@ -91,7 +90,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
+             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+             field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -135,17 +135,21 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
+    // Remapping assigns four roles to four distinct physical front keys.
+    const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
     if (controlsGroup == ControlsGroup::Root) {
+#if FREEINK_CAP_TOUCH
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
       }
+#endif
       const auto addGroup = [&](ControlsGroup group, StrId title, SettingAction action) {
         if (std::any_of(all.begin(), all.end(),
                         [&](const SettingInfo& setting) {
                           return sectionFor(setting) == section && showOnDevice(setting) &&
                                  belongsToControlsGroup(setting, group);
                         }) ||
-            (group == ControlsGroup::Front && !BoardConfig::hasTouch())) {
+            (group == ControlsGroup::Front && canRemapFront)) {
           addAction(section, title, action);
         }
       };
@@ -155,7 +159,7 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
-    } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
+    } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
   }
@@ -178,6 +182,12 @@ void SettingsActivity::rebuildSettings() {
       if (row != settings.end()) std::rotate(row, row + 1, settings.end());
     }
   }
+
+#if FREEINK_DEVICE_EEGO_A4
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+  }
+#endif
 
   // Clock configuration only exists where the RTC probe found hardware.
   if (halClock.isAvailable()) {
@@ -383,6 +393,7 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#if FREEINK_CAP_TOUCH
       case SettingAction::HomeButton: {
         // Activities must outlive this call and are owned by the activity stack.
         auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
@@ -393,6 +404,7 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -490,6 +502,32 @@ void SettingsActivity::toggleSelectedSetting() {
                                  rebuildSettings();
                                });
         break;
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay: {
+        const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+        optionPopup.showMessage(
+            tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
+            [this](int selection) {
+              if (selection != 1) return;
+              // Keep other renders off the panel until the measurement finishes.
+              RenderLock lock;
+              renderer.clearScreen();
+              GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+              const auto median = display.calibrateVcom();
+              if (median) {
+                LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
+              } else {
+                LOG_ERR("SET",
+                        "Display calibration failed; previous setting kept. On early failure, check panel response.");
+              }
+              const char* const done[] = {tr(STR_OK_BUTTON)};
+              optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
+                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+              redrawPopupBackground = true;
+            });
+        break;
+      }
+#endif
       case SettingAction::UiFont: {
         const auto& families = sdFontSystem.registry().getFamilies();
         std::vector<std::string> options;
@@ -516,7 +554,7 @@ void SettingsActivity::toggleSelectedSetting() {
             if (!applied) {
               const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
               optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
-              redrawFontPopupBackground = true;
+              redrawPopupBackground = true;
             }
           }
           if (!applied) return;
@@ -655,11 +693,7 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 }
 
 void SettingsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems(); only the
   // live value text needs refreshing here, by assigning into the existing
@@ -680,12 +714,11 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     }
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the value and the row edge
+  props.valueInset = 8;  // air between the value and the row edge
   // Touch uses the standard list sizing, as in Bluetooth; buttons keep compact labels.
   // maxLines also marks smallText as explicit so the list does not replace it with bodyText.
   props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
@@ -705,7 +738,7 @@ void SettingsActivity::drawFooter() {
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
-  if (std::exchange(redrawFontPopupBackground, false) && optionPopup.isActive()) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
     renderer.clearScreen();
     drawChrome();
     renderUi();

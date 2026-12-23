@@ -259,6 +259,17 @@ struct FocusPrefix {
     text[length] = '\0';
   }
 };
+
+// SUP/SUB shift the baseline passed to drawText; the glyph is also scaled 50% inside
+// drawText, so these offsets are chosen relative to the full-size ascender:
+//   SUP: raise by 40% of ascender — sits clearly above the cap-height
+//   SUB: lower by 25% of ascender — descends below baseline without clashing with ascenders below
+int shiftedWordY(const int lineY, const int ascender, const int wordAscender, const EpdFontFamily::Style style) {
+  const int wordY = lineY + ascender - wordAscender;
+  if ((style & EpdFontFamily::SUP) != 0) return wordY - ascender * 2 / 5;
+  if ((style & EpdFontFamily::SUB) != 0) return wordY + ascender / 4;
+  return wordY;
+}
 }  // namespace
 
 void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int y, int& top,
@@ -280,34 +291,26 @@ void TextBlock::inkBounds(const GfxRenderer& renderer, const int sectionFontId, 
     const int wordFont = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
     const int wordAscender = renderer.getFontAscenderSize(wordFont);
     const EpdFontFamily::Style style = wordStyle(i);
-    int wordY = y + rubyShift + (ascender - wordAscender);
-    if ((style & EpdFontFamily::SUP) != 0) {
-      wordY -= ascender * 2 / 5;
-    } else if ((style & EpdFontFamily::SUB) != 0) {
-      wordY += ascender / 4;
-    }
-
+    const int wordY = shiftedWordY(y + rubyShift, ascender, wordAscender, style);
     const char* word = wordText(i);
     const auto baseDir =
         static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
     const auto measure = [&](const int id, const int textY, const GfxRenderer::LaidOutText& text,
-                             const EpdFontFamily::Style textStyle, const BidiUtils::BidiBaseDir dir) {
-      if (!renderer.extendTextInkBounds(id, textY, text, textStyle, dir, top, bottom)) hasUnmeasuredGlyph = true;
+                             const EpdFontFamily::Style textStyle) {
+      if (!renderer.extendTextInkBounds(id, textY, text, textStyle, baseDir, top, bottom)) hasUnmeasuredGlyph = true;
     };
     if (const uint8_t boundary = focusBoundary(i); boundary > 0) {
       const FocusPrefix prefix(word, wordTextLen(i), boundary);
-      measure(wordFont, wordY, {prefix.text, nullptr}, static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD),
-              baseDir);
-      measure(wordFont, wordY, {word + prefix.length, nullptr}, style, baseDir);
+      measure(wordFont, wordY, {prefix.text, nullptr}, static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD));
+      measure(wordFont, wordY, {word + prefix.length, nullptr}, style);
     } else {
-      measure(wordFont, wordY, laidOutWord(i), style, baseDir);
+      measure(wordFont, wordY, laidOutWord(i), style);
     }
 
     if ((style & EpdFontFamily::UNDERLINE) != 0) bottom = std::max(bottom, wordY + wordAscender + 3);
 
-    if (!rubyTexts.empty() && i < rubyTexts.size() && !rubyTexts[i].empty() &&
-        (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
-      measure(fontId, wordY - ascender, {rubyTexts[i].c_str(), nullptr}, EpdFontFamily::SUP, baseDir);
+    if (i < rubyTexts.size() && !rubyTexts[i].empty() && (style & EpdFontFamily::RUBY_CONTINUE) == 0) {
+      measure(fontId, wordY - ascender, {rubyTexts[i].c_str(), nullptr}, EpdFontFamily::SUP);
     }
   }
 
@@ -475,16 +478,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
     const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
 
-    // SUP/SUB shift the baseline passed to drawText; the glyph is also scaled 50% inside
-    // drawText, so these offsets are chosen relative to the full-size ascender:
-    //   SUP: raise by 40% of ascender — sits clearly above the cap-height
-    //   SUB: lower by 25% of ascender — descends below baseline without clashing with ascenders below
-    int wordY = y + rubyShift + (ascender - wordAscender);
-    if ((currentStyle & EpdFontFamily::SUP) != 0) {
-      wordY -= ascender * 2 / 5;
-    } else if ((currentStyle & EpdFontFamily::SUB) != 0) {
-      wordY += ascender / 4;
-    }
+    const int wordY = shiftedWordY(y + rubyShift, ascender, wordAscender, currentStyle);
 
     const int drawX = wordX;
 

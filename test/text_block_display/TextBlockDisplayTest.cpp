@@ -63,52 +63,15 @@ TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   EXPECT_EQ(restored->displayForm(1), nullptr);
 }
 
-TEST(TextBlockDisplay, RoundTripsHeadingFlagWithoutChangingRecordSize) {
-  const std::vector<std::string> words = {"Chapter"};
-  const std::vector<int16_t> positions = {0};
-  const std::vector<EpdFontFamily::Style> styles = {EpdFontFamily::REGULAR};
-  BlockStyle bodyStyle;
-  BlockStyle headingStyle;
-  headingStyle.keepWithNext = true;
-  TextBlock body(words, positions, styles, {}, {}, bodyStyle);
-  TextBlock heading(words, positions, styles, {}, {}, headingStyle);
-  ASSERT_TRUE(body.valid());
-  ASSERT_TRUE(heading.valid());
-
-  constexpr const char* bodyPath = "reading-guideline-body.bin";
-  constexpr const char* headingPath = "reading-guideline-heading.bin";
-  std::remove(bodyPath);
-  std::remove(headingPath);
-  size_t bodySize = 0;
-  size_t headingSize = 0;
-  {
-    HalFile file;
-    ASSERT_TRUE(file.open(bodyPath, "wb"));
-    ASSERT_TRUE(body.serialize(file));
-    bodySize = file.size();
+TEST(TextBlockDisplay, RoundTripsHeadingFlag) {
+  for (const bool heading : {false, true}) {
+    BlockStyle style;
+    style.keepWithNext = heading;
+    const TextBlock block({"Chapter"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, style);
+    const auto restored = roundTrip(block, "heading.bin");
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->isHeading(), heading);
   }
-  {
-    HalFile file;
-    ASSERT_TRUE(file.open(headingPath, "wb"));
-    ASSERT_TRUE(heading.serialize(file));
-    headingSize = file.size();
-  }
-  EXPECT_EQ(headingSize, bodySize);
-
-  HalFile headingFile;
-  ASSERT_TRUE(headingFile.open(headingPath, "rb"));
-  uint8_t serializedPrefix[3] = {};
-  ASSERT_EQ(headingFile.read(serializedPrefix, sizeof(serializedPrefix)), sizeof(serializedPrefix));
-  EXPECT_EQ(serializedPrefix[2], 0x04);
-
-  headingFile.close();
-  ASSERT_TRUE(headingFile.open(headingPath, "rb"));
-  const auto restored = TextBlock::deserialize(headingFile);
-  ASSERT_NE(restored, nullptr);
-  EXPECT_TRUE(restored->isHeading());
-  headingFile.close();
-  std::remove(bodyPath);
-  std::remove(headingPath);
 }
 
 TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {

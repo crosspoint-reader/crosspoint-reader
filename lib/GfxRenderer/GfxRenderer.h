@@ -130,8 +130,6 @@ class GfxRenderer {
   // fonts.
   void ensureSdGlyphsResident(int fontId, const char* text, EpdFontFamily::Style style, bool metadataOnly) const;
 
-  void renderChar(const EpdFontFamily& fontFamily, uint32_t cp, int* x, int* y, bool pixelState,
-                  EpdFontFamily::Style style) const;
   void freeBwBufferChunks();
   template <Color color>
   void drawPixelDither(int x, int y) const;
@@ -186,7 +184,6 @@ class GfxRenderer {
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-  void clearSdCardFonts() { sdCardFonts_.clear(); }
   const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
@@ -266,7 +263,8 @@ class GfxRenderer {
   // When checking stripUploads, pass the grayscale mode used for the planes.
   HalDisplay::GrayscaleCapabilities grayscaleCapabilities(
       HalDisplay::GrayscaleMode mode = HalDisplay::GrayscaleMode::Overlay) const;
-  // EXPERIMENTAL: Windowed update - display only a rectangular region
+  // Only pixels inside this screen rectangle may have changed since the last display.
+  void displayWindow(int x, int y, int width, int height) const;
   // Repaint a B/W rectangle over retained gray pixels; false means the caller must use its normal paint.
   bool displayRetainedGrayscaleOverlay(int x, int y, int width, int height, bool restore = false) const;
   void invertScreen() const;
@@ -427,14 +425,16 @@ class GfxRenderer {
   };
 
  private:
+  struct InkBounds {
+    int top;
+    int bottom;
+  };
   // drawText and getTextAdvanceX once `text` is the visual stream (bidi
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
-  void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                      EpdFontFamily::Style style, int8_t tracking) const;
-  template <bool MeasureInk>
-  bool visitVisualGlyphs(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                         EpdFontFamily::Style style, int8_t tracking, int& top, int& bottom) const;
+  // With `ink`, extends those bounds instead of drawing. Returns false if metrics are missing.
+  bool drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
+                      EpdFontFamily::Style style, int8_t tracking, InkBounds* ink = nullptr) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
                         int8_t tracking, TextMeasureMode mode) const;
 
@@ -471,6 +471,8 @@ class GfxRenderer {
   void copyGrayscaleLsbBuffers() const;
   void copyGrayscaleMsbBuffers() const;
   void displayGrayBuffer() const;
+  // idleWork: see HalDisplay::displayGrayBuffer().
+  void displayGrayBuffer(void (*idleWork)(void* ctx), void* ctx) const;
   // Active input encoding, used when drawing monochrome overlays into planes.
   bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
   // B/W pass: draw 2-bit image pixels as a 2x2 ordered dither instead of

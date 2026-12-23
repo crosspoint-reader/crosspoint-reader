@@ -6,6 +6,7 @@
 #include <ComplexShaper.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
+#include <ImageOpsConfig.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
 #include <Logging.h>
@@ -22,6 +23,10 @@
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
 #include "ScaledGlyph.h"
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "ImagePackedWriter.h"
+#endif
 
 namespace {
 // Small caps draw lowercase letters as capitals from the reader font at this scale,
@@ -781,15 +786,6 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
   drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking);
 }
 
-void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
-                                 const char* renderedText, const bool shapedText, const bool black,
-                                 const EpdFontFamily::Style style, const int8_t tracking) const {
-  int unusedTop = 0;
-  int unusedBottom = 0;
-  visitVisualGlyphs<false>(fontId, resolvedFontId, x, y, renderedText, shapedText, black, style, tracking, unusedTop,
-                           unusedBottom);
-}
-
 bool GfxRenderer::extendTextInkBounds(const int fontId, const int y, const LaidOutText& text,
                                       const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir, int& top,
                                       int& bottom) const {
@@ -797,15 +793,17 @@ bool GfxRenderer::extendTextInkBounds(const int fontId, const int y, const LaidO
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  return visitVisualGlyphs<true>(fontId, resolvedFontId, 0, y, visualText.text, visualText.shaped, true, style, 0, top,
-                                 bottom);
+  InkBounds ink{top, bottom};
+  const bool complete =
+      drawVisualText(fontId, resolvedFontId, 0, y, visualText.text, visualText.shaped, true, style, 0, &ink);
+  top = ink.top;
+  bottom = ink.bottom;
+  return complete;
 }
 
-template <bool MeasureInk>
-bool GfxRenderer::visitVisualGlyphs(const int fontId, const int resolvedFontId, const int x, const int y,
-                                    const char* renderedText, const bool shapedText, const bool black,
-                                    const EpdFontFamily::Style style, const int8_t tracking, int& top,
-                                    int& bottom) const {
+bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
+                                 const char* renderedText, const bool shapedText, const bool black,
+                                 const EpdFontFamily::Style style, const int8_t tracking, InkBounds* const ink) const {
   // Baseline from the resolved font; when the string was redirected to the
   // fallback, the caller positioned this line with the REQUESTED font's
   // metrics (row bands, icon centering), so center the fallback's line box
@@ -822,7 +820,7 @@ bool GfxRenderer::visitVisualGlyphs(const int fontId, const int resolvedFontId, 
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
 
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
-  if (!MeasureInk && fontCacheManager_ && fontCacheManager_->isScanning()) {
+  if (!ink && fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
     if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
     return true;
@@ -837,20 +835,20 @@ bool GfxRenderer::visitVisualGlyphs(const int fontId, const int resolvedFontId, 
   }
   const auto& font = fontIt->second;
   // Batch-load SD UI glyphs before the loop so a label uses one prewarm pass.
-  if (!MeasureInk && (resolvedFontId != fontId || font.hasGlyphFallback())) {
+  if (!ink && (resolvedFontId != fontId || font.hasGlyphFallback())) {
     ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
   }
 
   bool complete = true;
   const auto paintGlyph = [&](const uint32_t cp, const EpdGlyph* glyph, const EpdFontFamily& glyphFont, const int px,
                               const int baseline, const int scaleNum, const int scaleDen) {
-    if constexpr (MeasureInk) {
+    if (ink) {
       if (!glyph) {
         complete = false;
       } else if (glyph->width > 0 && glyph->height > 0) {
         const int glyphY = baseline - glyph->top * scaleNum / scaleDen;
-        top = std::min(top, glyphY - 1);
-        bottom = std::max(bottom, glyphY + (glyph->height * scaleNum + scaleDen - 1) / scaleDen + 1);
+        ink->top = std::min(ink->top, glyphY - 1);
+        ink->bottom = std::max(ink->bottom, glyphY + (glyph->height * scaleNum + scaleDen - 1) / scaleDen + 1);
       }
     } else if (scaleNum == scaleDen) {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, px, baseline, black, style);
@@ -1621,6 +1619,50 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
   }
 }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+namespace {
+imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width, int imageX, int first, int end,
+                                          bool monochrome, bool transparent, bool enabled) {
+  glyphBitmap::Target target{renderer.getWriteTarget(),  renderer.getDisplayWidth(), renderer.getDisplayWidthBytes(),
+                             renderer.getWriteOriginY(), renderer.getWriteRows(),    {}};
+  auto& frame = target.frame;
+  const auto orientation = renderer.getOrientation();
+  const int w = renderer.getDisplayWidth(), h = renderer.getDisplayHeight();
+  rotateCoordinates(orientation, imageX, 0, &frame.x, &frame.y, w, h);
+  int px, py;
+  rotateCoordinates(orientation, imageX + 1, 0, &px, &py, w, h);
+  frame.dxX = px - frame.x;
+  frame.dxY = py - frame.y;
+  rotateCoordinates(orientation, imageX, 1, &px, &py, w, h);
+  frame.dyX = px - frame.x;
+  frame.dyY = py - frame.y;
+  const auto clip = renderer.getClipRect();
+  first = std::max({first, -imageX, clip[0] - imageX});
+  end = std::min({end, renderer.getScreenWidth() - imageX, clip[0] + clip[2] - imageX});
+  const auto mode = renderer.getRenderMode();
+  auto plane = glyphBitmap::Plane::BW;
+  if (!monochrome) {
+    switch (mode) {
+      case GfxRenderer::BW:
+        break;
+      case GfxRenderer::GRAYSCALE_LSB:
+        plane = glyphBitmap::Plane::GrayLSB;
+        break;
+      case GfxRenderer::GRAYSCALE_MSB:
+        plane = glyphBitmap::Plane::GrayMSB;
+        break;
+      default:
+        enabled = false;
+        break;
+    }
+  }
+  return imagePacked::Writer(target, width, first, end, std::max(0, clip[1]),
+                             std::min(renderer.getScreenHeight(), clip[1] + clip[3]), plane,
+                             renderer.grayPlanesAreAbsolute(), transparent, enabled);
+}
+}  // namespace
+#endif
+
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
                              const float cropX, const float cropY, const bool whiteAsTransparent) const {
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return false;
@@ -1672,6 +1714,14 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
+                                      false, whiteAsTransparent, canPack);
+#endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
     // Screen's (0, 0) is the top-left corner.
@@ -1703,6 +1753,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = cropPixX; bmpX < bitmap.getWidth() - cropPixX; bmpX++) {
       int screenX = bmpX - cropPixX;
       if (isScaled) {
@@ -1728,6 +1781,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int sourceWidth = bitmap.getWidth() - cropPixX * 2;
   const int sourceHeight = bitmap.getHeight() - cropPixY * 2;
   const int renderedWidth = isScaled ? static_cast<int>(std::floor((sourceWidth - 1) * scale)) + 1 : sourceWidth;
@@ -1762,6 +1818,13 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, canPack);
+#endif
   for (int bmpY = 0; bmpY < bitmap.getHeight(); bmpY++) {
     // Read rows sequentially using readNextRow
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
@@ -1780,6 +1843,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = 0; bmpX < bitmap.getWidth(); bmpX++) {
       int screenX = x + (isScaled ? static_cast<int>(std::floor(bmpX * scale)) : bmpX);
       if (screenX >= getScreenWidth()) {
@@ -1801,6 +1867,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int renderedWidth =
       isScaled ? static_cast<int>(std::floor((bitmap.getWidth() - 1) * scale)) + 1 : bitmap.getWidth();
   const int renderedHeight =
@@ -1983,6 +2052,15 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
   display.displayBuffer(refreshMode, fadingFix);
+}
+
+void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
+  if (promotedRefreshPending_) {
+    displayBuffer();
+    return;
+  }
+  const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
@@ -2605,8 +2683,7 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
         const int fx = (sx >> 8) & 0xFF;
         const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
         const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
-        // Interpolated coverage 0..3 in 16.16, rounded to a 2bpp level.
-        const int level = ((upper * (256 - fy) + lower * fy) + (1 << 15)) >> 16;
+        const int level = scaledGlyph::upscaledLevel(upper * (256 - fy) + lower * fy, scale256);
         if (level == 0) continue;
         run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
         anyInk = true;
@@ -2785,6 +2862,11 @@ void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuff
 
 void GfxRenderer::displayGrayBuffer() const {
   display.displayGrayBuffer(fadingFix);
+  absoluteGrayPlanes = false;
+}
+
+void GfxRenderer::displayGrayBuffer(void (*idleWork)(void* ctx), void* ctx) const {
+  display.displayGrayBuffer(fadingFix, idleWork, ctx);
   absoluteGrayPlanes = false;
 }
 
