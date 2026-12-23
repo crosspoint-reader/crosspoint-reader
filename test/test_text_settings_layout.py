@@ -338,13 +338,14 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
       target.textStrings.clear();
       target.clippedText = false;
       activity.buildRows(screen);
-      // The X4 list is too short for every row in landscape, so it scrolls to the last one.
+      // Only the X4 in landscape is too short for every row, so its list scrolls.
       const int top = activity.nav.top, drawn = activity.nav.drawnRows;
-      if (drawn < 4) {
+      if (drawn < rowCount && device.height != 480) {
         std::fprintf(stderr, "%s orientation %d: list height %d, full rows %d\n",
                      profile.name, static_cast<int>(orientation), screen.contentRect().height, drawn);
       }
-      assert(drawn >= 4 && top + drawn <= rowCount);
+      assert(drawn == rowCount || (device.height == 480 && drawn == 4));
+      assert(top + drawn <= rowCount);
       assert(focus == 0 ? top == 0 : focus - 1 >= top && focus - 1 < top + drawn);
       assert(static_cast<int>(target.textRects.size()) >= drawn);
       assert(drawn < rowCount || !target.clippedText);

@@ -238,6 +238,7 @@ int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFon
     for (uint16_t i = 0; i < numWords; ++i) {
       const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
       while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+        // U+3000 is the ideographic space; U+2000-U+200A are the en, em and thinner spaces.
         if (cp != ' ' && cp != 0x3000 && (cp < 0x2000 || cp > 0x200A)) return false;
       }
     }
