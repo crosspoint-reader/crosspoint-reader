@@ -30,7 +30,8 @@ LABELS = {
 row = re.search(r"choice\(StrId::STR_SLIDE_SWITCH,.*?LABELS<(.*?)>", settings_list, re.S)[1]
 values = {name: int(value) for name, value in re.findall(r"(SLIDE_SWITCH_\w+) = (\d+)", actions)}
 assert re.findall(r"StrId::(\w+)", row) == [LABELS[name] for name in sorted(values, key=values.get)]
-assert sorted(values.values()) == list(range(len(values)))
+# Saved settings store these numbers.
+assert [values[name] for name in LABELS] == [0, 1, 2, 3]
 
 harness = (
     r"""
@@ -88,7 +89,10 @@ void setAll(bool on) {
   SETTINGS.touchReaderControls = on ? S::TOUCH_READER_ON : S::TOUCH_READER_OFF;
 }
 
-bool light() { return Frontlight.on && SETTINGS.frontlightOn; }
+bool light() {
+  assert(Frontlight.on == (SETTINGS.frontlightOn != 0));
+  return Frontlight.on;
+}
 bool night() { return SETTINGS.screenInverted; }
 bool touch() { return SETTINGS.touchReaderControls != S::TOUCH_READER_OFF; }
 
