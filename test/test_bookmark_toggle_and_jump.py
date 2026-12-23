@@ -26,12 +26,15 @@ functions = "".join(
         "bool EpubReaderActivity::addBookmark() {",
         "void EpubReaderActivity::updateBookmarkFlag() {",
         "void EpubReaderActivity::loadCachedBookmarks() {",
+        "void EpubReaderActivity::restoreSavedPosition() {",
     )
 )
 build_error = block("  const auto showBuildError = [this]", "\n  };\n")
 load_failed = '    if (!p) {\n      LOG_ERR("ERS", "Failed to load page'
 page_load = load_failed + source.split(load_failed, 1)[1].split("    currentPageVisibleOffset = p->", 1)[0]
 follow_up = block("    markPageRendered();\n", "requestUpdate();\n")
+retry_offset = block("    const bool explicitOffsetJump", ": cachedVisibleTextOffset;\n")
+retry_land = block("    // Taken now:", "BookmarkPage::targetPage(bookmarkJump->position, *section);\n    }\n")
 build_done = block("  if (section->isBuildComplete() &&", "\n  }\n")
 menu_toggle = block("  if (action == MA::TOGGLE_BOOKMARK) {\n    // No child", "\n    return;\n  }\n")
 
@@ -106,6 +109,7 @@ struct Section {
 };
 
 static int lookups = 0;
+static uint32_t anchorOffset = 100;
 static bool unresolvable = false;
 struct XPathTextPosition { uint32_t visibleTextOffset = 0; };
 struct ChapterXPathResolver {
@@ -113,7 +117,7 @@ struct ChapterXPathResolver {
                                                                         const std::string&) {
     lookups++;
     if (unresolvable) return std::nullopt;
-    return XPathTextPosition{100};
+    return XPathTextPosition{anchorOffset};
   }
   static bool targetsImage(const std::string&) { return false; }
   static bool isChapterStart(const std::string&) { return false; }
@@ -154,6 +158,11 @@ struct EpubReaderActivity {
   bool pageLoadFailed = false, lastSavedAtEnd = false;
   std::optional<std::pair<int, int>> bookmarkDeferredAt;
   int pendingManualTurn = 0;
+  std::optional<uint16_t> pendingPageJump;
+  std::string pendingAnchor;
+  int cachedSpineIndex = 0, footnoteDepth = 0;
+  struct SavedPosition { int spineIndex, pageNumber; };
+  SavedPosition savedPositions[1] = {};
   int updates = 0, pageLoadRetryCount = 0;
   static constexpr int MAX_PAGE_LOAD_RETRIES = 3;
 
@@ -171,6 +180,13 @@ struct EpubReaderActivity {
   void updateBookmarkFlag();
   void loadCachedBookmarks();
 
+  void restoreSavedPosition();
+  // renderBook()'s second try after a failed build: a new chapter, then the pending jump.
+  void retry() {
+    section = std::make_unique<Section>();
+    section->pageCount = 10;
+    bookmarkAnchors.forgetFailures();
+""" + retry_offset + retry_land + r"""  }
   void showPendingSyncSaveError() {}
   void loadShownPage(const bool p) {
 """ + page_load + r"""    markPageRendered();
@@ -263,32 +279,85 @@ int main() {
     unfinished.updateBookmarkFlag();  // the page is already on screen: this is its follow-up
     assert(lookups == 3);
   }
-  {  // A jump to a chapter that is not loaded waits; a failed build or another move drops it.
+  {  // A jump to a chapter that is not loaded waits, survives a failed build, and lands on retry.
     EpubReaderActivity reader;
     ProgressChangeResult jump;
     jump.bookmark = BookmarkPage::Jump{};
-    jump.bookmark->position.spineIndex = 1;
-    jump.bookmark->position.hasOffset = true;
+    jump.bookmark->position = {1, true, 3500, 2, 7};
     reader.applyProgressChange(jump);
     assert(reader.pendingBookmarkJump && reader.pendingOffsetJump && !reader.section);
     reader.failBuild();
-    assert(!reader.pendingBookmarkJump && !reader.pendingOffsetJump);
+    reader.retry();
+    assert(reader.section->currentPage == 7);
+
+    ProgressChangeResult passage;
+    passage.spineIndex = 1;
+    passage.hasVisibleTextOffset = true;
+    passage.visibleTextOffset = 2000;
+    reader.section.reset();
+    reader.applyProgressChange(passage);
+    reader.failBuild();
+    reader.retry();
+    assert(reader.section->currentPage == 4);
+  }
+  {  // After a failed build, choosing something else is not moved by the jump left behind.
+    ProgressChangeResult jump;
+    jump.bookmark = BookmarkPage::Jump{};
+    jump.bookmark->position = {1, true, 3500, 7, 10};
+    ProgressChangeResult passage;
+    passage.spineIndex = 0;
+    passage.hasVisibleTextOffset = true;
+    passage.visibleTextOffset = 1000;
+
+    EpubReaderActivity reader;
     reader.applyProgressChange(jump);
-    reader.clearDeferredReposition();
+    reader.failBuild();
+    reader.applyProgressChange(passage);
+    assert(!reader.pendingBookmarkJump);
+    reader.retry();
+    assert(reader.currentSpineIndex == 0 && reader.section->currentPage == 2);
+
+    reader.section.reset();
+    reader.applyProgressChange(jump);
+    reader.failBuild();
+    reader.clearDeferredReposition();  // contents, percent, scrub, links
     assert(!reader.pendingBookmarkJump && !reader.pendingOffsetJump);
+
+    reader.applyProgressChange(jump);
+    reader.failBuild();
+    reader.footnoteDepth = 1;
+    reader.savedPositions[0] = {0, 3};
+    reader.restoreSavedPosition();  // Back
+    reader.retry();
+    assert(reader.currentSpineIndex == 0 && reader.section->currentPage == 3);
+
     jump.bookmark->position.spineIndex = 2;
     reader.applyProgressChange(jump);
     assert(!reader.pendingBookmarkJump);
   }
-  {  // A failed build keeps a clipping's offset for the retry.
+  {  // A lookup that failed for the icon is tried again when the bookmark is chosen.
     EpubReaderActivity reader;
-    ProgressChangeResult passage;
-    passage.spineIndex = 1;
-    passage.hasVisibleTextOffset = true;
-    passage.visibleTextOffset = 700;
-    reader.applyProgressChange(passage);
-    reader.failBuild();
-    assert(reader.pendingOffsetJump == 700u);
+    reader.cachedBookmarks = {offsetless(3)};
+    unresolvable = true;
+    reader.updateBookmarkFlag();
+    unresolvable = false;
+    anchorOffset = 500;
+    ProgressChangeResult jump;
+    jump.bookmark = BookmarkPage::Jump{BookmarkPage::locate(reader.cachedBookmarks[0], *reader.epub),
+                                       reader.cachedBookmarks[0].xpath};
+    reader.applyProgressChange(jump);
+    assert(reader.section->currentPage == 1);  // the page ratio would say 2
+    anchorOffset = 100;
+  }
+  {  // Nor does a toggle delete an entry from the page the ratio guessed.
+    EpubReaderActivity reader;
+    reader.cachedBookmarks = {offsetless(3)};
+    reader.section->currentPage = 2;
+    unresolvable = true;
+    reader.updateBookmarkFlag();
+    assert(reader.currentPageBookmarked);
+    unresolvable = false;  // the XPath names page 0
+    assert(reader.addBookmark() && reader.cachedBookmarks.size() == 2);
   }
   {  // A page that fails to load is retried where it was, then stepped off so a press can leave it.
     EpubReaderActivity reader;

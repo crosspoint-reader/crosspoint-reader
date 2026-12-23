@@ -1222,6 +1222,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   if (sync.bookmark) {
     BookmarkPage::Jump jump = *sync.bookmark;
     if (section && currentSpineIndex == spineIndex && !section->isBuilding() && !section->isPartial()) {
+      bookmarkAnchors.forgetFailures();  // a chosen bookmark is looked up again
       bookmarkAnchors.fill(
           jump.position, jump.xpath, section->estimatedTotalPages(),
           [this](const int spine, const std::string& xpath) { return resolveBookmarkAnchor(spine, xpath); });
@@ -1767,9 +1768,6 @@ void EpubReaderActivity::renderBook() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
-    // The jump that wanted this build is over; it must not move a later page.
-    if (pendingBookmarkJump) pendingOffsetJump.reset();
-    pendingBookmarkJump.reset();
   };
 
   if (currentSpineIndex < 0) currentSpineIndex = 0;
@@ -3784,6 +3782,7 @@ bool EpubReaderActivity::addBookmark() {
   if (!section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage))) return false;  // else a duplicate
   const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
   BookmarkPage::Matcher matcher(*section, currentSpineIndex, currentPage);
+  bookmarkAnchors.forgetFailures();  // a toggle must not delete an entry on a page ratio it can do without
   const auto resolve = [this](const int spine, const std::string& xpath) {
     return resolveBookmarkAnchor(spine, xpath);
   };
