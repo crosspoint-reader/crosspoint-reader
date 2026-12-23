@@ -2624,7 +2624,7 @@ TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
 TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   textsettings::PreviewKey off;
   EXPECT_EQ(off.paragraphIndentSpaces, 2);
-  off.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_BOOK_STYLE;
   auto on = off;
   on.paragraphIndentSpaces = 0;
   EXPECT_NE(off, on);
@@ -2640,13 +2640,13 @@ TEST(ParagraphIndentation, MigratesLegacySettingsAndMapsMenuOrder) {
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);
-  EXPECT_EQ(migrateParagraphIndentSpaces(true, PARAGRAPH_INDENT_OFF, false), PARAGRAPH_INDENT_OFF);
+  EXPECT_EQ(migrateParagraphIndentSpaces(true, PARAGRAPH_INDENT_BOOK_STYLE, false), PARAGRAPH_INDENT_BOOK_STYLE);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, -1, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 300, false), 5);
 
-  EXPECT_EQ(paragraphIndentToMenuIndex(PARAGRAPH_INDENT_OFF), 0);
-  EXPECT_EQ(paragraphIndentFromMenuIndex(0), PARAGRAPH_INDENT_OFF);
-  for (uint8_t spaces = 0; spaces <= PARAGRAPH_INDENT_MAX_SPACES; ++spaces) {
+  EXPECT_EQ(paragraphIndentToMenuIndex(PARAGRAPH_INDENT_BOOK_STYLE), 0);
+  EXPECT_EQ(paragraphIndentFromMenuIndex(0), PARAGRAPH_INDENT_BOOK_STYLE);
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
     EXPECT_EQ(paragraphIndentToMenuIndex(spaces), spaces + 1);
     EXPECT_EQ(paragraphIndentFromMenuIndex(spaces + 1), spaces);
   }
@@ -2659,7 +2659,8 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
   const std::string html =
       "<html><body><p class='first'>First</p><p>Second</p>"
       "<p style='text-indent: 2em'>Third</p><div>Fourth</div>"
-      "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p></body></html>";
+      "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p>"
+      "<p style='text-indent: 500px'>Sixth</p></body></html>";
   const std::string stylesheet = "p { text-indent: 1.5em } p.first { text-indent: 0 }";
   for (const auto& [path, content] : {std::pair{htmlPath, html}, std::pair{cssPath, stylesheet}}) {
     HalFile file;
@@ -2675,7 +2676,7 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
   }
   GfxRenderer renderer;
   for (bool cssEnabled : {false, true}) {
-    for (uint8_t menuIdx = 0; menuIdx < PARAGRAPH_INDENT_OPTION_COUNT; ++menuIdx) {
+    for (uint8_t menuIdx = 0; menuIdx < 7; ++menuIdx) {
       const uint8_t indent = paragraphIndentFromMenuIndex(menuIdx);
       SCOPED_TRACE(testing::Message() << "cssEnabled=" << cssEnabled << ", indent=" << int(indent));
       ChapterHtmlSlimParser parser(nullptr, htmlPath, renderer, 0, 1.0f, false, 0, 200, 200, false, false, {},
@@ -2690,11 +2691,12 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
         }
       };
       ASSERT_TRUE(parser.parseAndBuildPages());
-      if (indent == PARAGRAPH_INDENT_OFF) {
-        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12}) : (std::vector<int>{0, 0, 0, 0, 0}));
+      if (indent == PARAGRAPH_INDENT_BOOK_STYLE) {
+        EXPECT_EQ(offsets,
+                  cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 100}) : (std::vector<int>{0, 0, 0, 0, 0, 0}));
       } else {
         const int pixels = 4 * indent;
-        EXPECT_EQ(offsets, (std::vector<int>{pixels, pixels, pixels, pixels, cssEnabled ? -12 : pixels}));
+        EXPECT_EQ(offsets, (std::vector<int>{pixels, pixels, pixels, pixels, cssEnabled ? -12 : pixels, pixels}));
       }
     }
   }

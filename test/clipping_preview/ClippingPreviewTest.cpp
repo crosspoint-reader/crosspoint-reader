@@ -326,7 +326,7 @@ TEST(ClippingHighlight, LegacySignatureIncludesParagraphIndent) {
   const auto two = readerRenderSpecSignature(spec);
   spec.paragraphIndentSpaces = 0;
   const auto zero = readerRenderSpecSignature(spec);
-  spec.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
+  spec.paragraphIndentSpaces = PARAGRAPH_INDENT_BOOK_STYLE;
   const auto bookStyle = readerRenderSpecSignature(spec);
   EXPECT_NE(two, zero);
   EXPECT_NE(two, bookStyle);

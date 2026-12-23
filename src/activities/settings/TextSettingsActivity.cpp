@@ -405,7 +405,7 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
     case LayoutRow::ParaIndentation: {
       optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, paragraphIndentOptionLabels(),
                         paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces), [](int idx) {
-                          if (idx >= 0 && idx < PARAGRAPH_INDENT_OPTION_COUNT) {
+                          if (idx >= 0) {
                             SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(static_cast<uint8_t>(idx));
                             SETTINGS.saveToFile();
                           }
@@ -473,8 +473,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return I18N.get(LINE_SPACING_IDS[v < std::size(LINE_SPACING_IDS) ? v : CrossPointSettings::LINE_SPACING_120]);
     }
     case LayoutRow::ParaIndentation: {
-      if (SETTINGS.paragraphIndentSpaces == PARAGRAPH_INDENT_OFF) return tr(STR_BOOK_S_STYLE);
-      return std::to_string(std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, PARAGRAPH_INDENT_MAX_SPACES));
+      if (SETTINGS.paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) return tr(STR_BOOK_S_STYLE);
+      return std::to_string(std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5));
     }
     case LayoutRow::Alignment: {
       const uint8_t v = SETTINGS.paragraphAlignment;

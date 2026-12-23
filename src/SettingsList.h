@@ -349,9 +349,9 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
 // Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
 inline std::vector<std::string> paragraphIndentOptionLabels() {
   std::vector<std::string> options;
-  options.reserve(PARAGRAPH_INDENT_OPTION_COUNT);
+  options.reserve(7);
   options.push_back(I18N.get(StrId::STR_BOOK_S_STYLE));
-  for (uint8_t spaces = 0; spaces <= PARAGRAPH_INDENT_MAX_SPACES; ++spaces) {
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
     options.push_back(std::to_string(spaces));
   }
   return options;
@@ -366,11 +366,7 @@ inline SettingInfo buildParagraphIndentSetting() {
   s.category = StrId::STR_CAT_READER;
   s.inTextSettings = true;
   s.valueGetter = []() -> uint8_t { return paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces); };
-  s.valueSetter = [](uint8_t idx) {
-    if (idx < PARAGRAPH_INDENT_OPTION_COUNT) {
-      SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx);
-    }
-  };
+  s.valueSetter = [](uint8_t idx) { SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx); };
   return s;
 }
 

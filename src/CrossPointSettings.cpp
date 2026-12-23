@@ -222,8 +222,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const bool hasSavedWidth = indentSpaces.is<int>();
   const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth ||
-      (savedWidth != PARAGRAPH_INDENT_OFF && (savedWidth < 0 || savedWidth > PARAGRAPH_INDENT_MAX_SPACES))) {
+  if (!hasSavedWidth || (savedWidth != PARAGRAPH_INDENT_BOOK_STYLE && (savedWidth < 0 || savedWidth > 5))) {
     needsResave = true;
   }
 
