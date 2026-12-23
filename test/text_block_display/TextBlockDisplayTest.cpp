@@ -15,14 +15,13 @@ namespace {
 std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
   const ScopedTempDir tempDir;
   const auto path = tempDir.path() / name;
-  const std::string nativePath = path.string();
   {
     HalFile out;
-    EXPECT_TRUE(out.open(nativePath.c_str(), "wb"));
+    EXPECT_TRUE(out.open(path.c_str(), "wb"));
     EXPECT_TRUE(block.serialize(out));
   }
   HalFile in;
-  EXPECT_TRUE(in.open(nativePath.c_str(), "rb"));
+  EXPECT_TRUE(in.open(path.c_str(), "rb"));
   return TextBlock::deserialize(in);
 }
 
@@ -63,14 +62,13 @@ TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   EXPECT_EQ(restored->displayForm(1), nullptr);
 }
 
-TEST(TextBlockDisplay, RoundTripsHeadingFlag) {
+TEST(TextBlockDisplay, RoundTripsTheHeadingFlag) {
   for (const bool heading : {false, true}) {
     BlockStyle style;
-    style.keepWithNext = heading;
-    const TextBlock block({"Chapter"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, style);
-    const auto restored = roundTrip(block, "heading.bin");
+    style.isHeading = heading;
+    const auto restored = roundTrip(TextBlock({"Title"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, style), "heading.bin");
     ASSERT_NE(restored, nullptr);
-    EXPECT_EQ(restored->isHeading(), heading);
+    EXPECT_EQ(restored->getBlockStyle().isHeading, heading);
   }
 }
 
@@ -80,15 +78,14 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
                   UINT16_MAX, {kShaped, kShaped});
   const ScopedTempDir tempDir;
   const auto path = tempDir.path() / "corrupt.bin";
-  const std::string nativePath = path.string();
   {
     HalFile out;
-    ASSERT_TRUE(out.open(nativePath.c_str(), "wb"));
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
     ASSERT_TRUE(block.serialize(out));
   }
   // Header: wordCount(2) flags(1) textBytes(2) paragraphStartWord(2) displayBytes(2); then
   // sourceRanges[2], textOff[2], xpos[2], displayOff[2].
-  std::FILE* f = std::fopen(nativePath.c_str(), "r+b");
+  std::FILE* f = std::fopen(path.c_str(), "r+b");
   ASSERT_NE(f, nullptr);
   const long displayOff1 = 9 + 2 * 8 + 2 * 2 + 2 * 2 + 2;
   std::fseek(f, displayOff1, SEEK_SET);
@@ -97,7 +94,7 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   std::fclose(f);
 
   HalFile in;
-  ASSERT_TRUE(in.open(nativePath.c_str(), "rb"));
+  ASSERT_TRUE(in.open(path.c_str(), "rb"));
   EXPECT_EQ(TextBlock::deserialize(in), nullptr);
 }
 

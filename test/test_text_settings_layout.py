@@ -352,8 +352,8 @@ void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Or
         const char* label = labels[top + row];
         assert(target.textStrings[row] == label);
         assert(target.measureText(theme.smallText.font, label, theme.smallText).width <= target.textRects[row].width);
-        // Only Focus Reading changes the preview.
-        assert((target.textStrings[row].find("(no preview)") == std::string::npos) == (top + row == 0));
+        // Focus Reading and Reading Guidelines change the preview.
+        assert((target.textStrings[row].find("(no preview)") == std::string::npos) == (top + row <= 1));
       }
     }
   }

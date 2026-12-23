@@ -28,6 +28,9 @@ struct GfxRenderer {
   }
   void fillRectDither(int, int, int, int, Color) { ++ditherRects; }
 };
+namespace EpubReaderUtils {
+void renderPage(GfxRenderer& renderer, auto& page, int fontId, int x, int y) { page.render(renderer, fontId, x, y); }
+}
 int main() {
   GfxRenderer renderer;
 """ + fill + r"""
@@ -70,7 +73,6 @@ int main() {
   const bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
-  auto renderPage = [&] { assert(++order == 2); };
   auto renderStatusBar = [&] { assert(++order == 3); };
 """ + render + r"""
   BoardConfig::a4 = true;

@@ -2281,11 +2281,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   scope.endScanAndPrewarm();
   const auto tPrewarm = millis();
 
-  std::optional<PageGuidelines> guidelines;
-  const auto renderPage = [&] {
-    renderPageWithGuidelines(*page, guidelines, fontId, orientedMarginLeft, orientedMarginTop);
-  };
-
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing. Night Mode does the same on
   // panels that skip the gray pass after an inverted page: an image would keep
@@ -2329,7 +2324,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
-      renderPage();
+      EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
     } else {
       page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     }
@@ -2351,7 +2346,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
   } else {
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    renderPage();
+    EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
   }
   renderStatusBar();
   const auto tBwRender = millis();
@@ -2629,17 +2624,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
 }
 
-void EpubReaderActivity::renderPageWithGuidelines(const Page& page, std::optional<PageGuidelines>& guidelines,
-                                                  const int fontId, const int marginLeft, const int marginTop) const {
-  page.render(renderer, fontId, marginLeft, marginTop);
-  if (!SETTINGS.readingGuidelinesEnabled) return;
-  if (!guidelines) {
-    guidelines =
-        page.prepareGuidelines(renderer, fontId, marginLeft, marginTop, buildViewportWidth, buildViewportHeight);
-  }
-  guidelines->render(renderer);
-}
-
 bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
   auto& pre = pagePrerender;
   if (pre.bw && pre.planeBytes == planeBytes) return true;
@@ -2680,7 +2664,6 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   if (!scope.endScanAndPrewarm()) return;
 
   const int gh = renderer.getDisplayHeight();
-  std::optional<PageGuidelines> guidelines;
   const auto renderPlane = [&](const GfxRenderer::RenderMode mode, uint8_t* buf, const uint8_t background) {
     renderer.setRenderMode(mode);
     renderer.beginStripTarget(buf, 0, gh);
@@ -2689,7 +2672,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
     if (mode == GfxRenderer::BW || BoardConfig::isEegoA4()) {
       drawClippingHighlights(*p, fontId, marginTop, marginLeft, target);
     }
-    renderPageWithGuidelines(*p, guidelines, fontId, marginLeft, marginTop);
+    EpubReaderUtils::renderPage(renderer, *p, fontId, marginLeft, marginTop);
     renderer.endStripTarget();
   };
   renderPlane(GfxRenderer::BW, pre.bw.get(), 0xFF);

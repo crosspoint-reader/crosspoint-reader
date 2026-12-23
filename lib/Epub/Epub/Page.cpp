@@ -6,8 +6,6 @@
 #include <Serialization.h>
 #include <Utf8.h>
 
-#include <climits>
-
 namespace {
 
 template <typename Predicate>
@@ -30,8 +28,6 @@ void renderBoxBackgrounds(const std::vector<std::unique_ptr<PageElement>>& eleme
     }
   }
 }
-
-constexpr int GUIDELINE_MAX_GAP = 8;
 
 // Draws one border edge as a strip along a box side.
 void drawBorderEdge(const GfxRenderer& renderer, const int x, const int y, const int length, const CssBorderSide& side,
@@ -184,44 +180,6 @@ PageDropCap::PageDropCap(const int32_t fontId, const uint16_t scale256, const Ep
   strncpy(text, utf8, MAX_TEXT_BYTES);
 }
 
-bool PageDropCap::inkBounds(const GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset,
-                            int& left, int& right, int& top, int& bottom) const {
-  const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
-  const int baseline = yPos + yOffset;
-  int penX = xPos + xOffset;
-  left = INT_MAX;
-  right = INT_MIN;
-  top = bottom = baseline;
-  bool measured = true;
-  const auto* cursor = reinterpret_cast<const unsigned char*>(text);
-  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
-    int32_t advanceFP = 0;
-    int glyphTop = 0;
-    int glyphHeight = 0;
-    int glyphLeft = 0;
-    int glyphWidth = 0;
-    if (!renderer.getCodepointMetrics(drawFontId, cp, style, advanceFP, glyphTop, glyphHeight, glyphLeft, glyphWidth)) {
-      measured = false;
-      continue;
-    }
-    const int inkTop = baseline - glyphTop * scale256 / 256;
-    top = std::min(top, inkTop - 1);
-    bottom = std::max(bottom, inkTop + (glyphHeight * scale256 + 255) / 256 + 1);
-    if (glyphWidth > 0 && glyphHeight > 0) {
-      const int inkLeft = penX + glyphLeft * scale256 / 256;
-      left = std::min(left, inkLeft - 1);
-      right = std::max(right, inkLeft + (glyphWidth * scale256 + 255) / 256 + 1);
-    }
-    penX += fp4::toPixel(advanceFP * scale256 / 256);
-  }
-
-  if (!measured || top == baseline) {
-    top = std::min(top, baseline - (renderer.getFontAscenderSize(drawFontId) * scale256 + 255) / 256 - 1);
-    bottom = std::max(bottom, baseline + 1);
-  }
-  return measured && left < right;
-}
-
 void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset) {
   // A sized variant that can no longer be loaded draws from the section font instead.
   const int drawFontId = renderer.ensureFontLoaded(fontId) ? fontId : sectionFontId;
@@ -339,172 +297,15 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
                              [](const PageElement& element) { return !isBorderBox(element); });
 }
 
-PageGuidelines Page::prepareGuidelines(const GfxRenderer& renderer, const int fontId, const int bodyX, const int bodyY,
-                                       const int bodyWidth, const int bodyHeight) const {
-  PageGuidelines guides;
-  const int screenWidth = renderer.getScreenWidth();
-  const int screenHeight = renderer.getScreenHeight();
-  if (bodyWidth <= 0 || bodyHeight <= 0 || screenWidth > INT16_MAX || screenHeight > INT16_MAX) return guides;
-  const int bodyTop = std::clamp(bodyY, 0, screenHeight);
-  const int bodyBottom = std::clamp(bodyY + bodyHeight, bodyTop, screenHeight);
-  if (bodyBottom <= bodyTop || bodyX >= screenWidth || bodyX + bodyWidth <= 0) return guides;
-  guides.left = std::max(0, bodyX - 1);
-  guides.right = std::min(screenWidth, bodyX + bodyWidth + 1);
-
-  size_t lineCapacity = 0;
-  size_t obstacleCapacity = 0;
+void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                            const int bodyWidth) const {
   for (const auto& element : elements) {
-    switch (element->getTag()) {
-      case TAG_PageLine:
-        ++lineCapacity;
-        break;
-      case TAG_PageImage:
-      case TAG_PageHorizontalRule:
-      case TAG_PageDropCap:
-        ++obstacleCapacity;
-        break;
-      default:
-        break;
-    }
-  }
-  if (lineCapacity == 0 || lineCapacity > static_cast<size_t>(screenHeight) ||
-      obstacleCapacity > static_cast<size_t>(screenHeight))
-    return guides;
-  guides.rows = makeUniqueNoThrow<PageGuidelines::Row[]>(lineCapacity);
-  if (!guides.rows) return guides;
-  if (obstacleCapacity > 0) {
-    guides.obstacles = makeUniqueNoThrow<PageGuidelines::Obstacle[]>(obstacleCapacity);
-    if (!guides.obstacles) return {};
-  }
-
-  // Grid cells are emitted consecutively, in visual rows. The parser applies
-  // the cell's own top padding to the shared row Y and stores its column in marginLeft.
-  const PageLine* previousLine = nullptr;
-  for (const auto& element : elements) {
-    if (element->getTag() == TAG_PageLine) {
-      const auto& line = static_cast<const PageLine&>(*element);
-      const auto& block = *line.getBlock();
-      const auto& style = block.getBlockStyle();
-      bool sameRow = false;
-      if (previousLine) {
-        const auto& previousStyle = previousLine->getBlock()->getBlockStyle();
-        sameRow = previousStyle.marginLeft == style.marginLeft
-                      ? previousLine->yPos == line.yPos
-                      : previousLine->yPos - previousStyle.paddingTop == line.yPos - style.paddingTop;
-      }
-      previousLine = &line;
-      if (!sameRow) guides.rows[guides.rowCount++] = {static_cast<int16_t>(bodyBottom), 0, -1, false};
-      if (!block.valid() || !block.hasVisibleText()) continue;
-
-      int top;
-      int bottom;
-      block.inkBounds(renderer, fontId, line.yPos + bodyY, top, bottom);
-      top = std::max(top, bodyTop);
-      bottom = std::min(bottom, bodyBottom);
-      if (top >= bottom) continue;
-      auto& row = guides.rows[guides.rowCount - 1];
-      row.top = std::min(row.top, static_cast<int16_t>(top));
-      row.bottom = std::max(row.bottom, static_cast<int16_t>(bottom));
-      row.eligible |= !block.isHeading();
-      continue;
-    }
-    previousLine = nullptr;
-
-    int left = element->xPos + bodyX;
-    int right = left;
-    int top = element->yPos + bodyY;
-    int bottom = top;
-    const bool splitGuide = element->getTag() == TAG_PageDropCap;
-    if (splitGuide) {
-      const auto& dropCap = static_cast<const PageDropCap&>(*element);
-      if (!dropCap.inkBounds(renderer, fontId, bodyX, bodyY, left, right, top, bottom)) {
-        left = guides.left;
-        right = guides.right;
-      }
-    } else if (element->getTag() == TAG_PageImage) {
-      const auto& image = static_cast<const PageImage&>(*element).getImageBlock();
-      right += image.getWidth();
-      bottom += image.getHeight();
-      --left;
-      ++right;
-    } else if (element->getTag() == TAG_PageHorizontalRule) {
-      const auto& rule = static_cast<const PageHorizontalRule&>(*element);
-      right += rule.getWidth();
-      bottom += rule.getThickness();
-    } else {
-      continue;
-    }
-    left = std::max(left, guides.left);
-    right = std::min(right, guides.right);
-    top = std::max(top, bodyTop);
-    bottom = std::min(bottom, bodyBottom);
-    if (left < right && top < bottom) {
-      guides.obstacles[guides.obstacleCount++] = {static_cast<int16_t>(left), static_cast<int16_t>(right),
-                                                  static_cast<int16_t>(top), static_cast<int16_t>(bottom), splitGuide};
-    }
-  }
-
-  for (size_t i = 0; i < guides.rowCount; ++i) {
-    auto& row = guides.rows[i];
-    if (!row.eligible) continue;
-    int gapStart = row.bottom + 1;
-    int safeBottom = std::min(bodyBottom, row.bottom + GUIDELINE_MAX_GAP);
-    const auto constrainGap = [&](int top, int bottom) {
-      if (top >= bottom || bottom <= gapStart) return;
-      if (top < gapStart) {
-        gapStart = bottom;
-      } else {
-        safeBottom = std::min(safeBottom, top);
-      }
-    };
-    for (size_t j = 0; j < guides.rowCount && safeBottom > gapStart; ++j) {
-      constrainGap(guides.rows[j].top, guides.rows[j].bottom);
-    }
-    for (size_t j = 0; j < guides.obstacleCount && safeBottom > gapStart; ++j) {
-      const auto& obstacle = guides.obstacles[j];
-      if (!obstacle.splitGuide) constrainGap(obstacle.top, obstacle.bottom);
-    }
-    if (safeBottom > gapStart) row.y = static_cast<int16_t>(gapStart + (safeBottom - gapStart - 1) / 2);
-  }
-  size_t guideCount = 0;
-  for (size_t i = 0; i < guides.rowCount; ++i) {
-    if (guides.rows[i].y >= 0) guides.rows[guideCount++] = guides.rows[i];
-  }
-  guides.rowCount = guideCount;
-  size_t dropCapCount = 0;
-  for (size_t i = 0; i < guides.obstacleCount; ++i) {
-    if (guides.obstacles[i].splitGuide) guides.obstacles[dropCapCount++] = guides.obstacles[i];
-  }
-  guides.obstacleCount = dropCapCount;
-  if (dropCapCount == 0) guides.obstacles.reset();
-  if (guideCount == 0) return {};
-  return guides;
-}
-
-void PageGuidelines::render(const GfxRenderer& renderer) const {
-  for (size_t i = 0; i < rowCount; ++i) {
-    const int y = rows[i].y;
-    if (!renderer.glyphIntersectsStrip(left, y, right - 1, y)) continue;
-    int cursor = left;
-    while (cursor < right) {
-      int coveringEnd = cursor;
-      int nextObstacle = right;
-      for (size_t j = 0; j < obstacleCount; ++j) {
-        const auto& obstacle = obstacles[j];
-        if (y < obstacle.top || y >= obstacle.bottom || obstacle.right <= cursor) continue;
-        if (obstacle.left <= cursor) {
-          coveringEnd = std::max<int>(coveringEnd, obstacle.right);
-        } else {
-          nextObstacle = std::min<int>(nextObstacle, obstacle.left);
-        }
-      }
-      if (coveringEnd > cursor) {
-        cursor = coveringEnd;
-      } else {
-        renderer.fillRect(cursor, y, nextObstacle - cursor, 1, true);
-        cursor = nextObstacle;
-      }
-    }
+    if (element->getTag() != TAG_PageLine) continue;
+    const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
+    const int offset = line.guidelineOffset(renderer, fontId);
+    if (offset == 0) continue;
+    const int width = bodyWidth - element->xPos - line.getBlockStyle().rightInset();
+    renderer.fillRect(xOffset + element->xPos, yOffset + element->yPos + offset, width, 1, true);
   }
 }
 

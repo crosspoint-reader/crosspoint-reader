@@ -147,11 +147,10 @@ class TextBlock final : public Block {
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
   // Extra height the line needs beyond its block font for taller words.
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
+  // Offset from the line top to its reading guideline, or 0 for headings and blank lines.
+  int guidelineOffset(const GfxRenderer& renderer, int sectionFontId) const;
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }
-  bool isHeading() const { return blockStyle.keepWithNext; }
-  bool hasVisibleText() const;
-  void inkBounds(const GfxRenderer& renderer, int sectionFontId, int y, int& top, int& bottom) const;
   uint16_t wordCount() const { return numWords; }
   // NUL-terminated by construction; safe to pass to C APIs directly.
   const char* wordText(const uint16_t i) const { return textArr + textOffArr[i]; }

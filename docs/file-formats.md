@@ -91,17 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 82
+### Version 83
 
-Binary record layouts are unchanged. TextBlock flags bit `0x04` marks text
-originating in an HTML `h1`–`h6` heading so reading guidelines can exclude actual
-headings after cache reload. Bits `0x01` and `0x02` retain their Focus Reading and
-shaped-display-text meanings. Version 81 completed Sections and partial Sections
-marked `0xC9` are rejected and rebuilt. The partial marker is `0xC8` for version
-82. The Section header, TextBlock record size, indexes, cache path, `book.bin`,
-TXT/MD conversion cache, and `progress.bin` remain unchanged. Rebuilding Sections
-does not discard saved reading progress; a downgrade to version 81 rebuilds them
-in the older format.
+Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`
+heading, so reading guidelines can skip it. Blocks nested in a heading now also stay
+on the page with the text after it, and a table cell line stores the distance from its
+cell to the right edge of the text area in `marginRight`. Version 82 was used only in development builds.
 
 ### Version 81
 
@@ -467,15 +462,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 82 only and
-rejects partial Sections marked `0xC8`.
+ImHex pattern for completed Sections. This pattern accepts version 83 only and
+rejects partial Sections marked `0xC7`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 82
+#define EXPECTED_VERSION 83
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -509,6 +504,7 @@ enum WordStyle : u8 {
     STRIKETHROUGH = 8,
     SUP = 16,
     SUB = 32,
+    RUBY_CONTINUE = 64,  // follower word in a ruby group
     DISCRETIONARY_HYPHEN = 128  // trailing hyphen inserted by line breaking
 };
 
@@ -541,7 +537,7 @@ struct BlockStyle {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74). Bit 2: HTML heading (v82)")]];
+    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74). Bit 2: HTML heading (v83)")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first logical word, 0xFFFF = continuation line")]];
     if ((flags & 2) != 0) {

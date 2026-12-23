@@ -786,24 +786,9 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
   drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking);
 }
 
-bool GfxRenderer::extendTextInkBounds(const int fontId, const int y, const LaidOutText& text,
-                                      const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir, int& top,
-                                      int& bottom) const {
-  if (!text.text || *text.text == '\0') return true;
-  const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
-  std::string visual;
-  const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  InkBounds ink{top, bottom};
-  const bool complete =
-      drawVisualText(fontId, resolvedFontId, 0, y, visualText.text, visualText.shaped, true, style, 0, &ink);
-  top = ink.top;
-  bottom = ink.bottom;
-  return complete;
-}
-
-bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
+void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
                                  const char* renderedText, const bool shapedText, const bool black,
-                                 const EpdFontFamily::Style style, const int8_t tracking, InkBounds* const ink) const {
+                                 const EpdFontFamily::Style style, const int8_t tracking) const {
   // Baseline from the resolved font; when the string was redirected to the
   // fallback, the caller positioned this line with the REQUESTED font's
   // metrics (row bands, icon centering), so center the fallback's line box
@@ -820,10 +805,10 @@ bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
 
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
-  if (!ink && fontCacheManager_ && fontCacheManager_->isScanning()) {
+  if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
     if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
-    return true;
+    return;
   }
   const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
   bool prevFromSmallFont = false;
@@ -831,31 +816,13 @@ bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", resolvedFontId);
-    return false;
+    return;
   }
   const auto& font = fontIt->second;
   // Batch-load SD UI glyphs before the loop so a label uses one prewarm pass.
-  if (!ink && (resolvedFontId != fontId || font.hasGlyphFallback())) {
+  if (resolvedFontId != fontId || font.hasGlyphFallback()) {
     ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
   }
-
-  bool complete = true;
-  const auto paintGlyph = [&](const uint32_t cp, const EpdGlyph* glyph, const EpdFontFamily& glyphFont, const int px,
-                              const int baseline, const int scaleNum, const int scaleDen) {
-    if (ink) {
-      if (!glyph) {
-        complete = false;
-      } else if (glyph->width > 0 && glyph->height > 0) {
-        const int glyphY = baseline - glyph->top * scaleNum / scaleDen;
-        ink->top = std::min(ink->top, glyphY - 1);
-        ink->bottom = std::max(ink->bottom, glyphY + (glyph->height * scaleNum + scaleDen - 1) / scaleDen + 1);
-      }
-    } else if (scaleNum == scaleDen) {
-      renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, px, baseline, black, style);
-    } else {
-      renderCharScaled(*this, renderMode, font, cp, px, baseline, black, style, scaleNum, scaleDen);
-    }
-  };
 
   const char* textCursor = renderedText;
   uint32_t cp;
@@ -881,7 +848,7 @@ bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
           combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
       const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
                                                        combiningGlyph->left, combiningGlyph->width);
-      paintGlyph(cp, &*combiningGlyph, font, combiningX, yPos - raiseBy, 1, 1);
+      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, combiningX, yPos - raiseBy, black, style);
       continue;
     }
 
@@ -925,18 +892,17 @@ bool GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       dx /= 2;
       dy /= 2;
       // yPos already carries the vertical offset applied by TextBlock::render().
-      paintGlyph(cp, glyph, font, lastBaseX + dx, yPos + dy, scaledGlyph::SUP_SUB_SCALE_NUM,
-                 scaledGlyph::SUP_SUB_SCALE_DEN);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
+                       scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
     } else if (isSmallCap && !fromSmallFont) {
-      paintGlyph(cp, glyph, font, lastBaseX, yPos, scaledGlyph::SMALL_CAPS_SCALE_NUM,
-                 scaledGlyph::SMALL_CAPS_SCALE_DEN);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, scaledGlyph::SMALL_CAPS_SCALE_NUM,
+                       scaledGlyph::SMALL_CAPS_SCALE_DEN);
     } else {
-      paintGlyph(cp, glyph, glyphFont, lastBaseX + dx, yPos + dy, 1, 1);
+      renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
     prevCp = cp;
     prevFromSmallFont = fromSmallFont;
   }
-  return complete;
 }
 
 int GfxRenderer::smallCapsFontId(const int fontId) const {
@@ -2605,23 +2571,12 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
 
 bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
                                       int32_t& advanceFP, int& top) const {
-  int height = 0;
-  int left = 0;
-  int width = 0;
-  return getCodepointMetrics(fontId, cp, style, advanceFP, top, height, left, width);
-}
-
-bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
-                                      int32_t& advanceFP, int& top, int& height, int& left, int& width) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return false;
   const auto glyph = fontIt->second.getGlyph(cp, style);
   if (!glyph) return false;
   advanceFP = glyph->advanceX;
   top = glyph->top;
-  height = glyph->height;
-  left = glyph->left;
-  width = glyph->width;
   return true;
 }
 
