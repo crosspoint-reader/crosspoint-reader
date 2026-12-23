@@ -14,8 +14,9 @@ inline constexpr StrId ORIENTATION_IDS[] = {StrId::STR_PORTRAIT, StrId::STR_LAND
                                             StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};
 static_assert(std::size(ORIENTATION_IDS) == CrossPointSettings::ORIENTATION_COUNT);
 
-inline constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER,
-                                          StrId::STR_ALIGN_RIGHT, StrId::STR_BOOK_S_STYLE};
+inline constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY,      StrId::STR_ALIGN_LEFT,   StrId::STR_CENTER,
+                                          StrId::STR_ALIGN_RIGHT,  StrId::STR_BOOK_S_STYLE, StrId::STR_PREFER_JUSTIFY,
+                                          StrId::STR_PREFER_RAGGED};
 static_assert(std::size(ALIGNMENT_IDS) == CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT);
 
 inline constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
