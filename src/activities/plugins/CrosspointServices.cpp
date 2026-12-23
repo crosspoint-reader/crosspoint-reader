@@ -3,6 +3,7 @@
 
 #include <Bitmap.h>
 #include <BookKey.h>
+#include <CoverToBmpConverter.h>
 #include <Crypto.h>  // freeink::content::Crypto, RsaKeyPairDer
 #include <DeviceSecret.h>
 #include <Epub.h>
@@ -21,7 +22,6 @@
 #include <LibraryText.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <Txt.h>
 #include <Utf8.h>
 #include <WiFi.h>
 #include <WifiCredentialStore.h>
@@ -343,11 +343,13 @@ int CrosspointServices::keystore(const char* path, const uint8_t* key, uint32_t 
 // image_convert: a JPEG or PNG made a 1-bit BMP by the converter Home makes its
 // cover thumbnails with, so a picture costs the firmware no decoder of its own
 // (a .bmp it copies as it is). The frame kept for overlays is let go first:
-// the decoder needs that heap.
+// the decoder needs that heap. The converter writes only a dest that does not
+// exist, so an earlier one is removed first.
 int CrosspointServices::imageConvert(const char* src, const char* dest, uint32_t height) {
   if (!Storage.exists(src)) return DSN_ERR_IO;
+  if (Storage.exists(dest) && !Storage.remove(dest)) return DSN_ERR_IO;
   if (hintRenderer_) hintRenderer_->discardStoredBwBuffer();
-  return Txt::convertCoverImageToBmp(src, dest, static_cast<int>(height)) ? 0 : DSN_ERR_FORMAT;
+  return CoverToBmpConverter::coverFileToBmpFile(src, dest, static_cast<int>(height)) ? 0 : DSN_ERR_FORMAT;
 }
 
 // ---- launcher / home ----

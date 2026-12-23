@@ -2,15 +2,12 @@
 
 #include <HalStorage.h>
 #include <Logging.h>
-#include <Utf8.h>
 #include <XmlParserUtils.h>
 #include <expat.h>
-#include <strings.h>
 
 #include <cstring>
 
 #include "Epub/VisibleTextUtils.h"
-#include "Epub/htmlEntities.h"
 
 namespace {
 
@@ -20,17 +17,15 @@ struct Finder {
   XML_Parser parser;
   const char* anchor;
   uint32_t offset = 0;
-  uint16_t nonVisibleDepth = 0;
-  bool insideBody = false;
+  VisibleTextUtils::Scope scope{};
   bool anchorSeen = false;
   bool done = false;
 };
 
 void XMLCALL onStart(void* userData, const XML_Char* name, const XML_Char** atts) {
   auto& f = *static_cast<Finder*>(userData);
-  if (strcasecmp(name, "body") == 0) f.insideBody = true;
-  if (!f.insideBody) return;
-  if (f.nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name)) f.nonVisibleDepth++;
+  f.scope.enterElement(name);
+  if (!f.scope.inBody()) return;
   for (int i = 0; !f.anchorSeen && atts[i]; i += 2) {
     f.anchorSeen = strcmp(atts[i], "id") == 0 && strcmp(atts[i + 1], f.anchor) == 0;
   }
@@ -38,13 +33,12 @@ void XMLCALL onStart(void* userData, const XML_Char* name, const XML_Char** atts
 
 void XMLCALL onEnd(void* userData, const XML_Char* name) {
   auto& f = *static_cast<Finder*>(userData);
-  if (f.nonVisibleDepth > 0) f.nonVisibleDepth--;
-  if (strcasecmp(name, "body") == 0) f.insideBody = false;
+  f.scope.leaveElement(name);
 }
 
 void XMLCALL onText(void* userData, const XML_Char* text, const int len) {
   auto& f = *static_cast<Finder*>(userData);
-  if (!f.insideBody || f.nonVisibleDepth > 0 || f.done) return;
+  if (!f.scope.counts() || f.done) return;
   const auto* ptr = reinterpret_cast<const unsigned char*>(text);
   const auto* const end = ptr + len;
   while (ptr < end) {
@@ -61,9 +55,8 @@ void XMLCALL onText(void* userData, const XML_Char* text, const int len) {
 }
 
 void XMLCALL onDefault(void* userData, const XML_Char* text, const int len) {
-  if (len < 3 || text[0] != '&' || text[len - 1] != ';') return;
-  const char* value = lookupHtmlEntity(text, static_cast<size_t>(len));
-  onText(userData, value ? value : text, value ? static_cast<int>(strlen(value)) : len);
+  const auto value = VisibleTextUtils::entityText(text, len);
+  if (!value.empty()) onText(userData, value.data(), static_cast<int>(value.size()));
 }
 
 }  // namespace

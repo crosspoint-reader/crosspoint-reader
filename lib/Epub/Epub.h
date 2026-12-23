@@ -88,6 +88,7 @@ class Epub {
   bool generateThumbBmpFromSource(int height);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
+  // allowEarlyStop: a short write from `out` means it has what it needs, and counts as success.
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize,
                                 bool allowEarlyStop = false) const;
   // Extract an item to a file on SD. On failure the partial file is removed.

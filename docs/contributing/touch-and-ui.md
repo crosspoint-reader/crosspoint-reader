@@ -15,8 +15,7 @@ The old bridge helpers (`rowTouch`, `colTouch`, manual rect `contains()` checks)
 | A single list of rows | subclass `UiListActivity` | [`LanguageSelectActivity`](../../src/activities/settings/LanguageSelectActivity.cpp) (minimal), [`FileBrowserActivity`](../../src/activities/home/FileBrowserActivity.cpp) (long-press and lazy rows) |
 | Tabbed lists | subclass `UiTabListActivity` | [`SettingsActivity`](../../src/activities/settings/SettingsActivity.cpp) |
 | Custom FUI layout (sliders, prompts, state machines) | inherit `UiAppHost` directly | [`EpubReaderPercentSelectionActivity`](../../src/activities/reader/EpubReaderPercentSelectionActivity.cpp), [`WifiSelectionActivity`](../../src/activities/network/WifiSelectionActivity.cpp) |
-| A modal picker or confirm inside a legacy activity | `OptionPopup` (or push `ConfirmationActivity`) | [`OtaUpdateActivity`](../../src/activities/settings/OtaUpdateActivity.cpp) |
-| A Yes/No prompt inside a FUI screen | build `fui::optionDialog` into the screen | `WifiSelectionActivity::buildPromptDialog` |
+| A modal picker or confirm inside any activity | `OptionPopup` (or push `ConfirmationActivity`) | [`OtaUpdateActivity`](../../src/activities/settings/OtaUpdateActivity.cpp), `WifiSelectionActivity::showForgetPrompt` |
 
 All of these paths route input through the same SDK interaction table, so touch and physical buttons fire the same actions with no per-screen coordinate code.
 
@@ -57,12 +56,13 @@ class MyListActivity final : public UiListActivity {
   }
 
   void buildScreen(UiScreen& screen) override {
-    // set content margin from the theme safe area, then:
-    fui::ListProps props;
+    // If the screen can rotate, use safeAreaContentMargin(renderer) and draw the
+    // header in UITheme's getHeaderRect().
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
+    fui::ListProps props = makeListProps();  // touch only; physical buttons stay in the base loop
     props.items = rows.data();
     props.count = rows.size();
     props.action = ACTION_ROW;
-    props.inputMask = fui::InputTouch;  // physical buttons stay in the base loop
     syncListViewport(screen, props);    // selection/viewport handoff, always right before list()
     screen.list(props);
   }
