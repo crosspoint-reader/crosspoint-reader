@@ -325,6 +325,41 @@ TEST_F(ChapterHtmlSlimParserTest, UnequalTableCellsAndRubySurvivePageBreaks) {
   for (const auto& lines : parser.tableCellLines) EXPECT_TRUE(lines.empty());
 }
 
+// Bookmarks are found by searching page start offsets, which only works if they never
+// go down: across table columns, images, rules, lists and entities.
+TEST_F(ChapterHtmlSlimParserTest, PageStartOffsetsNeverDecrease) {
+  std::string body;
+  for (int i = 0; i < 6; i++) {
+    const std::string text = "alpha beta gamma delta epsilon zeta eta theta ";
+    body += "<h2>A&amp;B &mdash; heading</h2><ul><li>" + text + "</li><li>&hellip;" + text + text + "</li></ul><hr/>";
+    body += "<table border=\"1\"><tr><td>" + text + text + text + "</td><td>one</td></tr><tr><td>two</td><td>" + text +
+            text + text + text + "</td></tr></table>";
+    body += "<p><img src=\"a.gif\"/></p><p>&nbsp;" + text + "&#233;&eacute;</p>";
+  }
+  const ScopedTempDir tempDir;
+  filepath = (tempDir.path() / "offsets.xhtml").string();
+  {
+    // The DOCTYPE lets expat hand unknown entities to the parser's own table.
+    const std::string html =
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"xhtml11.dtd\"><html><body>" + body + "</body></html>";
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+  parser.epub = std::make_shared<Epub>();
+  parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 200, 0, 60, 0};
+  parser.imageRendering = 0;
+  parser.imageBasePath = (tempDir.path() / "img-").string();
+  parser.viewportWidth = 220;
+  parser.viewportHeight = 90;
+  Epub::enableGifProbeForTest = true;
+  std::vector<uint32_t> starts;
+  parser.completePageFn = [&](std::unique_ptr<Page>, auto, auto, const uint32_t offset) { starts.push_back(offset); };
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  EXPECT_GT(starts.size(), 40u);
+  EXPECT_TRUE(std::is_sorted(starts.begin(), starts.end()));
+}
+
 TEST(ReaderFontSizes, BuiltinVariantsStayInFamilyAndRespectSizeBounds) {
   for (const auto& family : {
            std::array{NOTOSANS_12_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_16_FONT_ID, NOTOSANS_18_FONT_ID},

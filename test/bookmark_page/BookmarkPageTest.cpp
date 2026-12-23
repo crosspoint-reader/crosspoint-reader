@@ -53,10 +53,13 @@ struct Section {
     reads++;
     return page < starts.size() ? std::optional<uint32_t>(starts[page]) : std::nullopt;
   }
-  std::optional<uint16_t> getPageForVisibleTextOffset(const uint32_t offset) const {
+  std::optional<uint16_t> getPageForVisibleTextOffset(const uint32_t offset, const bool preferFirst = false) const {
     if (starts.empty() || (partial && offset > starts.back())) return std::nullopt;
     uint16_t result = 0;
-    for (size_t i = 0; i < starts.size() && starts[i] <= offset; i++) result = static_cast<uint16_t>(i);
+    for (size_t i = 0; i < starts.size() && starts[i] <= offset; i++) {
+      result = static_cast<uint16_t>(i);
+      if (preferFirst && starts[i] == offset) break;
+    }
     return result;
   }
 };
@@ -65,6 +68,14 @@ Section evenSection(const int pages, const uint32_t charsPerPage = 500) {
   std::vector<uint32_t> starts;
   for (int i = 0; i < pages; i++) starts.push_back(static_cast<uint32_t>(i) * charsPerPage);
   return Section(std::move(starts));
+}
+
+// Test XPaths end in ".N" when they name offset N; others cannot be resolved.
+std::optional<BookmarkPage::Anchor> xpathNames(const int, const std::string& xpath) {
+  const auto dot = xpath.rfind("().");
+  if (dot == std::string::npos) return std::nullopt;
+  return BookmarkPage::Anchor{static_cast<uint32_t>(std::stoul(xpath.substr(dot + 3))),
+                              xpath.find("/img") != std::string::npos};
 }
 
 // What addBookmark() stores on a page.
@@ -96,7 +107,8 @@ BookmarkEntry percentageOnly(BookmarkEntry entry) {
 }
 
 bool shows(const BookmarkEntry& entry, const Book& book, const Section& section, const int spine, const int page) {
-  return BookmarkPage::Matcher(section, spine, page).matches(entry, book);
+  BookmarkPage::Anchors anchors;
+  return BookmarkPage::Matcher(section, spine, page).matches(entry, book, anchors, xpathNames);
 }
 
 // Every page of every chapter that shows the bookmark, as "chapter:page".
@@ -114,7 +126,17 @@ std::vector<std::string> pagesShowing(const BookmarkEntry& entry, const Book& bo
 }
 
 int jumpPage(const BookmarkEntry& entry, const Book& book, const Section& section) {
-  return BookmarkPage::targetPage(BookmarkPage::locate(entry, book), section);
+  BookmarkPage::Anchors anchors;
+  auto position = BookmarkPage::locate(entry, book);
+  anchors.fill(position, entry.xpath, section.estimate, xpathNames);
+  return BookmarkPage::targetPage(position, section);
+}
+
+// An entry with no offset whose XPath names one.
+BookmarkEntry named(BookmarkEntry entry, const uint32_t offset) {
+  entry = withoutOffset(entry);
+  entry.xpath += "/text()." + std::to_string(offset);
+  return entry;
 }
 
 std::vector<std::string> only(const int spine, const int page) {
@@ -286,18 +308,122 @@ TEST(BookmarkPage, ReadsNothingForOtherChapters) {
   const Section section = evenSection(15);
   const auto entry = bookmarkOn(book, section, 1, 3);
   const auto noPage = percentageOnly(entry);  // as another sync client may send it
+  BookmarkPage::Anchors anchors;
   BookmarkPage::Matcher matcher(section, 0, 3);
   section.reads = 0;
   book.sizeReads = 0;
   for (int i = 0; i < 100; i++) {
-    EXPECT_FALSE(matcher.matches(entry, book));
-    EXPECT_FALSE(matcher.matches(noPage, book));
+    EXPECT_FALSE(matcher.matches(entry, book, anchors, xpathNames));
+    EXPECT_FALSE(matcher.matches(noPage, book, anchors, xpathNames));
   }
   EXPECT_EQ(section.reads, 0);
   EXPECT_EQ(book.sizeReads, 0);
   BookmarkPage::Matcher same(section, 1, 9);
-  for (int i = 0; i < 100; i++) EXPECT_FALSE(same.matches(entry, book));
+  for (int i = 0; i < 100; i++) EXPECT_FALSE(same.matches(entry, book, anchors, xpathNames));
   EXPECT_EQ(section.reads, 2);
   EXPECT_EQ(book.sizeReads, 0);
+}
+// 1.4.x and synced entries: the XPath places them once the layout changes.
+TEST(BookmarkPage, NoOffsetFollowsTheXPathAfterReflow) {
+  const Book book{{8000}};
+  const Section before = evenSection(20, 500);
+  const Section after({0, 200, 900, 3400, 3600, 9000});  // uneven: a page ratio misses
+  const auto entry = named(bookmarkOn(book, before, 0, 7), 3500);
+  EXPECT_EQ(pagesShowing(entry, book, {after}), only(0, 3));
+  EXPECT_EQ(jumpPage(entry, book, after), 3);
+  auto noPage = percentageOnly(entry);
+  noPage.xpath = entry.xpath;
+  EXPECT_EQ(pagesShowing(noPage, book, {after}), only(0, 3));
+  EXPECT_EQ(jumpPage(noPage, book, after), 3);
+}
+
+TEST(BookmarkPage, NoOffsetKeepsTheSavedPageWhileTheCountHolds) {
+  const Book book{{8000}};
+  const Section section = evenSection(20, 500);
+  // Older XPaths were derived from the page fraction and can name a neighbour page.
+  const auto entry = named(bookmarkOn(book, section, 0, 7), 3100);
+  EXPECT_EQ(pagesShowing(entry, book, {section}), only(0, 7));
+  EXPECT_EQ(jumpPage(entry, book, section), 7);
+}
+
+TEST(BookmarkPage, NoOffsetImageXPathOpensTheImagePage) {
+  const Book book{{8000}};
+  const Section section({0, 100, 100, 200});
+  auto entry = withoutOffset(bookmarkOn(book, evenSection(9), 0, 4));
+  entry.xpath += "/img/text().100";
+  EXPECT_EQ(pagesShowing(entry, book, {section}), only(0, 1));
+  EXPECT_EQ(jumpPage(entry, book, section), 1);
+}
+
+TEST(BookmarkPage, NoOffsetIsSeenInAnUnfinishedChapter) {
+  const Book book{{8000}};
+  Section built = evenSection(9);
+  built.estimate = 23;
+  built.building = true;
+  const auto entry = named(bookmarkOn(book, evenSection(20), 0, 3), 1600);
+  EXPECT_TRUE(shows(entry, book, built, 0, 3));
+  EXPECT_FALSE(shows(entry, book, built, 0, 2));
+  EXPECT_FALSE(shows(entry, book, built, 0, 4));
+}
+
+TEST(BookmarkPage, XPathIsReadOncePerEntryAndOnlyWhenNeeded) {
+  const Book book{{8000}};
+  const Section same = evenSection(20);
+  const Section other = evenSection(31);
+  int lookups = 0;
+  const auto resolve = [&](const int spine, const std::string& xpath) {
+    lookups++;
+    return xpathNames(spine, xpath);
+  };
+  BookmarkPage::Anchors anchors;
+  const std::vector<BookmarkEntry> entries{named(bookmarkOn(book, same, 0, 7), 3500),
+                                           withoutOffset(bookmarkOn(book, same, 0, 9))};
+  const auto turnThrough = [&](const Section& section) {
+    for (int page = 0; page < section.pageCount; page++) {
+      BookmarkPage::Matcher matcher(section, 0, page);
+      for (const auto& entry : entries) matcher.matches(entry, book, anchors, resolve);
+    }
+  };
+  turnThrough(same);
+  EXPECT_EQ(lookups, 0);
+  turnThrough(other);
+  turnThrough(other);
+  EXPECT_EQ(lookups, 2);
+  anchors.forgetFailures();  // the next visit retries only the one that failed
+  turnThrough(other);
+  EXPECT_EQ(lookups, 3);
+}
+
+TEST(BookmarkPage, ToggleFinishesTheLayoutWhenItCouldMissAnEntry) {
+  const Book book{{8000, 8000}};
+  Section built = evenSection(9);
+  built.building = true;
+  const std::vector<BookmarkEntry> old{withoutOffset(bookmarkOn(book, evenSection(20), 0, 3))};
+  const std::vector<BookmarkEntry> current{bookmarkOn(book, evenSection(20), 0, 3)};
+  EXPECT_TRUE(BookmarkPage::toggleNeedsFullLayout(old, book, built, 0, 3));
+  EXPECT_FALSE(BookmarkPage::toggleNeedsFullLayout(current, book, built, 0, 3));
+  EXPECT_TRUE(BookmarkPage::toggleNeedsFullLayout(current, book, built, 0, 8));
+  EXPECT_FALSE(BookmarkPage::toggleNeedsFullLayout(old, book, built, 1, 3));
+  built.building = false;
+  EXPECT_FALSE(BookmarkPage::toggleNeedsFullLayout(old, book, built, 0, 8));
+}
+
+// 1.5.0 to 2.1.0 could save the offset of the page before or after the saved number.
+TEST(BookmarkPage, StaleOffsetNextDoorTrustsThePageNumber) {
+  const Book book{{8000, 8000}};
+  const std::vector<Section> chapters(2, evenSection(15));
+  for (int page = 0; page < 15; page++) {
+    for (const int stale : {page - 1, page + 1}) {
+      if (stale < 0 || stale >= 15) continue;
+      auto entry = bookmarkOn(book, chapters[1], 1, page);
+      entry.visibleTextOffset = chapters[1].starts[stale];
+      EXPECT_EQ(pagesShowing(entry, book, chapters), only(1, page)) << page << " stale " << stale;
+      EXPECT_EQ(jumpPage(entry, book, chapters[1]), page) << page << " stale " << stale;
+    }
+  }
+  // After a repagination the offset is all there is.
+  auto entry = bookmarkOn(book, chapters[0], 0, 7);
+  entry.visibleTextOffset = chapters[0].starts[6];
+  EXPECT_EQ(pagesShowing(entry, book, {evenSection(30, 250)}), only(0, 12));
 }
 }  // namespace

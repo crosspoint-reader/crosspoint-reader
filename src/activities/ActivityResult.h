@@ -66,7 +66,7 @@ struct ProgressChangeResult {
   bool hasVisibleTextOffset = false;
   uint32_t visibleTextOffset = 0;
   // Set by the bookmark list; the other fields are then unused.
-  std::optional<BookmarkPage::Position> bookmark;
+  std::optional<BookmarkPage::Jump> bookmark;
 };
 
 enum class NetworkMode;

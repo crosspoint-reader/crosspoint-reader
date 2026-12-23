@@ -76,7 +76,7 @@ void EpubReaderBookmarksActivity::openSelectedBookmark() {
   }
   const auto& bookmark = bookmarks.at(nav.selected);
   ProgressChangeResult result{};
-  result.bookmark = BookmarkPage::locate(bookmark, *epub);
+  result.bookmark = BookmarkPage::Jump{BookmarkPage::locate(bookmark, *epub), bookmark.xpath};
   setResult(std::move(result));
   finish();
 }

@@ -41,7 +41,8 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> cachedVisibleTextOffset;
   std::optional<uint32_t> currentPageVisibleOffset;
   std::optional<uint32_t> pendingOffsetJump;
-  std::optional<BookmarkPage::Position> pendingBookmarkJump;
+  std::optional<BookmarkPage::Jump> pendingBookmarkJump;
+  BookmarkPage::Anchors bookmarkAnchors;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
   int8_t pendingManualTurn = 0;
@@ -259,6 +260,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void loadCachedBookmarks();
   void addBookmark();
   void updateBookmarkFlag();
+  std::optional<BookmarkPage::Anchor> resolveBookmarkAnchor(int spineIndex, const std::string& xpath) const;
+  bool finishLayoutForToggle();
 
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();

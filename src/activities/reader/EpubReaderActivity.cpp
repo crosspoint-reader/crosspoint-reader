@@ -31,6 +31,7 @@
 #include "BookFontSystem.h"
 #include "BookmarkEntry.h"
 #include "ChapterBuildGate.h"
+#include "ChapterXPathResolver.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -1206,56 +1207,43 @@ void EpubReaderActivity::jumpToPercent(int percent) {
 }
 
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
-  if (sync.bookmark) {
-    const BookmarkPage::Position& target = *sync.bookmark;
-    if (target.spineIndex < 0 || target.spineIndex >= epub->getSpineItemsCount()) return;
-    RenderLock lock;
-    clearDeferredReposition();
-    pendingBookmarkJump.reset();
-    if (section && currentSpineIndex == target.spineIndex && !section->isBuilding() && !section->isPartial()) {
-      section->currentPage = BookmarkPage::targetPage(target, *section);
-    } else {
-      // render() resolves the page once the chapter is laid out far enough.
-      pendingBookmarkJump = target;
-      if (target.hasOffset) pendingOffsetJump = target.offset;
-      currentSpineIndex = target.spineIndex;
-      nextPageNumber = target.page;
-      section.reset();
-    }
-    requestUpdate();
-    return;
-  }
-  if (sync.hasVisibleTextOffset && sync.spineIndex >= 0 && sync.spineIndex < epub->getSpineItemsCount()) {
-    RenderLock lock;
-    clearDeferredReposition();
-    pendingBookmarkJump.reset();
-    const auto page = section && currentSpineIndex == sync.spineIndex
-                          ? section->getPageForVisibleTextOffset(sync.visibleTextOffset)
-                          : std::nullopt;
-    if (page) {
-      section->currentPage = *page;
-    } else {
-      currentSpineIndex = sync.spineIndex;
-      pendingOffsetJump = sync.visibleTextOffset;
-      nextPageNumber = std::max(0, sync.page);
-      section.reset();
-    }
+  const int spineIndex = sync.bookmark ? sync.bookmark->position.spineIndex : sync.spineIndex;
+  if (spineIndex < 0 || spineIndex >= epub->getSpineItemsCount() || (!sync.bookmark && !sync.hasVisibleTextOffset)) {
     requestUpdate();
     return;
   }
 
   RenderLock lock;
   clearDeferredReposition();
-  pendingBookmarkJump.reset();
+  if (sync.bookmark) {
+    BookmarkPage::Jump jump = *sync.bookmark;
+    if (section && currentSpineIndex == spineIndex && !section->isBuilding() && !section->isPartial()) {
+      bookmarkAnchors.fill(
+          jump.position, jump.xpath, section->estimatedTotalPages(),
+          [this](const int spine, const std::string& xpath) { return resolveBookmarkAnchor(spine, xpath); });
+      section->currentPage = BookmarkPage::targetPage(jump.position, *section);
+    } else {
+      // render() resolves the page once the chapter is laid out far enough.
+      if (jump.position.hasOffset) pendingOffsetJump = jump.position.offset;
+      currentSpineIndex = spineIndex;
+      nextPageNumber = jump.position.page;
+      pendingBookmarkJump = std::move(jump);
+      section.reset();
+    }
+    requestUpdate();
+    return;
+  }
 
-  if (currentSpineIndex != sync.spineIndex) {
-    currentSpineIndex = sync.spineIndex;
-    nextPageNumber = sync.page;
+  const auto page = section && currentSpineIndex == spineIndex
+                        ? section->getPageForVisibleTextOffset(sync.visibleTextOffset)
+                        : std::nullopt;
+  if (page) {
+    section->currentPage = *page;
+  } else {
+    currentSpineIndex = spineIndex;
+    pendingOffsetJump = sync.visibleTextOffset;
+    nextPageNumber = std::max(0, sync.page);
     section.reset();
-  } else if (section && section->currentPage != sync.page) {
-    section->currentPage = std::max(0, sync.page);
-  } else if (!section) {
-    nextPageNumber = sync.page;
   }
   requestUpdate();
 }
@@ -1775,6 +1763,9 @@ void EpubReaderActivity::renderBook() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
+    // The jump that wanted this build is over; it must not move a later page.
+    pendingBookmarkJump.reset();
+    pendingOffsetJump.reset();
   };
 
   if (currentSpineIndex < 0) currentSpineIndex = 0;
@@ -1818,8 +1809,7 @@ void EpubReaderActivity::renderBook() {
     pagePrerender.valid = false;
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
-    // A jump left over from a failed build must not act on another chapter.
-    if (pendingBookmarkJump && pendingBookmarkJump->spineIndex != currentSpineIndex) pendingBookmarkJump.reset();
+    bookmarkAnchors.forgetFailures();
     section = std::unique_ptr<Section>(new Section(epub, currentSpineIndex, renderer));
     partialRebuildStartFailed = false;
 
@@ -1845,7 +1835,8 @@ void EpubReaderActivity::renderBook() {
       }
 
       // A bookmark without a text offset is placed by the chapter's page count.
-      const bool needsFullBuild = pendingPercentJump || (pendingBookmarkJump && !pendingBookmarkJump->hasOffset);
+      const bool needsFullBuild =
+          pendingPercentJump || (pendingBookmarkJump && !pendingBookmarkJump->position.hasOffset);
       if (needsFullBuild) {
         GUI.drawPopup(renderer, tr(STR_INDEXING));
         pagesUntilFullRefresh = 1;
@@ -1951,6 +1942,9 @@ void EpubReaderActivity::renderBook() {
       LOG_DBG("ERS", "Cache found, skipping build...");
     }
 
+    // Taken now: clearDeferredReposition() below drops pending jumps.
+    auto bookmarkJump = std::exchange(pendingBookmarkJump, std::nullopt);
+
     if (pendingPageJump.has_value()) {
       section->currentPage = *pendingPageJump;
       pendingPageJump.reset();
@@ -1970,9 +1964,11 @@ void EpubReaderActivity::renderBook() {
     }
     pendingOffsetJump.reset();
 
-    if (pendingBookmarkJump) {
-      section->currentPage = BookmarkPage::targetPage(*pendingBookmarkJump, *section);
-      pendingBookmarkJump.reset();
+    if (bookmarkJump) {
+      bookmarkAnchors.fill(
+          bookmarkJump->position, bookmarkJump->xpath, section->estimatedTotalPages(),
+          [this](const int spine, const std::string& xpath) { return resolveBookmarkAnchor(spine, xpath); });
+      section->currentPage = BookmarkPage::targetPage(bookmarkJump->position, *section);
     }
 
     if (!pendingAnchor.empty()) {
@@ -2204,6 +2200,9 @@ bool EpubReaderActivity::applyDeferredReposition() {
 void EpubReaderActivity::clearDeferredReposition() {
   cachedChapterTotalPageCount = 0;
   cachedVisibleTextOffset.reset();
+  // Every way of going somewhere else passes here.
+  pendingBookmarkJump.reset();
+  pendingOffsetJump.reset();
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
@@ -3708,13 +3707,54 @@ void EpubReaderActivity::loadCachedBookmarks() {
     return;
   }
 
+  // The render task reads the list and the section.
+  RenderLock lock;
   BookmarkFile::load(epub->getPath(), cachedBookmarks);
   updateBookmarkFlag();
+}
+
+std::optional<BookmarkPage::Anchor> EpubReaderActivity::resolveBookmarkAnchor(const int spineIndex,
+                                                                              const std::string& xpath) const {
+  if (const auto found = ChapterXPathResolver::findVisibleTextOffsetForXPath(epub, spineIndex, xpath)) {
+    return BookmarkPage::Anchor{found->visibleTextOffset, ChapterXPathResolver::targetsImage(xpath)};
+  }
+  if (ChapterXPathResolver::isChapterStart(xpath)) return BookmarkPage::Anchor{};
+  return std::nullopt;
+}
+
+bool EpubReaderActivity::finishLayoutForToggle() {
+  RenderLock lock;
+  if (!section) return false;
+  if (!BookmarkPage::toggleNeedsFullLayout(cachedBookmarks, *epub, *section, currentSpineIndex, section->currentPage)) {
+    return true;
+  }
+  if (!makeRoomForChapterBuild()) return false;
+  GUI.drawPopup(renderer, tr(STR_INDEXING));
+  pagesUntilFullRefresh = 1;
+  const ReaderRenderSpec spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
+  bool started = section->isBuilding();
+  if (!started) {
+    GfxRenderer::FrameBufferLoan loan(renderer);
+    started = section->startBuild(spec);
+  }
+  pageBufferStale = true;
+  if (!started || !section->buildSomeMore(0)) {
+    LOG_ERR("ERS", "Could not finish the chapter for a bookmark toggle");
+    nextPageNumber = section->currentPage;
+    section.reset();
+    requestUpdate();
+    return false;
+  }
+  // The reader acted on this page, so a pending reposition must not move it.
+  clearDeferredReposition();
+  return true;
 }
 
 void EpubReaderActivity::addBookmark() {
   if (!section || !epub) return;
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, section ? section->currentPage : -1);
+  if (!finishLayoutForToggle()) return;
+  const int spineIndex = currentSpineIndex;
   int currentPage;
   int pageCount;
   {
@@ -3727,11 +3767,17 @@ void EpubReaderActivity::addBookmark() {
 
   // The render task reads the section and the bookmark list too.
   std::optional<RenderLock> toggleLock(std::in_place);
+  // The lock was dropped while the XPath was built: the render task may have replaced the chapter.
+  if (!section || currentSpineIndex != spineIndex || section->currentPage != currentPage) return;
   const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
   BookmarkPage::Matcher matcher(*section, currentSpineIndex, currentPage);
-  cachedBookmarks.erase(std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                       [&](const BookmarkEntry& b) { return matcher.matches(b, *epub); }),
-                        cachedBookmarks.end());
+  const auto resolve = [this](const int spine, const std::string& xpath) {
+    return resolveBookmarkAnchor(spine, xpath);
+  };
+  cachedBookmarks.erase(
+      std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
+                     [&](const BookmarkEntry& b) { return matcher.matches(b, *epub, bookmarkAnchors, resolve); }),
+      cachedBookmarks.end());
   if (cachedBookmarks.size() != bookmarkCountBeforeToggle) {
     bookmarkRemoved = true;
     currentPageBookmarked = false;
@@ -3774,8 +3820,15 @@ void EpubReaderActivity::updateBookmarkFlag() {
     return;
   }
   BookmarkPage::Matcher matcher(*section, currentSpineIndex, section->currentPage);
-  currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                      [&](const BookmarkEntry& b) { return matcher.matches(b, *epub); });
+  const auto resolve = [this](const int spine, const std::string& xpath) {
+    return resolveBookmarkAnchor(spine, xpath);
+  };
+  // Every entry is asked, not only up to the first match, so that all XPath lookups of a
+  // chapter happen on its first page rather than during later page turns.
+  currentPageBookmarked = false;
+  for (const BookmarkEntry& bookmark : cachedBookmarks) {
+    currentPageBookmarked = matcher.matches(bookmark, *epub, bookmarkAnchors, resolve) || currentPageBookmarked;
+  }
 }
 
 ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
