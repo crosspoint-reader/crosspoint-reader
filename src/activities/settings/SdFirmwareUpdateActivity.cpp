@@ -32,11 +32,6 @@ void SdFirmwareUpdateActivity::launchPicker() {
 
 void SdFirmwareUpdateActivity::onPickerResult(const ActivityResult& result) {
   if (result.isCancelled) {
-    if (recoveryMode) {
-      // Recovery mode: re-launch the picker so the user cannot escape into a half-initialised UI.
-      launchPicker();
-      return;
-    }
     finish();
     return;
   }
@@ -196,8 +191,9 @@ void SdFirmwareUpdateActivity::loop() {
   if (state == State::FAILED) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+    // Act on release: the picker does too, so acting on press would let it reuse the same press.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
       if (recoveryMode) {
         // Go back to picker so user can try a different .bin
         state = State::PICKING;
