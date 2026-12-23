@@ -430,7 +430,7 @@ TEST(BookmarkPage, BodyOnlyXPathIsTheChapterStartOnlyForTheFirstPage) {
   const Book book{{8000}};
   const Section before = evenSection(20);
   const Section after = evenSection(31);
-  const auto resolve = [](int, const std::string&) { return std::optional<BookmarkPage::Anchor>{{}}; };
+  const auto resolve = [](int, const std::string&) { return std::make_optional(BookmarkPage::Anchor{}); };
   for (const int page : {0, 9}) {
     auto entry = withoutOffset(bookmarkOn(book, before, 0, page));
     entry.xpath = "/body/DocFragment[1]/body";
