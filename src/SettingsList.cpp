@@ -83,7 +83,7 @@ constexpr SettingDef value(StrId nameId, uint8_t S::* field, SettingInfo::ValueR
 }
 
 // KOReader Sync settings live in KOReaderCredentialStore, so they use accessors.
-// expand() saves the store after a set(); an unchanged choice is skipped.
+// expand() saves the store after each set().
 constexpr SettingDef koChoice(StrId nameId, Labels labels, SettingDef::ChoiceAccess access, const char* key) {
   SettingDef d = choice(nameId, nullptr, labels, key, StrId::STR_KOREADER_SYNC);
   d.source = Source::KoChoice;
@@ -442,9 +442,8 @@ SettingInfo expand(const SettingDef& d) {
   s.webHidden = d.flags & WEB_HIDDEN;
   if (d.source == Source::KoChoice) {
     s.valueGetter = d.access.choice.get;
-    s.valueSetter = [access = d.access.choice](uint8_t v) {
-      if (access.get() == v) return;
-      access.set(v);
+    s.valueSetter = [set = d.access.choice.set](uint8_t v) {
+      set(v);
       KOREADER_STORE.saveToFile();
     };
   } else if (d.source == Source::KoText) {
