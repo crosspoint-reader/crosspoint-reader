@@ -40,6 +40,11 @@ struct Jump {
   std::string xpath;
 };
 
+// 1.4.0 saved "/body/DocFragment[n]/body" when it could not build an XPath, on any page.
+inline bool namesOnlyTheBody(const std::string& xpath) {
+  return xpath.size() >= 6 && xpath.compare(xpath.size() - 6, 6, "]/body") == 0;
+}
+
 // Offsets resolved from XPaths, kept in memory so each entry is looked up once.
 // The bookmark file is never changed by this.
 class Anchors {
@@ -52,14 +57,21 @@ class Anchors {
 
  public:
   // `resolve(spineIndex, xpath)` returns std::optional<Anchor>; it reads the whole
-  // chapter. It is not called while the saved page count still holds.
+  // chapter. It is not called while the saved page count still holds, nor once
+  // `lookupsLeft`, when given, is used up.
   template <typename Resolve>
-  void fill(Position& position, const std::string& xpath, const int pageCount, Resolve&& resolve) {
+  void fill(Position& position, const std::string& xpath, const int pageCount, Resolve&& resolve,
+            int* lookupsLeft = nullptr) {
     if (position.hasOffset || position.spineIndex < 0 || xpath.empty()) return;
+    if (position.page > 0 && namesOnlyTheBody(xpath)) return;
     if (position.pageCount > 0 && position.pageCount == pageCount) return;
     auto item = std::find_if(items.begin(), items.end(),
                              [&](const Item& i) { return i.spineIndex == position.spineIndex && i.xpath == xpath; });
     if (item == items.end()) {
+      if (lookupsLeft) {
+        if (*lookupsLeft <= 0) return;
+        --*lookupsLeft;
+      }
       items.push_back({position.spineIndex, xpath, resolve(position.spineIndex, xpath)});
       item = items.end() - 1;
     }
@@ -184,10 +196,11 @@ class Matcher {
   // Entries of other chapters are turned away first; only one with neither a chapter nor
   // an XPath reads the card to learn that.
   template <typename Book, typename Resolve>
-  bool matches(const BookmarkEntry& bookmark, const Book& book, Anchors& anchors, Resolve&& resolve) {
+  bool matches(const BookmarkEntry& bookmark, const Book& book, Anchors& anchors, Resolve&& resolve,
+               int* lookupsLeft = nullptr) {
     if (chapterOf(bookmark, book) != spineIndex) return false;
     Position position = locate(bookmark, book);
-    anchors.fill(position, bookmark.xpath, pageCount, resolve);
+    anchors.fill(position, bookmark.xpath, pageCount, resolve, lookupsLeft);
     return matches(position);
   }
 

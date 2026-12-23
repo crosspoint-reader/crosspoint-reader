@@ -623,9 +623,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       currentPageVisibleOffset = section->getVisibleTextOffsetForPage(endPage);
     }
     if (clipping.action == ClippingResult::Action::Bookmark) {
-      addBookmark();
-      showBookmarkMessage = true;
-      bookmarkMessageTime = millis();
+      if (addBookmark()) {
+        showBookmarkMessage = true;
+        bookmarkMessageTime = millis();
+      }
       requestUpdate();
       return;
     }
@@ -949,9 +950,10 @@ void EpubReaderActivity::loop() {
   if (confirmLongPressed) {
     switch (SETTINGS.longPressMenuFunction) {
       case CrossPointSettings::LP_MENU_BOOKMARK:
-        addBookmark();
-        showBookmarkMessage = true;
-        bookmarkMessageTime = millis();
+        if (addBookmark()) {
+          showBookmarkMessage = true;
+          bookmarkMessageTime = millis();
+        }
         requestUpdate();
         break;
       case CrossPointSettings::LP_MENU_KOSYNC:
@@ -983,9 +985,10 @@ void EpubReaderActivity::loop() {
     switch (mappedInput.homeButtonAction()) {
       case HomeButtonAction::Bookmark:
         if (!showBookmarkMessage) {
-          addBookmark();
-          showBookmarkMessage = true;
-          bookmarkMessageTime = millis();
+          if (addBookmark()) {
+            showBookmarkMessage = true;
+            bookmarkMessageTime = millis();
+          }
           requestUpdate();
         }
         return;
@@ -3567,9 +3570,10 @@ void EpubReaderActivity::activateMoreRow(int row) {
   if (action == MA::TOGGLE_BOOKMARK) {
     // No child activity here to trigger the re-render the list menu relies on:
     // show the same confirmation popup the long-press path does.
-    addBookmark();
-    showBookmarkMessage = true;
-    bookmarkMessageTime = millis();
+    if (addBookmark()) {
+      showBookmarkMessage = true;
+      bookmarkMessageTime = millis();
+    }
     requestUpdate();
     return;
   }
@@ -3738,6 +3742,8 @@ bool EpubReaderActivity::finishLayoutForToggle() {
     started = section->startBuild(spec);
   }
   pageBufferStale = true;
+  // As in renderBook(): the lock is held, so the main loop cannot power the EEGO A4 panel down.
+  if (BoardConfig::isEegoA4()) display.controllerIdle();
   if (!started || !section->buildSomeMore(0)) {
     LOG_ERR("ERS", "Could not finish the chapter for a bookmark toggle");
     nextPageNumber = section->currentPage;
@@ -3750,10 +3756,10 @@ bool EpubReaderActivity::finishLayoutForToggle() {
   return true;
 }
 
-void EpubReaderActivity::addBookmark() {
-  if (!section || !epub) return;
+bool EpubReaderActivity::addBookmark() {
+  if (!section || !epub) return false;
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, section ? section->currentPage : -1);
-  if (!finishLayoutForToggle()) return;
+  if (!finishLayoutForToggle()) return false;
   const int spineIndex = currentSpineIndex;
   int currentPage;
   int pageCount;
@@ -3768,7 +3774,7 @@ void EpubReaderActivity::addBookmark() {
   // The render task reads the section and the bookmark list too.
   std::optional<RenderLock> toggleLock(std::in_place);
   // The lock was dropped while the XPath was built: the render task may have replaced the chapter.
-  if (!section || currentSpineIndex != spineIndex || section->currentPage != currentPage) return;
+  if (!section || currentSpineIndex != spineIndex || section->currentPage != currentPage) return false;
   const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
   BookmarkPage::Matcher matcher(*section, currentSpineIndex, currentPage);
   const auto resolve = [this](const int spine, const std::string& xpath) {
@@ -3812,6 +3818,7 @@ void EpubReaderActivity::addBookmark() {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();
+  return true;
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {
@@ -3823,11 +3830,13 @@ void EpubReaderActivity::updateBookmarkFlag() {
   const auto resolve = [this](const int spine, const std::string& xpath) {
     return resolveBookmarkAnchor(spine, xpath);
   };
-  // Every entry is asked, not only up to the first match, so that all XPath lookups of a
-  // chapter happen on its first page rather than during later page turns.
+  // An XPath lookup reads the whole chapter: at most one per render, and none while the
+  // layout is unfinished (the page count is an estimate and the parser holds the heap).
+  int lookupsLeft = section->isBuilding() || section->isPartial() ? 0 : 1;
   currentPageBookmarked = false;
   for (const BookmarkEntry& bookmark : cachedBookmarks) {
-    currentPageBookmarked = matcher.matches(bookmark, *epub, bookmarkAnchors, resolve) || currentPageBookmarked;
+    currentPageBookmarked =
+        matcher.matches(bookmark, *epub, bookmarkAnchors, resolve, &lookupsLeft) || currentPageBookmarked;
   }
 }
 

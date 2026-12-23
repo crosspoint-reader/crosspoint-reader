@@ -258,7 +258,7 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();
-  void addBookmark();
+  bool addBookmark();
   void updateBookmarkFlag();
   std::optional<BookmarkPage::Anchor> resolveBookmarkAnchor(int spineIndex, const std::string& xpath) const;
   bool finishLayoutForToggle();

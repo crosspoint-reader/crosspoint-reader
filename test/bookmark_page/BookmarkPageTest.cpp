@@ -426,4 +426,45 @@ TEST(BookmarkPage, StaleOffsetNextDoorTrustsThePageNumber) {
   entry.visibleTextOffset = chapters[0].starts[6];
   EXPECT_EQ(pagesShowing(entry, book, {evenSection(30, 250)}), only(0, 12));
 }
+TEST(BookmarkPage, BodyOnlyXPathIsTheChapterStartOnlyForTheFirstPage) {
+  const Book book{{8000}};
+  const Section before = evenSection(20);
+  const Section after = evenSection(31);
+  const auto resolve = [](int, const std::string&) { return std::optional<BookmarkPage::Anchor>{{}}; };
+  for (const int page : {0, 9}) {
+    auto entry = withoutOffset(bookmarkOn(book, before, 0, page));
+    entry.xpath = "/body/DocFragment[1]/body";
+    auto position = BookmarkPage::locate(entry, book);
+    BookmarkPage::Anchors anchors;
+    anchors.fill(position, entry.xpath, after.estimate, resolve);
+    EXPECT_EQ(BookmarkPage::targetPage(position, after), page == 0 ? 0 : 14) << page;
+  }
+}
+
+TEST(BookmarkPage, LookupAllowanceLimitsNewLookupsOnly) {
+  const Book book{{8000}};
+  const Section before = evenSection(20);
+  const Section after = evenSection(31);
+  const std::vector<BookmarkEntry> entries{named(bookmarkOn(book, before, 0, 3), 1500),
+                                           named(bookmarkOn(book, before, 0, 7), 3500)};
+  int lookups = 0;
+  const auto resolve = [&](const int spine, const std::string& xpath) {
+    lookups++;
+    return xpathNames(spine, xpath);
+  };
+  BookmarkPage::Anchors anchors;
+  const auto render = [&](int allowance) {
+    BookmarkPage::Matcher matcher(after, 0, 0);
+    for (const auto& entry : entries) matcher.matches(entry, book, anchors, resolve, &allowance);
+  };
+  render(0);
+  EXPECT_EQ(lookups, 0);
+  render(1);
+  EXPECT_EQ(lookups, 1);
+  render(1);
+  EXPECT_EQ(lookups, 2);
+  render(1);
+  EXPECT_EQ(lookups, 2);
+}
+
 }  // namespace
