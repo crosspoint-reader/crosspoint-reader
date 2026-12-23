@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#include "util/BookmarkPage.h"
 
 struct WifiResult {
   bool connected = false;
@@ -58,14 +61,12 @@ struct ClippingResult {
 struct ProgressChangeResult {
   int spineIndex = 0;
   int page = 0;
-  int totalPages = 0;
-  std::string xpath;
-  float percentage = 0.0f;
-  bool hasSavedProgress = false;
-  // Exact visible-codepoint offset within spineIndex, when the source (a bookmark) has one.
-  // Preferred over xpath/percentage on resolution: it is immune to re-pagination.
+  // Exact visible-codepoint offset within spineIndex, when the source (a clipping) has one.
+  // Preferred over the page on resolution: it is immune to re-pagination.
   bool hasVisibleTextOffset = false;
   uint32_t visibleTextOffset = 0;
+  // Set by the bookmark list; the other fields are then unused.
+  std::optional<BookmarkPage::Position> bookmark;
 };
 
 enum class NetworkMode;
