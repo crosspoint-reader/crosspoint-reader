@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -64,6 +65,28 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+
+  // The page a turn is most likely to land on, rendered into PSRAM
+  // while the panel runs the current turn's waveform. Trusted only by the
+  // render that directly follows a page turn, so anything else that repaints
+  // the page (menus, clippings, settings) drops it.
+  struct PagePrerender {
+    HalMemory::PsramBuffer bw;
+    size_t planeBytes = 0;
+    bool valid = false;
+    int page = -1;
+    uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+  };
+  PagePrerender pagePrerender;
+  // Boards with a panel driver that can leave the waveform time free; false
+  // folds the prerender code out of the build.
+  static constexpr bool PRERENDER_BUILT = FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC;
+  // Direction (+1 or -1) of the page turn that the next render follows; 0 for
+  // any other repaint, such as a jump. A turn into another chapter reloads the
+  // chapter, so only a turn inside the chapter can use the prerendered page.
+  int8_t pendingTurnDirection = 0;
+  bool ensurePrerenderBuffer(size_t planeBytes);
+  void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;
@@ -240,7 +263,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft);
-  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft,
+                              int pageIndex = -1) const;
   void renderStatusBar() const;
   void applyOrientation(uint8_t orientation);
   void applyInitialOrientation() override;

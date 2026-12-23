@@ -17,6 +17,9 @@ class Hyphenator {
 
   // Returns byte offsets where the word may be hyphenated.
   //
+  // The word must be NFC, as ParsedText::addWord() stores it. A separate combining
+  // mark is not a letter here, so breaks next to it can be missed.
+  //
   // Break sources (in priority order):
   //   1. Explicit hyphens already present in the word (e.g. '-' or soft-hyphen U+00AD).
   //      When found, language patterns are additionally run on each alphabetic segment

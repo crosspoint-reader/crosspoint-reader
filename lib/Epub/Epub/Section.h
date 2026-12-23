@@ -75,6 +75,7 @@ class Section {
   // Builds write here and are swapped over filePath only on commit, so a prior
   // partial/finalized file stays readable while a rebuild is in progress.
   std::string binTmpPath() const { return filePath + ".part"; }
+  std::string htmlCachePath() const;
   std::unique_ptr<Page> loadPageAt(int page) const;
   // Read a page already laid out by the in-progress build (page < build LUT size), from
   // the partially-written tmp .bin without disturbing the build's write cursor.
@@ -130,6 +131,8 @@ class Section {
   // Resolve an anchor from the in-progress build first, then the on-disk anchor map
   // (covers finalized sections and partials from a previous session).
   std::optional<uint16_t> findAnchor(const std::string& anchor) const;
+  // Find an anchor the map does not hold (a <span id>, or one past the cap) by scanning the cached HTML.
+  std::optional<uint16_t> findUnindexedAnchor(const std::string& anchor) const;
   // Select a TOC boundary without reopening the anchor map for every story.
   int getTocIndexForPage(int page) const;
 
