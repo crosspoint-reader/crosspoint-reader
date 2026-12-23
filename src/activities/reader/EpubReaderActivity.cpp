@@ -15,7 +15,6 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <OrderedDither.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
@@ -37,6 +36,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DictionaryWordSelectActivity.h"
+#include "EpubImageDitherScope.h"
 #include "EpubReaderBookmarksActivity.h"
 #include "EpubReaderChapterSelectionActivity.h"
 #include "EpubReaderClippingListActivity.h"
@@ -2290,10 +2290,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW && !nightWithoutGray;
   struct DitherScope {
     GfxRenderer& renderer;
-    ~DitherScope() {
-      renderer.setDitherImagesInBw(false);
-      renderer.setImageDitherGrayMap(nullptr);
-    }
+    ~DitherScope() { renderer.setDitherImagesInBw(false); }
   } ditherScope{renderer};
   renderer.setDitherImagesInBw(!imageGrayscale);
   const bool pageHasImages = imageGrayscale && page->hasImages();
@@ -2309,22 +2306,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
   const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
-  const bool absoluteImageGrayscale =
-      pageHasImages && !gpio.deviceIsX3() &&
-      (display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco()) &&
-      renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
-  const auto grayscale = renderer.grayscaleCapabilities(absoluteImageGrayscale ? HalDisplay::GrayscaleMode::Absolute
-                                                                               : HalDisplay::GrayscaleMode::Overlay);
-  if (pageHasImages && grayscale.supported() && !display.isInverted()) {
-    // The SDK reports one image palette per panel, in normal polarity.
-    static imageops::OrderedGrayMap grayMap;
-    static const bool hasGrayMap = [] {
-      uint8_t levels[4];
-      display.imageGrayLevels(levels);
-      return imageops::buildOrderedGrayMap(grayMap, levels);
-    }();
-    if (hasGrayMap) renderer.setImageDitherGrayMap(&grayMap);
-  }
+  const EpubImageDitherScope imageDither(renderer, pageHasImages);
+  const bool absoluteImageGrayscale = imageDither.absolute;
+  const auto& grayscale = imageDither.grayscale;
   const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
   // Paper Mono only (no other panel combines): defer the B/W base activation so
   // the gray planes join it in a single waveform. Displaying the base
