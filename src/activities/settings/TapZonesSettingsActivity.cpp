@@ -3,6 +3,7 @@
 #if FREEINK_CAP_TOUCH
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -15,18 +16,22 @@ namespace fui = freeink::ui;
 namespace {
 using tap_zones::Action;
 
-constexpr StrId ACTION_LABELS[] = {
-    StrId::STR_NONE_OPT,         // None
-    StrId::STR_PREV_PAGE,        // Prev
-    StrId::STR_NEXT_PAGE,        // Next
-    StrId::STR_READER_MENU,      // Menu
-    StrId::STR_TEXT_SETTINGS,    // FontSettings
-    StrId::STR_TOGGLE_BOOKMARK,  // ToggleBookmark
-    StrId::STR_BOOKMARKS,        // Bookmarks
-    StrId::STR_FORCE_REFRESH,    // FullRefresh
-    StrId::STR_BACK,             // Back
-};
-static_assert(sizeof(ACTION_LABELS) / sizeof(ACTION_LABELS[0]) == static_cast<unsigned>(Action::Count));
+constexpr auto ACTION_LABELS = [] {
+  std::array<StrId, static_cast<size_t>(Action::Count)> labels{};
+  const auto set = [&labels](const Action action, const StrId label) { labels[static_cast<size_t>(action)] = label; };
+  set(Action::None, StrId::STR_NONE_OPT);
+  set(Action::Prev, StrId::STR_PREV_PAGE);
+  set(Action::Next, StrId::STR_NEXT_PAGE);
+  set(Action::Menu, StrId::STR_READER_MENU);
+  set(Action::FontSettings, StrId::STR_TEXT_SETTINGS);
+  set(Action::ToggleBookmark, StrId::STR_TOGGLE_BOOKMARK);
+  set(Action::Bookmarks, StrId::STR_BOOKMARKS);
+  set(Action::FullRefresh, StrId::STR_FORCE_REFRESH);
+  set(Action::Back, StrId::STR_BACK);
+  return labels;
+}();
+static_assert(std::find(ACTION_LABELS.begin(), ACTION_LABELS.end(), StrId{}) == ACTION_LABELS.end(),
+              "a tap-zone action has no label");
 }  // namespace
 
 void TapZonesSettingsActivity::onEnter() {
@@ -67,8 +72,8 @@ void TapZonesSettingsActivity::activateIndex(const int index) {
   app.clearTapFlash();
   nav.selected = index;
 
-  optionPopup.show(StrId::STR_TAP_ZONES, ACTION_LABELS, static_cast<int>(Action::Count), SETTINGS.tapZones[index],
-                   [this, index](const int selected) {
+  optionPopup.show(StrId::STR_TAP_ZONES, ACTION_LABELS.data(), static_cast<int>(ACTION_LABELS.size()),
+                   SETTINGS.tapZones[index], [this, index](const int selected) {
                      if (!tap_zones::set(SETTINGS.tapZones.data(), index, static_cast<Action>(selected))) {
                        showNeedMenuMessage();
                        return;

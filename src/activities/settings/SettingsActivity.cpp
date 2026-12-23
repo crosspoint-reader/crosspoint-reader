@@ -33,9 +33,7 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
-#if FREEINK_CAP_TOUCH
 #include "TapZonesSettingsActivity.h"
-#endif
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"

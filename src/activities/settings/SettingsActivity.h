@@ -35,14 +35,12 @@ enum class SettingAction {
   UiFont,
 #if FREEINK_CAP_TOUCH
   HomeButton,
+  TapZones,
 #endif
   ControlsPower,
   ControlsFront,
   ControlsSide,
   ControlsTouch,
-#if FREEINK_CAP_TOUCH
-  TapZones,
-#endif
   About,
 #if FREEINK_DEVICE_EEGO_A4
   CalibrateDisplay,
