@@ -757,17 +757,13 @@ void ParsedText::setRubyGroupAt(size_t startIndex, size_t count, const std::stri
   }
 }
 
-int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer& renderer, const int fontId,
-                                       const int pageWidth) const {
+int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer& renderer, const int fontId) const {
   if (firstLineConsumed || !isFirstLine || !isNaturalAlign) {
     return 0;
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
   if (paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) {
-    // Keep the book's indent unless it would push the first word past the right edge.
-    return blockStyle.textIndentDefined
-               ? std::min<int>(blockStyle.textIndent, std::max(0, pageWidth - std::min(firstWordWidth, pageWidth)))
-               : 0;
+    return blockStyle.textIndentDefined ? blockStyle.textIndent : 0;
   }
   if (paragraphIndentSpaces == 0) return 0;
   return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
@@ -866,8 +862,6 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   const bool styleFirstLine = firstLineSmallCaps && !paragraphStartEmitted;
   if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
-  // Measured before line breaking may split the word, so all indent lookups agree.
-  firstWordWidth = wordWidths.empty() ? 0 : wordWidths.front();
 
   std::vector<size_t> lineBreakIndices;
   if (styleFirstLine) {
@@ -1160,7 +1154,7 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
     return {};
   }
 
-  const int firstLineIndent = resolveFirstLineIndent(true, renderer, fontId, pageWidth);
+  const int firstLineIndent = resolveFirstLineIndent(true, renderer, fontId);
 
   // Ensure any word that would overflow even as the first entry on a line is split using fallback hyphenation.
   for (size_t i = 0; i < wordWidths.size(); ++i) {
@@ -1289,7 +1283,7 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
                                                             std::vector<bool>& continuesVec,
                                                             std::vector<bool>& noSpaceBeforeVec,
                                                             const size_t maxLines) {
-  const int firstLineIndent = resolveFirstLineIndent(true, renderer, fontId, pageWidth);
+  const int firstLineIndent = resolveFirstLineIndent(true, renderer, fontId);
 
   std::vector<size_t> lineBreakIndices;
   size_t currentIndex = 0;
@@ -1536,7 +1530,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   const size_t lineWordCount = lineBreak - lastBreakAt;
   const uint32_t lineVisibleOffset = visibleOffsetAt(lastBreakAt);
 
-  const int firstLineIndent = resolveFirstLineIndent(breakIndex == 0, renderer, fontId, pageWidth);
+  const int firstLineIndent = resolveFirstLineIndent(breakIndex == 0, renderer, fontId);
 
   std::vector<std::string> lineRubyTexts;
   if (!rubyTexts.empty() && lastBreakAt < rubyTexts.size()) {

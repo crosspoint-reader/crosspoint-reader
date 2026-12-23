@@ -106,7 +106,6 @@ class ParsedText {
   bool droppedWords = false;
   int linesAfterCurrent = -1;
   bool firstLineConsumed = false;
-  int firstWordWidth = 0;  // Width of the first word when this layout started.
   // Separate from firstLineConsumed: a <br> line suppresses the indent but still starts a
   // new clipping paragraph.
   bool paragraphStartEmitted = false;
@@ -131,7 +130,7 @@ class ParsedText {
   int calculateRubyExtraStartOffset(size_t wordIdx, size_t maxWordIdx, const GfxRenderer& renderer, int fontId) const;
   int calculateRubyExtraEndOffset(size_t lineStartIdx, size_t lineBreakIdx, const GfxRenderer& renderer,
                                   int fontId) const;
-  int resolveFirstLineIndent(bool isFirstLine, const GfxRenderer& renderer, int fontId, int pageWidth) const;
+  int resolveFirstLineIndent(bool isFirstLine, const GfxRenderer& renderer, int fontId) const;
   std::vector<size_t> computeLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
                                         std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
                                         std::vector<bool>& noSpaceBeforeVec);

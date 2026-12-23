@@ -2692,7 +2692,7 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
       };
       ASSERT_TRUE(parser.parseAndBuildPages());
       if (indent == PARAGRAPH_INDENT_BOOK_STYLE) {
-        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 160, 120})
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 500, 120})
                                       : (std::vector<int>{0, 0, 0, 0, 0, 0, 0}));
       } else {
         const int pixels = 4 * indent;
