@@ -10,10 +10,10 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <ctime>
 #include <functional>
 
 #include "clippings/ClippingPreview.h"
+#include "util/WallClock.h"
 
 namespace {
 constexpr uint8_t LEGACY_VERSION = 1;
@@ -208,8 +208,8 @@ ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, c
   clipping.endWordIndex = endWordIndex;
   clipping.wordCount = wordCount;
   clipping.paragraphIndex = paragraphIndex;
-  const time_t now = time(nullptr);
-  clipping.timestamp = now > 1577836800 ? static_cast<uint32_t>(now) : 0;
+  const int64_t now = wallClock::now();
+  clipping.timestamp = now > 0 && now <= UINT32_MAX ? static_cast<uint32_t>(now) : 0;
   clipping.layoutSignature = layoutSignature;
   clipping.startOffset = startOffset;
   clipping.endOffset = endOffset;

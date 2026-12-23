@@ -1,5 +1,7 @@
 #include <ClippingStore.h>
+#include <HalClock.h>
 #include <HalStorage.h>
+#include <TrustedTime.h>
 #include <gtest/gtest.h>
 
 namespace {
@@ -13,6 +15,28 @@ std::string storePath() {
   return "";
 }
 }  // namespace
+
+TEST(ClippingStore, CreationTimePrefersRtcAndSurvivesReload) {
+  fake::reset();
+  ClippingStore store;
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  const int64_t trusted = fake::now;
+  const int64_t chip = trusted - 11 * 3600;
+  fake::chipNow = chip;
+  EXPECT_EQ(add(store, "RTC"), Result::Added);
+  fake::chipNow = 0;
+  EXPECT_EQ(add(store, "No RTC"), Result::Added);
+  fake::now = 0;
+  EXPECT_EQ(add(store, "Unset"), Result::Added);
+  fake::now = trusted;
+  store.unload();
+
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  ASSERT_EQ(store.clippingCount(), 3u);
+  EXPECT_EQ(store.clippingAt(0)->timestamp, chip);
+  EXPECT_EQ(store.clippingAt(1)->timestamp, trusted);
+  EXPECT_EQ(store.clippingAt(2)->timestamp, 0u);
+}
 
 TEST(ClippingStore, FailedLoadCannotPublishOrOverwriteValidPrefix) {
   fake::reset();

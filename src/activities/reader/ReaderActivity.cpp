@@ -21,6 +21,7 @@
 #include "activities/RenderLock.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
+#include "util/WallClock.h"
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::string bookPath, const bool allowFastInitialRefresh)
@@ -278,14 +279,14 @@ void ReaderActivity::render(RenderLock&&) {
     onEndOfBookRendered();
     markPageRendered();
     bool fromChip = false;
-    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+    const int64_t epoch = wallClock::now(&fromChip);
     readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
     return;
   }
 
   renderBook();
   bool fromChip = false;
-  const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+  const int64_t epoch = wallClock::now(&fromChip);
   readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
 }
 
