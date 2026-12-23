@@ -2,7 +2,7 @@
 #include <cstdint>
 
 // Numeric indent widths use cache values 0 through 5.
-inline constexpr uint8_t PARAGRAPH_INDENT_OFF = 6;
+inline constexpr uint8_t PARAGRAPH_INDENT_OFF = UINT8_MAX;
 
 // Which book-embedded (@font-face) fonts replace the reader font. Accents keeps the
 // reader font wherever the book uses its body font.

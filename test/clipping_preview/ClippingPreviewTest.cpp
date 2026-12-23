@@ -321,6 +321,16 @@ TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
   EXPECT_NE(accents, all);
 }
 
+TEST(ClippingHighlight, BookStyleSignatureDiffersFromNumericIndent) {
+  ReaderRenderSpec spec;
+  spec.paragraphIndentSpaces = PARAGRAPH_INDENT_OFF;
+  const auto bookStyle = readerRenderSpecSignature(spec);
+  for (uint8_t width = 0; width <= 5; ++width) {
+    spec.paragraphIndentSpaces = width;
+    EXPECT_NE(readerRenderSpecSignature(spec), bookStyle);
+  }
+}
+
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {
   EXPECT_EQ(selectionGeometry::keepVisible(0, 20, 40, 700), 40);
   EXPECT_EQ(selectionGeometry::keepVisible(735, 20, 40, 700), -15);

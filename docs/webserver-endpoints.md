@@ -230,9 +230,9 @@ folders are rejected. EPUB cache data for deleted files is cleared.
 ## Settings API
 
 `paragraphIndentation` accepts option indexes in display order, starting at 0
-for Off, 1 for a zero-space override, and 2–6 for widths 1–5. The API still
+for Book's Style, 1 for a zero-space override, and 2–6 for widths 1–5. The API still
 accepts `paragraphIndentSpaces` as a numeric width from 0 to 5. A write to the
-legacy key selects the numeric override, and a read reports 0 while Off is
+legacy key selects the numeric override, and a read reports 0 while Book's Style is
 selected. When a request supplies both keys, the new key takes precedence.
 
 ### `GET /api/settings`

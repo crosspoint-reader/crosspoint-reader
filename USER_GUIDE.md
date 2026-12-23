@@ -302,10 +302,10 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Extra Paragraph Spacing** adds vertical space between paragraphs when enabled.
 
-- **Paragraph Indentation** offers Off and widths 0–5. Off follows EPUB indentation when Embedded Style is enabled.
+- **Paragraph Indentation** offers Book's Style and widths 0–5. Book's Style follows EPUB indentation when Embedded Style is enabled.
   The numeric settings override first-line indentation in eligible paragraphs. Choose 0 for a flush first line.
   Hanging indents from the book are preserved when Embedded Style is enabled.
-  Upgrading keeps saved widths 1–5 and lets old Off selections follow the book. Select 0 to keep removing indentation.
+  Upgrading keeps saved widths 1–5 and maps old Off selections to Book's Style. Select 0 to keep removing indentation.
 
 - **Dictionary**: Select the StarDict dictionary used for word lookups while reading, or "None" to disable lookups. *(Only shown when at least one dictionary folder exists under `/dictionaries/` on the SD card — see [docs/dictionary.md](docs/dictionary.md) for setup and usage.)*
 

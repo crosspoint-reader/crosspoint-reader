@@ -90,10 +90,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-`paragraphIndentSpaces` uses 0–5 for numeric overrides and 6 for Off.
+`paragraphIndentSpaces` uses 0–5 for numeric overrides and 255 (`UINT8_MAX`) for Book's Style.
 Complete and partial section files compare this byte with the active reader
 settings. Existing numeric cache keys and clipping signatures remain valid.
-Off uses its own cache key and clipping signature.
+Book's Style uses its own cache key and clipping signature.
 
 ### Version 77
 
@@ -650,7 +650,7 @@ struct SectionBin {
     s32 fontId;
     float lineCompression;
     bool extraParagraphSpacing;
-    u8 paragraphIndentSpaces;  // 0-5 override spaces, 6 follows book CSS
+    u8 paragraphIndentSpaces;  // 0-5 override spaces, 255 follows book CSS
     u8 paragraphAlignment;
     u16 viewportWidth;
     u16 viewportHeight;

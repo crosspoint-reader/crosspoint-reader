@@ -2328,6 +2328,9 @@ TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
 }
 
 TEST(ParagraphIndentation, MigrateSavedOffAndKeepNumericWidths) {
+  EXPECT_EQ(PARAGRAPH_INDENT_OFF, UINT8_MAX);
+  EXPECT_EQ(PARAGRAPH_INDENT_OPTION_OFF, 0);
+  EXPECT_EQ(PARAGRAPH_INDENT_OPTION_COUNT, 7);
   EXPECT_EQ(migrateParagraphIndentOption(false, 0, true), PARAGRAPH_INDENT_OPTION_ZERO);
   EXPECT_EQ(migrateParagraphIndentOption(false, 0, false), PARAGRAPH_INDENT_OPTION_TWO);
   EXPECT_EQ(migrateParagraphIndentOption(true, 0, false), PARAGRAPH_INDENT_OPTION_OFF);

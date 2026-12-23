@@ -477,7 +477,7 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
     }
     case LayoutRow::ParaIndentation: {
       const uint8_t spaces = SETTINGS.getParagraphIndentSpaces();
-      return spaces == PARAGRAPH_INDENT_OFF ? tr(STR_STATE_OFF) : std::to_string(spaces);
+      return spaces == PARAGRAPH_INDENT_OFF ? tr(STR_BOOK_S_STYLE) : std::to_string(spaces);
     }
     case LayoutRow::Alignment: {
       const uint8_t v = SETTINGS.paragraphAlignment;
