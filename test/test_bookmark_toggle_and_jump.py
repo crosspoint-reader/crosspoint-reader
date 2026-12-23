@@ -25,9 +25,14 @@ functions = "".join(
         "bool EpubReaderActivity::finishLayoutForToggle() {",
         "bool EpubReaderActivity::addBookmark() {",
         "void EpubReaderActivity::updateBookmarkFlag() {",
+        "void EpubReaderActivity::loadCachedBookmarks() {",
     )
 )
 build_error = block("  const auto showBuildError = [this]", "\n  };\n")
+load_failed = '    if (!p) {\n      LOG_ERR("ERS", "Failed to load page'
+page_load = load_failed + source.split(load_failed, 1)[1].split("    currentPageVisibleOffset = p->", 1)[0]
+follow_up = block("    markPageRendered();\n", "requestUpdate();\n")
+build_done = block("  if (section->isBuildComplete() &&", "\n  }\n")
 menu_toggle = block("  if (action == MA::TOGGLE_BOOKMARK) {\n    // No child", "\n    return;\n  }\n")
 
 harness = r"""
@@ -37,6 +42,7 @@ harness = r"""
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "util/BookmarkPage.h"
@@ -44,15 +50,22 @@ harness = r"""
 #define LOG_DBG(...)
 #define LOG_ERR(...)
 #define tr(id) ""
+static void (*onLock)() = nullptr;
 struct RenderLock {
-  RenderLock() {}
+  RenderLock() {
+    if (onLock) onLock();
+  }
 };
 struct ReaderRenderSpec {};
 struct { ReaderRenderSpec readerRenderSpec(int, int) { return {}; } } SETTINGS;
 struct GfxRenderer {
   struct FrameBufferLoan { explicit FrameBufferLoan(GfxRenderer&) {} };
   void clearScreen() {}
+  template <typename... A> void drawCenteredText(A&&...) {}
+  void displayBuffer() {}
 } renderer;
+#define UI_12_FONT_ID 0
+struct EpdFontFamily { static constexpr int BOLD = 1; };
 struct { void drawButtonHints(GfxRenderer&, int, int, int, int) {} void drawPopup(GfxRenderer&, const char*) {} } GUI;
 struct Labels { int btn1 = 0, btn2 = 0, btn3 = 0, btn4 = 0; };
 struct { Labels mapLabels(const char*, const char*, const char*, const char*) { return {}; } } mappedInput;
@@ -70,7 +83,7 @@ struct Epub {
 };
 struct Section {
   int currentPage = 0, pageCount = 4;
-  bool building = false, partial = false, buildFails = false;
+  bool building = false, partial = false, buildFails = false, unreadable = false;
   bool isBuilding() const { return building; }
   bool isPartial() const { return partial; }
   int estimatedTotalPages() const { return building || partial ? 10 : pageCount; }
@@ -81,17 +94,25 @@ struct Section {
     pageCount = 10;
     return true;
   }
-  std::optional<uint32_t> getVisibleTextOffsetForPage(uint16_t page) const { return page * 500u; }
+  std::optional<uint32_t> getVisibleTextOffsetForPage(uint16_t page) const {
+    if (unreadable) return std::nullopt;
+    return page * 500u;
+  }
+  bool isBuildComplete() const { return !building && !partial; }
+  void abandonBuild() {}
+  void clearCache() {}
   std::optional<uint16_t> getPageForVisibleTextOffset(uint32_t offset, bool = false) const { return offset / 500; }
   std::string getTextFromSectionFile() { return "text"; }
 };
 
 static int lookups = 0;
+static bool unresolvable = false;
 struct XPathTextPosition { uint32_t visibleTextOffset = 0; };
 struct ChapterXPathResolver {
   static std::optional<XPathTextPosition> findVisibleTextOffsetForXPath(const std::shared_ptr<Epub>&, int,
                                                                         const std::string&) {
     lookups++;
+    if (unresolvable) return std::nullopt;
     return XPathTextPosition{100};
   }
   static bool targetsImage(const std::string&) { return false; }
@@ -105,7 +126,10 @@ struct ProgressMapper {
     return {};
   }
 };
-struct BookmarkFile { static bool save(const std::string&, const std::vector<BookmarkEntry>&) { return true; } };
+struct BookmarkFile {
+  static bool save(const std::string&, const std::vector<BookmarkEntry>&) { return true; }
+  static void load(const std::string&, std::vector<BookmarkEntry>& list) { list.clear(); }
+};
 struct BookmarkUtil { static std::string sanitizeBookmarkSummary(const std::string& s) { return s; } };
 struct ProgressChangeResult {
   int spineIndex = 0, page = 0;
@@ -127,8 +151,15 @@ struct EpubReaderActivity {
   bool currentPageBookmarked = false, bookmarkRemoved = false, pageBufferStale = false;
   bool showBookmarkMessage = false, automaticPageTurnActive = false, roomForBuild = true;
   uint32_t bookmarkMessageTime = 0;
+  bool pageLoadFailed = false, lastSavedAtEnd = false;
+  std::optional<std::pair<int, int>> bookmarkDeferredAt;
+  int pendingManualTurn = 0;
+  int updates = 0, pageLoadRetryCount = 0;
+  static constexpr int MAX_PAGE_LOAD_RETRIES = 3;
 
-  void requestUpdate() {}
+  void requestUpdate() { updates++; }
+  bool applyDeferredReposition() { return false; }
+  bool onLastPageOfBook() const { return false; }
   bool makeRoomForChapterBuild() { return roomForBuild; }
   int getCurrentPosition() { return 0; }
 
@@ -138,7 +169,30 @@ struct EpubReaderActivity {
   bool finishLayoutForToggle();
   bool addBookmark();
   void updateBookmarkFlag();
+  void loadCachedBookmarks();
 
+  void showPendingSyncSaveError() {}
+  void loadShownPage(const bool p) {
+""" + page_load + r"""    markPageRendered();
+  }
+  void markPageRendered() {}
+  void afterPageShown() {
+""" + follow_up + r"""  }
+  // renderBook() from the icon on; a released chapter is rebuilt at once, as createSectionFile() does.
+  void render(const bool loads, const bool building = false) {
+    if (!section) {
+      bookmarkAnchors.forgetFailures();
+      section = std::make_unique<Section>();
+      section->building = building;
+      section->currentPage = nextPageNumber;
+    }
+    updateBookmarkFlag();
+    loadShownPage(loads);
+    if (loads) afterPageShown();
+  }
+  bool finishBackgroundBuild() {
+""" + build_done + r"""    return false;
+  }
   void failBuild() {
 """ + build_error + r"""    showBuildError();
   }
@@ -187,22 +241,26 @@ int main() {
     reader.toggleFromMenu();
     assert(reader.showBookmarkMessage && idled == 1);
   }
-  {  // The page icon: no lookup in an unfinished chapter, then one per render.
+  {  // The page icon: no lookup in an unfinished chapter; one on a page's first render, the rest on the next.
     EpubReaderActivity reader;
     reader.cachedBookmarks = {offsetless(1), offsetless(2), offsetless(3)};
     lookups = 0;
-    reader.section->building = true;
-    reader.updateBookmarkFlag();
-    reader.section->building = false;
-    reader.section->partial = true;
-    reader.updateBookmarkFlag();
-    assert(lookups == 0);
-    reader.section->partial = false;
     reader.updateBookmarkFlag();
     assert(lookups == 1);
     reader.updateBookmarkFlag();
-    reader.updateBookmarkFlag();
-    reader.updateBookmarkFlag();
+    assert(lookups == 3);
+
+    EpubReaderActivity unfinished;
+    unfinished.cachedBookmarks = reader.cachedBookmarks;
+    lookups = 0;
+    unfinished.section->building = true;
+    unfinished.updateBookmarkFlag();
+    unfinished.section->building = false;
+    unfinished.section->partial = true;
+    unfinished.updateBookmarkFlag();
+    assert(lookups == 0);
+    unfinished.section->partial = false;
+    unfinished.updateBookmarkFlag();  // the page is already on screen: this is its follow-up
     assert(lookups == 3);
   }
   {  // A jump to a chapter that is not loaded waits; a failed build or another move drops it.
@@ -221,6 +279,109 @@ int main() {
     jump.bookmark->position.spineIndex = 2;
     reader.applyProgressChange(jump);
     assert(!reader.pendingBookmarkJump);
+  }
+  {  // A failed build keeps a clipping's offset for the retry.
+    EpubReaderActivity reader;
+    ProgressChangeResult passage;
+    passage.spineIndex = 1;
+    passage.hasVisibleTextOffset = true;
+    passage.visibleTextOffset = 700;
+    reader.applyProgressChange(passage);
+    reader.failBuild();
+    assert(reader.pendingOffsetJump == 700u);
+  }
+  {  // A page that fails to load is retried where it was, then stepped off so a press can leave it.
+    EpubReaderActivity reader;
+    reader.nextPageNumber = 1;
+    reader.section->currentPage = 3;
+    for (int retry = 0; retry < 3; retry++) {
+      reader.render(false);
+      assert(!reader.section && reader.nextPageNumber == 3);
+    }
+    reader.render(false);
+    assert(reader.nextPageNumber == 2);
+  }
+  {  // A page that never loads asks for a bounded number of renders.
+    EpubReaderActivity reader;
+    reader.cachedBookmarks = {offsetless(1), offsetless(2), offsetless(3)};
+    unresolvable = true;
+    int renders = 0;
+    do {
+      reader.updates = 0;
+      reader.render(false);
+      renders++;
+    } while (reader.updates && renders < 50);
+    assert(renders == 4);
+    unresolvable = false;
+  }
+  {  // Nor does a page that loads while the chapter builds and fails once the build has finished.
+    EpubReaderActivity reader;
+    reader.cachedBookmarks = {offsetless(1), offsetless(2), offsetless(3)};
+    unresolvable = true;
+    reader.section.reset();
+    int rounds = 0;
+    bool again = true;
+    while (again && rounds < 50) {
+      rounds++;
+      reader.render(true, true);
+      reader.section->building = false;
+      reader.updates = 0;
+      reader.finishBackgroundBuild();
+      again = reader.updates > 0;
+      if (again) reader.render(false);
+    }
+    assert(rounds <= 2);
+    unresolvable = false;
+  }
+  {  // Ten deferred entries need exactly one follow-up render.
+    EpubReaderActivity reader;
+    for (int i = 0; i < 10; i++) reader.cachedBookmarks.push_back(offsetless(i));
+    lookups = 0;
+    int renders = 0;
+    do {
+      reader.updates = 0;
+      reader.render(true);
+      renders++;
+    } while (reader.updates && renders < 20);
+    assert(renders == 2 && lookups == 10);
+  }
+  {  // A queued page turn goes first, and the page it lands on again looks up only one.
+    EpubReaderActivity reader;
+    for (int i = 0; i < 10; i++) reader.cachedBookmarks.push_back(offsetless(i));
+    lookups = 0;
+    reader.pendingManualTurn = 1;
+    reader.render(true);
+    assert(reader.updates == 0 && lookups == 1);
+    reader.pendingManualTurn = 0;
+    reader.section->currentPage++;
+    reader.render(true);
+    assert(reader.updates == 1 && lookups == 2);
+    reader.render(true);
+    assert(reader.updates == 1 && lookups == 10);
+  }
+  {  // An unfinished chapter asks for no render; finishing its layout does.
+    EpubReaderActivity reader;
+    reader.cachedBookmarks = {offsetless(1)};
+    reader.section->building = true;
+    reader.updateBookmarkFlag();
+    assert(reader.updates == 0 && !reader.currentPageBookmarked);
+    reader.section->building = false;
+    assert(reader.finishBackgroundBuild() && reader.updates == 1);
+  }
+  {  // The list is not emptied before the render task is locked out.
+    EpubReaderActivity reader;
+    active = &reader;
+    reader.cachedBookmarks = {offsetless(1)};
+    onLock = [] { assert(active->cachedBookmarks.size() == 1); };
+    reader.loadCachedBookmarks();
+    onLock = nullptr;
+  }
+  {  // With the page's offset unreadable a toggle changes nothing.
+    EpubReaderActivity reader;
+    reader.cachedBookmarks = {offsetless(1)};
+    reader.cachedBookmarks[0].hasVisibleTextOffset = true;
+    reader.section->unreadable = true;
+    assert(!reader.addBookmark() && reader.cachedBookmarks.size() == 1);
   }
   return 0;
 }

@@ -467,4 +467,24 @@ TEST(BookmarkPage, LookupAllowanceLimitsNewLookupsOnly) {
   EXPECT_EQ(lookups, 2);
 }
 
+// Until its XPath is looked up an entry is shown nowhere: the page ratio can name another page.
+TEST(BookmarkPage, DeferredLookupShowsNoPageThenTheRightOne) {
+  const Book book{{8000}};
+  const Section after = evenSection(10, 800);
+  const auto entry = named(bookmarkOn(book, evenSection(4, 2000), 0, 1), 7200);
+  BookmarkPage::Anchors anchors;
+  const auto shownOn = [&](const int allowance) {
+    std::vector<int> pages;
+    for (int page = 0; page < after.pageCount; page++) {
+      int left = allowance;
+      BookmarkPage::Matcher matcher(after, 0, page);
+      if (matcher.matches(entry, book, anchors, xpathNames, &left)) pages.push_back(page);
+    }
+    return pages;
+  };
+  EXPECT_EQ(shownOn(0), std::vector<int>{});
+  EXPECT_EQ(shownOn(1), std::vector<int>{9});
+  EXPECT_EQ(shownOn(0), std::vector<int>{9});
+}
+
 }  // namespace

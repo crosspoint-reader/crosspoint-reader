@@ -462,7 +462,8 @@ bool EpubReaderActivity::backgroundBuildTick() {
     return true;
   }
   // A finished layout can confirm the book's last page: redraw to show and save it.
-  if (section->isBuildComplete() && (applyDeferredReposition() || (onLastPageOfBook() && !lastSavedAtEnd))) {
+  if (section->isBuildComplete() &&
+      (applyDeferredReposition() || bookmarkDeferredAt || (onLastPageOfBook() && !lastSavedAtEnd))) {
     requestUpdate();
     return true;
   }
@@ -1767,8 +1768,8 @@ void EpubReaderActivity::renderBook() {
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
     // The jump that wanted this build is over; it must not move a later page.
+    if (pendingBookmarkJump) pendingOffsetJump.reset();
     pendingBookmarkJump.reset();
-    pendingOffsetJump.reset();
   };
 
   if (currentSpineIndex < 0) currentSpineIndex = 0;
@@ -2070,6 +2071,9 @@ void EpubReaderActivity::renderBook() {
       const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
       section->abandonBuild();
       section->clearCache();
+      // A retry returns to the page a jump chose. After the last one, step off it so a press can leave.
+      nextPageNumber = giveUp ? std::max(0, section->currentPage - 1) : section->currentPage;
+      pageLoadFailed = true;
       section.reset();
       if (giveUp) {
         LOG_ERR("ERS", "Page load retry limit reached, aborting");
@@ -2097,6 +2101,8 @@ void EpubReaderActivity::renderBook() {
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
     markPageRendered();
+    // Only for a page that loaded (a failing one is rebuilt, re-arming the lookups). A queued turn goes first.
+    if (bookmarkDeferredAt && !section->isBuilding() && !section->isPartial() && !pendingManualTurn) requestUpdate();
   }
 
   const int estimatedTotalPages = section->estimatedTotalPages();
@@ -3705,8 +3711,8 @@ void EpubReaderActivity::prepareForSleep() {
 }
 
 void EpubReaderActivity::loadCachedBookmarks() {
-  cachedBookmarks.clear();
   if (!epub) {
+    cachedBookmarks.clear();  // otherwise load() replaces the list, under the lock
     currentPageBookmarked = false;
     return;
   }
@@ -3775,6 +3781,7 @@ bool EpubReaderActivity::addBookmark() {
   std::optional<RenderLock> toggleLock(std::in_place);
   // The lock was dropped while the XPath was built: the render task may have replaced the chapter.
   if (!section || currentSpineIndex != spineIndex || section->currentPage != currentPage) return false;
+  if (!section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage))) return false;  // else a duplicate
   const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
   BookmarkPage::Matcher matcher(*section, currentSpineIndex, currentPage);
   const auto resolve = [this](const int spine, const std::string& xpath) {
@@ -3822,6 +3829,7 @@ bool EpubReaderActivity::addBookmark() {
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {
+  const auto deferredAt = std::exchange(bookmarkDeferredAt, std::nullopt);
   if (!section || !epub || cachedBookmarks.empty()) {
     currentPageBookmarked = false;
     return;
@@ -3830,14 +3838,17 @@ void EpubReaderActivity::updateBookmarkFlag() {
   const auto resolve = [this](const int spine, const std::string& xpath) {
     return resolveBookmarkAnchor(spine, xpath);
   };
-  // An XPath lookup reads the whole chapter: at most one per render, and none while the
+  // An XPath lookup reads the whole chapter: one on a page's first render, the rest in the next, none while the
   // layout is unfinished (the page count is an estimate and the parser holds the heap).
   int lookupsLeft = section->isBuilding() || section->isPartial() ? 0 : 1;
+  if (lookupsLeft && deferredAt == std::make_pair(currentSpineIndex, section->currentPage)) lookupsLeft = INT16_MAX;
   currentPageBookmarked = false;
   for (const BookmarkEntry& bookmark : cachedBookmarks) {
     currentPageBookmarked =
         matcher.matches(bookmark, *epub, bookmarkAnchors, resolve, &lookupsLeft) || currentPageBookmarked;
   }
+  // Not once a page has failed to load: a rebuilt chapter could then ask for renders for ever.
+  if (lookupsLeft < 0 && !pageLoadFailed) bookmarkDeferredAt.emplace(currentSpineIndex, section->currentPage);
 }
 
 ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {

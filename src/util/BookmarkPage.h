@@ -69,8 +69,10 @@ class Anchors {
                              [&](const Item& i) { return i.spineIndex == position.spineIndex && i.xpath == xpath; });
     if (item == items.end()) {
       if (lookupsLeft) {
-        if (*lookupsLeft <= 0) return;
-        --*lookupsLeft;
+        if (--*lookupsLeft < 0) {
+          position.spineIndex = -1;  // not looked up yet: show it on no page rather than guess
+          return;
+        }
       }
       items.push_back({position.spineIndex, xpath, resolve(position.spineIndex, xpath)});
       item = items.end() - 1;

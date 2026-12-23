@@ -43,6 +43,8 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> pendingOffsetJump;
   std::optional<BookmarkPage::Jump> pendingBookmarkJump;
   BookmarkPage::Anchors bookmarkAnchors;
+  std::optional<std::pair<int, int>> bookmarkDeferredAt;  // chapter and page
+  bool pageLoadFailed = false;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
   int8_t pendingManualTurn = 0;
