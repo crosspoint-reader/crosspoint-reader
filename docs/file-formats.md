@@ -658,7 +658,7 @@ struct SectionBin {
     s32 fontId;
     float lineCompression;
     bool extraParagraphSpacing;
-    u8 paragraphIndentSpaces;
+    u8 paragraphIndentSpaces;  // 0-5 space override, 255 follows book CSS
     u8 paragraphAlignment;
     u16 viewportWidth;
     u16 viewportHeight;

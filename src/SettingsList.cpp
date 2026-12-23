@@ -112,8 +112,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_EXTRA_SPACING, &CrossPointSettings::extraParagraphSpacing,
                            "extraParagraphSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
-  emit(SettingInfo::Value(StrId::STR_PARAGRAPH_INDENTATION, &CrossPointSettings::paragraphIndentSpaces, {0, 5, 1},
-                          "paragraphIndentSpaces", StrId::STR_CAT_READER)
+  // UI callers replace this entry with buildParagraphIndentSetting(); CrossPointSettings saves it manually.
+  emit(SettingInfo::Enum(StrId::STR_PARAGRAPH_INDENTATION, nullptr, {}, "paragraphIndentSpaces", StrId::STR_CAT_READER)
            .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_TEXT_AA, &CrossPointSettings::textAntiAliasing, "textAntiAliasing",
                            StrId::STR_CAT_READER)

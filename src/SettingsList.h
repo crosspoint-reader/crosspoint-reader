@@ -22,6 +22,7 @@
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -345,8 +346,34 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   }
 }
 
-// Replaces the font family and size entries with options built from the fonts
-// present; other entries are left unchanged.
+// Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
+inline std::vector<std::string> paragraphIndentOptionLabels() {
+  std::vector<std::string> options;
+  options.reserve(PARAGRAPH_INDENT_OPTION_COUNT);
+  options.push_back(I18N.get(StrId::STR_BOOK_S_STYLE));
+  for (uint8_t spaces = 0; spaces <= PARAGRAPH_INDENT_MAX_SPACES; ++spaces) {
+    options.push_back(std::to_string(spaces));
+  }
+  return options;
+}
+
+inline SettingInfo buildParagraphIndentSetting() {
+  SettingInfo s;
+  s.nameId = StrId::STR_PARAGRAPH_INDENTATION;
+  s.type = SettingType::ENUM;
+  s.enumStringValues = paragraphIndentOptionLabels();
+  s.key = "paragraphIndentSpaces";
+  s.category = StrId::STR_CAT_READER;
+  s.inTextSettings = true;
+  s.valueGetter = []() -> uint8_t { return paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces); };
+  s.valueSetter = [](uint8_t idx) {
+    if (idx < PARAGRAPH_INDENT_OPTION_COUNT) {
+      SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx);
+    }
+  };
+  return s;
+}
+
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
   if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
     s = buildFontFamilySetting(registry);
@@ -354,6 +381,8 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
     // Unconditional: even with no SD fonts installed the sizes come from the
     // built-in family rather than a fixed Small/Medium/Large/XL enum.
     s = buildFontSizeSetting(registry);
+  } else if (s.nameId == StrId::STR_PARAGRAPH_INDENTATION) {
+    s = buildParagraphIndentSetting();
   }
 }
 
