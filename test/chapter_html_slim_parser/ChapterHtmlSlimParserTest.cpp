@@ -2660,7 +2660,7 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
       "<html><body><p class='first'>First</p><p>Second</p>"
       "<p style='text-indent: 2em'>Third</p><div>Fourth</div>"
       "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p>"
-      "<p style='text-indent: 500px'>Sixth</p></body></html>";
+      "<p style='text-indent: 500px'>Sixth</p><p style='text-indent: 120px'>Seventh</p></body></html>";
   const std::string stylesheet = "p { text-indent: 1.5em } p.first { text-indent: 0 }";
   for (const auto& [path, content] : {std::pair{htmlPath, html}, std::pair{cssPath, stylesheet}}) {
     HalFile file;
@@ -2692,11 +2692,12 @@ TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelec
       };
       ASSERT_TRUE(parser.parseAndBuildPages());
       if (indent == PARAGRAPH_INDENT_BOOK_STYLE) {
-        EXPECT_EQ(offsets,
-                  cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 100}) : (std::vector<int>{0, 0, 0, 0, 0, 0}));
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 160, 120})
+                                      : (std::vector<int>{0, 0, 0, 0, 0, 0, 0}));
       } else {
         const int pixels = 4 * indent;
-        EXPECT_EQ(offsets, (std::vector<int>{pixels, pixels, pixels, pixels, cssEnabled ? -12 : pixels, pixels}));
+        EXPECT_EQ(offsets,
+                  (std::vector<int>{pixels, pixels, pixels, pixels, cssEnabled ? -12 : pixels, pixels, pixels}));
       }
     }
   }

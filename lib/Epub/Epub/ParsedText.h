@@ -106,6 +106,7 @@ class ParsedText {
   bool droppedWords = false;
   int linesAfterCurrent = -1;
   bool firstLineConsumed = false;
+  int firstWordWidth = 0;  // Width of the first word when this layout started.
   // Separate from firstLineConsumed: a <br> line suppresses the indent but still starts a
   // new clipping paragraph.
   bool paragraphStartEmitted = false;

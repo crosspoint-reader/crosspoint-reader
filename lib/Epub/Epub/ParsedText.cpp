@@ -764,7 +764,10 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
   if (paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) {
-    return blockStyle.textIndentDefined ? std::min<int>(blockStyle.textIndent, pageWidth / 2) : 0;
+    // Keep the book's indent unless it would push the first word past the right edge.
+    return blockStyle.textIndentDefined
+               ? std::min<int>(blockStyle.textIndent, std::max(0, pageWidth - std::min(firstWordWidth, pageWidth)))
+               : 0;
   }
   if (paragraphIndentSpaces == 0) return 0;
   return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
@@ -863,6 +866,8 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   const bool styleFirstLine = firstLineSmallCaps && !paragraphStartEmitted;
   if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
+  // Measured before line breaking may split the word, so all indent lookups agree.
+  firstWordWidth = wordWidths.empty() ? 0 : wordWidths.front();
 
   std::vector<size_t> lineBreakIndices;
   if (styleFirstLine) {
