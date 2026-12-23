@@ -2282,8 +2282,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto tPrewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
-  // B/W pass and text keeps its usual anti-aliasing.
-  const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW;
+  // B/W pass and text keeps its usual anti-aliasing. Night Mode does the same on
+  // panels that skip the gray pass after an inverted page: an image would keep
+  // only its B/W base, where both grays are black.
+  const bool nightWithoutGray = display.isInverted() && !renderer.grayscaleCapabilities().supported();
+  const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW && !nightWithoutGray;
   struct DitherScope {
     GfxRenderer& renderer;
     ~DitherScope() { renderer.setDitherImagesInBw(false); }
