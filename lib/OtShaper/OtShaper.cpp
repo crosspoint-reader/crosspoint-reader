@@ -52,6 +52,18 @@ void runPause(const Pause pause, const Face& face, const Plan& plan, Buffer& buf
     case Pause::UseReorder:
       useReorder(face, buffer);
       break;
+    case Pause::KhmerSetupSyllables:
+      khmerSetupSyllables(buffer);
+      break;
+    case Pause::KhmerReorder:
+      khmerReorder(face, plan, buffer);
+      break;
+    case Pause::MyanmarSetupSyllables:
+      myanmarSetupSyllables(buffer);
+      break;
+    case Pause::MyanmarReorder:
+      myanmarReorder(face, buffer);
+      break;
   }
 }
 
@@ -90,11 +102,13 @@ void position(const Face& face, const Scale& scale, const Plan& plan, Buffer& bu
   const unsigned len = buffer.len();
   buffer.pos.assign(len, GlyphPosition{});
   for (unsigned i = 0; i < len; i++) buffer.pos[i].xAdvance = scale.emScaleX(face.advance(buffer.info[i].codepoint));
-  // USE zeroes mark advances before GPOS, the default shaper after it.
+  // USE and Myanmar zero mark advances before GPOS, the default and Thai
+  // shapers after it (the Indic and Khmer shapers not at all).
   const bool adjustOffsets = plan.adjustMarkPositioningWhenZeroing;
-  if (plan.zeroMarks && plan.shaper == ShaperKind::Use) zeroMarkWidths(buffer, adjustOffsets);
+  const bool zeroEarly = plan.shaper == ShaperKind::Use || plan.shaper == ShaperKind::Myanmar;
+  if (plan.zeroMarks && zeroEarly) zeroMarkWidths(buffer, adjustOffsets);
   if (plan.applyGpos) applyTable(face, scale, plan, buffer, GPOS);
-  if (plan.zeroMarks && plan.shaper == ShaperKind::Default) zeroMarkWidths(buffer, adjustOffsets);
+  if (plan.zeroMarks && !zeroEarly) zeroMarkWidths(buffer, adjustOffsets);
   if (buffer.hasDefaultIgnorables) {
     for (unsigned i = 0; i < len; i++) {
       if (buffer.info[i].isDefaultIgnorable()) {
@@ -186,14 +200,32 @@ bool shape(const Face& face, const Scale& scale, const Plan& plan, const uint32_
     buffer.info.push_back(g);
   }
 
-  if (plan.shaper != ShaperKind::Default) preprocessVowelConstraints(plan.script, buffer);
+  // The shaper's preprocess_text().
+  if (plan.shaper == ShaperKind::Indic || plan.shaper == ShaperKind::Use) {
+    preprocessVowelConstraints(plan.script, buffer);
+  } else if (plan.shaper == ShaperKind::Thai) {
+    thaiPreprocess(buffer);
+  }
+  if (!buffer.successful) return false;
   normalize(face, plan, buffer);
   if (!buffer.successful) return false;
 
-  if (plan.shaper == ShaperKind::Indic) {
-    indicSetupMasks(buffer);
-  } else if (plan.shaper == ShaperKind::Use) {
-    useSetupMasks(buffer);
+  switch (plan.shaper) {
+    case ShaperKind::Indic:
+      indicSetupMasks(buffer);
+      break;
+    case ShaperKind::Use:
+      useSetupMasks(buffer);
+      break;
+    case ShaperKind::Khmer:
+      khmerSetupMasks(buffer);
+      break;
+    case ShaperKind::Myanmar:
+      myanmarSetupMasks(buffer);
+      break;
+    case ShaperKind::Default:
+    case ShaperKind::Thai:
+      break;
   }
 
   // Map to glyphs and set their properties (hb_ot_layout_substitute_start).

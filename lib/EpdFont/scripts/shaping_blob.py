@@ -1,6 +1,6 @@
 """OpenType shaping data for complex scripts in .cpfont files.
 
-The firmware shapes complex-script runs (the Indic scripts in SCRIPTS) with
+The firmware shapes complex-script runs (the scripts in SCRIPTS) with
 lib/OtShaper at runtime. The shaper needs the font's layout tables, and the renderer needs a
 bitmap for every glyph those tables can produce — conjuncts, reph, below-base
 forms — most of which have no Unicode codepoint at all.
@@ -38,29 +38,33 @@ FLASH_SLOT_BYTES = 128 * 1024
 
 
 class Script(NamedTuple):
-    first: int  # first codepoint of the 128-codepoint Unicode block
-    ot_tags: tuple  # OpenType script tags: Indic v1 and v2 (Sinhala has one)
+    blocks: tuple  # the script's Unicode blocks, (first, last) inclusive
+    ot_tags: tuple  # OpenType script tags: Indic v1 and v2, Myanmar v1 and v2; the others have one
     probe: int  # letter KA: a font that maps it draws the script
 
     def unicodes(self):
-        return range(self.first, self.first + 0x80)
+        return [cp for first, last in self.blocks for cp in range(first, last + 1)]
 
 
 # Mirrors indic::SCRIPTS in lib/Utf8/IndicScripts.h.
 SCRIPTS = {
-    "devanagari": Script(0x0900, ("deva", "dev2"), 0x0915),
-    "bengali":    Script(0x0980, ("beng", "bng2"), 0x0995),
-    "gurmukhi":   Script(0x0A00, ("guru", "gur2"), 0x0A15),
-    "gujarati":   Script(0x0A80, ("gujr", "gjr2"), 0x0A95),
-    "oriya":      Script(0x0B00, ("orya", "ory2"), 0x0B15),
-    "tamil":      Script(0x0B80, ("taml", "tml2"), 0x0B95),
-    "telugu":     Script(0x0C00, ("telu", "tel2"), 0x0C15),
-    "kannada":    Script(0x0C80, ("knda", "knd2"), 0x0C95),
-    "malayalam":  Script(0x0D00, ("mlym", "mlm2"), 0x0D15),
-    "sinhala":    Script(0x0D80, ("sinh",), 0x0D9A),
+    "devanagari": Script(((0x0900, 0x097F),), ("deva", "dev2"), 0x0915),
+    "bengali":    Script(((0x0980, 0x09FF),), ("beng", "bng2"), 0x0995),
+    "gurmukhi":   Script(((0x0A00, 0x0A7F),), ("guru", "gur2"), 0x0A15),
+    "gujarati":   Script(((0x0A80, 0x0AFF),), ("gujr", "gjr2"), 0x0A95),
+    "oriya":      Script(((0x0B00, 0x0B7F),), ("orya", "ory2"), 0x0B15),
+    "tamil":      Script(((0x0B80, 0x0BFF),), ("taml", "tml2"), 0x0B95),
+    "telugu":     Script(((0x0C00, 0x0C7F),), ("telu", "tel2"), 0x0C15),
+    "kannada":    Script(((0x0C80, 0x0CFF),), ("knda", "knd2"), 0x0C95),
+    "malayalam":  Script(((0x0D00, 0x0D7F),), ("mlym", "mlm2"), 0x0D15),
+    "sinhala":    Script(((0x0D80, 0x0DFF),), ("sinh",), 0x0D9A),
+    "thai":       Script(((0x0E00, 0x0E7F),), ("thai",), 0x0E01),
+    "lao":        Script(((0x0E80, 0x0EFF),), ("lao ",), 0x0E81),
+    "myanmar":    Script(((0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F)), ("mymr", "mym2"), 0x1000),
+    "khmer":      Script(((0x1780, 0x17FF),), ("khmr",), 0x1780),
 }
 
-# Codepoints every Indic script shares (indic::isShared): dandas, ZWNJ/ZWJ
+# Codepoints every shaped script shares (indic::isShared): dandas, ZWNJ/ZWJ
 # (which steer conjunct formation) and the dotted circle the shaper inserts for
 # broken clusters. The Vedic stress signs U+0951-U+0954 are shared too, but
 # only Devanagari fonts need them and they come with its block; elsewhere
@@ -322,17 +326,20 @@ _FF_RANDOM, _FF_PER_SYLLABLE = 0x20, 0x40
 _LB_AUTO_ZWNJ, _LB_AUTO_ZWJ, _LB_RANDOM, _LB_PER_SYLLABLE = 0x01, 0x02, 0x04, 0x08
 
 # ot::ShaperKind and ot::Pause, in declaration order.
-_SHAPER_DEFAULT, _SHAPER_INDIC, _SHAPER_USE = 0, 1, 2
+_SHAPER_DEFAULT, _SHAPER_INDIC, _SHAPER_USE, _SHAPER_THAI, _SHAPER_KHMER, _SHAPER_MYANMAR = range(6)
 (_P_NONE, _P_INDIC_SETUP, _P_INDIC_INITIAL, _P_INDIC_FINAL, _P_USE_SETUP, _P_USE_CLEAR,
- _P_USE_RPHF, _P_USE_PREF, _P_USE_REORDER) = range(9)
+ _P_USE_RPHF, _P_USE_PREF, _P_USE_REORDER, _P_KHMER_SETUP, _P_KHMER_REORDER, _P_MYANMAR_SETUP,
+ _P_MYANMAR_REORDER) = range(13)
 
-# Mirrors SCRIPT_TAGS in lib/OtShaper/OtPlan.cpp (v3, v2, v1), in SCRIPTS order.
+# Mirrors SCRIPT_TAGS in lib/OtShaper/OtPlan.cpp (Indic v3, v2, v1; Myanmar
+# v2, v1), in SCRIPTS order.
 _PLAN_SCRIPT_TAGS = {
     "devanagari": ("dev3", "dev2", "deva"), "bengali": ("bng3", "bng2", "beng"),
     "gurmukhi": ("gur3", "gur2", "guru"), "gujarati": ("gjr3", "gjr2", "gujr"),
     "oriya": ("ory3", "ory2", "orya"), "tamil": ("tml3", "tml2", "taml"),
     "telugu": ("tel3", "tel2", "telu"), "kannada": ("knd3", "knd2", "knda"),
     "malayalam": ("mlm3", "mlm2", "mlym"), "sinhala": ("sinh",),
+    "thai": ("thai",), "lao": ("lao ",), "myanmar": ("mym2", "mymr"), "khmer": ("khmr",),
 }
 
 # ot::MASKED_FEATURE_TAGS and the would-substitute features, in order.
@@ -515,6 +522,29 @@ def _collect_features(b, shaper):
         for t, flags in (("init", _FF_MANUAL_JOINERS), ("pres", gm), ("abvs", gm), ("blws", gm), ("psts", gm),
                          ("haln", gm)):
             b.add(t, flags | _FF_PER_SYLLABLE)
+    elif shaper == _SHAPER_KHMER:
+        b.simple = False
+        b.pause(_GSUB, _P_KHMER_SETUP)
+        b.pause(_GSUB, _P_KHMER_REORDER)
+        for t in ("locl", "ccmp"):
+            b.enable(t, _FF_PER_SYLLABLE)
+        for t in ("pref", "blwf", "abvf", "pstf", "cfar"):
+            b.add(t, _FF_MANUAL_JOINERS | _FF_PER_SYLLABLE)
+        b.pause(_GSUB, _P_NONE)
+        for t in ("pres", "abvs", "blws", "psts"):
+            b.add(t, gm)
+    elif shaper == _SHAPER_MYANMAR:
+        b.simple = False
+        b.pause(_GSUB, _P_MYANMAR_SETUP)
+        for t in ("locl", "ccmp"):
+            b.enable(t, _FF_PER_SYLLABLE)
+        b.pause(_GSUB, _P_MYANMAR_REORDER)
+        for t in ("rphf", "pref", "blwf", "pstf"):
+            b.enable(t, _FF_MANUAL_ZWJ | _FF_PER_SYLLABLE)
+            b.pause(_GSUB, _P_NONE)
+        b.pause(_GSUB, _P_NONE)
+        for t in ("pres", "abvs", "blws", "psts"):
+            b.enable(t, _FF_MANUAL_ZWJ)
     elif shaper == _SHAPER_USE:
         b.simple = False
         b.pause(_GSUB, _P_USE_SETUP)
@@ -550,6 +580,25 @@ def _collect_features(b, shaper):
     if shaper == _SHAPER_INDIC:
         b.disable("liga")
         b.pause(_GSUB, _P_NONE)
+    elif shaper == _SHAPER_KHMER:
+        b.enable("clig")
+        b.disable("liga")
+
+
+def _choose_shaper(script, chosen):
+    """PlanBuilder::chooseShaper() in OtPlanBuild.cpp (hb_ot_shaper_categorize)."""
+    designed_for_default = chosen in (_tag("DFLT"), _tag("latn"))
+    if script in ("thai", "lao"):
+        return _SHAPER_THAI
+    if script == "khmer":
+        return _SHAPER_KHMER
+    if script == "myanmar":
+        return _SHAPER_DEFAULT if designed_for_default or chosen == _tag("mymr") else _SHAPER_MYANMAR
+    if designed_for_default:
+        return _SHAPER_DEFAULT
+    if script == "sinhala" or (chosen & 0xFF) == ord("3"):
+        return _SHAPER_USE
+    return _SHAPER_INDIC
 
 
 def _plan(layouts, script, language_tags):
@@ -562,12 +611,7 @@ def _plan(layouts, script, language_tags):
         required_tag = 0 if required == _NOT_FOUND else _feature_tag(layout, required)
         systems.append((chosen, lang_sys, required, required_tag))
     chosen = systems[_GSUB][0]
-    if chosen in (_tag("DFLT"), _tag("latn")):
-        shaper = _SHAPER_DEFAULT
-    elif script == "sinhala" or (chosen & 0xFF) == ord("3"):
-        shaper = _SHAPER_USE
-    else:
-        shaper = _SHAPER_INDIC
+    shaper = _choose_shaper(script, chosen)
 
     b = _FeatureBuilder()
     _collect_features(b, shaper)
@@ -674,7 +718,8 @@ def _plan(layouts, script, language_tags):
 
     body = struct.pack(">IB3xI", chosen, shaper, global_mask)
     body += b"".join(struct.pack(">I", one_mask(_tag(t))) for t in _MASKED_FEATURES)
-    body += bytes(gsub_stage(_tag(t)) for t in _WOULD_FEATURES) + b"\0\0\0"
+    cfar = one_mask(_tag("cfar"))
+    body += bytes(gsub_stage(_tag(t)) for t in _WOULD_FEATURES) + bytes([cfar.bit_length()]) + b"\0\0"
     for stages, lookups in tables:
         body += struct.pack(">HH", len(stages), len(lookups))
         body += b"".join(struct.pack(">HBx", last, pause) for last, pause in stages)

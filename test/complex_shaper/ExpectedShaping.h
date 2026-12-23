@@ -206,6 +206,75 @@ constexpr ExpectedShaping kSinhalaShaping[] = {
     {"\xE0\xB6\xBD\xE0\xB6\x82\xE0\xB6\x9A\xE0\xB7\x8F\xE0\xB7\x80", "", kSinhalaGlyphs5, 5},  // ලංකාව
 };
 
+constexpr ExpectedGlyph kThaiGlyphs0[] = {{66, 322, 0, 0}, {73, 217, 0, 0},  {94, 341, 0, 0}, {73, 217, 0, 0},
+                                          {75, 162, 0, 0}, {104, 325, 0, 0}, {119, 317, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs1[] = {{58, 327, 0, 0}, {54, 0, 0, 0}, {45, 0, -1, 0}, {73, 217, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs2[] = {{25, 320, 0, 0}, {54, 0, 0, 0}, {40, 0, -1, 0}, {73, 217, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs3[] = {{67, 323, 0, 0}, {42, 0, 0, 0}, {40, 0, -6, 1}, {58, 327, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs4[] = {{120, 485, 0, 0}, {81, 0, 0, 0}, {40, 0, 0, 0},  {67, 323, 0, 0},
+                                          {84, 0, 0, 0},    {39, 0, 0, 0}, {58, 327, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs5[] = {{69, 321, 0, 0}, {10, 329, 0, 0}, {90, 0, 0, 0}};
+constexpr ExpectedGlyph kThaiGlyphs6[] = {{113, 327, 0, 0}, {12, 288, 0, 0}, {93, 277, 0, 0}, {92, 384, 0, 0}};
+
+constexpr ExpectedShaping kThaiShaping[] = {
+    {"\xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2", "", kThaiGlyphs0,
+     7},                                                                        // ภาษาไทย
+    {"\xE0\xB8\x99\xE0\xB9\x89\xE0\xB8\xB3", "", kThaiGlyphs1, 4},              // น้ำ
+    {"\xE0\xB8\x81\xE0\xB9\x88\xE0\xB8\xB3", "", kThaiGlyphs2, 4},              // ก่ำ
+    {"\xE0\xB8\x9B\xE0\xB8\xB1\xE0\xB9\x88\xE0\xB8\x99", "", kThaiGlyphs3, 4},  // ปั่น
+    {"\xE0\xB8\x8D\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\x9B\xE0\xB8\xB8\xE0\xB9\x88\xE0\xB8\x99", "", kThaiGlyphs4,
+     7},                                                                        // ญี่ปุ่น
+    {"\xE0\xB8\xA4\xE0\xB8\x94\xE0\xB8\xB9", "", kThaiGlyphs5, 3},              // ฤดู
+    {"\xE0\xB9\x92\xE0\xB9\x95\xE0\xB9\x96\xE0\xB9\x97", "", kThaiGlyphs6, 4},  // ๒๕๖๗
+};
+
+constexpr ExpectedGlyph kKhmerGlyphs0[] = {{85, 154, 0, 0}, {3, 339, 0, 0}, {169, 0, 1, 1}, {31, 154, 0, 0}};
+constexpr ExpectedGlyph kKhmerGlyphs1[] = {{173, 153, 0, 0}, {36, 495, 0, 0}, {157, 0, 0, 1}, {62, 0, -1, 1}};
+constexpr ExpectedGlyph kKhmerGlyphs2[] = {{173, 153, 0, 0}, {2, 339, 0, 0}, {69, 0, 4, 1}, {29, 339, 0, 0}};
+constexpr ExpectedGlyph kKhmerGlyphs3[] = {
+    {2, 339, 0, 0}, {29, 339, 0, 0}, {166, 0, 0, 1}, {68, 0, -1, 10}, {203, 492, 0, 0}};
+constexpr ExpectedGlyph kKhmerGlyphs4[] = {{84, 154, 0, 0}, {36, 495, 0, 0}, {80, 154, 0, 0},
+                                           {33, 174, 0, 0}, {84, 154, 0, 0}, {240, 492, 0, 0}};
+constexpr ExpectedGlyph kKhmerGlyphs5[] = {{84, 154, 0, 0}, {237, 492, 0, 0}, {21, 339, 0, 0}, {60, 0, -1, 1}};
+
+constexpr ExpectedShaping kKhmerShaping[] = {
+    {"\xE1\x9E\x81\xE1\x9F\x92\xE1\x9E\x98\xE1\x9F\x82\xE1\x9E\x9A", "", kKhmerGlyphs0, 4},              // ខ្មែរ
+    {"\xE1\x9E\x9F\xE1\x9F\x92\xE1\x9E\x8F\xE1\x9F\x92\xE1\x9E\x9A\xE1\x9E\xB8", "", kKhmerGlyphs1, 4},  // ស្ត្រី
+    {"\xE1\x9E\x80\xE1\x9F\x92\xE1\x9E\x9A\xE1\x9E\xBB\xE1\x9E\x98", "", kKhmerGlyphs2, 4},              // ក្រុម
+    {"\xE1\x9E\x80\xE1\x9E\x98\xE1\x9F\x92\xE1\x9E\x96\xE1\x9E\xBB\xE1\x9E\x87\xE1\x9E\xB6", "", kKhmerGlyphs3,
+     5},                                                                                     // កម្ពុជា
+    {"\xE1\x9E\x9F\xE1\x9F\x80\xE1\x9E\x9C\xE1\x9E\x97\xE1\x9F\x85", "", kKhmerGlyphs4, 6},  // សៀវភៅ
+    {"\xE1\x9E\x96\xE1\x9F\x84\xE1\x9E\x92\xE1\x9E\xB7\xE1\x9F\x8D", "", kKhmerGlyphs5, 4},  // ពោធិ៍
+};
+
+constexpr ExpectedGlyph kMyanmarGlyphs0[] = {{45, 122, 0, 0}, {27, 361, 0, 0}, {22, 304, 0, 0},
+                                             {379, 0, 1, 0},  {27, 361, 0, 0}, {366, 243, 0, 0}};
+constexpr ExpectedGlyph kMyanmarGlyphs1[] = {{27, 361, 0, 0},  {4, 356, 0, 0},  {187, 0, 0, 0},  {30, 601, 0, 0},
+                                             {366, 243, 0, 0}, {23, 361, 0, 0}, {365, 143, 0, 0}};
+constexpr ExpectedGlyph kMyanmarGlyphs2[] = {{370, 330, 0, 0}, {2, 599, 0, 0},  {380, 137, 0, 0}, {377, 185, 0, 0},
+                                             {9, 365, 0, 0},   {358, 0, -1, 0}, {377, 185, 0, 0}};
+constexpr ExpectedGlyph kMyanmarGlyphs3[] = {{32, 601, 0, 0}, {3, 361, 0, 0},   {187, 0, -1, 0}, {380, 137, 0, 0},
+                                             {367, 0, 6, 0},  {208, 139, 0, 0}, {543, 0, 0, 0},  {6, 347, 0, 0},
+                                             {379, 0, 0, 0},  {377, 185, 0, 0}};
+constexpr ExpectedGlyph kMyanmarGlyphs4[] = {{24, 360, 0, 0},  {391, 0, -1, 0}, {375, 0, -1, 0}, {535, 72, 0, 0},
+                                             {197, 122, 0, 0}, {24, 360, 0, 0}, {367, 0, -1, 0}, {208, 139, 0, 0},
+                                             {543, 0, 0, 0},   {377, 185, 0, 0}};
+constexpr ExpectedGlyph kMyanmarGlyphs5[] = {{370, 330, 0, 0}, {45, 122, 0, 0}, {23, 361, 0, 0}, {366, 243, 0, 0}};
+
+constexpr ExpectedShaping kMyanmarShaping[] = {
+    {"\xE1\x80\x99\xE1\x80\xBC\xE1\x80\x94\xE1\x80\xBA\xE1\x80\x99\xE1\x80\xAC", "", kMyanmarGlyphs0, 6},  // မြန်မာ
+    {"\xE1\x80\x99\xE1\x80\x84\xE1\x80\xBA\xE1\x80\xB9\xE1\x80\x82\xE1\x80\x9C\xE1\x80\xAC\xE1\x80\x95\xE1\x80\xAB", "",
+     kMyanmarGlyphs1, 7},  // မင်္ဂလာပါ
+    {"\xE1\x80\x80\xE1\x80\xBB\xE1\x80\xB1\xE1\x80\xB8\xE1\x80\x87\xE1\x80\xB0\xE1\x80\xB8", "", kMyanmarGlyphs2,
+     7},  // ကျေးဇူး
+    {"\xE1\x80\x9E\xE1\x80\x84\xE1\x80\xBA\xE1\x80\xB9\xE1\x80\x81\xE1\x80\xBB\xE1\x80\xAD\xE1\x80\xAF\xE1\x80\x84\xE1"
+     "\x80\xBA\xE1\x80\xB8",
+     "", kMyanmarGlyphs3, 10},  // သင်္ချိုင်း
+    {"\xE1\x80\x96\xE1\x80\xBD\xE1\x80\xB6\xE1\x80\xB7\xE1\x80\x96\xE1\x80\xBC\xE1\x80\xAD\xE1\x80\xAF\xE1\x80\xB8", "",
+     kMyanmarGlyphs4, 10},                                                         // ဖွံ့ဖြိုး
+    {"\xE1\x80\x95\xE1\x80\xBC\xE1\x80\xB1\xE1\x80\xAC", "", kMyanmarGlyphs5, 4},  // ပြော
+};
+
 constexpr ShapingFixture kShapingFixtures[] = {
     {"Bengali", "NotoSansBengali-Regular.layout", kBengaliShaping,
      sizeof(kBengaliShaping) / sizeof(kBengaliShaping[0])},
@@ -214,4 +283,8 @@ constexpr ShapingFixture kShapingFixtures[] = {
     {"Tamil", "NotoSansTamil-Regular.layout", kTamilShaping, sizeof(kTamilShaping) / sizeof(kTamilShaping[0])},
     {"Sinhala", "NotoSansSinhala-Regular.layout", kSinhalaShaping,
      sizeof(kSinhalaShaping) / sizeof(kSinhalaShaping[0])},
+    {"Thai", "NotoSansThai-Regular.layout", kThaiShaping, sizeof(kThaiShaping) / sizeof(kThaiShaping[0])},
+    {"Khmer", "NotoSansKhmer-Regular.layout", kKhmerShaping, sizeof(kKhmerShaping) / sizeof(kKhmerShaping[0])},
+    {"Myanmar", "NotoSansMyanmar-Regular.layout", kMyanmarShaping,
+     sizeof(kMyanmarShaping) / sizeof(kMyanmarShaping[0])},
 };

@@ -4,6 +4,7 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <IndicScripts.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryManager.h>
@@ -19,6 +20,7 @@
 
 #include "Epub.h"
 #include "Epub/Page.h"
+#include "Epub/SoutheastAsianBreaks.h"
 #include "Epub/VisibleTextUtils.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
@@ -965,6 +967,79 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
   listItemBulletOnly = false;
 }
 
+void ChapterHtmlSlimParser::markBreakOpportunity() {
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+    nextWordContinues = true;
+  }
+  if (currentTextBlock) currentTextBlock->markBreakOpportunity();
+}
+
+namespace {
+// A word of a shaped script that fills the buffer is cut at most this many
+// bytes before its end: the tail moves to the next word.
+constexpr int MAX_CUT_TAIL = 64;
+bool isZeroWidthSpace(const XML_Char* s, const int available) {
+  return available >= 3 && static_cast<uint8_t>(s[0]) == 0xE2 && static_cast<uint8_t>(s[1]) == 0x80 &&
+         static_cast<uint8_t>(s[2]) == 0x8B;
+}
+}  // namespace
+
+void ChapterHtmlSlimParser::cutFullWord() {
+  const int safeLen = utf8SafeTruncateBuffer(partWordBuffer, partWordBufferIndex);
+  int cut = safeLen > 0 ? safeLen : partWordBufferIndex;
+  bool breakable = false;
+  // Each half of a word is shaped on its own, so shaped-script text is cut
+  // between clusters; in Thai, Lao, Myanmar and Khmer, at a break between
+  // syllables when one is near the end.
+  const std::string_view text(partWordBuffer, static_cast<size_t>(safeLen > 0 ? safeLen : 0));
+  bool shaped = false;
+  for (int i = 0; i + 2 < safeLen && !shaped; i++) {
+    shaped = ComplexShaper::startsComplexScript(reinterpret_cast<const unsigned char*>(partWordBuffer + i));
+  }
+  if (shaped) {
+    const auto lastBreak = static_cast<int>(SoutheastAsianBreaks::lastBreakByteOffset(text));
+    if (lastBreak > 0 && lastBreak >= safeLen - MAX_CUT_TAIL) {
+      cut = lastBreak;
+      breakable = true;
+    } else {
+      const auto* p = reinterpret_cast<const unsigned char*>(partWordBuffer);
+      const auto* const end = p + safeLen;
+      uint32_t prev = utf8NextCodepoint(&p);
+      int lastBoundary = 0;
+      while (p < end && *p) {  // utf8NextCodepoint does not advance past NUL
+        const int offset = static_cast<int>(p - reinterpret_cast<const unsigned char*>(partWordBuffer));
+        const uint32_t cur = utf8NextCodepoint(&p);
+        if (indic::syllableBreakAllowed(prev, cur)) lastBoundary = offset;
+        prev = cur;
+      }
+      if (lastBoundary >= safeLen - MAX_CUT_TAIL && lastBoundary > 0) cut = lastBoundary;
+    }
+  }
+  const int tail = partWordBufferIndex - cut;  // the search's tail plus an incomplete UTF-8 sequence
+  if (tail <= 0 || tail > MAX_CUT_TAIL + 3) {
+    flushPartWordBuffer();
+    nextWordContinues = true;
+    return;
+  }
+  uint32_t tailVisibleOffset = partWordVisibleOffset;
+  const auto* p = reinterpret_cast<const unsigned char*>(partWordBuffer);
+  const auto* const cutEnd = p + cut;
+  while (p < cutEnd && *p) {
+    utf8NextCodepoint(&p);
+    tailVisibleOffset++;
+  }
+  char saved[MAX_CUT_TAIL + 3];
+  memcpy(saved, partWordBuffer + cut, static_cast<size_t>(tail));
+  partWordBufferIndex = cut;
+  flushPartWordBuffer();
+  nextWordContinues = true;
+  if (breakable && currentTextBlock) currentTextBlock->markBreakOpportunity();
+  memcpy(partWordBuffer, saved, static_cast<size_t>(tail));
+  partWordBufferIndex = tail;
+  partWordVisibleOffset = tailVisibleOffset;
+}
+
 void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
   const bool hasText = currentTextBlock && !currentTextBlock->isEmpty();
   if (!hasText && currentPage && !currentPage->elements.empty()) {
@@ -1559,6 +1634,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   if (self->skipUntilDepth < self->depth) {
     self->depth += 1;
     return;
+  }
+
+  if (strcmp(name, "wbr") == 0) {
+    self->markBreakOpportunity();
   }
 
   if (strcmp(name, "p") == 0) {
@@ -2607,8 +2686,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     // Initial-letter capture: a drop-cap span takes all of its text; ::first-letter takes
     // leading punctuation plus the block's first letter.
     const bool capturingSpan = self->dropCap.spanDepth >= 0;
-    if (capturingSpan || (self->dropCap.firstLetterPending && !isWhitespace(s[i]) && self->partWordBufferIndex == 0 &&
-                          !self->insideFootnoteLink && self->currentTextBlock->isEmpty())) {
+    if ((capturingSpan || (self->dropCap.firstLetterPending && !isWhitespace(s[i]) && self->partWordBufferIndex == 0 &&
+                           !self->insideFootnoteLink && self->currentTextBlock->isEmpty())) &&
+        !isZeroWidthSpace(s + i, len - i)) {
       if (isWhitespace(s[i])) {
         // Several words: not an initial letter after all.
         if (self->dropCap.length > 0) self->cancelDropCapToWord();
@@ -2654,6 +2734,14 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->nextWordContinues = false;
       self->capitalizePending = true;
       // Skip the whitespace char
+      continue;
+    }
+
+    // U+200B ZERO WIDTH SPACE: a line may break here, without a space. Thai,
+    // Khmer and Burmese books often mark word boundaries with it.
+    if (isZeroWidthSpace(s + i, len - i)) {
+      self->markBreakOpportunity();
+      i += 2;  // Skip the remaining two bytes (0x80 0x8B)
       continue;
     }
 
@@ -2731,38 +2819,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
 
     // If we're about to run out of space, then cut the word off and start a new one.
     // For CJK text (no spaces), this is the primary word-breaking mechanism.
-    // We must avoid splitting multi-byte UTF-8 sequences across word boundaries,
-    // otherwise the trailing bytes become orphaned continuation bytes that the
-    // decoder can't interpret.
+    // The cut never splits a multi-byte UTF-8 sequence, nor a shaped syllable.
     if (self->partWordBufferIndex >= MAX_WORD_SIZE) {
-      int safeLen = utf8SafeTruncateBuffer(self->partWordBuffer, self->partWordBufferIndex);
-
-      if (safeLen < self->partWordBufferIndex && safeLen > 0) {
-        // Incomplete UTF-8 sequence at the end — save it before flushing
-        int overflow = self->partWordBufferIndex - safeLen;
-        uint32_t overflowVisibleOffset = self->partWordVisibleOffset;
-        const unsigned char* offsetPtr = reinterpret_cast<const unsigned char*>(self->partWordBuffer);
-        const unsigned char* const safeEnd = offsetPtr + safeLen;
-        while (offsetPtr < safeEnd) {
-          utf8NextCodepoint(&offsetPtr);
-          overflowVisibleOffset++;
-        }
-        char saved[4];
-        for (int j = 0; j < overflow; j++) {
-          saved[j] = self->partWordBuffer[safeLen + j];
-        }
-        self->partWordBufferIndex = safeLen;
-        self->flushPartWordBuffer();
-        self->nextWordContinues = true;
-        for (int j = 0; j < overflow; j++) {
-          self->partWordBuffer[j] = saved[j];
-        }
-        self->partWordBufferIndex = overflow;
-        self->partWordVisibleOffset = overflowVisibleOffset;
-      } else {
-        self->flushPartWordBuffer();
-        self->nextWordContinues = true;
-      }
+      self->cutFullWord();
     }
 
     if (self->partWordBufferIndex == 0) {

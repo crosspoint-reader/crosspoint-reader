@@ -200,6 +200,11 @@ class GfxRenderer {
     }
     ~ShapingMemoScope() {}
   };
+  inline static unsigned shapingMemoPauses = 0;
+  struct ShapingMemoPause {
+    ShapingMemoPause() { ++shapingMemoPauses; }
+    ~ShapingMemoPause() {}
+  };
 
  private:
   FontVariantProvider fontVariantProvider_;

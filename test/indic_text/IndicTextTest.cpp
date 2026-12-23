@@ -113,15 +113,27 @@ TEST(BengaliLineBreaks, NeverSplitASyllable) {
 TEST(IndicScripts, MapsEachBlockToItsScript) {
   EXPECT_EQ(indic::scriptOf('a'), nullptr);
   EXPECT_EQ(indic::scriptOf(0x08FF), nullptr);
-  EXPECT_EQ(indic::scriptOf(0x0E01), nullptr);  // Thai
   for (const indic::ScriptInfo& script : indic::SCRIPTS) {
-    EXPECT_EQ(indic::scriptOf(script.first), &script) << script.name;
-    EXPECT_EQ(indic::scriptOf(script.last()), &script) << script.name;
+    for (const indic::CodepointRange& block : script.blocks) {
+      if (block.last == 0) continue;
+      EXPECT_EQ(indic::scriptOf(block.first), &script) << script.name;
+      EXPECT_EQ(indic::scriptOf(block.last), &script) << script.name;
+      EXPECT_EQ(indic::scriptOf(block.first - 1) == &script, false) << script.name;
+      EXPECT_EQ(indic::scriptOf(block.last + 1) == &script, false) << script.name;
+    }
     EXPECT_EQ(indic::scriptOf(script.probe), &script) << script.name;
   }
   EXPECT_STREQ(indic::scriptOf(0x0915)->name, "Devanagari");
   EXPECT_STREQ(indic::scriptOf(0x0B95)->name, "Tamil");
   EXPECT_STREQ(indic::scriptOf(0x0D9A)->name, "Sinhala");
+  EXPECT_STREQ(indic::scriptOf(0x0E01)->name, "Thai");
+  EXPECT_STREQ(indic::scriptOf(0x0E81)->name, "Lao");
+  EXPECT_STREQ(indic::scriptOf(0x1000)->name, "Myanmar");
+  EXPECT_STREQ(indic::scriptOf(0xAA60)->name, "Myanmar");  // Extended-A
+  EXPECT_STREQ(indic::scriptOf(0x1780)->name, "Khmer");
+  for (const uint32_t cp : {0x0F00u, 0x0FFFu, 0x10A0u, 0x1800u, 0x19E0u, 0xA9DFu, 0xAA00u, 0xAA80u}) {
+    EXPECT_EQ(indic::scriptOf(cp), nullptr) << std::hex << cp;
+  }
 }
 
 TEST(IndicScripts, SharedCodepointsBelongToNoScript) {
@@ -132,15 +144,18 @@ TEST(IndicScripts, SharedCodepointsBelongToNoScript) {
   EXPECT_FALSE(indic::isShared(0x0966));  // Devanagari digit zero is Devanagari's own
 }
 
-TEST(IndicScripts, ByteScanFindsExactlyTheIndicBlocks) {
+TEST(IndicScripts, ByteScanFindsExactlyTheShapedBlocks) {
   EXPECT_FALSE(indic::containsIndic(nullptr));
   EXPECT_FALSE(indic::containsIndic("hello"));
-  EXPECT_FALSE(indic::containsIndic(cps({0x08FF}).c_str()));
-  EXPECT_FALSE(indic::containsIndic(cps({0x0E01}).c_str()));  // Thai
-  EXPECT_FALSE(indic::containsIndic(cps({0x4E00}).c_str()));
-  EXPECT_TRUE(indic::containsIndic(cps({0x0900}).c_str()));
   EXPECT_TRUE(indic::containsIndic(("a " + cps({0x0B95})).c_str()));
-  EXPECT_TRUE(indic::containsIndic(cps({0x0DFF}).c_str()));
+  // Every codepoint of the BMP: the byte scan agrees with the block table.
+  for (uint32_t cp = 0x80; cp <= 0xFFFF; cp++) {
+    if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+    const bool inBlock = std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
+                                     [cp](const indic::ScriptInfo& s) { return s.contains(cp); });
+    ASSERT_EQ(indic::containsIndic(cps({cp}).c_str()), inBlock) << std::hex << cp;
+    ASSERT_EQ(utf8ScanText(cps({cp}).c_str()).complexScript, inBlock) << std::hex << cp;
+  }
 }
 
 TEST(IndicScripts, ClassifiesSigns) {
@@ -156,6 +171,37 @@ TEST(IndicScripts, ClassifiesSigns) {
   EXPECT_FALSE(indic::isVirama(0x0DCF));
   EXPECT_TRUE(indic::isNukta(0x093C));
   EXPECT_FALSE(indic::isNukta(0x094D));
+  EXPECT_TRUE(indic::isDependentSign(0x0E48));   // Thai mai ek
+  EXPECT_TRUE(indic::isDependentSign(0x0ECE));   // Lao yamakkan (Unicode 15)
+  EXPECT_TRUE(indic::isDependentSign(0x1031));   // Myanmar e
+  EXPECT_TRUE(indic::isDependentSign(0x103A));   // Myanmar asat
+  EXPECT_TRUE(indic::isDependentSign(0x17D2));   // Khmer coeng
+  EXPECT_FALSE(indic::isDependentSign(0x0E33));  // Thai sara am is a letter
+  EXPECT_FALSE(indic::isDependentSign(0x1040));  // a Myanmar digit
+  EXPECT_TRUE(indic::isVirama(0x1039));          // Myanmar stacker
+  EXPECT_TRUE(indic::isVirama(0x17D2));          // Khmer coeng
+  EXPECT_FALSE(indic::isVirama(0x103A));         // Myanmar asat ends a syllable
+  EXPECT_FALSE(indic::isVirama(0x0E3A));         // Thai phinthu
+}
+
+TEST(SoutheastAsianLineBreaks, NeverSplitACluster) {
+  // Thai: before a mark, after a leading vowel, before a closing vowel.
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x0E01, 0x0E34));  // ก + ิ
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x0E40, 0x0E01));  // เ + ก
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x0E14, 0x0E33));  // ด + ำ: the shaper moves ำ's nikhahit
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x0E01, 0x0E32));  // ก + า
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x0E81, 0x0EB2));  // Lao ກ + າ
+  EXPECT_TRUE(indic::syllableBreakAllowed(0x0E32, 0x0E01));   // า | ก
+  EXPECT_TRUE(indic::syllableBreakAllowed(0x0E01, 0x0E40));   // ก | เ
+  // Myanmar: a stacked consonant, a medial, asat.
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x1039, 0x1000));
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x1000, 0x103B));
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x1014, 0x103A));
+  EXPECT_TRUE(indic::syllableBreakAllowed(0x103A, 0x1000));
+  // Khmer: coeng and the consonant it subscripts.
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x1780, 0x17D2));
+  EXPECT_FALSE(indic::syllableBreakAllowed(0x17D2, 0x1798));
+  EXPECT_TRUE(indic::syllableBreakAllowed(0x17B6, 0x1780));
 }
 
 namespace {
@@ -213,6 +259,25 @@ TEST(IndicReorder, LeavesScriptsWithoutPreBaseVowelsAlone) {
   std::string out;
   EXPECT_FALSE(indicReorderForDisplay(cps({0x0C15, 0x0C3F}).c_str(), out));  // Telugu కి
   EXPECT_FALSE(indicReorderForDisplay(cps({0x0C95, 0x0CC6}).c_str(), out));  // Kannada ಕೆ
+  // Thai and Lao store text in visual order.
+  EXPECT_FALSE(indicReorderForDisplay(cps({0x0E40, 0x0E01, 0x0E48}).c_str(), out));  // เก่
+  EXPECT_FALSE(indicReorderForDisplay(cps({0x0EC0, 0x0E81}).c_str(), out));          // ເກ
+}
+
+TEST(IndicReorder, MyanmarDrawsMedialRaAndEBeforeTheConsonant) {
+  constexpr uint32_t KA = 0x1000, MA = 0x1019, E = 0x1031, MEDIAL_RA = 0x103C, AA = 0x102C, ASAT = 0x103A,
+                     STACKER = 0x1039, NA = 0x1014;
+  EXPECT_EQ(reorder(cps({KA, E})), cps({E, KA}));                                // ကေ
+  EXPECT_EQ(reorder(cps({MA, MEDIAL_RA, E, AA})), cps({E, MEDIAL_RA, MA, AA}));  // မြော: E, then medial Ra
+  EXPECT_EQ(reorder(cps({MA, STACKER, MA, E})), cps({E, MA, STACKER, MA}));      // a stacked cluster
+  EXPECT_EQ(reorder(cps({KA, NA, ASAT})), cps({KA, NA, ASAT}));                  // no pre-base sign
+}
+
+TEST(IndicReorder, KhmerDrawsTheLeftVowelBeforeTheCluster) {
+  constexpr uint32_t KHA = 0x1781, COENG = 0x17D2, MO = 0x1798, AE = 0x17C2, RO = 0x179A, OO = 0x17C4, E = 0x17C1,
+                     AA = 0x17B6;
+  EXPECT_EQ(reorder(cps({KHA, COENG, MO, AE, RO})), cps({AE, KHA, COENG, MO, RO}));  // ខ្មែរ
+  EXPECT_EQ(reorder(cps({KHA, OO})), cps({E, KHA, AA}));                             // ខោ splits around the base
 }
 
 TEST(IndicReorder, ReordersEachScriptInMixedText) {
@@ -250,6 +315,11 @@ TEST(TextScan, ClassifiesOrdinaryAndMixedText) {
   EXPECT_FALSE(hebrew.complexScript);
   EXPECT_FALSE(hebrew.tokenPlanes);
 
+  for (const char* text : {"ภาษาไทย", "ພາສາລາວ", "မြန်မာ", "ខ្មែរ"}) {
+    const auto sea = utf8ScanText(text);
+    EXPECT_FALSE(sea.rtl);
+    EXPECT_TRUE(sea.complexScript) << text;
+  }
   for (const char* text : {"שָׁלוֹם कि", "कि שָׁלוֹם"}) {
     const auto mixed = utf8ScanText(text);
     EXPECT_TRUE(mixed.rtl);

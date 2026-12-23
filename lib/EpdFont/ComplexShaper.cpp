@@ -225,6 +225,7 @@ uint8_t* gMemoArena = nullptr;
 uint32_t gMemoBytes = 0;
 uint32_t gMemoArenaCapacity = 0;
 uint16_t gMemoDepth = 0;
+uint16_t gMemoPaused = 0;
 
 // A shaped run, or with `failed` a text recorded as failing to shape.
 const CacheSlot* memoFind(const ComplexShaper* owner, const uint32_t scale, const uint32_t hash, const char* run,
@@ -242,7 +243,7 @@ const CacheSlot* memoFind(const ComplexShaper* owner, const uint32_t scale, cons
 void memoStore(const ComplexShaper* owner, const uint32_t scale, const uint32_t hash, const char* run,
                const size_t length, const char* shaped, const size_t shapedLength) {
   const size_t need = length + shapedLength;
-  if (gMemoDepth == 0 || length > UINT16_MAX || shapedLength > UINT16_MAX) return;
+  if (gMemoDepth == 0 || gMemoPaused != 0 || length > UINT16_MAX || shapedLength > UINT16_MAX) return;
   if (gMemoCount == kMemoMaxEntries || gMemoBytes + need > kMemoMaxBytes) return;
   if (gMemoCount == gMemoCapacity) {
     const uint32_t capacity = gMemoCapacity ? gMemoCapacity * 2 : 64;
@@ -506,6 +507,8 @@ bool filtersFit(const size_t bytes) {
   return kPlanReserve == 0 ||
          (ESP.getFreeHeap() >= bytes + kPlanReserve + bytes / 4 && ESP.getMaxAllocHeap() >= bytes + bytes / 4);
 }
+
+static_assert(indic::SCRIPT_COUNT == static_cast<size_t>(ot::Script::Khmer) + 1, "ot::Script follows indic::SCRIPTS");
 
 const ot::Plan* planFor(SharedFace* shared, const indic::ScriptInfo& script) {
   ot::Plan*& plan = shared->plans[indic::indexOf(script)];
@@ -773,12 +776,21 @@ bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const 
         if ((next < count ? nextBreak(next) : next) - from > limit) break;
         end = next;
       }
-      // Context per attempt, before and after: 2 = the syllable, 1 = one codepoint.
+      // Context per attempt, before and after: 2 = the syllable, 1 = one
+      // codepoint. Myanmar fonts look back across a whole syllable (spacing
+      // before medial Ra), where one stray mark as context shapes differently
+      // from the same mark in its syllable, so Myanmar keeps the syllable
+      // before longer. Other scripts need the codepoint after more (Bengali).
       static constexpr uint8_t CONTEXT[][2] = {{2, 2}, {1, 1}, {1, 0}, {0, 1}, {0, 0}};
+      static constexpr uint8_t MYANMAR_CONTEXT[][2] = {{2, 2}, {2, 1}, {2, 0}, {1, 1}, {1, 0}, {0, 1}, {0, 0}};
+      const bool myanmar = indic::indexOf(script) == indic::MYANMAR;
+      const auto* levels = myanmar ? MYANMAR_CONTEXT : CONTEXT;
+      const unsigned levelCount =
+          myanmar ? sizeof(MYANMAR_CONTEXT) / sizeof(MYANMAR_CONTEXT[0]) : sizeof(CONTEXT) / sizeof(CONTEXT[0]);
       bool shaped = false;
-      for (unsigned level = 0; level < sizeof(CONTEXT) / sizeof(CONTEXT[0]) && !shaped; level++) {
-        const uint8_t wantBefore = begin == 0 ? 0 : CONTEXT[level][0];
-        const uint8_t wantAfter = end == count ? 0 : CONTEXT[level][1];
+      for (unsigned level = 0; level < levelCount && !shaped; level++) {
+        const uint8_t wantBefore = begin == 0 ? 0 : levels[level][0];
+        const uint8_t wantAfter = end == count ? 0 : levels[level][1];
         const unsigned before = wantBefore == 2 ? begin - from : wantBefore;
         const unsigned after = wantAfter == 2 ? nextBreak(end) - end : wantAfter;
         const ot::RunContext context{before, after, wantBefore == 1 || wantAfter == 1};
@@ -926,4 +938,14 @@ void ComplexShaper::endMemo() {
   std::lock_guard<std::recursive_mutex> lock(shaperMutex());
   if (gMemoDepth == 0 || --gMemoDepth != 0) return;
   memoFree();
+}
+
+void ComplexShaper::pauseMemo() {
+  std::lock_guard<std::recursive_mutex> lock(shaperMutex());
+  gMemoPaused++;
+}
+
+void ComplexShaper::resumeMemo() {
+  std::lock_guard<std::recursive_mutex> lock(shaperMutex());
+  if (gMemoPaused != 0) gMemoPaused--;
 }

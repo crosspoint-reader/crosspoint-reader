@@ -55,6 +55,10 @@ scriptGroups:
   - {tag: kannada, label: Kannada}
   - {tag: malayalam, label: Malayalam}
   - {tag: sinhala, label: Sinhala}
+  - {tag: thai, label: Thai}
+  - {tag: lao, label: Lao}
+  - {tag: myanmar, label: Myanmar}
+  - {tag: khmer, label: Khmer}
   - {tag: georgian, label: Georgian}
   - {tag: armenian, label: Armenian}
   - {tag: ethiopic, label: Ethiopic}
@@ -582,6 +586,80 @@ families:
     styles:
       regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifSinhala/hinted/ttf/NotoSerifSinhala-Regular.ttf"}
       bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifSinhala/hinted/ttf/NotoSerifSinhala-Bold.ttf"}
+
+  # ── Southeast Asian ────────────────────────────────────────────────────
+
+  - name: NotoSansThai
+    description: "Thai sans-serif with shaping (Thai, Latin)"
+    scripts: [thai, latin]
+    intervals: thai,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Bold.ttf"}
+
+  - name: NotoSerifThai
+    description: "Thai serif for long-form reading, with shaping (Thai, Latin)"
+    scripts: [thai, latin]
+    intervals: thai,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifThai/hinted/ttf/NotoSerifThai-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifThai/hinted/ttf/NotoSerifThai-Bold.ttf"}
+
+  - name: NotoSansLao
+    description: "Lao sans-serif with shaping (Lao, Latin)"
+    scripts: [lao, latin]
+    intervals: lao,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansLao/hinted/ttf/NotoSansLao-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansLao/hinted/ttf/NotoSansLao-Bold.ttf"}
+
+  - name: NotoSerifLao
+    description: "Lao serif for long-form reading, with shaping (Lao, Latin)"
+    scripts: [lao, latin]
+    intervals: lao,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifLao/hinted/ttf/NotoSerifLao-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifLao/hinted/ttf/NotoSerifLao-Bold.ttf"}
+
+  - name: NotoSansMyanmar
+    description: "Myanmar sans-serif with shaping (Burmese, Shan, Mon, Karen, Latin)"
+    scripts: [myanmar, latin]
+    intervals: myanmar,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansMyanmar/hinted/ttf/NotoSansMyanmar-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansMyanmar/hinted/ttf/NotoSansMyanmar-Bold.ttf"}
+
+  - name: NotoSerifMyanmar
+    description: "Myanmar serif for long-form reading, with shaping (Burmese, Shan, Mon, Karen, Latin)"
+    scripts: [myanmar, latin]
+    intervals: myanmar,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifMyanmar/hinted/ttf/NotoSerifMyanmar-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifMyanmar/hinted/ttf/NotoSerifMyanmar-Bold.ttf"}
+
+  - name: NotoSansKhmer
+    description: "Khmer sans-serif with shaping (Khmer, Latin)"
+    scripts: [khmer, latin]
+    intervals: khmer,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansKhmer/hinted/ttf/NotoSansKhmer-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansKhmer/hinted/ttf/NotoSansKhmer-Bold.ttf"}
+
+  - name: NotoSerifKhmer
+    description: "Khmer serif for long-form reading, with shaping (Khmer, Latin)"
+    scripts: [khmer, latin]
+    intervals: khmer,latin-ext,punctuation
+    sizes: [8, 10, 12, 14, 16, 18]
+    styles:
+      regular: {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifKhmer/hinted/ttf/NotoSerifKhmer-Regular.ttf"}
+      bold:    {url: "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSerifKhmer/hinted/ttf/NotoSerifKhmer-Bold.ttf"}
 
   # ── Korean ─────────────────────────────────────────────────────────────
 

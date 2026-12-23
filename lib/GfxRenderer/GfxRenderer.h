@@ -417,6 +417,16 @@ class GfxRenderer {
     ShapingMemoScope& operator=(const ShapingMemoScope&) = delete;
   };
 
+  // While one of these is alive, measurements are not added to the memo
+  // (ComplexShaper::pauseMemo): for trial measurements layout discards.
+  class ShapingMemoPause {
+   public:
+    ShapingMemoPause();
+    ~ShapingMemoPause();
+    ShapingMemoPause(const ShapingMemoPause&) = delete;
+    ShapingMemoPause& operator=(const ShapingMemoPause&) = delete;
+  };
+
  private:
   // drawText and getTextAdvanceX once `text` is the visual stream (bidi
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.

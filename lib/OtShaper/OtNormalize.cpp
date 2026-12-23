@@ -103,7 +103,9 @@ constexpr uint16_t VOWEL_CONSTRAINTS[][2] = {
     {0x0D91, 0x0DDE},
 };
 
+// The Indic scripts' blocks lie in ot::Script order from U+0900.
 bool inScriptBlock(const uint32_t cp, const Script script) {
+  if (script > Script::Sinhala) return false;
   const uint32_t first = 0x0900 + 0x80 * static_cast<uint32_t>(script);
   return cp >= first && cp < first + 0x80;
 }
@@ -118,8 +120,9 @@ bool pushScratch(Buffer& buffer, const GlyphInfo& g) {
   return true;
 }
 
-// The normalizer, with the Indic and USE shapers' decompose/compose
-// overrides (decompose_indic, compose_indic, compose_use).
+// The normalizer, with the Indic, Khmer and USE shapers' decompose/compose
+// overrides (decompose_indic, decompose_khmer, compose_indic, compose_khmer,
+// compose_use).
 class Normalizer {
  public:
   Normalizer(const Face& face, const Plan& plan, Buffer& buffer) : face_(face), plan_(plan), buffer_(buffer) {}
@@ -127,9 +130,10 @@ class Normalizer {
   void run() {
     const unsigned count = buffer_.len();
     if (!count) return;
-    // The Indic shapers decompose everything (COMPOSED_DIACRITICS_NO_SHORT_
-    // CIRCUIT); the default shaper keeps characters the font maps.
-    const bool mightShortCircuit = plan_.shaper == ShaperKind::Default;
+    // The Indic, Khmer, Myanmar and USE shapers decompose everything
+    // (COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT); the default and Thai shapers
+    // keep characters the font maps.
+    const bool mightShortCircuit = plan_.shaper == ShaperKind::Default || plan_.shaper == ShaperKind::Thai;
     const bool allSimple = decomposeAll(count, mightShortCircuit);
     if (!buffer_.successful || allSimple) return;
     reorderMarks();
@@ -143,6 +147,14 @@ class Normalizer {
     if (plan_.shaper == ShaperKind::Indic && (ab == 0x0931 || ab == 0x09DC || ab == 0x09DD || ab == 0x0B94)) {
       return false;
     }
+    // decompose_khmer(): split vowels without a Unicode decomposition become
+    // the left part E plus the vowel itself.
+    if (plan_.shaper == ShaperKind::Khmer &&
+        (ab == 0x17BE || ab == 0x17BF || ab == 0x17C0 || ab == 0x17C4 || ab == 0x17C5)) {
+      *a = 0x17C1;
+      *b = ab;
+      return true;
+    }
     for (const auto& d : ucd::DECOMPOSITIONS) {
       if (d.ab == ab) {
         *a = d.a;
@@ -155,7 +167,10 @@ class Normalizer {
 
   bool compose1(const uint32_t a, const uint32_t b, uint32_t* ab) const {
     // Split matras stay split: nothing composes onto a mark.
-    if (plan_.shaper != ShaperKind::Default && gc::isMark(charData(a).genCat)) return false;
+    if ((plan_.shaper == ShaperKind::Indic || plan_.shaper == ShaperKind::Use || plan_.shaper == ShaperKind::Khmer) &&
+        gc::isMark(charData(a).genCat)) {
+      return false;
+    }
     // Bengali YYA is a composition exclusion the Indic shaper composes anyway.
     if (plan_.shaper == ShaperKind::Indic && a == 0x09AF && b == 0x09BC) {
       *ab = 0x09DF;
@@ -298,9 +313,17 @@ class Normalizer {
 }  // namespace
 
 CharData charData(const uint32_t cp) {
+  const ucd::Range* range = nullptr;
+  for (const ucd::Range& r : ucd::RANGES) {
+    if (cp < r.first) break;
+    if (cp <= r.last) {
+      range = &r;
+      break;
+    }
+  }
   uint32_t packed;
-  if (cp >= ucd::FIRST && cp <= ucd::LAST) {
-    packed = ucd::PROPS[ucd::PROPS_INDEX[cp - ucd::FIRST]];
+  if (range != nullptr) {
+    packed = ucd::PROPS[ucd::PROPS_INDEX[range->start + (cp - range->first)]];
   } else if (cp == 0x200C) {
     packed = ucd::ZWNJ_PROPS;
   } else if (cp == 0x200D) {

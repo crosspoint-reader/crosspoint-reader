@@ -67,8 +67,8 @@ int main(int argc, char** argv) {
   scale.set(std::atoi(argv[2]), static_cast<unsigned>(std::atoi(argv[3])), face.upem());
   const uint32_t* languages = ot::languageTagsFor(argv[4][0] == '-' ? "" : argv[4]);
 
-  ot::Plan plans[10];
-  bool built[10] = {};
+  ot::Plan plans[indic::SCRIPT_COUNT];
+  bool built[indic::SCRIPT_COUNT] = {};
   ot::Buffer buffer;
   std::string line;
   while (std::getline(std::cin, line)) {
@@ -84,7 +84,10 @@ int main(int argc, char** argv) {
     const auto si = static_cast<size_t>(script);
     if (!built[si]) {
       // .cpfont layout fonts carry compiled plans; TTF/OTF files are planned here.
-      if (!plans[si].load(face, script, languages)) plans[si].build(face, script, languages);
+      const bool loaded = plans[si].load(face, script, languages);
+      if (!loaded) plans[si].build(face, script, languages);
+      fprintf(stderr, "%s plan: %s, shaper %u\n", indic::SCRIPTS[si].name, loaded ? "compiled (CPpl)" : "built",
+              static_cast<unsigned>(plans[si].shaper));
       built[si] = true;
     }
     if (!ot::shape(face, scale, plans[si], cps.data(), static_cast<unsigned>(cps.size()), buffer)) {

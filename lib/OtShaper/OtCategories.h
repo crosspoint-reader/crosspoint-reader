@@ -3,8 +3,8 @@
 #include <cstdint>
 
 // Character categories, visual positions, syllable types and per-script
-// settings of the Indic shaper and the Universal Shaping Engine, with
-// HarfBuzz's names and values (hb-ot-shaper-indic*.hh, hb-ot-shaper-use*.hh),
+// settings of the Indic, Khmer and Myanmar shapers and the Universal Shaping
+// Engine, with HarfBuzz's names and values (hb-ot-shaper-*.hh, *-machine.rl),
 // which OtUnicodeData.h and OtSyllableMachines.h are generated with. The
 // category names keep HarfBuzz's mixed case (MPst, Repha, ...) so they read
 // the same as the grammars they come from.
@@ -28,6 +28,32 @@ constexpr uint8_t START = 0, RA_TO_BECOME_REPH = 1, PRE_M = 2, PRE_C = 3, BASE_C
 // Indic syllable types (indic_syllable_type_t).
 namespace isyl {
 constexpr uint8_t CONSONANT = 0, VOWEL = 1, STANDALONE = 2, SYMBOL = 3, BROKEN = 4, NON_INDIC = 5;
+}
+
+// Khmer character categories (khmer_syllable_machine_ex_*). The Khmer
+// shaper reads them from the Indic category field.
+namespace kcat {
+constexpr uint8_t C = 1, V = 2, H = 4, ZWNJ = 5, ZWJ = 6, PLACEHOLDER = 10, DOTTEDCIRCLE = 11, Ra = 15, VAbv = 20,
+                  VBlw = 21, VPre = 22, VPst = 23, Robatic = 25, Xgroup = 26, Ygroup = 27;
+}
+
+// Khmer syllable types (khmer_syllable_type_t).
+namespace ksyl {
+constexpr uint8_t CONSONANT = 0, BROKEN = 1, NON_KHMER = 2;
+}
+
+// Myanmar character categories (myanmar_syllable_machine_ex_*), also read
+// from the Indic category field. HarfBuzz calls medial Ra "MR", a macro (an
+// Xtensa special register) in the ESP32-S3 headers.
+namespace mcat {
+constexpr uint8_t C = 1, IV = 2, DB = 3, H = 4, ZWNJ = 5, ZWJ = 6, SM = 8, A = 9, GB = 10, DOTTEDCIRCLE = 11, Ra = 15,
+                  CS = 18, VAbv = 20, VBlw = 21, VPre = 22, VPst = 23, As = 32, MH = 35, MedialRa = 36, MW = 37,
+                  MY = 38, PT = 39, VS = 40, ML = 41, SMPst = 57;
+}
+
+// Myanmar syllable types (myanmar_syllable_type_t).
+namespace msyl {
+constexpr uint8_t CONSONANT = 0, BROKEN = 1, NON_MYANMAR = 2;
 }
 
 // USE categories (use_syllable_machine_ex_*).

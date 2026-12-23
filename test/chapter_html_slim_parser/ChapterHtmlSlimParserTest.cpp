@@ -25,6 +25,7 @@
 
 #define class struct
 #define private public
+#include "Epub/SoutheastAsianBreaks.h"
 #include "Epub/parsers/ChapterHtmlSlimParser.h"
 #undef private
 #undef class
@@ -2932,6 +2933,110 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
     const bool indic = std::strstr(word, "कि") != nullptr;
     EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
   }
+}
+
+// Thai, Lao, Myanmar and Khmer write words without spaces: a phrase stays one
+// token, shaped whole, and splits between syllables only where a line ends,
+// with no hyphen, whether or not hyphenation is on.
+TEST(SoutheastAsianLayout, PhraseSplitsBetweenSyllablesAtLineEnd) {
+  GfxRenderer renderer;
+  for (const bool hyphenation : {false, true}) {
+    BlockStyle style;
+    style.alignment = CssTextAlign::Left;
+    style.textIndentDefined = true;
+    ParsedText text(hyphenation, false, style, 0);
+    // ภา|ษา|ไทย three times: 21 codepoints of 8 px.
+    text.addWord("ภาษาไทยภาษาไทยภาษาไทย", EpdFontFamily::REGULAR);
+    std::vector<std::string> lines;
+    text.layoutAndExtractLines(
+        renderer, 0, 100,
+        [&](std::unique_ptr<TextBlock> line, auto) {
+          std::string joined;
+          for (uint16_t i = 0; i < line->wordCount(); i++) joined += line->wordText(i);
+          lines.push_back(joined);
+        },
+        true);
+    // The widest syllable prefix within 100 px: 11 codepoints, 88 px (a
+    // cluster break would fit 12).
+    ASSERT_EQ(lines.size(), 2u) << hyphenation;
+    EXPECT_EQ(lines[0], "ภาษาไทยภาษา") << hyphenation;
+    EXPECT_EQ(lines[1], "ไทยภาษาไทย") << hyphenation;
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, ZeroWidthSpaceSeparatesWordsWithoutASpace) {
+  open("body", nullptr);
+  open("p", nullptr);
+  text("ខ្មែរ\xE2\x80\x8Bភាសា");  // Khmer words marked with U+200B
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 1u);
+  const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  EXPECT_STREQ(block.wordText(0), "ខ្មែរ");
+  EXPECT_STREQ(block.wordText(1), "ភាសា");
+  EXPECT_EQ(block.wordXpos(1), block.wordXpos(0) + 5 * 8);                      // drawn with no space between
+  EXPECT_EQ(block.wordSourceRange(1).start, block.wordSourceRange(0).end + 1);  // the U+200B
+}
+
+TEST_F(ChapterBlockDecorationTest, WbrSeparatesWordsWithoutASpace) {
+  open("body", nullptr);
+  open("p", nullptr);
+  text("ภาษา");
+  open("wbr", nullptr);
+  close("wbr");
+  text("ไทย");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 1u);
+  const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  EXPECT_STREQ(block.wordText(0), "ภาษา");
+  EXPECT_STREQ(block.wordText(1), "ไทย");
+  EXPECT_EQ(block.wordXpos(1), block.wordXpos(0) + 4 * 8);
+  EXPECT_EQ(block.wordSourceRange(1).start, block.wordSourceRange(0).end);
+}
+
+// A phrase longer than the parser's word buffer is cut between syllables,
+// so neither half shapes a split cluster.
+TEST_F(ChapterBlockDecorationTest, LongThaiPhraseIsCutBetweenSyllables) {
+  std::string phrase;
+  for (int i = 0; i < 12; i++) phrase += "ภาษาไทย";  // 84 codepoints, 252 bytes
+  open("body", nullptr);
+  open("p", nullptr);
+  text(phrase);
+  close("p");
+  std::string joined;
+  std::vector<size_t> cuts;
+  uint32_t expectedStart = 0;
+  for (const auto* element : elementsWithTag(TAG_PageLine)) {
+    const auto& block = *static_cast<const PageLine*>(element)->getBlock();
+    for (uint16_t i = 0; i < block.wordCount(); i++) {
+      if (!joined.empty()) cuts.push_back(joined.size());
+      joined += block.wordText(i);
+      EXPECT_EQ(block.wordSourceRange(i).start, expectedStart);
+      expectedStart = block.wordSourceRange(i).end;
+    }
+  }
+  EXPECT_EQ(joined, phrase);
+  const auto breaks = SoutheastAsianBreaks::breakByteOffsets(phrase);
+  ASSERT_FALSE(cuts.empty());
+  for (const size_t cut : cuts) {
+    EXPECT_TRUE(std::binary_search(breaks.begin(), breaks.end(), cut)) << cut;
+  }
+}
+
+// A NUL byte in a long shaped word must not stall the cut (expat never sends one, but the
+// cut must not rely on that).
+TEST_F(ChapterBlockDecorationTest, LongShapedWordWithNulIsCut) {
+  std::string word;
+  for (int i = 0; i < 30; i++) word += "\u0915";  // Devanagari KA, 3 bytes
+  word += '\0';
+  for (int i = 0; i < 60; i++) word += "\u0915";
+  open("p", nullptr);  // outside <body>: skips the visible-offset count, which also stalls on NUL
+  text(word);
+  close("p");
+  EXPECT_FALSE(elementsWithTag(TAG_PageLine).empty());
 }
 
 TEST_F(ChapterHtmlSlimParserTest, SpanFootnoteTargetsResolveToTheirPage) {

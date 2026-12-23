@@ -14,9 +14,11 @@
 // Mirrors HarfBuzz's hb_ot_map_builder_t / hb_ot_shape_plan_t.
 namespace ot {
 
-enum class ShaperKind : uint8_t { Default, Indic, Use };
+// Stored in compiled plans (docs/file-formats.md, CPpl): append only.
+enum class ShaperKind : uint8_t { Default, Indic, Use, Thai, Khmer, Myanmar };
 
-// Work done between GSUB stages (HarfBuzz pause callbacks).
+// Work done between GSUB stages (HarfBuzz pause callbacks). Stored in
+// compiled plans: append only.
 enum class Pause : uint8_t {
   None,
   IndicSetupSyllables,
@@ -27,9 +29,14 @@ enum class Pause : uint8_t {
   UseRecordRphf,
   UseRecordPref,
   UseReorder,
+  KhmerSetupSyllables,
+  KhmerReorder,
+  MyanmarSetupSyllables,
+  MyanmarReorder,
 };
 
-// Indic scripts shaped here, in Unicode block order from U+0900.
+// Scripts shaped here, in the order of indic::SCRIPTS (lib/Utf8/IndicScripts.h).
+// Stored in compiled plans: append only.
 enum class Script : uint8_t {
   Devanagari,
   Bengali,
@@ -40,7 +47,11 @@ enum class Script : uint8_t {
   Telugu,
   Kannada,
   Malayalam,
-  Sinhala
+  Sinhala,
+  Thai,
+  Lao,
+  Myanmar,
+  Khmer
 };
 
 // Most lookups a plan takes per table; fonts with more are not shaped.
@@ -113,7 +124,7 @@ class Plan {
   bool zeroMarks = false;             // shaper zeroes mark advances
   bool adjustMarkPositioningWhenZeroing = false;
 
-  // Indic shaper.
+  // Indic shaper. The Khmer shaper uses indicMasks too (pref, blwf, abvf, pstf).
   const IndicConfig* indicConfig = nullptr;
   bool isOldSpec = false;  // the font uses v1 script tags (deva, beng, ...)
   enum IndicMask { RPHF, PREF, BLWF, ABVF, HALF, PSTF, INIT, INDIC_MASK_COUNT };
@@ -128,6 +139,9 @@ class Plan {
   // Universal Shaping Engine.
   uint32_t useRphfMask = 0;
   uint32_t useTopographicalMasks[4] = {};  // isol, init, medi, fina
+
+  // Khmer shaper: 'cfar', which the glyphs after a Coeng Ro take.
+  uint32_t khmerCfarMask = 0;
 
  private:
   friend class PlanBuilder;
@@ -168,5 +182,8 @@ struct LanguageSystem {
   uint32_t key = 0;
 };
 LanguageSystem selectLanguageSystem(const Table& layout, Script script, const uint32_t* languageTags);
+
+// Whether the planner can choose `shaper` for `script` (hb_ot_shaper_categorize).
+bool shaperAllowed(Script script, ShaperKind shaper);
 
 }  // namespace ot

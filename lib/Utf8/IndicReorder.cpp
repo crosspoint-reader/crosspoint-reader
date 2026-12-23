@@ -94,7 +94,19 @@ constexpr PreBaseVowel kSinhalaPreBase[] = {
     {0x0DD9, 0x0DD9, {}},       {0x0DDA, 0x0DD9, {0x0DCA}},         {0x0DDB, 0x0DDB, {}},
     {0x0DDC, 0x0DD9, {0x0DCF}}, {0x0DDD, 0x0DD9, {0x0DCF, 0x0DCA}}, {0x0DDE, 0x0DD9, {0x0DDF}}};
 
-// Indexed like indic::SCRIPTS.
+// Myanmar: medial Ra and the E vowels are drawn before the consonant.
+constexpr CodepointRange kMyanmarConsonants[] = {
+    {0x1000, 0x102A}, {0x103F, 0x103F}, {0x1050, 0x1055}, {0x105A, 0x105D}, {0x1061, 0x1061}, {0x1065, 0x1066},
+    {0x106E, 0x1070}, {0x1075, 0x1081}, {0x108E, 0x108E}, {0xA9E0, 0xA9E4}, {0xA9E7, 0xA9EF}, {0xA9FA, 0xA9FE},
+    {0xAA60, 0xAA6F}, {0xAA71, 0xAA76}, {0xAA7A, 0xAA7A}, {0xAA7E, 0xAA7F}};
+constexpr PreBaseVowel kMyanmarPreBase[] = {{0x1031, 0x1031, {}}, {0x103C, 0x103C, {}}, {0x1084, 0x1084, {}}};
+
+// Khmer: consonants and independent vowels take subscripts (coeng).
+constexpr CodepointRange kKhmerConsonants[] = {{0x1780, 0x17B3}};
+constexpr PreBaseVowel kKhmerPreBase[] = {
+    {0x17C1, 0x17C1, {}}, {0x17C2, 0x17C2, {}}, {0x17C3, 0x17C3, {}}, {0x17C4, 0x17C1, {0x17B6}}};
+
+// Indexed like indic::SCRIPTS. Thai and Lao store text in visual order.
 constexpr ScriptRules kRules[] = {
     {span(kDevanagariConsonants), 0x0930, true, span(kDevanagariPreBase), span(kDevanagariNukta)},
     {span(kBengaliConsonants), 0x09B0, true, span(kBengaliPreBase), span(kBengaliNukta)},
@@ -106,15 +118,17 @@ constexpr ScriptRules kRules[] = {
     {span(kKannadaConsonants), 0x0CB0, true, {}, {}},
     {span(kMalayalamConsonants), 0x0D30, true, span(kMalayalamPreBase), {}},
     {span(kSinhalaConsonants), 0x0DBB, false, span(kSinhalaPreBase), {}},
+    {{}, 0, false, {}, {}},  // Thai
+    {{}, 0, false, {}, {}},  // Lao
+    {span(kMyanmarConsonants), 0, true, span(kMyanmarPreBase), {}},
+    {span(kKhmerConsonants), 0, true, span(kKhmerPreBase), {}},
 };
 static_assert(sizeof(kRules) / sizeof(kRules[0]) == indic::SCRIPT_COUNT, "one rule set per indic::SCRIPTS entry");
 
-// Every rule codepoint must lie in its own script's block.
+// Every rule codepoint must lie in its own script's blocks.
 constexpr bool rulesMatchScripts() {
   for (size_t i = 0; i < indic::SCRIPT_COUNT; i++) {
-    const auto inBlock = [i](const uint32_t cp) {
-      return cp == 0 || (cp >= indic::SCRIPTS[i].first && cp <= indic::SCRIPTS[i].last());
-    };
+    const auto inBlock = [i](const uint32_t cp) { return cp == 0 || indic::SCRIPTS[i].contains(cp); };
     if (!inBlock(kRules[i].ra)) return false;
     for (const auto& r : kRules[i].consonants) {
       if (!inBlock(r.first) || !inBlock(r.last)) return false;
@@ -253,12 +267,22 @@ bool indicReorderForDisplay(const char* text, std::string& out) {
     const Cursor clusterStop = clusterEnd(*rules, clusterBegin);
     const Cursor tailStop = tailEnd(clusterStop);
 
+    // Several pre-base signs (Myanmar medial Ra, then a vowel) are drawn in
+    // the reverse of their logical order.
+    uint32_t preBase[4];
+    size_t preBaseCount = 0;
     for (Cursor t = clusterStop; t < tailStop;) {
       if (const PreBaseVowel* vowel = preBaseVowel(*rules, utf8NextCodepoint(&t))) {
-        utf8AppendCodepoint(vowel->pre, out);
+        if (preBaseCount == sizeof(preBase) / sizeof(preBase[0])) {
+          // Not real text: draw the signs in logical order.
+          for (size_t i = 0; i < preBaseCount; i++) utf8AppendCodepoint(preBase[i], out);
+          preBaseCount = 0;
+        }
+        preBase[preBaseCount++] = vowel->pre;
         changed = true;
       }
     }
+    while (preBaseCount > 0) utf8AppendCodepoint(preBase[--preBaseCount], out);
     appendCluster(*rules, clusterBegin, clusterStop, out, changed);
     for (Cursor t = clusterStop; t < tailStop;) {
       const uint32_t sign = utf8NextCodepoint(&t);

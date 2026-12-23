@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <string>
 
-// OpenType shaping of complex-script runs (the Indic scripts listed in
-// IndicScripts.h) for one font face.
+// OpenType shaping of complex-script runs (the Indic, Thai, Lao, Myanmar and
+// Khmer scripts listed in IndicScripts.h) for one font face.
 //
 // shape() rewrites each run as ShapingTokens.h tokens — glyph IDs with their
 // advances and mark offsets — and copies all other text unchanged, so the
@@ -75,7 +75,7 @@ class ComplexShaper {
   void release();
 
   // True when `utf8` may contain a run shape() would rewrite: a byte scan
-  // for the Indic blocks.
+  // for the shaped scripts' blocks.
   static bool containsComplexScript(const char* utf8) { return indic::containsIndic(utf8); }
   // containsComplexScript() for the UTF-8 sequence at `p`, for callers that
   // scan text for other things too.
@@ -125,6 +125,10 @@ class ComplexShaper {
   // ends (releaseAll() leaves it alone).
   static void beginMemo();
   static void endMemo();
+  // While paused (nesting), shaped runs may be read from the memo but are not
+  // added to it: for trial measurements that layout does not keep.
+  static void pauseMemo();
+  static void resumeMemo();
 
  private:
   enum class Coverage : uint8_t { Covered, NotCovered, Unknown };

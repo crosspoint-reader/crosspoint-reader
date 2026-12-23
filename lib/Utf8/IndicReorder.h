@@ -2,13 +2,14 @@
 
 #include <string>
 
-// Indic syllable reordering for fonts rendered without OpenType shaping.
+// Syllable reordering of the Indic, Myanmar and Khmer scripts for fonts
+// rendered without OpenType shaping.
 //
 // The glyph pipeline draws codepoints left to right, so logical-order text
 // puts pre-base vowel signs after their consonant (कि renders as क + ि
 // instead of ि + क). This rewrites each syllable into visual order:
-//   * pre-base vowel signs (ि, ি, ੇ, ெ, െ, ෙ, ...) move in front of the
-//     consonant cluster,
+//   * pre-base vowel signs (ि, ি, ੇ, ெ, െ, ෙ, ေ, េ, ...) and Myanmar medial
+//     Ra (ြ) move in front of the consonant cluster,
 //   * two-part vowels split around it (ো -> ে + cluster + া),
 //   * nukta sequences use the precomposed letters (ड़, য়, ਜ਼, ...).
 // A syllable-initial reph (ra + virama before a consonant) stays in front of
