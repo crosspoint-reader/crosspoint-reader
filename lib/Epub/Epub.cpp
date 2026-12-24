@@ -949,7 +949,10 @@ std::string Epub::findImageInDocument(const std::string& documentHref) const {
   const std::unique_ptr<uint8_t, decltype(&free)> data(readItemContentsToBytes(documentHref, &size), &free);
   if (!data) return {};
   const auto ref = CoverImageRef::find({reinterpret_cast<const char*>(data.get()), size});
-  return ref.empty() ? std::string{} : CoverImageRef::resolve(documentHref, ref);
+  if (ref.empty()) return {};
+  auto image = CoverImageRef::resolve(documentHref, ref);
+  // A reference to a file the book does not contain would hide the next candidate.
+  return getItemSize(image, &size) ? image : std::string{};
 }
 
 std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
