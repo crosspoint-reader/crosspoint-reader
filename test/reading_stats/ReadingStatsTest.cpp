@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
-#include <vector>
 
 #include "HalStorage.h"
 #include "Memory.h"
@@ -12,6 +11,7 @@
 
 namespace {
 constexpr const char* LOG_PATH = "/.crosspoint/reading_sessions.jsonl";
+const ReadingStatsDurationFormats ENGLISH_FORMATS{"%us", "%um", "%uh", "%uh %02um"};
 
 int64_t utcEpoch(const int year, const int month, const int day, const int hour, const int minute) {
   struct tm t = {};
@@ -43,24 +43,28 @@ class ReadingStatsTest : public ::testing::Test {
   void TearDown() override { Storage.clearFile(); }
 };
 
-TEST_F(ReadingStatsTest, FormatsDurationsCompactly) {
-  char buf[24];
-  ReadingStats::formatDuration(0, buf, sizeof(buf));
+TEST_F(ReadingStatsTest, FormatsDurationsWithLocalizedTemplates) {
+  char buf[32];
+  ReadingStats::formatDuration(0, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "0m");
-  ReadingStats::formatDuration(45, buf, sizeof(buf));
+  ReadingStats::formatDuration(45, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "45s");
-  ReadingStats::formatDuration(59, buf, sizeof(buf));
-  EXPECT_STREQ(buf, "59s");
-  ReadingStats::formatDuration(60, buf, sizeof(buf));
+  ReadingStats::formatDuration(60, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "1m");
-  ReadingStats::formatDuration(3599, buf, sizeof(buf));
+  ReadingStats::formatDuration(3599, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "1h");
-  ReadingStats::formatDuration(3780, buf, sizeof(buf));
+  ReadingStats::formatDuration(3780, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "1h 03m");
-  ReadingStats::formatDuration(6 * 3600 + 20 * 60, buf, sizeof(buf));
+  ReadingStats::formatDuration(6 * 3600 + 20 * 60, ENGLISH_FORMATS, buf, sizeof(buf));
   EXPECT_STREQ(buf, "6h 20m");
-  ReadingStats::formatDuration(3600 + 59 * 60, buf, sizeof(buf));
-  EXPECT_STREQ(buf, "1h 59m");
+
+  const ReadingStatsDurationFormats custom{"%u sec", "%u min", "%u hr", "%u hr %02u min"};
+  ReadingStats::formatDuration(0, custom, buf, sizeof(buf));
+  EXPECT_STREQ(buf, "0 min");
+  ReadingStats::formatDuration(45, custom, buf, sizeof(buf));
+  EXPECT_STREQ(buf, "45 sec");
+  ReadingStats::formatDuration(3780, custom, buf, sizeof(buf));
+  EXPECT_STREQ(buf, "1 hr 03 min");
 }
 
 TEST_F(ReadingStatsTest, MissingLogIsAnEmptyLoadedHistory) {
@@ -72,6 +76,8 @@ TEST_F(ReadingStatsTest, MissingLogIsAnEmptyLoadedHistory) {
   EXPECT_EQ(stats.totalSeconds, 0u);
   EXPECT_EQ(stats.activeDays, 0u);
   EXPECT_EQ(stats.bookCount, 0);
+  EXPECT_EQ(stats.startedBooks, 0u);
+  EXPECT_EQ(stats.finishedBooks, 0u);
 }
 
 TEST_F(ReadingStatsTest, AggregatesTotalsStreaksChartsAndBooks) {
@@ -99,6 +105,8 @@ TEST_F(ReadingStatsTest, AggregatesTotalsStreaksChartsAndBooks) {
   EXPECT_EQ(stats.currentStreak, 2u);
   EXPECT_EQ(stats.longestStreak, 2u);
   EXPECT_EQ(stats.todayWeekIndex, 3);
+  EXPECT_EQ(stats.startedBooks, 3u);
+  EXPECT_EQ(stats.finishedBooks, 1u);
 
   const uint32_t expectedWeek[7] = {600, 0, 2400, 1500, 0, 0, 0};
   for (int i = 0; i < 7; ++i) EXPECT_EQ(stats.weekSeconds[i], expectedWeek[i]) << i;
@@ -191,7 +199,107 @@ TEST_F(ReadingStatsTest, KeepsTheSixteenMostRecentlyReadBooks) {
   ReadingStats stats;
   ASSERT_TRUE(stats.load(base + 20 * 3600));
   ASSERT_EQ(stats.bookCount, 16);
+  EXPECT_EQ(stats.startedBooks, 18u);
+  EXPECT_EQ(stats.finishedBooks, 0u);
   EXPECT_STREQ(stats.books[0].title, "Book 17");
   EXPECT_STREQ(stats.books[15].title, "Book 02");
+}
+
+TEST_F(ReadingStatsTest, RevisitedBookKeepsItsFullHistoryAfterEviction) {
+  std::string log;
+  const int64_t base = utcEpoch(2026, 12, 1, 12, 0);
+  addLine(log, base, 600, 0, "Returning", "/books/returning.epub", 0, 10000);
+  for (int i = 0; i < 16; ++i) {
+    char title[24];
+    char path[48];
+    std::snprintf(title, sizeof(title), "Other %02d", i);
+    std::snprintf(path, sizeof(path), "/books/other-%02d.epub", i);
+    addLine(log, base + (i + 1) * 3600, 60, 0, title, path);
+  }
+  addLine(log, base + 20 * 3600, 300, 0, "Returning", "/books/returning.epub", 10000, 10000);
+  Storage.setFile(LOG_PATH, log);
+
+  ReadingStats stats;
+  ASSERT_TRUE(stats.load(base + 22 * 3600));
+  ASSERT_EQ(stats.bookCount, 16);
+  EXPECT_EQ(stats.startedBooks, 17u);
+  EXPECT_EQ(stats.finishedBooks, 1u);
+  EXPECT_STREQ(stats.books[0].title, "Returning");
+  EXPECT_EQ(stats.books[0].seconds, 900u);
+  EXPECT_EQ(stats.books[0].sessions, 2u);
+  EXPECT_EQ(stats.books[0].maxProgressBp, 10000u);
+  EXPECT_TRUE(stats.books[0].finished);
+}
+
+TEST_F(ReadingStatsTest, AllHistoryCountsIncludeEvictedFinishedBooks) {
+  std::string log;
+  const int64_t base = utcEpoch(2026, 12, 1, 12, 0);
+  addLine(log, base, 60, 0, "OldFinished", "/books/old.epub", 0, 10000);
+  for (int i = 0; i < 16; ++i) {
+    char title[24];
+    char path[48];
+    std::snprintf(title, sizeof(title), "Recent %02d", i);
+    std::snprintf(path, sizeof(path), "/books/recent-%02d.epub", i);
+    addLine(log, base + (i + 1) * 3600, 60, 0, title, path);
+  }
+  Storage.setFile(LOG_PATH, log);
+
+  ReadingStats stats;
+  ASSERT_TRUE(stats.load(base + 20 * 3600));
+  ASSERT_EQ(stats.bookCount, 16);
+  EXPECT_EQ(stats.startedBooks, 17u);
+  EXPECT_EQ(stats.finishedBooks, 1u);
+  EXPECT_STREQ(stats.books[0].title, "Recent 15");
+}
+
+TEST_F(ReadingStatsTest, ReadFailureInEitherPassFailsLoad) {
+  std::string log;
+  addLine(log, utcEpoch(2026, 12, 24, 9, 30), 60, 0, "Book", "/books/a.epub");
+  addLine(log, utcEpoch(2026, 12, 23, 9, 30), 60, 0, "Book", "/books/a.epub");
+  Storage.setFile(LOG_PATH, log);
+  const size_t firstLineEnd = log.find('\n') + 1;
+
+  Storage.setReadFailure(1, firstLineEnd);
+  ReadingStats firstPassStats;
+  EXPECT_FALSE(firstPassStats.load(utcEpoch(2026, 12, 24, 12, 0)));
+  EXPECT_FALSE(firstPassStats.loaded);
+
+  Storage.clearFile();
+  Storage.setFile(LOG_PATH, log);
+  Storage.setReadFailure(2, firstLineEnd);
+  ReadingStats secondPassStats;
+  EXPECT_FALSE(secondPassStats.load(utcEpoch(2026, 12, 24, 12, 0)));
+  EXPECT_FALSE(secondPassStats.loaded);
+}
+
+TEST_F(ReadingStatsTest, LoaderCanBeSteppedIncrementally) {
+  std::string log;
+  addLine(log, utcEpoch(2026, 12, 24, 9, 30), 600, 0, "Book", "/books/a.epub");
+  addLine(log, utcEpoch(2026, 12, 23, 9, 30), 300, 0, "Book", "/books/a.epub");
+  Storage.setFile(LOG_PATH, log);
+
+  ReadingStats stats;
+  ReadingStatsLoader loader;
+  auto status = loader.begin(stats, utcEpoch(2026, 12, 24, 12, 0));
+  ASSERT_EQ(status, ReadingStatsLoader::Status::Loading);
+  EXPECT_TRUE(loader.active());
+  int steps = 0;
+  while (status == ReadingStatsLoader::Status::Loading && steps < 100) {
+    status = loader.step(1);
+    ++steps;
+  }
+  EXPECT_EQ(status, ReadingStatsLoader::Status::Done);
+  EXPECT_GT(steps, 1);
+  EXPECT_FALSE(loader.active());
+  EXPECT_TRUE(stats.loaded);
+  EXPECT_EQ(stats.totalSeconds, 900u);
+  EXPECT_EQ(stats.todaySeconds, 600u);
+  EXPECT_EQ(stats.startedBooks, 1u);
+
+  ReadingStats cancelledStats;
+  auto begun = loader.begin(cancelledStats, utcEpoch(2026, 12, 24, 12, 0));
+  ASSERT_EQ(begun, ReadingStatsLoader::Status::Loading);
+  loader.cancel();
+  EXPECT_FALSE(loader.active());
 }
 }  // namespace

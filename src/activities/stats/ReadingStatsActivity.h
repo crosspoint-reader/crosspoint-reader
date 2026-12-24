@@ -12,6 +12,7 @@ class ReadingStatsActivity final : public Activity, private UiAppHost {
   ReadingStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
 
@@ -21,7 +22,8 @@ class ReadingStatsActivity final : public Activity, private UiAppHost {
   static constexpr int BOOKS_PER_PAGE = 5;
 
   ReadingStats stats_;
-  bool loadOk = true;
+  ReadingStatsLoader loader_;
+  ReadingStatsLoader::Status loadStatus = ReadingStatsLoader::Status::Failed;
   int activeTab = 0;
   int booksPage = 0;
 

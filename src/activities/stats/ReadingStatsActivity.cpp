@@ -10,11 +10,14 @@
 #include "activities/RenderLock.h"
 #include "components/CatalogScreens.h"
 #include "components/UITheme.h"
+#include "sync/ReadingSessionLog.h"
 
 namespace fui = freeink::ui;
 using UiScreen = UiAppHost::UiScreen;
 
 namespace {
+constexpr size_t LOAD_LINES_PER_LOOP = 8;
+
 const StrId WEEKDAY_KEYS[7] = {
     StrId::STR_READING_STATS_MON, StrId::STR_READING_STATS_TUE, StrId::STR_READING_STATS_WED,
     StrId::STR_READING_STATS_THU, StrId::STR_READING_STATS_FRI, StrId::STR_READING_STATS_SAT,
@@ -28,6 +31,13 @@ const char* weekdayLabel(const int index) {
 
 const char* pluralLabel(const uint32_t count, const StrId singular, const StrId plural) {
   return I18N.get(count == 1 ? singular : plural);
+}
+
+void formatDurationLocalized(const uint32_t seconds, char* out, const size_t outSize) {
+  const ReadingStatsDurationFormats formats{
+      tr(STR_READING_STATS_DURATION_SECONDS), tr(STR_READING_STATS_DURATION_MINUTES),
+      tr(STR_READING_STATS_DURATION_HOURS), tr(STR_READING_STATS_DURATION_HOURS_MINUTES)};
+  ReadingStats::formatDuration(seconds, formats, out, outSize);
 }
 
 void drawCardBackground(UiScreen& screen, const fui::Rect& rect) {
@@ -79,11 +89,17 @@ ReadingStatsActivity::ReadingStatsActivity(GfxRenderer& renderer, MappedInputMan
 void ReadingStatsActivity::onEnter() {
   Activity::onEnter();
   resetUi();
-  loadOk = stats_.load();
+  loader_.cancel();
+  loadStatus = loader_.begin(stats_, readingSessionLog::clockNow());
   app.on(ACTION_TAB, &ReadingStatsActivity::tabActionTrampoline, this);
   app.on(ACTION_PAGE, &ReadingStatsActivity::pageActionTrampoline, this);
   app.setScreen(&ReadingStatsActivity::screenTrampoline, this);
   requestUpdate();
+}
+
+void ReadingStatsActivity::onExit() {
+  loader_.cancel();
+  Activity::onExit();
 }
 
 void ReadingStatsActivity::screenTrampoline(UiScreen& screen, void* user) {
@@ -144,6 +160,21 @@ void ReadingStatsActivity::loop() {
     finish();
     return;
   }
+  if (loadStatus == ReadingStatsLoader::Status::Loading) {
+    const auto next = loader_.step(LOAD_LINES_PER_LOOP);
+    if (next != ReadingStatsLoader::Status::Loading) {
+      {
+        RenderLock lock;
+        loadStatus = next;
+      }
+      requestUpdate();
+    }
+    return;
+  }
+  if (mappedInput.wasReleased(Button::Confirm)) {
+    changeTab(activeTab == 0 ? 1 : 0);
+    return;
+  }
   if (mappedInput.wasReleased(Button::Left) || mappedInput.wasReleased(Button::ScreenLeft)) {
     changeTab(activeTab - 1);
     return;
@@ -152,13 +183,22 @@ void ReadingStatsActivity::loop() {
     changeTab(activeTab + 1);
     return;
   }
-  if (mappedInput.wasReleased(Button::Up) || mappedInput.wasReleased(Button::ScreenUp)) {
-    if (activeTab == 1) changePage(clampedBooksPage() + 1);
-    return;
-  }
-  if (mappedInput.wasReleased(Button::Down) || mappedInput.wasReleased(Button::ScreenDown)) {
-    if (activeTab == 1) changePage(clampedBooksPage() - 1);
-    return;
+  const bool up = mappedInput.wasReleased(Button::Up) || mappedInput.wasReleased(Button::ScreenUp);
+  const bool down = mappedInput.wasReleased(Button::Down) || mappedInput.wasReleased(Button::ScreenDown);
+  if (activeTab == 0) {
+    if (up || down) {
+      changeTab(1);
+      return;
+    }
+  } else {
+    if (up) {
+      changePage(clampedBooksPage() + 1);
+      return;
+    }
+    if (down) {
+      changePage(clampedBooksPage() - 1);
+      return;
+    }
   }
 
   const auto swipe = mappedInput.wasSwipe();
@@ -194,8 +234,12 @@ void ReadingStatsActivity::buildScreen(UiScreen& screen) {
   catalogScreenHeader(screen, renderer, tr(STR_READING_STATS));
   buildTabs(screen);
 
-  if (!loadOk) {
+  if (loadStatus == ReadingStatsLoader::Status::Failed) {
     catalogCenteredBlock(screen, {{tr(STR_READING_STATS_LOAD_ERROR), true}});
+    return;
+  }
+  if (loadStatus == ReadingStatsLoader::Status::Loading || !stats_.loaded) {
+    catalogCenteredBlock(screen, {{tr(STR_LOADING_POPUP), true}});
     return;
   }
   if (stats_.totalSessions == 0) {
@@ -274,7 +318,7 @@ void ReadingStatsActivity::buildHero(UiScreen& screen, const int16_t pad, const 
   drawCardBackground(screen, hero);
 
   char duration[20];
-  ReadingStats::formatDuration(stats_.totalSeconds, duration, sizeof(duration));
+  formatDurationLocalized(stats_.totalSeconds, duration, sizeof(duration));
   fui::TextStyle label = theme.smallText;
   label.align = fui::TextAlign::Left;
   fui::TextStyle value = theme.bodyText;
@@ -350,7 +394,7 @@ void ReadingStatsActivity::buildSummaryCards(UiScreen& screen, const int16_t pad
       std::snprintf(todayBuf, sizeof(todayBuf), "--");
       todayCaption = tr(STR_READING_STATS_NO_CLOCK);
     } else {
-      ReadingStats::formatDuration(stats_.todaySeconds, todayBuf, sizeof(todayBuf));
+      formatDurationLocalized(stats_.todaySeconds, todayBuf, sizeof(todayBuf));
       todayCaption =
           stats_.todaySeconds == 0 ? tr(STR_READING_STATS_NO_READING_TODAY) : weekdayLabel(stats_.todayWeekIndex);
     }
@@ -366,14 +410,13 @@ void ReadingStatsActivity::buildSummaryCards(UiScreen& screen, const int16_t pad
   }
   {
     char booksBuf[12];
-    std::snprintf(booksBuf, sizeof(booksBuf), "%u", static_cast<unsigned>(stats_.bookCount));
+    std::snprintf(booksBuf, sizeof(booksBuf), "%u", static_cast<unsigned>(stats_.startedBooks));
     char finishedBuf[24];
     std::snprintf(finishedBuf, sizeof(finishedBuf), tr(STR_READING_STATS_FINISHED_COUNT),
-                  static_cast<unsigned>(std::count_if(stats_.books, stats_.books + stats_.bookCount,
-                                                      [](const ReadingStatsBook& book) { return book.finished; })));
+                  static_cast<unsigned>(stats_.finishedBooks));
     char averageBuf[20];
     const uint32_t averageSeconds = stats_.activeDays > 0 ? stats_.totalSeconds / stats_.activeDays : 0;
-    ReadingStats::formatDuration(averageSeconds, averageBuf, sizeof(averageBuf));
+    formatDurationLocalized(averageSeconds, averageBuf, sizeof(averageBuf));
     drawMetricRow(screen, tr(STR_READING_STATS_BOOKS_STARTED), booksBuf, finishedBuf,
                   tr(STR_READING_STATS_DAILY_AVERAGE), averageBuf, tr(STR_READING_STATS_PER_ACTIVE_DAY), pad, gap);
   }
@@ -400,7 +443,7 @@ void ReadingStatsActivity::buildWeekChart(UiScreen& screen, const int16_t pad, c
     maxWeek = std::max(maxWeek, stats_.weekSeconds[i]);
   }
   char weekDur[20];
-  ReadingStats::formatDuration(weekTotal, weekDur, sizeof(weekDur));
+  formatDurationLocalized(weekTotal, weekDur, sizeof(weekDur));
   char titleBuf[72];
   std::snprintf(titleBuf, sizeof(titleBuf), tr(STR_READING_STATS_THIS_WEEK), weekDur);
   fui::TextStyle titleStyle = theme.smallText;
@@ -469,11 +512,9 @@ void ReadingStatsActivity::buildBooks(UiScreen& screen) {
     pager = screen.takeBottom(theme.minTouchSize, gap);
   }
 
-  const uint32_t finishedCount = static_cast<uint32_t>(std::count_if(
-      stats_.books, stats_.books + stats_.bookCount, [](const ReadingStatsBook& book) { return book.finished; }));
   char summary[48];
-  std::snprintf(summary, sizeof(summary), tr(STR_READING_STATS_BOOKS_SUMMARY), static_cast<unsigned>(stats_.bookCount),
-                static_cast<unsigned>(finishedCount));
+  std::snprintf(summary, sizeof(summary), tr(STR_READING_STATS_BOOKS_SUMMARY),
+                static_cast<unsigned>(stats_.startedBooks), static_cast<unsigned>(stats_.finishedBooks));
   fui::TextStyle summaryStyle = theme.smallText;
   screen.target().text(screen.takeTop(smallLh, gap).inset(fui::Insets{0, pad, 0, pad}), summary, summaryStyle);
 
@@ -502,7 +543,7 @@ void ReadingStatsActivity::drawBookEntry(UiScreen& screen, const ReadingStatsBoo
                        book.title[0] ? book.title : tr(STR_READING_STATS_UNKNOWN_BOOK), titleStyle);
 
   char duration[20];
-  ReadingStats::formatDuration(book.seconds, duration, sizeof(duration));
+  formatDurationLocalized(book.seconds, duration, sizeof(duration));
   char sessionsBuf[28];
   std::snprintf(sessionsBuf, sizeof(sessionsBuf), "%u %s", static_cast<unsigned>(book.sessions),
                 pluralLabel(book.sessions, StrId::STR_READING_STATS_SESSION, StrId::STR_READING_STATS_SESSIONS));

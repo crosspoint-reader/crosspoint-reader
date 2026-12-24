@@ -21,6 +21,7 @@ constexpr uint32_t MAX_SECONDS = 7 * 86400;
 constexpr int64_t MIN_CLOCK = 1577836800;  // 2020-01-01
 constexpr int64_t MAX_CLOCK = 4102444800;  // 2100-01-01
 constexpr int64_t SECONDS_PER_DAY = 86400;
+constexpr int64_t MAX_DAY_SPAN = 40000;  // > the full 2000..2100 date range
 
 struct SessionRecord {
   int64_t start = 0;
@@ -30,6 +31,8 @@ struct SessionRecord {
   const char* title = "";
   const char* path = "";
 };
+
+enum class LineStatus : uint8_t { Ok, Eof, Error };
 
 int64_t floorDiv(const int64_t a, const int64_t b) {
   int64_t q = a / b;
@@ -57,23 +60,62 @@ int64_t daysFromCivil(int year, const unsigned month, const unsigned day) {
 // Monday = 0 .. Sunday = 6 (1970-01-01 was a Thursday).
 int weekdayFromDay(const int64_t day) { return static_cast<int>(floorMod(day + 3, 7)); }
 
-bool readLine(HalFile& file, size_t& offset, char* line, const size_t size) {
+int64_t localDayForEpoch(const int64_t wallClock, bool& valid) {
+  if (wallClock < MIN_CLOCK || wallClock >= MAX_CLOCK) {
+    valid = false;
+    return 0;
+  }
+  const time_t clock = static_cast<time_t>(wallClock);
+  struct tm local = {};
+  localtime_r(&clock, &local);
+  valid = true;
+  return daysFromCivil(local.tm_year + 1900, static_cast<unsigned>(local.tm_mon + 1),
+                       static_cast<unsigned>(local.tm_mday));
+}
+
+void resetStats(ReadingStats& stats) {
+  stats.totalSeconds = 0;
+  stats.totalSessions = 0;
+  stats.activeDays = 0;
+  stats.currentStreak = 0;
+  stats.longestStreak = 0;
+  stats.todaySeconds = 0;
+  stats.startedBooks = 0;
+  stats.finishedBooks = 0;
+  for (uint32_t& day : stats.weekSeconds) day = 0;
+  for (uint32_t& hour : stats.hourlySeconds) hour = 0;
+  for (ReadingStatsBook& book : stats.books) book = ReadingStatsBook{};
+  stats.bookCount = 0;
+  stats.loaded = false;
+  stats.hasClock = false;
+  stats.todayWeekIndex = -1;
+}
+
+// Distinguishes normal EOF from a short/seek/read failure, so a transient
+// storage error aborts the load instead of silently truncating the history.
+LineStatus readLine(HalFile& file, size_t& offset, char* line, const size_t size) {
   size_t next = offset;
   bool overlong = false;
-  while (file.seek(next)) {
+  while (true) {
+    const size_t fileSize = file.size();
+    if (next >= fileSize) return LineStatus::Eof;
+    if (!file.seek(next)) return LineStatus::Error;
     const int got = file.read(line, size - 1);
-    if (got <= 0) return false;
+    if (got <= 0) return LineStatus::Error;
     if (const void* newline = memchr(line, '\n', got)) {
       const size_t length = static_cast<const char*>(newline) - line;
       line[overlong ? 0 : length] = '\0';
       offset = next + length + 1;
-      return true;
+      return LineStatus::Ok;
     }
-    if (static_cast<size_t>(got) < size - 1) return false;
+    if (static_cast<size_t>(got) < size - 1) {
+      // A short read without a newline is only EOF when it reached the file
+      // end (an unfinished final line is ignored, as in the sync uploader).
+      return next + static_cast<size_t>(got) >= fileSize ? LineStatus::Eof : LineStatus::Error;
+    }
     overlong = true;
-    next += got;
+    next += static_cast<size_t>(got);
   }
-  return false;
 }
 
 bool parseLine(JsonDocument& doc, char* line, SessionRecord& out) {
@@ -115,79 +157,103 @@ void copyTitle(char* destination, const size_t size, const char* title, const ch
   destination[safe < 0 ? 0 : safe] = '\0';
 }
 
+const char* bookIdentity(const SessionRecord& session) {
+  return (session.path && *session.path) ? session.path : session.title;
+}
 }  // namespace
 
-void ReadingStats::formatDuration(const uint32_t seconds, char* out, const size_t outSize) {
+void ReadingStats::formatDuration(const uint32_t seconds, const ReadingStatsDurationFormats& formats, char* out,
+                                  const size_t outSize) {
   if (!out || outSize == 0) return;
+  if (!formats.seconds || !formats.minutes || !formats.hours || !formats.hoursMinutes) {
+    out[0] = '\0';
+    return;
+  }
   if (seconds == 0) {
-    std::snprintf(out, outSize, "0m");
+    std::snprintf(out, outSize, formats.minutes, 0u);
     return;
   }
   if (seconds < 60) {
-    std::snprintf(out, outSize, "%us", static_cast<unsigned>(seconds));
+    std::snprintf(out, outSize, formats.seconds, static_cast<unsigned>(seconds));
     return;
   }
   // Round to the nearest minute so 59m40s rounds up to 1h, matching how people
   // read their totals. Keep whole hours as "1h" instead of "1h 0m".
   const uint32_t minutes = (seconds + 30) / 60;
   if (minutes < 60) {
-    std::snprintf(out, outSize, "%um", static_cast<unsigned>(minutes));
+    std::snprintf(out, outSize, formats.minutes, static_cast<unsigned>(minutes));
     return;
   }
   const uint32_t hours = minutes / 60;
   const uint32_t rest = minutes % 60;
   if (rest == 0) {
-    std::snprintf(out, outSize, "%uh", static_cast<unsigned>(hours));
+    std::snprintf(out, outSize, formats.hours, static_cast<unsigned>(hours));
   } else {
-    std::snprintf(out, outSize, "%uh %02um", static_cast<unsigned>(hours), static_cast<unsigned>(rest));
+    std::snprintf(out, outSize, formats.hoursMinutes, static_cast<unsigned>(hours), static_cast<unsigned>(rest));
   }
 }
 
-bool ReadingStats::load() { return load(static_cast<int64_t>(time(nullptr))); }
+struct ReadingStatsLoader::Impl {
+  struct Candidate {
+    uint32_t key = 0;
+    int64_t lastStart = 0;
+  };
 
-bool ReadingStats::load(const int64_t wallClock) {
-  *this = ReadingStats{};
-  int64_t todayDay = 0;
-  if (wallClock >= MIN_CLOCK && wallClock < MAX_CLOCK) {
-    const time_t clock = static_cast<time_t>(wallClock);
-    struct tm local = {};
-    localtime_r(&clock, &local);
-    todayDay = daysFromCivil(local.tm_year + 1900, static_cast<unsigned>(local.tm_mon + 1),
-                             static_cast<unsigned>(local.tm_mday));
-    hasClock = true;
-  }
-  if (!Storage.exists(LOG_PATH)) {
-    loaded = true;
-    return true;
-  }
-
-  HalFile file = Storage.open(LOG_PATH);
-  if (!file) {
-    LOG_ERR("RSTAT", "Failed to open reading session log");
-    loaded = true;
-    return false;
-  }
-
-  const auto line = makeUniqueNoThrow<char[]>(MAX_LINE + 1);
-  if (!line) {
-    LOG_ERR("RSTAT", "OOM reading session log (%zu bytes)", MAX_LINE + 1);
-    file.close();
-    loaded = true;
-    return false;
-  }
-
+  ReadingStats* out = nullptr;
+  HalFile file;
+  std::unique_ptr<char[]> line;
   JsonDocument doc;
+  bool hasClock = false;
+  int64_t todayDay = 0;
 
+  bool firstPass = true;
+  size_t offset = 0;
   int64_t firstDay = 0;
   int64_t lastDay = 0;
   bool anyDay = false;
-  size_t offset = 0;
+  Candidate candidates[ReadingStats::MAX_BOOKS] = {};
+  int candidateCount = 0;
 
-  while (readLine(file, offset, line.get(), MAX_LINE + 1)) {
-    SessionRecord session;
-    if (!parseLine(doc, line.get(), session)) continue;
-    const int64_t localEpoch = session.start + static_cast<int64_t>(session.tz) * 60;
-    const int64_t day = floorDiv(localEpoch, SECONDS_PER_DAY);
+  int64_t weekStart = 0;
+  std::unique_ptr<uint64_t[]> activeBits;
+  size_t activeWords = 0;
+  std::unique_ptr<uint32_t[]> allKeys;
+  std::unique_ptr<uint64_t[]> finishedBits;
+  size_t allCapacity = 0;
+  size_t allCount = 0;
+  uint32_t allFinished = 0;
+
+  ~Impl() {
+    if (file) file.close();
+  }
+
+  void closeFile() {
+    if (file) file.close();
+  }
+
+  void addBookCandidate(const uint32_t key, const int64_t start) {
+    for (int i = 0; i < candidateCount; ++i) {
+      if (candidates[i].key == key) {
+        if (start > candidates[i].lastStart) candidates[i].lastStart = start;
+        return;
+      }
+    }
+    if (candidateCount < ReadingStats::MAX_BOOKS) {
+      candidates[candidateCount++] = Candidate{key, start};
+      return;
+    }
+    // Keep the 16 most recently read books. Their full history is aggregated
+    // in the second pass once the final retained keys are known.
+    int oldest = 0;
+    for (int i = 1; i < candidateCount; ++i) {
+      if (candidates[i].lastStart < candidates[oldest].lastStart) oldest = i;
+    }
+    if (start > candidates[oldest].lastStart) {
+      candidates[oldest] = Candidate{key, start};
+    }
+  }
+
+  bool firstPassSession(const SessionRecord& session, const int64_t localEpoch, const int64_t day) {
     if (!anyDay) {
       firstDay = lastDay = day;
       anyDay = true;
@@ -197,11 +263,10 @@ bool ReadingStats::load(const int64_t wallClock) {
       lastDay = day;
     }
 
-    totalSeconds += session.secs;
-    totalSessions++;
+    out->totalSeconds += session.secs;
+    out->totalSessions++;
 
-    // Time-of-day histogram: split sessions that cross an hour boundary so
-    // early-morning reading lands in both hours proportionally.
+    // Time-of-day histogram: split sessions that cross an hour boundary.
     int64_t cursor = localEpoch;
     const int64_t endEpoch = localEpoch + session.secs;
     int guard = 0;
@@ -210,131 +275,251 @@ bool ReadingStats::load(const int64_t wallClock) {
       const int64_t nextHour = cursor - floorMod(cursor, 3600) + 3600;
       const int64_t chunkEnd = std::min(endEpoch, nextHour);
       const uint32_t chunk = static_cast<uint32_t>(chunkEnd - cursor);
-      if (hour >= 0 && hour < 24) hourlySeconds[hour] += chunk;
+      if (hour >= 0 && hour < 24) out->hourlySeconds[hour] += chunk;
       cursor = chunkEnd;
     }
 
-    const char* identity = (session.path && *session.path) ? session.path : session.title;
-    const uint32_t key = hashString(identity);
-    ReadingStatsBook* book = nullptr;
-    for (int i = 0; i < bookCount; ++i) {
-      if (books[i].key == key) {
-        book = &books[i];
+    const uint32_t key = hashString(bookIdentity(session));
+    addBookCandidate(key, session.start);
+    return true;
+  }
+
+  ReadingStatsLoader::Status prepareSecondPass() {
+    if (!anyDay) {
+      out->loaded = true;
+      return ReadingStatsLoader::Status::Done;
+    }
+    const int64_t referenceDay = hasClock ? todayDay : lastDay;
+    weekStart = referenceDay - weekdayFromDay(referenceDay);
+    out->todayWeekIndex = static_cast<int8_t>(referenceDay - weekStart);
+
+    const int64_t span = lastDay - firstDay + 1;
+    if (span <= 0 || span > MAX_DAY_SPAN) {
+      LOG_ERR("RSTAT", "Reading history day span out of range");
+      return ReadingStatsLoader::Status::Failed;
+    }
+    activeWords = static_cast<size_t>((span + 63) / 64);
+    activeBits = makeUniqueNoThrow<uint64_t[]>(activeWords);
+    if (!activeBits) {
+      LOG_ERR("RSTAT", "OOM reading day map (%zu bytes)", activeWords * sizeof(uint64_t));
+      return ReadingStatsLoader::Status::Failed;
+    }
+    std::memset(activeBits.get(), 0, activeWords * sizeof(uint64_t));
+
+    allCapacity = static_cast<size_t>(out->totalSessions);
+    const uint64_t keysBytes = static_cast<uint64_t>(allCapacity) * sizeof(uint32_t);
+    const uint64_t bitWords = (static_cast<uint64_t>(allCapacity) + 63) / 64;
+    const uint64_t bitsBytes = bitWords * sizeof(uint64_t);
+    if (allCapacity == 0 || keysBytes + bitsBytes > static_cast<uint64_t>(SIZE_MAX)) {
+      LOG_ERR("RSTAT", "Reading history too large to index");
+      return ReadingStatsLoader::Status::Failed;
+    }
+    allKeys = makeUniqueNoThrow<uint32_t[]>(allCapacity);
+    finishedBits = makeUniqueNoThrow<uint64_t[]>(static_cast<size_t>(bitWords));
+    if (!allKeys || !finishedBits) {
+      LOG_ERR("RSTAT", "OOM reading book index (%llu bytes)", static_cast<unsigned long long>(keysBytes + bitsBytes));
+      return ReadingStatsLoader::Status::Failed;
+    }
+    std::memset(finishedBits.get(), 0, static_cast<size_t>(bitsBytes));
+    allCount = 0;
+    allFinished = 0;
+
+    out->bookCount = static_cast<uint8_t>(candidateCount);
+    for (int i = 0; i < candidateCount; ++i) out->books[i].key = candidates[i].key;
+
+    HalFile reopened = Storage.open(LOG_PATH);
+    if (!reopened) {
+      LOG_ERR("RSTAT", "Failed to reopen reading session log");
+      return ReadingStatsLoader::Status::Failed;
+    }
+    file = std::move(reopened);
+    offset = 0;
+    firstPass = false;
+    return ReadingStatsLoader::Status::Loading;
+  }
+
+  bool secondPassSession(const SessionRecord& session, const int64_t day) {
+    // The file must match the range sized in the first pass; otherwise do not
+    // publish aggregates built from two different snapshots.
+    if (day < firstDay || day > lastDay) {
+      LOG_ERR("RSTAT", "Reading history changed while statistics loaded");
+      return false;
+    }
+    if (day >= weekStart && day < weekStart + 7) {
+      out->weekSeconds[day - weekStart] += session.secs;
+    }
+    if (hasClock && day == todayDay) out->todaySeconds += session.secs;
+    const size_t dayIndex = static_cast<size_t>(day - firstDay);
+    activeBits[dayIndex >> 6] |= (uint64_t{1} << (dayIndex & 63));
+
+    const uint32_t key = hashString(bookIdentity(session));
+    for (int i = 0; i < candidateCount; ++i) {
+      if (candidates[i].key != key) continue;
+      ReadingStatsBook& book = out->books[i];
+      book.seconds += session.secs;
+      if (book.sessions < UINT16_MAX) book.sessions++;
+      if (session.start > book.lastStart) book.lastStart = session.start;
+      const int progress = std::clamp(session.to, 0, 10000);
+      if (progress > book.maxProgressBp) book.maxProgressBp = static_cast<uint16_t>(progress);
+      if (progress >= 10000) book.finished = true;
+      copyTitle(book.title, sizeof(book.title), session.title, session.path);
+      break;
+    }
+
+    size_t allIndex = allCount;
+    for (size_t i = 0; i < allCount; ++i) {
+      if (allKeys[i] == key) {
+        allIndex = i;
         break;
       }
     }
-    if (!book) {
-      if (bookCount < MAX_BOOKS) {
-        book = &books[bookCount++];
-        book->key = key;
-      } else {
-        // Keep the most recently read books when the list is full: replace
-        // the least recently read slot only if this session is newer.
-        int oldest = 0;
-        for (int i = 1; i < bookCount; ++i) {
-          if (books[i].lastStart < books[oldest].lastStart) oldest = i;
-        }
-        if (session.start > books[oldest].lastStart) {
-          book = &books[oldest];
-          *book = ReadingStatsBook{};
-          book->key = key;
-        }
+    if (allIndex == allCount) {
+      if (allCount >= allCapacity) {
+        LOG_ERR("RSTAT", "Reading book index exceeded session capacity");
+        return false;
+      }
+      allKeys[allCount++] = key;
+    }
+    if (session.to >= 10000) {
+      const uint64_t mask = uint64_t{1} << (allIndex & 63);
+      uint64_t& word = finishedBits[allIndex >> 6];
+      if ((word & mask) == 0) {
+        word |= mask;
+        allFinished++;
       }
     }
-    if (book) {
-      book->seconds += session.secs;
-      if (book->sessions < UINT16_MAX) book->sessions++;
-      if (session.start > book->lastStart) book->lastStart = session.start;
-      const int progress = std::clamp(session.to, 0, 10000);
-      if (progress > book->maxProgressBp) book->maxProgressBp = static_cast<uint16_t>(progress);
-      if (progress >= 10000) book->finished = true;
-      copyTitle(book->title, sizeof(book->title), session.title, session.path);
-    }
-  }
-  file.close();
-
-  if (!anyDay) {
-    loaded = true;
     return true;
   }
 
-  const int64_t referenceDay = hasClock ? todayDay : lastDay;
-  const int64_t weekStart = referenceDay - weekdayFromDay(referenceDay);
-  // Reference day controls the highlighted weekday even without a clock (latest reading day).
-  todayWeekIndex = static_cast<int8_t>(referenceDay - weekStart);
-
-  // Second pass: active-day set, streaks and current-week chart. A bit per day
-  // between the first and last recorded session keeps this tiny even for years
-  // of history.
-  const int64_t span = lastDay - firstDay + 1;
-  const bool canTrackDays = span > 0 && span <= 40000;  // ~110 years, 5 KB of bits
-  const size_t words = canTrackDays ? static_cast<size_t>((span + 63) / 64) : 0;
-  std::unique_ptr<uint64_t[]> activeBits;
-  if (canTrackDays) activeBits = makeUniqueNoThrow<uint64_t[]>(words);
-  if (activeBits) {
-    std::memset(activeBits.get(), 0, words * sizeof(uint64_t));
-  } else if (canTrackDays) {
-    LOG_ERR("RSTAT", "OOM reading day map (%zu bytes)", words * sizeof(uint64_t));
-  }
-
-  file = Storage.open(LOG_PATH);
-  if (!file) {
-    LOG_ERR("RSTAT", "Failed to reopen reading session log");
-    loaded = true;
-    return false;
-  }
-  offset = 0;
-  while (readLine(file, offset, line.get(), MAX_LINE + 1)) {
-    SessionRecord session;
-    if (!parseLine(doc, line.get(), session)) continue;
-    const int64_t localEpoch = session.start + static_cast<int64_t>(session.tz) * 60;
-    const int64_t day = floorDiv(localEpoch, SECONDS_PER_DAY);
-    if (day >= weekStart && day < weekStart + 7) {
-      weekSeconds[day - weekStart] += session.secs;
+  ReadingStatsLoader::Status finish() {
+    for (int i = 0; i < candidateCount; ++i) {
+      if (out->books[i].sessions == 0) {
+        LOG_ERR("RSTAT", "Reading history changed while statistics loaded");
+        return ReadingStatsLoader::Status::Failed;
+      }
     }
-    if (hasClock && day == todayDay) todaySeconds += session.secs;
-    if (activeBits) {
+    auto isActive = [&](const int64_t day) {
+      if (day < firstDay || day > lastDay) return false;
       const size_t index = static_cast<size_t>(day - firstDay);
-      activeBits[index >> 6] |= (uint64_t{1} << (index & 63));
+      return (activeBits[index >> 6] & (uint64_t{1} << (index & 63))) != 0;
+    };
+    uint32_t run = 0;
+    for (int64_t day = firstDay; day <= lastDay; ++day) {
+      if (isActive(day)) {
+        out->activeDays++;
+        run++;
+        if (run > out->longestStreak) out->longestStreak = run;
+      } else {
+        run = 0;
+      }
     }
-  }
-  file.close();
+    // A streak survives today until it is missed: if today has no session yet,
+    // count back from yesterday so the card does not drop to zero each morning.
+    int64_t streakDay = hasClock ? todayDay : lastDay;
+    if (hasClock && !isActive(streakDay)) --streakDay;
+    while (isActive(streakDay)) {
+      out->currentStreak++;
+      --streakDay;
+    }
 
-  if (!activeBits) {
-    std::sort(books, books + bookCount,
+    out->startedBooks = static_cast<uint32_t>(allCount);
+    out->finishedBooks = allFinished;
+    std::sort(out->books, out->books + out->bookCount,
               [](const ReadingStatsBook& a, const ReadingStatsBook& b) { return a.lastStart > b.lastStart; });
-    loaded = true;
-    return true;
+    out->loaded = true;
+    return ReadingStatsLoader::Status::Done;
   }
 
-  auto isActive = [&](const int64_t day) {
-    if (day < firstDay || day > lastDay) return false;
-    const size_t index = static_cast<size_t>(day - firstDay);
-    return (activeBits[index >> 6] & (uint64_t{1} << (index & 63))) != 0;
-  };
-
-  uint32_t run = 0;
-  for (int64_t day = firstDay; day <= lastDay; ++day) {
-    if (isActive(day)) {
-      activeDays++;
-      run++;
-      if (run > longestStreak) longestStreak = run;
-    } else {
-      run = 0;
+  ReadingStatsLoader::Status step(const size_t maxLines) {
+    size_t processed = 0;
+    while (maxLines == 0 || processed < maxLines) {
+      const LineStatus lineStatus = readLine(file, offset, line.get(), MAX_LINE + 1);
+      if (lineStatus == LineStatus::Error) {
+        LOG_ERR("RSTAT", "Failed to read reading session log");
+        closeFile();
+        return ReadingStatsLoader::Status::Failed;
+      }
+      if (lineStatus == LineStatus::Eof) {
+        closeFile();
+        return firstPass ? prepareSecondPass() : finish();
+      }
+      processed++;
+      SessionRecord session;
+      if (!parseLine(doc, line.get(), session)) continue;
+      const int64_t localEpoch = session.start + static_cast<int64_t>(session.tz) * 60;
+      const int64_t day = floorDiv(localEpoch, SECONDS_PER_DAY);
+      const bool ok = firstPass ? firstPassSession(session, localEpoch, day) : secondPassSession(session, day);
+      if (!ok) {
+        closeFile();
+        return ReadingStatsLoader::Status::Failed;
+      }
     }
+    return ReadingStatsLoader::Status::Loading;
+  }
+};
+
+ReadingStatsLoader::ReadingStatsLoader() = default;
+ReadingStatsLoader::~ReadingStatsLoader() { cancel(); }
+
+void ReadingStatsLoader::cancel() {
+  impl_.reset();
+  status_ = Status::Failed;
+}
+
+bool ReadingStatsLoader::active() const { return impl_ != nullptr; }
+
+ReadingStatsLoader::Status ReadingStatsLoader::begin(ReadingStats& out, const int64_t nowEpoch) {
+  cancel();
+  resetStats(out);
+  bool clockValid = false;
+  const int64_t todayDay = localDayForEpoch(nowEpoch, clockValid);
+  out.hasClock = clockValid;
+  if (!Storage.exists(LOG_PATH)) {
+    out.loaded = true;
+    status_ = Status::Done;
+    return status_;
   }
 
-  // A streak survives today until it is missed: if today has no session yet,
-  // count back from yesterday so the card does not drop to zero each morning.
-  int64_t streakDay = hasClock ? todayDay : lastDay;
-  if (hasClock && !isActive(streakDay)) --streakDay;
-  while (isActive(streakDay)) {
-    currentStreak++;
-    --streakDay;
+  auto impl = makeUniqueNoThrow<Impl>();
+  if (!impl) {
+    LOG_ERR("RSTAT", "OOM reading statistics loader (%zu bytes)", sizeof(Impl));
+    status_ = Status::Failed;
+    return status_;
   }
+  impl->out = &out;
+  impl->hasClock = clockValid;
+  impl->todayDay = todayDay;
+  impl->line = makeUniqueNoThrow<char[]>(MAX_LINE + 1);
+  if (!impl->line) {
+    LOG_ERR("RSTAT", "OOM reading session log (%zu bytes)", MAX_LINE + 1);
+    status_ = Status::Failed;
+    return status_;
+  }
+  HalFile opened = Storage.open(LOG_PATH);
+  if (!opened) {
+    LOG_ERR("RSTAT", "Failed to open reading session log");
+    status_ = Status::Failed;
+    return status_;
+  }
+  impl->file = std::move(opened);
+  impl_ = std::move(impl);
+  status_ = Status::Loading;
+  return status_;
+}
 
-  std::sort(books, books + bookCount,
-            [](const ReadingStatsBook& a, const ReadingStatsBook& b) { return a.lastStart > b.lastStart; });
-  loaded = true;
-  return true;
+ReadingStatsLoader::Status ReadingStatsLoader::step(const size_t maxLines) {
+  if (!impl_) return status_;
+  const Status next = impl_->step(maxLines);
+  if (next != Status::Loading) {
+    impl_.reset();
+    status_ = next;
+  }
+  return status_;
+}
+
+bool ReadingStats::load(const int64_t nowEpoch) {
+  ReadingStatsLoader loader;
+  ReadingStatsLoader::Status status = loader.begin(*this, nowEpoch);
+  while (status == ReadingStatsLoader::Status::Loading) status = loader.step(0);
+  return status == ReadingStatsLoader::Status::Done;
 }
