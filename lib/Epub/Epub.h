@@ -56,6 +56,7 @@ class Epub {
   bool parseTocNavFile(ZipFile* sharedZip) const;
   void discoverCssFilesFromZip(ZipFile* sharedZip = nullptr);
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
+  void releaseIndexingLists();
 
  public:
   // Computes the cache key only; never creates or moves a cache folder.
