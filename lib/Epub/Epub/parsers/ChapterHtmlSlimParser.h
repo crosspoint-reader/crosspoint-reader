@@ -187,8 +187,10 @@ class ChapterHtmlSlimParser {
   std::array<uint16_t, MAX_GRID_TABLE_COLUMNS> tableColumnWidths{};
   uint8_t tableColumnCount = 0;
   struct TableColumnMeasure {
-    uint16_t minWidth[MAX_GRID_TABLE_COLUMNS] = {};   // longest word
+    uint16_t minWidth[MAX_GRID_TABLE_COLUMNS] = {};   // longest word or unbreakable CJK run
     uint16_t prefWidth[MAX_GRID_TABLE_COLUMNS] = {};  // longest unwrapped line
+    uint16_t padding[MAX_GRID_TABLE_COLUMNS] = {};    // widest left + right cell padding
+    bool breaksCjk[MAX_GRID_TABLE_COLUMNS] = {};      // holds CJK text that wraps without spaces
     uint8_t columns = 0;
   };
 
@@ -279,7 +281,8 @@ class ChapterHtmlSlimParser {
                           const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& emitLine,
                           bool includeLastLine);
   static uint8_t dropCapLines(const CssStyle& style);
-  bool measureTableColumns(HalFile& file, TableColumnMeasure& out) const;
+  bool measureTableColumns(HalFile& file, TableColumnMeasure& out);
+  int16_t tableCellSidePadding(bool defined, const CssLength& length) const;
   void planTableColumns(const TableColumnMeasure& measure);
   void applyPendingPageBreak();
   void pushBlockStyle(const BlockStyle& accumulated);

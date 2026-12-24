@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 82
+
+Binary layout unchanged from Version 81. Table columns are sized with the CJK line break rules and the author's cell padding, and cells have no first-line indent, so cached tables re-paginate.
+
 ### Version 79
 
 Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.

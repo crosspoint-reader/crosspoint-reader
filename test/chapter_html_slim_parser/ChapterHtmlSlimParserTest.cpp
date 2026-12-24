@@ -1631,6 +1631,153 @@ TEST_F(ChapterTableBorderTest, UnborderedTableKeepsRowRule) {
   EXPECT_EQ(elementsWithTag(TAG_PageHorizontalRule).size(), 1u);
 }
 
+TEST_F(ChapterTableBorderTest, ZeroPlannedWidthsStackTheRow) {
+  parser.viewportWidth = 480;
+  open("table", nullptr);
+  parser.tableColumnWidths.fill(0);
+  parser.tableColumnCount = 2;
+  open("tr", nullptr);
+  for (const char* cell : {"alpha", "beta"}) {
+    open("td", "border: 1px solid black");
+    text(cell);
+    close("td");
+  }
+  close("tr");
+  close("table");
+  EXPECT_TRUE(elementsWithTag(TAG_PageBorderBox).empty());
+}
+
+TEST_F(ChapterTableBorderTest, CellsHaveNoFirstLineIndent) {
+  parser.paragraphIndentSpaces = 3;
+  open("table", nullptr);
+  open("tr", nullptr);
+  open("td", nullptr);
+  EXPECT_EQ(parser.currentTextBlock->paragraphIndentSpaces, 0);
+  close("td");
+  close("tr");
+  close("table");
+  EXPECT_EQ(parser.currentTextBlock->paragraphIndentSpaces, 3);
+}
+
+TEST_F(ChapterTableBorderTest, ColumnWidthsFollowCjkBreaksAndPadding) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "table.xhtml";
+  const auto measureTable = [&](const std::string& html) {
+    HalFile output;
+    EXPECT_TRUE(output.open(path.c_str(), "wb"));
+    output.write(html.data(), html.size());
+    output.close();
+    HalFile input;
+    EXPECT_TRUE(input.open(path.c_str(), "rb"));
+    ChapterHtmlSlimParser::TableColumnMeasure measure;
+    EXPECT_TRUE(parser.measureTableColumns(input, measure));
+    return measure;
+  };
+  constexpr int glyph = 8;
+  constexpr int number = 5 * glyph;
+  renderer.sdFont = true;
+
+  // A sentence without spaces breaks between characters; punctuation stays with its neighbour.
+  const std::string sentence = "少し長めの備考を入れて折り返しを見る";  // 18 characters, longer than the scan buffer
+  const auto cjk = measureTable("<table><tr><td>一行目</td><td>4,567</td><td>" + sentence + "</td></tr></table>");
+  EXPECT_EQ(renderer.coldMeasurements, 0u);
+  EXPECT_EQ(cjk.minWidth[0], glyph);
+  EXPECT_EQ(cjk.prefWidth[0], 3 * glyph);
+  EXPECT_EQ(cjk.minWidth[1], number);
+  EXPECT_EQ(cjk.minWidth[2], glyph);
+  EXPECT_EQ(cjk.prefWidth[2], 18 * glyph);
+  EXPECT_FALSE(cjk.breaksCjk[1]);
+  const auto mixed = measureTable("<table><tr><td>「あ」。</td><td>well-known</td></tr></table>");
+  EXPECT_EQ(mixed.minWidth[0], 4 * glyph);
+  EXPECT_EQ(mixed.minWidth[1], 10 * glyph);
+  const auto hangul = measureTable("<table><tr><td>한국어 문장</td><td>1</td></tr></table>");
+  EXPECT_EQ(hangul.minWidth[0], 3 * glyph);  // Korean breaks at spaces only
+  EXPECT_FALSE(hangul.breaksCjk[0]);
+
+  // Short entries and numbers stay whole while the sentence wraps.
+  const auto widthSum = [&] {
+    int sum = 0;
+    for (int c = 0; c < parser.tableColumnCount; ++c) sum += parser.tableColumnWidths[c];
+    return sum;
+  };
+  parser.viewportWidth = 3 * glyph + number + 8 * glyph + 3 * 8;
+  parser.planTableColumns(cjk);
+  ASSERT_EQ(parser.tableColumnCount, 3);
+  EXPECT_GE(parser.tableColumnWidths[0], 3 * glyph + 8);
+  EXPECT_GE(parser.tableColumnWidths[1], number + 8);
+  EXPECT_EQ(widthSum(), parser.viewportWidth);
+
+  // Longest words wider than the page: the long one gives way, the number stays whole.
+  const auto latin =
+      measureTable("<table><tr><td>Notebook</td><td>Internationalization</td><td>4,567</td></tr></table>");
+  parser.viewportWidth = 200;
+  parser.planTableColumns(latin);
+  ASSERT_EQ(parser.tableColumnCount, 3);
+  EXPECT_GE(parser.tableColumnWidths[0], 8 * glyph + 8);
+  EXPECT_GE(parser.tableColumnWidths[2], number + 8);
+  EXPECT_EQ(widthSum(), 200);
+
+  // A CJK sentence beside a word wider than the page keeps its share instead of one character per line.
+  parser.planTableColumns(
+      measureTable("<table><tr><td>" + sentence + "</td><td>Internationalization</td><td>4,567</td></tr></table>"));
+  ASSERT_EQ(parser.tableColumnCount, 3);
+  EXPECT_GE(parser.tableColumnWidths[0], 6 * glyph + 8);
+  EXPECT_GE(parser.tableColumnWidths[2], number + 8);
+  EXPECT_EQ(widthSum(), 200);
+
+  // Author padding counts, whichever selector sets it.
+  parser.viewportWidth = 480;
+  {
+    std::ofstream css(tempDir.path() / "table.css");
+    css << "td { padding: 0 10px } td.wide { padding-left: 30px } tbody tr td.row { padding-right: 20px }";
+  }
+  HalFile cssFile;
+  ASSERT_TRUE(cssFile.open((tempDir.path() / "table.css").c_str(), "rb"));
+  ASSERT_EQ(cssParser.loadFromStream(cssFile), CssParser::ParseResult::Complete);
+  const auto padded = measureTable(
+      "<table><tbody><tr><td>1</td><td class=\"wide\">2</td><td class='row'>3</td>"
+      "<td style=\"padding-left:0\">4</td></tr></tbody></table>");
+  EXPECT_EQ(padded.padding[0], 20);
+  EXPECT_EQ(padded.padding[1], 40);
+  EXPECT_EQ(padded.padding[2], 30);
+  EXPECT_EQ(padded.padding[3], 10);
+  const auto longTag = measureTable("<table><tr><td class=\"" + std::string(200, 'c') +
+                                    "\" style=\"padding:0 15px\">1</td><td>2</td></tr></table>");
+  EXPECT_EQ(longTag.padding[0], 30);
+  parser.viewportWidth = 100;  // the padding alone fills the page: zero widths stack the rows
+  parser.planTableColumns(padded);
+  EXPECT_EQ(widthSum(), 0);
+  parser.viewportWidth = 480;
+
+  // Padding that leaves a few pixels for long words, or one character per line for CJK text, stacks.
+  const std::string wide = "<td style='padding:0 50px'>";
+  parser.planTableColumns(measureTable("<table><tr>" + wide + "Notebook</td>" + wide + "Internationalization</td>" +
+                                       wide + "4,567</td>" + wide + "12</td></tr></table>"));
+  EXPECT_EQ(widthSum(), 0);
+  parser.planTableColumns(measureTable("<table><tr>" + wide + sentence + "</td>" + wide + sentence + "</td>" + wide +
+                                       "4,567</td>" + wide + "12</td></tr></table>"));
+  EXPECT_EQ(widthSum(), 0);
+
+  // An empty column takes nothing from the number beside it.
+  const auto withEmpty = measureTable("<table><tr><td></td><td>4,567</td><td>" + sentence + sentence + sentence +
+                                      sentence + "</td></tr></table>");
+  parser.planTableColumns(withEmpty);
+  ASSERT_EQ(parser.tableColumnCount, 3);
+  EXPECT_GE(parser.tableColumnWidths[1], number + 20);
+  EXPECT_EQ(widthSum(), 480);
+
+  // Character spacing and Focus Reading's bold widen the text.
+  parser.characterSpacing = 3;
+  const std::string longWord(60, 'x');  // longer than the scan buffer
+  EXPECT_EQ(measureTable("<table><tr><td>" + longWord + "</td><td>1</td></tr></table>").minWidth[0],
+            60 * glyph + 59 * 3);
+  EXPECT_EQ(measureTable("<table><tr><td>一行目</td><td>1</td></tr></table>").prefWidth[0], 3 * glyph + 2 * 3);
+  parser.characterSpacing = 0;
+  renderer.boldGlyphAdvance = 12;
+  parser.focusReadingEnabled = true;
+  EXPECT_EQ(measureTable("<table><tr><td>4,567</td><td>1</td></tr></table>").minWidth[0], 5 * 12);
+}
+
 TEST_F(ChapterTableBorderTest, RichCellsPreserveParagraphStylesAndFollowingFlow) {
   parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::None);  // Book's Style honors CSS alignment.
   const size_t initialDepth = parser.blockStyleStack.size();
