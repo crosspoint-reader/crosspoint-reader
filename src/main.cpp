@@ -616,6 +616,29 @@ bool noteRunState(const RunState state) {
   if (written) stored = static_cast<uint8_t>(state);
   return written;
 }
+
+// Quick Resume and the transparent sleep screens draw over the page on screen.
+// A click cuts power and loses the framebuffer, so paint the page again first.
+// Outside a book the last screen is not recorded; Home stands in for it.
+void repaintForClickSleep() {
+  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+    return;
+  }
+  if (APP_STATE.lastSleepFromReader && !APP_STATE.openEpubPath.empty()) {
+    // Cleared in RAM only while the reader opens, so another power cut or a
+    // failed paint does not forget the book. The panel shows this page: refresh fast.
+    const auto path = std::exchange(APP_STATE.openEpubPath, {});
+    activityManager.goToReader(path, true);
+    activityManager.requestUpdateAndWait();
+    APP_STATE.openEpubPath = path;
+  } else {
+    activityManager.goHome();
+    activityManager.requestUpdateAndWait();
+    activityManager.requestUpdateAndWait();  // the first paint can leave the cover-loading popup up
+  }
+}
 #endif
 
 void enterDeepSleep(bool fromTimeout = false) {
@@ -941,7 +964,11 @@ void setup() {
                                                !recoveryFirmwareMode && noteRunState(RunState::Asleep)) {
     LOG_INF("MAIN", "Power button clicked while running, sleeping");
     APP_STATE.lastSleepFromReader = lastRun == RunState::Reading;
+    // The power cut skipped the reader's exit, which clears this load guard.
+    // A saved path means the book did open.
+    if (APP_STATE.lastSleepFromReader && !APP_STATE.openEpubPath.empty()) APP_STATE.readerActivityLoadCount = 0;
     APP_STATE.saveToFile();
+    repaintForClickSleep();
     bleturner::beforeSleep(2000);
     activityManager.goToSleep(false);
     display.deepSleep();
