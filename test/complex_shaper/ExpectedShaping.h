@@ -206,6 +206,47 @@ constexpr ExpectedShaping kSinhalaShaping[] = {
     {"\xE0\xB6\xBD\xE0\xB6\x82\xE0\xB6\x9A\xE0\xB7\x8F\xE0\xB7\x80", "", kSinhalaGlyphs5, 5},  // ලංකාව
 };
 
+constexpr ExpectedGlyph kHebrewGlyphs0[] = {{21, 310, 0, 0}, {41, 0, -3, 0}, {110, 174, 0, 0}, {48, 268, 0, 0},
+                                            {71, 0, 6, 0},   {91, 0, 18, 0}, {87, 388, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs1[] = {{78, 258, 0, 0}, {65, 0, 4, 0}, {10, 288, 0, 0},
+                                            {86, 0, 9, 0},   {13, 0, 3, 0}, {14, 252, -1, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs2[] = {{125, 173, 0, 0}, {40, 0, 7, 0},  {37, 323, 0, 0}, {86, 0, 3, 0},
+                                            {125, 173, 0, 0}, {94, 0, -2, 0}, {65, 0, 3, 0},   {110, 174, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs3[] = {{125, 173, 0, 0}, {105, 0, -1, 0}, {65, 0, 7, 0},
+                                            {13, 0, 8, 0},    {98, 323, 0, 0}, {40, 0, 8, 0},
+                                            {54, 336, 0, 0},  {34, 0, 4, 0},   {1, 303, -1, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs4[] = {{37, 323, 0, 0}, {57, 0, -6, 0},   {71, 0, 1, 0},   {59, 196, 0, 0},
+                                            {41, 0, -3, 0},  {110, 174, 0, 0}, {125, 173, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs5[] = {
+    {86, 0, 4, -14}, {19, 267, 0, 0}, {16, 0, 1, 0}, {83, 0, 2, 0}, {48, 268, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs6[] = {
+    {86, 0, 4, -14}, {19, 267, 0, 0}, {58, 0, 1, 0}, {108, 0, 2, 0}, {48, 268, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs7[] = {{21, 310, 0, 0},  {40, 0, 3, 0},     {97, 0, 0, 0},   {65, 0, 1, 0},
+                                            {48, 247, -1, 0}, {71, 0, 6, 0},     {91, 0, 18, 0},  {87, 388, 0, 0},
+                                            {13, 0, 0, 0},    {110, 158, -1, 0}, {78, 258, 0, 0}, {86, 0, 3, 0},
+                                            {125, 173, 0, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs8[] = {{37, 323, 0, 0}, {104, 0, -6, 0},  {108, 0, 2, 0},   {110, 174, 0, 0},
+                                            {86, 0, 2, 0},   {59, 196, 0, 0},  {125, 173, 0, 0}, {94, 0, -3, 0},
+                                            {40, 0, 2, 0},   {59, 180, -1, 0}, {52, 166, 0, 0},  {48, 268, 0, 0},
+                                            {83, 0, 5, 0},   {1, 295, -1, 0}};
+constexpr ExpectedGlyph kHebrewGlyphs9[] = {{37, 323, 0, 0}, {71, 0, 6, 0}, {54, 336, 0, 0}, {86, 0, 6, 0},
+                                            {45, 293, 0, 0}, {72, 0, 7, 0}, {39, 336, 0, 0}};
+
+constexpr ExpectedShaping kHebrewShaping[] = {
+    {"\xD7\x9D\xD7\x95\xD6\xB9\xD7\x9C\xD7\xA9\xD6\xB8\xD7\x81", "", kHebrewGlyphs0, 7},                  // שָׁלוֹם
+    {"\xD7\xA8\xD7\x91\xD6\xB7\xD7\x93\xD6\xB0\xD6\xBC", "", kHebrewGlyphs1, 6},                          // דְּבַר
+    {"\xD7\x99\xD7\x94\xD6\xB4\xD7\x99\xD6\xB0\xD7\x95\xD6\xB7\xD6\xBD", "", kHebrewGlyphs2, 8},          // וַֽיְהִי
+    {"\xD7\x99\xD7\xAA\xD6\xB7\xD6\xBC\xD6\x96\xD7\x9E\xD6\xB4\xD7\x90\xD6\xB2", "", kHebrewGlyphs3, 9},  // אֲמִתַּ֖י
+    {"\xD7\x94\xD7\xA0\xD6\xB8\xD6\xA5\xD7\x95\xD6\xB9\xD7\x99", "", kHebrewGlyphs4, 7},                  // יוֹנָ֥ה
+    {"\xD7\x9A\xD6\xB0\xD7\x9C\xD6\xB6\xD6\xA7", "", kHebrewGlyphs5, 5},                                  // לֶ֧ךְ
+    {"\xD7\x9A\xD6\xB0\xD7\x9C\xD6\xB5\xD6\xA3", "", kHebrewGlyphs6, 5},                                  // לֵ֣ךְ
+    {"\xD7\x9D\xD7\x9C\xD6\xB7\xCD\x8F\xD6\xB4\xD7\xA9\xD6\xB8\xD7\x81\xD7\x95\xD6\xBC\xD7\xA8\xD7\x99\xD6\xB0", "",
+     kHebrewGlyphs7, 13},  // יְרוּשָׁלַ͏ִם
+    {"\xD7\x94\xD7\x95\xD6\xB5\xD6\x9B\xD7\xA0\xD6\xB0\xD7\x99\xD7\xA0\xD6\xB4\xD6\xBD\xD6\xBE\xD7\x9C\xD7\x90\xD6\xB6",
+     "", kHebrewGlyphs8, 14},                                                             // אֶל־נִֽינְוֵ֛ה
+    {"\xD7\x94\xD7\x9E\xD6\xB8\xD7\x9B\xD6\xB0\xD7\x97\xD7\x87", "", kHebrewGlyphs9, 7},  // חׇכְמָה
+};
+
 constexpr ShapingFixture kShapingFixtures[] = {
     {"Bengali", "NotoSansBengali-Regular.layout", kBengaliShaping,
      sizeof(kBengaliShaping) / sizeof(kBengaliShaping[0])},
@@ -214,4 +255,5 @@ constexpr ShapingFixture kShapingFixtures[] = {
     {"Tamil", "NotoSansTamil-Regular.layout", kTamilShaping, sizeof(kTamilShaping) / sizeof(kTamilShaping[0])},
     {"Sinhala", "NotoSansSinhala-Regular.layout", kSinhalaShaping,
      sizeof(kSinhalaShaping) / sizeof(kSinhalaShaping[0])},
+    {"Hebrew", "NotoSerifHebrew-Regular.layout", kHebrewShaping, sizeof(kHebrewShaping) / sizeof(kHebrewShaping[0])},
 };

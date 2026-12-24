@@ -14,6 +14,7 @@
 namespace ot {
 
 constexpr uint32_t DOTTED_CIRCLE = 0x25CC;
+constexpr uint32_t CGJ = 0x034F;  // combining grapheme joiner: keeps the marks around it in order
 
 // Per-codepoint data from OtUnicodeData.h.
 struct CharData {

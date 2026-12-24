@@ -102,7 +102,8 @@ bool isTransparentMark(const uint32_t cp) {
   // the preceding base glyph when the active font carries their glyphs.
   // The cp >= 0x0591 guard keeps Latin combining marks (U+0300-U+036F, also
   // NSM) on their existing utf8IsCombiningMark() rendering path.
-  return cp >= 0x0591 && bidi_class(cp) == NSM;
+  // U+034F orders marks in Hebrew Bible texts, so it moves with them.
+  return cp == 0x034F || (cp >= 0x0591 && bidi_class(cp) == NSM);
 }
 
 bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel) {

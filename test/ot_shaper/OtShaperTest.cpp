@@ -64,6 +64,7 @@ const std::vector<Fixture>& fixtures() {
        {"हिन्दी", "प्रार्थना", "र्‍य", "संस्कृतम्", "क़िला", "द्ध्र्य"}},
       {"NotoSansTamil-Regular.layout", ot::Script::Tamil, {"பொன்னியின்", "ஸ்ரீ", "க்ஷ"}},
       {"NotoSansSinhala-Regular.layout", ot::Script::Sinhala, {"ශ්‍රී", "ක්‍ෂ", "කෞ", "සිංහල"}},
+      {"NotoSerifHebrew-Regular.layout", ot::Script::Hebrew, {"וַֽיְהִי", "אֲמִתַּ֖י", "לֶ֧ךְ"}},
   };
   return all;
 }

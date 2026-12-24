@@ -5,8 +5,10 @@
 #include <FontAlloc.h>
 #include <Logging.h>
 #include <OtShaper.h>
+#include <RtlMarks.h>
 #include <Utf8.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <mutex>
@@ -299,15 +301,48 @@ void cacheForget(const ComplexShaper* owner) {
 
 // --- Runs -------------------------------------------------------------------
 
+constexpr size_t kScriptCount = static_cast<size_t>(ot::Script::Arabic) + 1;
+static_assert(static_cast<size_t>(ot::Script::Hebrew) == indic::SCRIPT_COUNT,
+              "ot::Script lists the Indic scripts first");
+static_assert(kScriptCount <= 16, "ComplexShaper's coverage bits");
+
+// A letter that shows a font draws the script.
+constexpr uint32_t probeOf(const ot::Script script) {
+  if (script == ot::Script::Hebrew) return rtlmarks::HEBREW_PROBE;
+  if (script == ot::Script::Arabic) return rtlmarks::ARABIC_PROBE;
+  return indic::SCRIPTS[static_cast<size_t>(script)].probe;
+}
+
 // One script's text plus the shared codepoints around it, ending at `end`.
-// `script` is nullptr for shared codepoints alone.
+// `shapes` is false for shared codepoints alone, and for Hebrew and Arabic
+// without marks.
 struct Run {
   const unsigned char* end;
-  const indic::ScriptInfo* script;
+  ot::Script script;
+  bool shapes;
 };
 
-// The run starting at `p`; `end == p` when `p` is not Indic.
+// The Hebrew or Arabic run starting at `p`; `end == p` when there is none.
+// Marks at the start belong to a base before `p`, outside the run, so they are
+// a run of their own that stays text.
+Run scanRtlRun(const unsigned char* p) {
+  const unsigned char* next = p;
+  const uint32_t first = utf8NextCodepoint(&next);
+  const bool orphans = rtlmarks::isMark(first);
+  const bool hebrew = rtlmarks::isHebrew(first);
+  Run run{p, hebrew ? ot::Script::Hebrew : ot::Script::Arabic, false};
+  for (next = p; *next; run.end = next) {
+    const uint32_t cp = utf8NextCodepoint(&next);
+    const bool mark = rtlmarks::isMark(cp);
+    if (orphans ? !mark : !(hebrew ? rtlmarks::isHebrew(cp) : rtlmarks::isArabic(cp)) && cp != rtlmarks::CGJ) break;
+    run.shapes = run.shapes || (mark && !orphans);
+  }
+  return run;
+}
+
+// The run starting at `p`; `end == p` when `p` is in no script shaped here.
 Run scanRun(const unsigned char* p) {
+  if (const Run rtl = scanRtlRun(p); rtl.end != p) return rtl;
   const indic::ScriptInfo* script = nullptr;
   while (*p) {
     const unsigned char* next = p;
@@ -320,7 +355,19 @@ Run scanRun(const unsigned char* p) {
     }
     p = next;
   }
-  return Run{p, script};
+  if (script == nullptr) return Run{p, ot::Script{}, false};
+  return Run{p, static_cast<ot::Script>(indic::indexOf(*script)), true};
+}
+
+// Turns a run in visual order, each base followed by its marks, into logical order.
+void toLogicalOrder(std::vector<uint32_t>& codepoints) {
+  std::reverse(codepoints.begin(), codepoints.end());
+  for (auto it = codepoints.begin(); it != codepoints.end();) {
+    auto base = std::find_if_not(it, codepoints.end(), rtlmarks::isMark);
+    if (base != codepoints.end()) ++base;
+    std::reverse(it, base);
+    it = base;
+  }
 }
 
 // 26.6 -> whole pixels, rounding half away from zero.
@@ -360,7 +407,7 @@ struct SharedFace {
   ot::Face face;
   // Fills a plan for this face: read from the font (blobs) or built (tables).
   bool (*makePlan)(ot::Plan& plan, const ot::Face& face, ot::Script script, const uint32_t* languageTags);
-  ot::Plan* plans[indic::SCRIPT_COUNT];  // made on demand in the document language
+  ot::Plan* plans[kScriptCount];  // made on demand in the document language
   uint16_t users;
   SharedFace* next;
 };
@@ -507,8 +554,8 @@ bool filtersFit(const size_t bytes) {
          (ESP.getFreeHeap() >= bytes + kPlanReserve + bytes / 4 && ESP.getMaxAllocHeap() >= bytes + bytes / 4);
 }
 
-const ot::Plan* planFor(SharedFace* shared, const indic::ScriptInfo& script) {
-  ot::Plan*& plan = shared->plans[indic::indexOf(script)];
+const ot::Plan* planFor(SharedFace* shared, const ot::Script script) {
+  ot::Plan*& plan = shared->plans[static_cast<size_t>(script)];
   if (plan != nullptr) return plan;
   ot::setHeapCheck(filtersFit);
   if (kPlanReserve != 0 && ESP.getFreeHeap() < kPlanReserve) {
@@ -520,7 +567,7 @@ const ot::Plan* planFor(SharedFace* shared, const indic::ScriptInfo& script) {
     gFailures++;
     return nullptr;
   }
-  if (!shared->makePlan(*plan, shared->face, static_cast<ot::Script>(indic::indexOf(script)), gLanguageTags)) {
+  if (!shared->makePlan(*plan, shared->face, script, gLanguageTags)) {
     delete plan;
     plan = nullptr;
     gFailures++;
@@ -664,19 +711,22 @@ void ComplexShaper::releaseEveryFaceLocked() {
   for (ComplexShaper* shaper = gShapers; shaper != nullptr; shaper = shaper->next_) shaper->releaseLocked();
 }
 
-ComplexShaper::Coverage ComplexShaper::coverage(const indic::ScriptInfo& script) {
-  const auto bit = static_cast<uint16_t>(1u << indic::indexOf(script));
+ComplexShaper::Coverage ComplexShaper::coverage(const ot::Script script) {
+  const auto bit = static_cast<uint16_t>(1u << static_cast<unsigned>(script));
   if ((coverageChecked_ & bit) == 0) {
     if (!ensureFaceMakingRoom()) return Coverage::Unknown;
     uint32_t glyph = 0;
-    if (face_->face.nominalGlyph(script.probe, &glyph)) coverageMask_ |= bit;
+    // Without anchors, Hebrew and Arabic marks keep the renderer's own placement.
+    if (face_->face.nominalGlyph(probeOf(script), &glyph) &&
+        (!ot::isRtl(script) || ot::positionsMarks(face_->face, script))) {
+      coverageMask_ |= bit;
+    }
     coverageChecked_ |= bit;
   }
   return (coverageMask_ & bit) != 0 ? Coverage::Covered : Coverage::NotCovered;
 }
 
-bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const indic::ScriptInfo& script,
-                                    std::string& out) {
+bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const ot::Script script, std::string& out) {
   const uint32_t hash = fnv1a::hash(run, length);
   if (const CacheSlot* hit = memoFind(this, scale26_6_, hash, run, length)) {
     out.append(reinterpret_cast<const char*>(gMemoArena + hit->offset + hit->inLength), hit->outLength);
@@ -707,7 +757,20 @@ bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const 
   codepoints.reserve(length);
   const auto* p = reinterpret_cast<const unsigned char*>(run);
   const auto* end = p + length;
-  while (p < end) codepoints.push_back(utf8NextCodepoint(&p));
+  const bool rtl = ot::isRtl(script);
+  while (p < end) {
+    const uint32_t cp = utf8NextCodepoint(&p);
+    uint32_t glyph;
+    if (rtl && cp != rtlmarks::CGJ && !face_->face.nominalGlyph(cp, &glyph)) {
+      // Unshaped text skips marks the font lacks, and can take a missing
+      // letter from a fallback font.
+      if (rtlmarks::isMark(cp)) continue;
+      out.append(run, length);
+      return true;
+    }
+    codepoints.push_back(cp);
+  }
+  if (rtl) toLogicalOrder(codepoints);
 
   ot::Buffer& buffer = *gBuffer;
   ot::Scale scale;
@@ -752,7 +815,8 @@ bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const 
     // memory is back.
     if (!buffer.successful) return false;
     const auto breakAt = [&](const unsigned i) {
-      return i == 0 || i == count || indic::syllableBreakAllowed(codepoints[i - 1], codepoints[i]);
+      if (i == 0 || i == count) return true;
+      return rtl ? !rtlmarks::isMark(codepoints[i]) : indic::syllableBreakAllowed(codepoints[i - 1], codepoints[i]);
     };
     const auto prevBreak = [&](unsigned i) {
       do i--;
@@ -790,7 +854,10 @@ bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const 
         out.resize(start);
         return false;
       }
+      const size_t pieceStart = out.size();
       appendGlyphs();
+      // Later letters go to the left of a right-to-left run's earlier ones.
+      if (rtl) std::rotate(out.begin() + start, out.begin() + pieceStart, out.end());
       begin = end;
     }
   }
@@ -831,15 +898,15 @@ bool ComplexShaper::shapeRuns(const char* utf8, std::string& out) {
     const auto length = static_cast<size_t>(run.end - p);
     p = run.end;
 
-    // Shared codepoints alone (a lone danda) and scripts the layout tables do
+    // Runs with nothing to shape (a lone danda) and scripts the layout tables do
     // not cover stay text, drawn glyph by glyph like any unshaped string.
-    const Coverage covered = run.script != nullptr ? coverage(*run.script) : Coverage::NotCovered;
+    const Coverage covered = run.shapes ? coverage(run.script) : Coverage::NotCovered;
     if (covered == Coverage::Unknown) return false;
     if (covered == Coverage::NotCovered) {
       out.append(runText, length);
       continue;
     }
-    if (!appendShapedRun(runText, length, *run.script, out)) return false;
+    if (!appendShapedRun(runText, length, run.script, out)) return false;
     shapedAny = true;
   }
   return shapedAny;

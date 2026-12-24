@@ -29,7 +29,8 @@ enum class Pause : uint8_t {
   UseReorder,
 };
 
-// Indic scripts shaped here, in Unicode block order from U+0900.
+// Scripts shaped here: the Indic ones in Unicode block order from U+0900, then
+// the right-to-left ones.
 enum class Script : uint8_t {
   Devanagari,
   Bengali,
@@ -40,8 +41,13 @@ enum class Script : uint8_t {
   Telugu,
   Kannada,
   Malayalam,
-  Sinhala
+  Sinhala,
+  Hebrew,
+  Arabic
 };
+
+// Runs of these scripts are shaped in logical order and output in visual order.
+constexpr bool isRtl(const Script script) { return script >= Script::Hebrew; }
 
 // Most lookups a plan takes per table; fonts with more are not shaped.
 constexpr size_t MAX_PLANNED_LOOKUPS = 4096;
@@ -168,5 +174,8 @@ struct LanguageSystem {
   uint32_t key = 0;
 };
 LanguageSystem selectLanguageSystem(const Table& layout, Script script, const uint32_t* languageTags);
+
+// Whether the font's GPOS lists `script` itself and places its marks.
+bool positionsMarks(const Face& face, Script script);
 
 }  // namespace ot

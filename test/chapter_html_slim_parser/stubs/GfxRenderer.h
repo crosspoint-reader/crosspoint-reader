@@ -192,7 +192,9 @@ class GfxRenderer {
     if (includeHyphen) ensureSdCardFontReady(fontId, "-", mask);
   }
 
-  bool resolveForDisplay(int, const char*, EpdFontFamily::Style, std::string&) const { return false; }
+  bool resolveForDisplay(int, const char*, EpdFontFamily::Style, std::string&, BidiUtils::BidiBaseDir) const {
+    return false;
+  }
   inline static unsigned shapingMemoStarts = 0;
   struct ShapingMemoScope {
     explicit ShapingMemoScope(bool enabled = true) {

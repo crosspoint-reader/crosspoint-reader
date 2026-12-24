@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <iterator>
+#include <utility>
 
 #include "OtShaperInternal.h"
 #include "OtSort.h"
@@ -260,8 +262,55 @@ class Normalizer {
       if (end - i <= MAX_COMBINING_MARKS) {
         stableSort(info.data() + i, info.data() + end,
                    [](const GlyphInfo& a, const GlyphInfo& b) { return a.combiningClass() < b.combiningClass(); });
+        if (plan_.script == Script::Hebrew) reorderHebrewMarks(i, end);
+        if (plan_.script == Script::Arabic) reorderArabicMarks(i, end);
       }
       i = end;
+    }
+    // A CGJ that kept nothing in order becomes skippable.
+    for (unsigned i = 1; i + 1 < len; i++) {
+      if (info[i].codepoint == CGJ &&
+          (info[i + 1].combiningClass() == 0 || info[i - 1].combiningClass() <= info[i + 1].combiningClass())) {
+        info[i].unicodeProps &= ~uprops::HIDDEN;
+      }
+    }
+  }
+
+  // reorder_marks_arabic(): hamzas and small Quranic letters stack closest to
+  // the letter, below ones first. Their new classes keep the marks sorted.
+  void reorderArabicMarks(unsigned start, const unsigned end) {
+    const auto modifies = [](const uint32_t cp) {
+      return cp == 0x0654 || cp == 0x0655 || cp == 0x0658 || cp == 0x06DC || cp == 0x06E3 || cp == 0x06E7 ||
+             cp == 0x06E8;
+    };
+    std::vector<GlyphInfo>& info = buffer_.info;
+    unsigned i = start;
+    for (const uint8_t cc : {220, 230}) {
+      while (i < end && info[i].combiningClass() < cc) i++;
+      unsigned j = i;
+      while (j < end && info[j].combiningClass() == cc && modifies(info[j].codepoint)) j++;
+      if (i == j) continue;
+      std::rotate(info.begin() + start, info.begin() + i, info.begin() + j);
+      for (const unsigned moved = start + j - i; start < moved; start++) {
+        info[start].setCombiningClass(cc == 220 ? 25 : 26);
+      }
+      i = j;
+    }
+  }
+
+  // reorder_marks_hebrew(): a meteg or below accent goes before a sheva or
+  // hiriq that follows a patah or qamats.
+  void reorderHebrewMarks(const unsigned start, const unsigned end) {
+    constexpr uint8_t SHEVA = 22, HIRIQ = 23, PATAH = 20, QAMATS = 21, METEG = 25, BELOW = 220;  // modified classes
+    std::vector<GlyphInfo>& info = buffer_.info;
+    for (unsigned i = start + 2; i < end; i++) {
+      const uint8_t c0 = info[i - 2].combiningClass();
+      const uint8_t c1 = info[i - 1].combiningClass();
+      const uint8_t c2 = info[i].combiningClass();
+      if ((c0 == PATAH || c0 == QAMATS) && (c1 == SHEVA || c1 == HIRIQ) && (c2 == METEG || c2 == BELOW)) {
+        std::swap(info[i - 1], info[i]);
+        break;
+      }
     }
   }
 
@@ -299,8 +348,12 @@ class Normalizer {
 
 CharData charData(const uint32_t cp) {
   uint32_t packed;
-  if (cp >= ucd::FIRST && cp <= ucd::LAST) {
-    packed = ucd::PROPS[ucd::PROPS_INDEX[cp - ucd::FIRST]];
+  const ucd::Range* range = ucd::RANGES;
+  while (range != std::end(ucd::RANGES) && (cp < range->first || cp > range->last)) range++;
+  if (range != std::end(ucd::RANGES)) {
+    packed = ucd::PROPS[ucd::PROPS_INDEX[range->index + cp - range->first]];
+  } else if (cp == CGJ) {
+    packed = ucd::CGJ_PROPS;
   } else if (cp == 0x200C) {
     packed = ucd::ZWNJ_PROPS;
   } else if (cp == 0x200D) {
@@ -330,6 +383,8 @@ void setUnicodeProps(GlyphInfo& info, Buffer& buffer) {
         p |= uprops::CF_ZWNJ;
       } else if (u == 0x200D) {
         p |= uprops::CF_ZWJ;
+      } else if (u == CGJ) {
+        p |= uprops::HIDDEN;
       }
     }
     if (gc::isMark(d.genCat)) p |= uprops::CONTINUATION | static_cast<uint16_t>(d.ccc << 8);

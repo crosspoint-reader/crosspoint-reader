@@ -7,6 +7,7 @@
 #include <Logging.h>
 #include <MemoryManager.h>
 #include <OtTable.h>
+#include <RtlMarks.h>
 #include <Utf8.h>
 #include <esp_heap_caps.h>
 
@@ -668,9 +669,11 @@ bool TtfEpdFont::shapeThunk(void* ctx, const char* utf8, std::string* out) {
     if (!probe->inited || (owner->master_ && !owner->master_->faces_[probe - owner->faces_].ready))
       owner->initFace(*probe);
     if (!probe->ready) return false;
-    const bool drawsIndic = std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
-                                        [probe](const indic::ScriptInfo& s) { return probe->ft->hasGlyph(s.probe); });
-    owner->shapingCoverage_[src] = drawsIndic ? 1 : 2;
+    const bool drawsShaped = probe->ft->hasGlyph(rtlmarks::HEBREW_PROBE) ||
+                             probe->ft->hasGlyph(rtlmarks::ARABIC_PROBE) ||
+                             std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
+                                         [probe](const auto& s) { return probe->ft->hasGlyph(s.probe); });
+    owner->shapingCoverage_[src] = drawsShaped ? 1 : 2;
   }
   if (owner->shapingCoverage_[src] != 1) return false;
   // A failed init frees memory, which releases shaping state: never inside shape().

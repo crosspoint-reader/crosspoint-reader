@@ -75,19 +75,19 @@
 
 /* ── Hebrew vowel points / cantillation (NSM) ───────────────────────── */
 /* Do NOT remove: niqqud must be NSM or pointed Hebrew breaks after reorder */
-{0x0591, 0x05A1, NSM},
-{0x05A3, 0x05B9, NSM},
-{0x05BB, 0x05BD, NSM},
+{0x0591, 0x05BD, NSM},
 {0x05BE, 0x05BE, R},    /* maqaf (Hebrew hyphen) */
 {0x05BF, 0x05BF, NSM},
 {0x05C0, 0x05C0, R},    /* paseq */
 {0x05C1, 0x05C2, NSM},
 {0x05C3, 0x05C3, R},    /* sof pasuq */
-{0x05C4, 0x05C4, NSM},
+{0x05C4, 0x05C5, NSM},
+{0x05C6, 0x05C6, R},    /* nun hafukha */
+{0x05C7, 0x05C9, NSM},  /* qamats qatan */
 
 /* ── Hebrew letters ─────────────────────────────────────────────────── */
 {0x05D0, 0x05EA, R},    /* alef … tav */
-{0x05F0, 0x05F4, R},    /* alternative forms + geresh/gershayim */
+{0x05EF, 0x05F4, R},    /* alternative forms + geresh/gershayim */
 
 /* ── Arabic / Perso-Arabic (DerivedBidiClass.txt) ───────────────────── */
 /* Letters are AL (Arabic Letter), harakat/marks are NSM, Arabic-Indic
@@ -144,6 +144,13 @@
 {0x2068, 0x2068, FSI},
 {0x2069, 0x2069, PDI},
 {0x206A, 0x206F, BN},
+
+/* ── Hebrew presentation forms ──────────────────────────────────────── */
+{0xFB1D, 0xFB1D, R},
+{0xFB1E, 0xFB1E, NSM},  /* varika */
+{0xFB1F, 0xFB28, R},
+{0xFB29, 0xFB29, ES},
+{0xFB2A, 0xFB4F, R},
 
 /* ── Arabic presentation forms (output of do_shape()) ───────────────── */
 /* Contextual/ligature forms emitted by the shaper must classify as AL so

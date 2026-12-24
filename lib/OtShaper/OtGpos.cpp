@@ -445,7 +445,7 @@ namespace ot {
 // propagate_attachment_offsets(): each attached glyph takes on the offset of
 // the glyph it hangs off (resolved first, up to MAX_ATTACH_DEPTH links), and
 // marks cancel the advances between them and their base.
-void propagateAttachmentOffsets(Buffer& buffer) {
+void propagateAttachmentOffsets(Buffer& buffer, const bool rtl) {
   using layout::satAdd;
   using layout::satSub;
   if (!buffer.hasGposAttachment) return;
@@ -474,7 +474,10 @@ void propagateAttachmentOffsets(Buffer& buffer) {
         continue;
       }
       pos[i].xOffset = satAdd(pos[i].xOffset, pos[j].xOffset);
-      if (j < i) {
+      if (rtl) {  // the output is reversed: the glyphs after the parent come before it
+        for (unsigned m = j + 1; m <= i; m++) pos[i].xOffset = satAdd(pos[i].xOffset, pos[m].xAdvance);
+        for (unsigned m = i + 1; m <= j; m++) pos[i].xOffset = satSub(pos[i].xOffset, pos[m].xAdvance);
+      } else if (j < i) {
         for (unsigned m = j; m < i; m++) {
           pos[i].xOffset = satSub(pos[i].xOffset, pos[m].xAdvance);
           pos[i].yOffset = satSub(pos[i].yOffset, pos[m].yAdvance);

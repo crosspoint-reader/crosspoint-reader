@@ -247,8 +247,12 @@ TEST(TextScan, ClassifiesOrdinaryAndMixedText) {
   }
   const auto hebrew = utf8ScanText("שָׁלוֹם 123 English");
   EXPECT_TRUE(hebrew.rtl);
-  EXPECT_FALSE(hebrew.complexScript);
+  EXPECT_TRUE(hebrew.complexScript);  // for its marks
+  EXPECT_FALSE(hebrew.indic);
   EXPECT_FALSE(hebrew.tokenPlanes);
+
+  EXPECT_FALSE(utf8ScanText("שלום־עולם׃ سلام 123").complexScript);
+  EXPECT_TRUE(utf8ScanText("سَلام").complexScript);
 
   for (const char* text : {"שָׁלוֹם कि", "कि שָׁלוֹם"}) {
     const auto mixed = utf8ScanText(text);

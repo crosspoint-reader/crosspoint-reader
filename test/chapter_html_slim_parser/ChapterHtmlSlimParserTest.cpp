@@ -2978,9 +2978,9 @@ TEST(TextDecorationPosition, UnderlineStaysBelowBaseline) {
   });
 }
 
-TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
+TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithShapedText) {
   GfxRenderer renderer;
-  for (const char* word : {"office", "שָׁלוֹם", "कि", "漢कि"}) {
+  for (const char* word : {"office", "שלום", "שָׁלוֹם", "कि", "漢कि"}) {
     ParsedText text;
     text.addWord(word, EpdFontFamily::REGULAR);
     const unsigned before = GfxRenderer::shapingMemoStarts;
@@ -2990,8 +2990,8 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
       ++lines;
     });
     EXPECT_GT(lines, 0u);
-    const bool indic = std::strstr(word, "कि") != nullptr;
-    EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
+    const bool shaped = std::strstr(word, "कि") != nullptr || std::strstr(word, "שָׁ") != nullptr;
+    EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, shaped ? 1u : 0u) << word;
   }
 }
 
