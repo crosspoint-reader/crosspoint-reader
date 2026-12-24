@@ -231,27 +231,16 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     // chrome is button-navigable); only the touch controls are hidden.
     toggle(StrId::STR_TOUCH_READER_CONTROLS, &S::touchReaderControls, "touchReaderControls", StrId::STR_CAT_CONTROLS,
            TOUCH_ONLY),
-    choice(StrId::STR_NEXT_PAGE_GESTURE, &S::pageTurnGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "pageTurnGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
-    choice(StrId::STR_PREV_PAGE_GESTURE, &S::previousPageGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "previousPageGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_SWIPE_NEXT_PAGE, &S::nextPageSwipe, "nextPageSwipe", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_SWIPE_PREV_PAGE, &S::prevPageSwipe, "prevPageSwipe", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
     toggle(StrId::STR_EDGE_LIGHT_SWIPES, &S::edgeLightSwipes, "edgeLightSwipes", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #endif
-    // The reader-menu gesture choice only makes sense where the menu stays
-    // reachable without the tap and the bottom edge is free (the capacitive
-    // Home key); everywhere else the bottom-edge up-swipe is Home and the
-    // center tap is the primary path, so the setting stays at its Tap default.
-    // Persisted under the legacy "tapForReaderMenu" key: old saves map
-    // 0 = Off, 1 = Tap. Only touch builds have the Home key, because the touch
-    // controller reports it.
-    choice(StrId::STR_SHOW_READER_MENU, &S::showReaderMenu,
-           LABELS<StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP>, "tapForReaderMenu",
-           StrId::STR_CAT_CONTROLS, HOME_KEY_ONLY),
+    // The bottom-edge swipe only makes sense where the menu stays reachable
+    // without it and the edge is free (the capacitive Home key); everywhere else
+    // that swipe is Home, and the center tap is the primary path. Only touch
+    // builds have the Home key, because the touch controller reports it.
+    toggle(StrId::STR_SWIPE_UP_READER_MENU, &S::menuSwipeUp, "menuSwipeUp", StrId::STR_CAT_CONTROLS, HOME_KEY_ONLY),
 #endif
     toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &S::frontButtonFollowOrientation, "frontButtonFollowOrientation",
            StrId::STR_CAT_CONTROLS, BUTTONS_ONLY),
