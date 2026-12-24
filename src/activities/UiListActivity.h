@@ -36,8 +36,9 @@ class UiListActivity : public Activity, protected UiAppHost {
   // --- subclass contract -----------------------------------------------------
   // Current number of list rows (re-read every loop pass; may change).
   virtual int listCount() const = 0;
-  // Build the screen: content margin, items, ListProps (call syncListViewport
-  // right before screen.list). Runs on the render task via the base trampoline.
+  // Build the screen: content margin, items, makeListProps() (call
+  // syncListViewport right before screen.list). Runs on the render task via the
+  // base trampoline.
   virtual void buildScreen(UiScreen& screen) = 0;
   // Activate a row (touch tap or Confirm on the selection). Handlers that
   // leave this screen should call app.clearTapFlash() so a lingering flash

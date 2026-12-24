@@ -23,7 +23,6 @@
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
-#include "Epub/htmlEntities.h"
 #include "Epub/hyphenation/HyphenationCommon.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
@@ -214,8 +213,6 @@ class BodyFontProbe {
 };
 
 }  // namespace
-
-bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
 
 const char* getAttribute(const XML_Char** atts, const char* attrName) {
   if (!atts) return nullptr;
@@ -1551,6 +1548,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
       auto& line = tableCellLines[column][lineIndex];
       auto style = line->getBlockStyle();
       style.marginLeft = static_cast<int16_t>(columnX(column));
+      style.marginRight = static_cast<int16_t>(viewportWidth - style.marginLeft - columnWidths[column]);
       line->setBlockStyle(style);
 
       currentPageNextY = static_cast<int16_t>(rowY - maxTopPadding + topPadding[column]);
@@ -1579,15 +1577,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
 void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  if (strcasecmp(name, "body") == 0) {
-    // Case-insensitive to match ParagraphStreamer's tag matching (ProgressMapper). A case
-    // mismatch here would leave visibleTextOffset at 0 for the whole section, so every page
-    // would record offset 0 while the sync resolver still counts a non-zero offset.
-    self->insideBody = true;
-  }
-  if (self->insideBody && (self->nonVisibleTextDepth > 0 || isNonVisibleTextTag(name))) {
-    self->nonVisibleTextDepth++;
-  }
+  self->visibleTextScope.enterElement(name);
 
   // Middle of skip
   if (self->skipUntilDepth < self->depth) {
@@ -2170,6 +2160,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                   resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
                                              ? CssTextAlign::Justify
                                              : static_cast<CssTextAlign>(self->paragraphAlignment);
+                  resetStyle.isHeading = self->currentTextBlock->getBlockStyle().isHeading;
                   self->currentTextBlock->setBlockStyle(resetStyle);
                 }
 
@@ -2217,9 +2208,6 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->inRuby = true;
     self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
-    if (self->currentTextBlock) {
-      self->currentTextBlock->ensureRubyCapacity();
-    }
     self->rubyTextBuffer.clear();
     self->depth += 1;
     return;
@@ -2340,8 +2328,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       headerBlockStyle.alignment = cssStyle.textAlign;
     }
     self->applyBlockFontScale(headerBlockStyle, cssStyle, name);
-    headerBlockStyle.keepWithNext = true;
-    self->headingDepth = std::min(self->headingDepth, self->depth);
+    headerBlockStyle.isHeading = true;
     self->openBoxScope(headerBlockStyle, cssStyle);
     const auto accumulated =
         self->blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
@@ -2561,16 +2548,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char* s, const int len) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  const bool countVisibleOffsets = self->insideBody && self->nonVisibleTextDepth == 0 && !self->syntheticCharacterData;
+  const bool countVisibleOffsets = self->visibleTextScope.counts() && !self->syntheticCharacterData;
   const uint32_t callbackVisibleOffset = self->visibleTextOffset;
-  if (countVisibleOffsets) {
-    const unsigned char* ptr = reinterpret_cast<const unsigned char*>(s);
-    const unsigned char* end = ptr + len;
-    while (ptr < end) {
-      utf8NextCodepoint(&ptr);
-      self->visibleTextOffset++;
-    }
-  }
+  if (countVisibleOffsets) self->visibleTextOffset += VisibleTextUtils::countCodepoints(s, len);
 
   // Nested content needs an enclosing bounded cell collector.
   if (self->tableDepth > 1 && !self->insideTableCell) {
@@ -2850,27 +2830,14 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
 }
 
 void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const XML_Char* s, const int len) {
-  // Check if this looks like an entity reference (&...;)
-  if (len >= 3 && s[0] == '&' && s[len - 1] == ';') {
-    const char* utf8Value = lookupHtmlEntity(s, static_cast<size_t>(len));
-    if (utf8Value != nullptr) {
-      // Known entity: expand to its UTF-8 value
-      characterData(userData, utf8Value, strlen(utf8Value));
-      return;
-    }
-    // Unknown entity: preserve original &...; sequence
-    characterData(userData, s, len);
-    return;
-  }
-  // Not an entity we recognize - skip it
+  const auto text = VisibleTextUtils::entityText(s, len);
+  if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
 }
 
 void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* name) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  if (self->nonVisibleTextDepth > 0) {
-    self->nonVisibleTextDepth--;
-  }
+  self->visibleTextScope.leaveElement(name);
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
   if (strcmp(name, "rt") == 0) {
@@ -3038,11 +3005,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->boldUntilDepth = INT_MAX;
   }
 
-  // Leaving heading: the block opened after it hyphenates again
-  if (self->headingDepth == self->depth) {
-    self->headingDepth = INT_MAX;
-  }
-
   // Leaving italic tag
   if (self->italicUntilDepth == self->depth) {
     self->italicUntilDepth = INT_MAX;
@@ -3102,9 +3064,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   if ((strcmp(name, "ul") == 0 || strcmp(name, "ol") == 0) && !self->listStack.empty() &&
       self->listStack.back().depth == self->depth) {
     self->listStack.pop_back();
-  }
-  if (strcmp(name, "body") == 0) {
-    self->insideBody = false;
   }
   if (strcmp(name, "html") == 0) {
     self->htmlEnded_ = true;
@@ -3569,7 +3528,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   if (includeLastLine) {
     // A heading's lines on this page wait to move with what follows it.
     keepWithNextLines =
-        blockStyle.keepWithNext
+        blockStyle.isHeading
             ? static_cast<uint8_t>(std::min<size_t>(MAX_CARRIED_LINES, keepWithNextLines + paragraphLinesOnPage))
             : 0;
     paragraphLinesOnPage = 0;

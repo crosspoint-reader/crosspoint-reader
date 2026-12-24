@@ -244,6 +244,9 @@ void Page::render(Renderer& renderer, int font, int x, int y) const {
   for (const auto& line : elements)
     if (line->getTag() == TAG_PageLine) line->block.render(renderer, font, x + line->xPos, y + line->yPos);
 }
+namespace EpubReaderUtils {
+void renderPage(Renderer& renderer, const Page& page, int font, int x, int y) { page.render(renderer, font, x, y); }
+}
 struct HalDisplay { static constexpr int FAST_REFRESH = 0; };
 enum { STR_BACK, STR_SELECT, STR_LOOKUP, STR_DONE, STR_DIR_LEFT, STR_DIR_RIGHT };
 #define tr(x) x

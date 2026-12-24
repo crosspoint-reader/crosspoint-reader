@@ -1073,8 +1073,6 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
 
-  unsigned long startMs = millis();
-
   // Cap the unique-codepoint budget by what the heap can actually hold as a
   // full mini arena (glyph structs + bitmaps, working headroom left over).
   // Multi-string batches only: a several-hundred-chapter CJK table of
@@ -1230,7 +1228,6 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
     totalMissed += missedForStyle;
   }
 
-  stats_.prewarmTotalMs = millis() - startMs;
   return totalMissed;
 }
 
@@ -1456,9 +1453,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     return static_cast<int>(cpCount);
   }
 
-  unsigned long sdStart = millis();
-  uint32_t seekCount = 0;
-
   // Read glyph metadata. lastReadIndex tracks sequential reads to skip redundant
   // seeks; INT32_MIN guarantees the first iteration always seeks to the correct
   // offset (otherwise when gIdx == 0, the "gIdx != lastReadIndex + 1" check would
@@ -1478,7 +1472,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
         freeStyleMiniData(s);
         return static_cast<int>(cpCount);
       }
-      seekCount++;
     }
     if (file.read(reinterpret_cast<uint8_t*>(&s.miniGlyphs[mapIdx]), sizeof(EpdGlyph)) != sizeof(EpdGlyph)) {
       LOG_ERR("SDCF", "Prewarm: short glyph read (style %u, glyph %d)", styleIdx, gIdx);
@@ -1492,10 +1485,9 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
 
   // Mapping is no longer needed once glyph metadata has been read.
   mappings.reset();
-  uint32_t totalBitmapSize = 0;
 
   if (!metadataOnly) {
-    // Compute total bitmap size
+    uint32_t totalBitmapSize = 0;
     for (uint32_t i = 0; i < validCount; i++) {
       totalBitmapSize += s.miniGlyphs[i].dataLength;
     }
@@ -1531,8 +1523,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
           return PREWARM_ARENA_TOO_LARGE;
         }
         LOG_DBG("SDCF", "Reserved bitmap before metadata rebuild (%u bytes)", totalBitmapSize);
-        stats_.sdReadTimeMs += millis() - sdStart;
-        stats_.seekCount += seekCount;
         return prewarmStyle(styleIdx, codepoints, cpCount, metadataOnly, loadKernLig, accumulate);
       }
     }
@@ -1596,7 +1586,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
               freeStyleMiniData(s);
               return static_cast<int>(cpCount);
             }
-            ++seekCount;
           }
           const size_t bytes = batchEnd - batchStart;
           if (file.read(bitmapReadBuffer_.get(), bytes) != static_cast<int>(bytes)) {
@@ -1617,7 +1606,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
             freeStyleMiniData(s);
             return static_cast<int>(cpCount);
           }
-          seekCount++;
         }
         if (file.read(s.miniBitmap + miniBitmapOffset, glyph.dataLength) != static_cast<int>(glyph.dataLength)) {
           LOG_ERR("SDCF", "Prewarm: short bitmap read (style %u)", styleIdx);
@@ -1632,7 +1620,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     }
   }
 
-  uint32_t sdTime = millis() - sdStart;
   readOrder.reset();
 
   // Full render prewarm: load the ligatures (one-time per style) and then build
@@ -1669,12 +1656,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
   s.miniData.shapeHandler = s.shaper ? &SdCardFont::onShape : nullptr;
 
   s.epdFont.data = &s.miniData;
-
-  // Accumulate stats
-  stats_.sdReadTimeMs += sdTime;
-  stats_.seekCount += seekCount;
-  stats_.uniqueGlyphs += validCount;
-  stats_.bitmapBytes += totalBitmapSize;
 
   return missed;
 }
@@ -1922,8 +1903,6 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
 
-  unsigned long startMs = millis();
-
   // Grow nearly full tables now rather than during the merge: the merge runs
   // while the codepoint scratch below is live, and a table grown then lands
   // above it, inside the hole the scratch leaves when it is freed.
@@ -1948,7 +1927,6 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
     }
   }
   if (openStyles == 0) {
-    stats_.prewarmTotalMs = millis() - startMs;
     return 0;
   }
 
@@ -2016,7 +1994,6 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
       totalMissed += static_cast<int>(lacking.size());
     }
   }
-  stats_.prewarmTotalMs = millis() - startMs;
   return totalMissed;
 }
 
@@ -2024,15 +2001,6 @@ int SdCardFont::buildAdvanceTable(const char* utf8Text, uint8_t styleMask, const
   const size_t len = strlen(utf8Text);
   return buildAdvanceTablePacked(&utf8Text, &len, 1, false, false, styleMask, extraText);
 }
-
-// --- Stats ---
-
-void SdCardFont::logStats(const char* label) {
-  LOG_DBG("SDCF", "[%s] total=%ums sd_read=%ums seeks=%u glyphs=%u bitmap=%u bytes", label, stats_.prewarmTotalMs,
-          stats_.sdReadTimeMs, stats_.seekCount, stats_.uniqueGlyphs, stats_.bitmapBytes);
-}
-
-void SdCardFont::resetStats() { stats_ = Stats{}; }
 
 // --- Public accessors ---
 

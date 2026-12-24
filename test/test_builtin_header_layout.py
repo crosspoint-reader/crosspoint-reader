@@ -9,7 +9,6 @@ base = source("src/components/themes/BaseTheme.cpp")
 metrics = source("src/components/themes/BaseTheme.h")
 rounded = source("src/components/themes/roundedraff/RoundedRaffTheme.cpp")
 rounded_metrics = source("src/components/themes/roundedraff/RoundedRaffTheme.h")
-lyra_metrics = source("src/components/themes/lyra/LyraTheme.h")
 
 # The system header's clock/battery location is independent of built-in theme metrics.
 for text in ("HEADER_STATUS_TOP = 10", "HEADER_STATUS_HEIGHT = 20",
@@ -20,8 +19,6 @@ assert "status.clockCentered = false;" in base
 assert "status.stripHeight = strip;" in base
 assert "const int16_t strip = HEADER_STATUS_HEIGHT;" in base
 assert "if (SETTINGS.clockShowInHeader &&" in base
-assert "metrics.headerShowsClock &&" not in base
-assert "status.clockCentered = metrics.headerClockCentered" not in base
 # The band top moves to the shared status slot; bezel clearance stays in
 # the board's headerOffsetY, so the viewable inset must not enter the shift.
 shift_helper = base.split("int headerBandTopShift(", 1)[1].split("}  // namespace", 1)[0]
@@ -32,8 +29,6 @@ assert re.search(
 )
 assert "getOrientedViewableTRBL" not in shift_helper
 assert "static_cast<int16_t>(rect.height - offset)" in base
-assert "headerBatterySide = 0" in rounded_metrics
-assert "headerClockCentered = false" in lyra_metrics
 
 # Only the status row moves: title and buttons must land where the theme's
 # own strip height and topPadding put them, on every theme and board offset.

@@ -91,9 +91,26 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 82
+### Version 84
 
-Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
+so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+
+### Version 83
+
+Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`
+heading, so reading guidelines can skip it. Blocks nested in a heading now also stay
+on the page with the text after it, and a table cell line stores the distance from its
+cell to the right edge of the text area in `marginRight`. Version 82 was used only in development builds.
+
+### Version 81
+
+Binary layout unchanged. Arabic ae (U+06D5) uses its final form, which changes the
+stored text measurements.
+
+### Version 80
+
+Small caps measure with a smaller font size when one exists.
 
 ### Version 79
 
@@ -450,14 +467,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern:
+ImHex pattern for completed Sections. This pattern accepts version 83 only and
+rejects partial Sections marked `0xC7`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 74
+#define EXPECTED_VERSION 83
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -491,6 +509,7 @@ enum WordStyle : u8 {
     STRIKETHROUGH = 8,
     SUP = 16,
     SUB = 32,
+    RUBY_CONTINUE = 64,  // follower word in a ruby group
     DISCRETIONARY_HYPHEN = 128  // trailing hyphen inserted by line breaking
 };
 
@@ -523,7 +542,7 @@ struct BlockStyle {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74)")]];
+    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74). Bit 2: HTML heading (v83)")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first logical word, 0xFFFF = continuation line")]];
     if ((flags & 2) != 0) {
@@ -550,6 +569,7 @@ struct TextBlock {
         }
     }
 
+    String rubyText[wordCount];
     BlockStyle blockStyle;
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
@@ -630,12 +650,22 @@ struct FootnoteEntry {
     char href[FOOTNOTE_HREF_LEN];
 };
 
+struct PageLink {
+    char href[FOOTNOTE_HREF_LEN];
+    s16 x;
+    s16 y;
+    s16 width;
+    s16 height;
+};
+
 struct Page {
     u16 elementCount;
     PageElement elements[elementCount] [[inline]];
 
     u16 footnoteCount;
     FootnoteEntry footnotes[footnoteCount];
+    u16 linkCount;
+    PageLink links[linkCount];
 };
 
 struct AnchorEntry {
@@ -672,6 +702,7 @@ struct SectionBin {
     bool focusReadingEnabled;
     s8 characterSpacing;
     u8 wordSpacingPercent;
+    u8 publisherFonts; // 0 off, 1 ignore body font, 2 all
 
     u16 pageCount;
     u32 pageLutOffset;
@@ -709,9 +740,9 @@ struct SectionBin {
 SectionBin section @ 0x00;
 
 u32 fileSize = std::mem::size();
-u32 parsedSize = $;
+u32 parsedSize = section.visibleTextLutOffset + section.pageCount * 4;
 if (parsedSize != fileSize) {
-    std::warning(std::format("Unparsed data detected: {} bytes remaining at offset 0x{:X}", fileSize - parsedSize, parsedSize));
+    std::warning(std::format("Section end mismatch: expected 0x{:X}, file size 0x{:X}", parsedSize, fileSize));
 }
 ```
 
