@@ -17,9 +17,11 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string_view>
 #include <vector>
 
+#include "Epub/CoverImageRef.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
@@ -183,49 +185,17 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   bookMetadata.coverItemHref = opfParser.coverItemHref;
   if (noCoverPathFound) *noCoverPathFound = opfParser.coverItemHref.empty() && opfParser.guideCoverPageHref.empty();
 
-  // Guide-based cover fallback: if no cover found via metadata/properties,
-  // try extracting the image reference from the guide's cover page XHTML
-  if (bookMetadata.coverItemHref.empty() && !opfParser.guideCoverPageHref.empty()) {
-    LOG_DBG("EBP", "No cover from metadata, trying guide cover page: %s", opfParser.guideCoverPageHref.c_str());
-    size_t coverPageSize;
-    uint8_t* coverPageData = readItemContentsToBytes(opfParser.guideCoverPageHref, &coverPageSize, true);
-    if (coverPageData) {
-      const std::string coverPageHtml(reinterpret_cast<char*>(coverPageData), coverPageSize);
-      free(coverPageData);
-
-      // Determine base path of the cover page for resolving relative image references
-      std::string coverPageBase;
-      const auto lastSlash = opfParser.guideCoverPageHref.rfind('/');
-      if (lastSlash != std::string::npos) {
-        coverPageBase = opfParser.guideCoverPageHref.substr(0, lastSlash + 1);
-      }
-
-      // Search for image references: xlink:href="..." (SVG) and src="..." (img)
-      std::string imageRef;
-      for (const char* pattern : {"xlink:href=\"", "src=\""}) {
-        auto pos = coverPageHtml.find(pattern);
-        while (pos != std::string::npos) {
-          pos += strlen(pattern);
-          const auto endPos = coverPageHtml.find('"', pos);
-          if (endPos != std::string::npos) {
-            const auto ref = std::string_view{coverPageHtml}.substr(pos, endPos - pos);
-            // Cover BMP generation supports JPG/PNG/GIF. Skip unsupported wrappers so a later
-            // supported raster image can still be selected.
-            if (FsHelpers::hasPngExtension(ref) || FsHelpers::hasJpgExtension(ref) || FsHelpers::hasGifExtension(ref)) {
-              imageRef = ref;
-              break;
-            }
-          }
-          pos = coverPageHtml.find(pattern, pos);
-        }
-        if (!imageRef.empty()) break;
-      }
-
-      if (!imageRef.empty()) {
-        bookMetadata.coverItemHref = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(coverPageBase + imageRef));
-        LOG_DBG("EBP", "Found cover image from guide: %s", bookMetadata.coverItemHref.c_str());
-      }
+  // Cover generation reads bitmaps. When the manifest names an SVG, use the bitmap it wraps; without
+  // one, or without a manifest cover, use the image on the guide's cover page. An SVG that nothing
+  // replaces stays, so thumbnail generation marks the book as done.
+  const bool svgCover = FsHelpers::checkFileExtension(bookMetadata.coverItemHref, ".svg");
+  if (svgCover || bookMetadata.coverItemHref.empty()) {
+    std::string image = svgCover ? findImageInDocument(bookMetadata.coverItemHref) : std::string{};
+    if (image.empty() && !opfParser.guideCoverPageHref.empty()) {
+      image = findImageInDocument(opfParser.guideCoverPageHref);
     }
+    LOG_DBG("EBP", "Cover image from SVG or guide: %s", image.empty() ? "(none)" : image.c_str());
+    if (!image.empty()) bookMetadata.coverItemHref = std::move(image);
   }
 
   bookMetadata.textReferenceHref = opfParser.textReferenceHref;
@@ -966,6 +936,20 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
 
   LOG_ERR("EBP", "Cover image is not a supported format, skipping");
   return false;
+}
+
+std::string Epub::findImageInDocument(const std::string& documentHref) const {
+  size_t size = 0;
+  // An SVG wrapper is small; a large SVG is a drawing or embeds its picture, and is not worth the heap.
+  constexpr size_t MAX_SVG_WRAPPER_SIZE = 16 * 1024;
+  if (FsHelpers::checkFileExtension(documentHref, ".svg") &&
+      (!getItemSize(documentHref, &size) || size > MAX_SVG_WRAPPER_SIZE)) {
+    return {};
+  }
+  const std::unique_ptr<uint8_t, decltype(&free)> data(readItemContentsToBytes(documentHref, &size), &free);
+  if (!data) return {};
+  const auto ref = CoverImageRef::find({reinterpret_cast<const char*>(data.get()), size});
+  return ref.empty() ? std::string{} : CoverImageRef::resolve(documentHref, ref);
 }
 
 std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
