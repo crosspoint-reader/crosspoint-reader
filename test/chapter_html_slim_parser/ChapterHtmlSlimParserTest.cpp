@@ -2624,22 +2624,83 @@ TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
 TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
   textsettings::PreviewKey off;
   EXPECT_EQ(off.paragraphIndentSpaces, 2);
-  off.paragraphIndentSpaces = 0;
+  off.paragraphIndentSpaces = PARAGRAPH_INDENT_BOOK_STYLE;
   auto on = off;
+  on.paragraphIndentSpaces = 0;
+  EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 5;
   EXPECT_NE(off, on);
   on.paragraphIndentSpaces = 2;
   EXPECT_NE(off, on);
 }
 
-TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
+TEST(ParagraphIndentation, MigratesLegacySettingsAndMapsMenuOrder) {
   EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), 2);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);
+  EXPECT_EQ(migrateParagraphIndentSpaces(true, PARAGRAPH_INDENT_BOOK_STYLE, false), PARAGRAPH_INDENT_BOOK_STYLE);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, -1, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 300, false), 5);
+
+  EXPECT_EQ(paragraphIndentToMenuIndex(PARAGRAPH_INDENT_BOOK_STYLE), 0);
+  EXPECT_EQ(paragraphIndentFromMenuIndex(0), PARAGRAPH_INDENT_BOOK_STYLE);
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
+    EXPECT_EQ(paragraphIndentToMenuIndex(spaces), spaces + 1);
+    EXPECT_EQ(paragraphIndentFromMenuIndex(spaces + 1), spaces);
+  }
+}
+
+TEST(ParagraphIndentation, AppliesBookIndentOnlyWithCssEnabledAndBooksStyleSelected) {
+  const ScopedTempDir tempDir;
+  const std::string htmlPath = (tempDir.path() / "indent.xhtml").string();
+  const std::string cssPath = (tempDir.path() / "indent.css").string();
+  const std::string html =
+      "<html><body><p class='first'>First</p><p>Second</p>"
+      "<p style='text-indent: 2em'>Third</p><div>Fourth</div>"
+      "<p style='text-indent: -1em; padding-left: 2em'>Fifth</p>"
+      "<p style='text-indent: 500px'>Sixth</p><p style='text-indent: 120px'>Seventh</p></body></html>";
+  const std::string stylesheet = "p { text-indent: 1.5em } p.first { text-indent: 0 }";
+  for (const auto& [path, content] : {std::pair{htmlPath, html}, std::pair{cssPath, stylesheet}}) {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_EQ(file.write(content.data(), content.size()), content.size());
+  }
+
+  CssParser cssParser(tempDir.path().string());
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(cssPath.c_str(), "rb"));
+    ASSERT_EQ(cssParser.loadFromStream(file), CssParser::ParseResult::Complete);
+  }
+  GfxRenderer renderer;
+  for (bool cssEnabled : {false, true}) {
+    for (uint8_t menuIdx = 0; menuIdx < 7; ++menuIdx) {
+      const uint8_t indent = paragraphIndentFromMenuIndex(menuIdx);
+      SCOPED_TRACE(testing::Message() << "cssEnabled=" << cssEnabled << ", indent=" << int(indent));
+      ChapterHtmlSlimParser parser(nullptr, htmlPath, renderer, 0, 1.0f, false, 0, 200, 200, false, false, {},
+                                   cssEnabled, "", "", 0, {}, nullptr, cssEnabled ? &cssParser : nullptr);
+      parser.setParagraphIndentSpaces(indent);
+      std::vector<int> offsets;
+      parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+        for (const auto& element : page->elements) {
+          if (element->getTag() != TAG_PageLine) continue;
+          const auto* block = static_cast<const PageLine&>(*element).getBlock();
+          if (block->wordCount() > 0) offsets.push_back(block->wordXpos(0));
+        }
+      };
+      ASSERT_TRUE(parser.parseAndBuildPages());
+      if (indent == PARAGRAPH_INDENT_BOOK_STYLE) {
+        EXPECT_EQ(offsets, cssEnabled ? (std::vector<int>{0, 18, 24, 0, -12, 500, 120})
+                                      : (std::vector<int>{0, 0, 0, 0, 0, 0, 0}));
+      } else {
+        const int pixels = 4 * indent;
+        EXPECT_EQ(offsets,
+                  (std::vector<int>{pixels, pixels, pixels, pixels, cssEnabled ? -12 : pixels, pixels, pixels}));
+      }
+    }
+  }
 }
 
 TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
