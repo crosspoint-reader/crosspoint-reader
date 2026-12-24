@@ -157,8 +157,9 @@ void HalGPIO::begin() {
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
   if (BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3) {
     BoardT5S3::setPca9535PinMode(PCA9535_IO12_BUTTON, INPUT);
-    InputManager::setButtonHook(
-        []() -> uint8_t { return BoardT5S3::readButton() ? static_cast<uint8_t>(1U << InputManager::BTN_CONFIRM) : 0; });
+    InputManager::setButtonHook([]() -> uint8_t {
+      return BoardT5S3::readButton() ? static_cast<uint8_t>(1U << InputManager::BTN_CONFIRM) : 0;
+    });
   }
 #endif
 }
