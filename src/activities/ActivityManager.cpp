@@ -441,7 +441,7 @@ bool ActivityManager::remoteClick(const RemoteButton button) {
   return mappedInput.injectRemoteClick(button);
 }
 
-#ifdef ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 bool ActivityManager::consoleClick(const RemoteButton button) {
   // A pending screen change would hand the click to the screen that is leaving.
   if (pendingAction != PendingAction::None || RenderLock::peek() || requestedUpdate.load()) return false;

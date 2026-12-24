@@ -7,6 +7,7 @@
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -26,7 +27,6 @@
 #include "util/SerialLineBuffer.h"
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-#include <HalPowerManager.h>
 #include <WiFi.h>
 
 #include <memory>
@@ -37,21 +37,18 @@
 
 namespace {
 
-#ifdef ENABLE_SERIAL_CONTROL
-// The name as echoed in replies: up to its first ':', so a refused
-// WIFI:<ssid>:<password> line never echoes the password.
-std::string_view replyName(const SerialCommand& cmd) { return cmd.name.substr(0, cmd.name.find(':')); }
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+constexpr const char* BAD_ARGUMENT = "bad argument";
 
-void replyOk(const SerialCommand& cmd, const char* detail = "") {
-  const std::string_view name = replyName(cmd);
+void replyOk(const std::string_view name, const char* detail = "") {
   logSerial.printf("CMD_OK %.*s%s%s\n", static_cast<int>(name.size()), name.data(), *detail ? " " : "", detail);
 }
 
-void replyErr(const SerialCommand& cmd, const char* reason) {
-  const std::string_view name = replyName(cmd);
+// A reason that starts with "busy" may pass; the host can retry for a few seconds.
+void replyErr(const std::string_view name, const char* reason) {
   logSerial.printf("CMD_ERR %.*s %s\n", static_cast<int>(name.size()), name.data(), reason);
 }
-#endif  // ENABLE_SERIAL_CONTROL
+#endif  // CROSSPOINT_SERIAL_TEST_HOOKS
 
 void sendScreenshot() {
   // Like the button screenshot: keep the render task from drawing into the
@@ -66,7 +63,8 @@ void sendScreenshot() {
   uint32_t sent = 0;
   unsigned long lastProgress = millis();
   while (sent < bufferSize) {
-    const size_t n = logSerial.write(frame + sent, bufferSize - sent);
+    // While USB looks unplugged, write() drops most of the data but reports it all sent.
+    const size_t n = logSerial ? logSerial.write(frame + sent, bufferSize - sent) : 0;
     if (n > 0) {
       sent += n;
       lastProgress = millis();
@@ -76,8 +74,7 @@ void sendScreenshot() {
       delay(1);
     }
   }
-  logSerial.printf("SCREENSHOT_END\n");
-  if (sent < bufferSize) LOG_ERR("CON", "Screenshot stalled after %u of %u bytes", sent, bufferSize);
+  logSerial.print(sent == bufferSize ? "SCREENSHOT_END\n" : "\nSCREENSHOT_ERROR:transfer stalled\n");
 }
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
@@ -127,6 +124,11 @@ void serviceDebugWifi(GfxRenderer& renderer) {
   }
 }
 
+struct Context {
+  GfxRenderer& renderer;
+  MappedInputManager& mappedInput;
+};
+
 bool parseSerialNumber(const char* start, const char* end, long& value) {
   char* next;
   errno = 0;
@@ -134,199 +136,226 @@ bool parseSerialNumber(const char* start, const char* end, long& value) {
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
 
-// KEY, LIGHT, TAP and WIFI, with their own replies or log lines. Returns false
-// for any other command.
-bool runInputHook(const std::string_view line, GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  const std::string_view trimmed = serial_command_detail::trim(line);
-  const std::string_view name = trimmed.substr(0, trimmed.find(' '));
-  if (name != "KEY" && name != "LIGHT" && name != "TAP" && name.substr(0, 5) != "WIFI:") return false;
-  String cmd(line.data(), line.size());
-  cmd.trim();
-  if (cmd == "KEY" || cmd.startsWith("KEY ")) {
-    // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
-    String key = cmd.substring(4);
-    key.trim();
-    key.toUpperCase();
-    const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
-                                : key == "BACK"  ? RemoteButton::Back
-                                : key == "HOME"  ? RemoteButton::Home
-                                : key == "NEXT"  ? RemoteButton::Next
-                                : key == "PREV"  ? RemoteButton::Previous
-                                                 : RemoteButton::None;
-    logSerial.print(mappedInput.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
-  } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
-    // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
-    long percent;
-    if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
-        percent <= 100) {
-      if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
-      Frontlight.setOn(percent > 0);
-      logSerial.print("LIGHT_OK\n");
-    } else {
-      logSerial.print("LIGHT_ERR\n");
-    }
-  } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
-    // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
-    // top left, held ms milliseconds (default: lifted on the next loop pass).
-    float fx = -1.0f;
-    float fy = -1.0f;
-    long holdMs = 0;
-    int afterX = 0, afterY = 0;
-    const char* args = cmd.c_str() + 3;
-    const char* end = cmd.c_str() + cmd.length();
-    if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
-        isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
-        (args + afterY == end ||
-         (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
-      // Inverse of GfxRenderer::tapToLogical's orientation mapping.
-      float nx = fx;
-      float ny = fy;
-      switch (renderer.getOrientation()) {
-        case GfxRenderer::Portrait:
-          nx = fy;
-          ny = 1.0f - fx;
-          break;
-        case GfxRenderer::PortraitInverted:
-          nx = 1.0f - fy;
-          ny = fx;
-          break;
-        case GfxRenderer::LandscapeClockwise:
-          nx = 1.0f - fx;
-          ny = 1.0f - fy;
-          break;
-        default:
-          break;
-      }
-      logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
-    } else {
-      logSerial.print("TAP_ERR\n");
-    }
-  } else if (cmd.startsWith("WIFI:")) {
-    const String rest = cmd.substring(5);
-    const int sep = rest.indexOf(':');
-    if (sep < 0) {
-      LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
-    } else {
-      const String ssid = rest.substring(0, sep);
-      const String password = rest.substring(sep + 1);
-      LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
-      powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
-      WiFi.mode(WIFI_STA);
-      WiFi.begin(ssid.c_str(), password.c_str());
-      debugWifiConnecting = true;
-      debugWifiStartedAt = millis();
-    }
-  }
-  return true;
-}
-#endif  // CROSSPOINT_SERIAL_TEST_HOOKS
+// The input hooks KEY, LIGHT, TAP and WIFI have their own replies or log lines.
 
-#ifdef ENABLE_SERIAL_CONTROL
+// CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+void pressKey(const SerialCommand& cmd, const Context& context) {
+  String key(cmd.arg.data(), cmd.arg.size());
+  key.toUpperCase();
+  const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                              : key == "BACK"  ? RemoteButton::Back
+                              : key == "HOME"  ? RemoteButton::Home
+                              : key == "NEXT"  ? RemoteButton::Next
+                              : key == "PREV"  ? RemoteButton::Previous
+                                               : RemoteButton::None;
+  logSerial.print(context.mappedInput.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
+}
+
+// CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+void setLight(const SerialCommand& cmd, const Context&) {
+  const String arg(cmd.arg.data(), cmd.arg.size());
+  long percent;
+  if (Frontlight.present() && parseSerialNumber(arg.c_str(), arg.c_str() + arg.length(), percent) && percent <= 100) {
+    if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+    Frontlight.setOn(percent > 0);
+    logSerial.print("LIGHT_OK\n");
+  } else {
+    logSerial.print("LIGHT_ERR\n");
+  }
+}
+
+// CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+// top left, held ms milliseconds (default: lifted on the next loop pass).
+void tapScreen(const SerialCommand& cmd, const Context& context) {
+  const String arg(cmd.arg.data(), cmd.arg.size());
+  float fx = -1.0f;
+  float fy = -1.0f;
+  long holdMs = 0;
+  int afterX = 0, afterY = 0;
+  const char* args = arg.c_str();
+  const char* end = args + arg.length();
+  if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 && isspace(static_cast<unsigned char>(args[afterX])) &&
+      fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+      (args + afterY == end ||
+       (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+    // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+    float nx = fx;
+    float ny = fy;
+    switch (context.renderer.getOrientation()) {
+      case GfxRenderer::Portrait:
+        nx = fy;
+        ny = 1.0f - fx;
+        break;
+      case GfxRenderer::PortraitInverted:
+        nx = 1.0f - fy;
+        ny = fx;
+        break;
+      case GfxRenderer::LandscapeClockwise:
+        nx = 1.0f - fx;
+        ny = 1.0f - fy;
+        break;
+      default:
+        break;
+    }
+    logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+  } else {
+    logSerial.print("TAP_ERR\n");
+  }
+}
+
+void joinWifi(const SerialCommand& cmd, const Context&) {
+  const size_t sep = cmd.arg.find(':');
+  if (sep == std::string_view::npos) {
+    LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
+    return;
+  }
+  const String ssid(cmd.arg.data(), sep);
+  const String password(cmd.arg.data() + sep + 1, cmd.arg.size() - sep - 1);
+  LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid.c_str(), password.c_str());
+  debugWifiConnecting = true;
+  debugWifiStartedAt = millis();
+}
+
 bool homePending = false;
 unsigned long homeRequestedAt = 0;
 constexpr unsigned long HOME_REPLY_TIMEOUT_MS = 10000;
 
 void finishHome() {
   if (!homePending) return;
-  constexpr SerialCommand home = parseSerialCommand("HOME");
   if (activityManager.isForegroundHomeShown()) {
     homePending = false;
-    replyOk(home);
+    replyOk("HOME");
   } else if (millis() - homeRequestedAt >= HOME_REPLY_TIMEOUT_MS) {
     homePending = false;
-    replyErr(home, "Home did not appear");
+    replyErr("HOME", "Home did not appear");
   }
 }
 
-void sendState(const SerialCommand& cmd) {
+void goHome(const SerialCommand&, const Context&) {
+  // finishHome() answers once Home has painted, so a script's next step never
+  // races the reader closing.
+  activityManager.goHome();
+  homeRequestedAt = millis();
+  homePending = true;
+}
+
+void sendPing(const SerialCommand& cmd, const Context&) {
+  char detail[32];
+  snprintf(detail, sizeof(detail), "uptime=%lu", millis());
+  replyOk(cmd.name, detail);
+}
+
+void sendState(const SerialCommand& cmd, const Context&) {
   const auto heap = HalMemory::getInternalHeap();
   char detail[384];
   // The book path goes last: it may contain spaces.
-  snprintf(detail, sizeof(detail), "activity=%s reader=%d uptime=%lu free=%u largest=%u minfree=%u book=%s",
+  snprintf(detail, sizeof(detail), "activity=%s reading=%d uptime=%lu heap=%u maxblock=%u minheap=%u book=%s",
            activityManager.foregroundName(), activityManager.isReaderActivity() ? 1 : 0, millis(),
            static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes),
            static_cast<unsigned>(heap.minFreeBytes), APP_STATE.openEpubPath.c_str());
-  replyOk(cmd, detail);
+  replyOk(cmd.name, detail);
 }
 
-void openBook(const SerialCommand& cmd) {
-  const std::string path(cmd.path);
-  if (!Storage.exists(path.c_str())) return replyErr(cmd, "no such file");
-  if (cmd.cold) {
-    if (!FsHelpers::hasEpubExtension(path)) return replyErr(cmd, "COLD supports EPUB only");
+void click(const SerialCommand& cmd, const Context&) {
+  RemoteButton button = RemoteButton::None;
+  if (!serial_command::parseClick(cmd.arg, button)) return replyErr(cmd.name, BAD_ARGUMENT);
+  return activityManager.consoleClick(button) ? replyOk(cmd.name) : replyErr(cmd.name, "busy");
+}
+
+void turnPage(const SerialCommand& cmd, const Context&) {
+  bool forward = true;
+  bool chapter = false;
+  if (!serial_command::parseTurn(cmd.arg, forward, chapter)) return replyErr(cmd.name, BAD_ARGUMENT);
+  if (!activityManager.isForegroundReader()) return replyErr(cmd.name, "no book in front");
+  return activityManager.remoteTurn(forward, chapter) ? replyOk(cmd.name) : replyErr(cmd.name, "busy or no such page");
+}
+
+void openMenu(const SerialCommand& cmd, const Context&) {
+  return activityManager.remoteShortcut(true) ? replyOk(cmd.name) : replyErr(cmd.name, "busy or no EPUB in front");
+}
+
+void openBook(const SerialCommand& cmd, const Context&) {
+  std::string_view target;
+  bool cold = false;
+  if (!serial_command::parseOpen(cmd.arg, target, cold)) return replyErr(cmd.name, BAD_ARGUMENT);
+  const std::string path(target);
+  if (!Storage.exists(path.c_str())) return replyErr(cmd.name, "no such file");
+  if (cold) {
+    if (!FsHelpers::hasEpubExtension(path)) return replyErr(cmd.name, "COLD supports EPUB only");
     // The reader keeps its chapter file open; drop the layouts only once it has closed.
-    if (activityManager.isReaderActivity()) return replyErr(cmd, "close the book first (HOME)");
+    if (activityManager.isReaderActivity()) return replyErr(cmd.name, "close the book first (HOME)");
     const std::string sections = Epub(path, "/.crosspoint").getCachePath() + "/sections";
     if (Storage.exists(sections.c_str()) && !Storage.removeDir(sections.c_str())) {
-      return replyErr(cmd, "could not remove the laid-out chapters");
+      return replyErr(cmd.name, "could not remove the laid-out chapters");
     }
   }
-  if (!activityManager.goToReader(path)) return replyErr(cmd, "the reader could not open it");
-  replyOk(cmd);
+  if (!activityManager.goToReader(path)) return replyErr(cmd.name, "the reader could not open it");
+  replyOk(cmd.name);
 }
 
-void restart(const SerialCommand& cmd) {
-  if (cmd.restart == SerialCommand::RestartTarget::Reader && APP_STATE.openEpubPath.empty()) {
-    return replyErr(cmd, "no open book");
+void restart(const SerialCommand& cmd, const Context&) {
+  SerialRestartTarget target = SerialRestartTarget::Boot;
+  if (!serial_command::parseRestart(cmd.arg, target)) return replyErr(cmd.name, BAD_ARGUMENT);
+  if (target == SerialRestartTarget::Reader && APP_STATE.openEpubPath.empty()) {
+    return replyErr(cmd.name, "no open book");
   }
-  replyOk(cmd);
-  logSerial.flush();
-  delay(50);
-  switch (cmd.restart) {
-    case SerialCommand::RestartTarget::Boot:
+  // Let a frame in progress finish: the silent restarts draw a popup, and a
+  // reboot could interrupt the frame's SD writes.
+  RenderLock lock;
+  replyOk(cmd.name);
+  delay(50);  // time for the reply to go out; flush() could drop it instead
+  switch (target) {
+    case SerialRestartTarget::Boot:
       ESP.restart();
       break;
-    case SerialCommand::RestartTarget::Home:
+    case SerialRestartTarget::Home:
       silentRestart();
       break;
-    case SerialCommand::RestartTarget::Reader:
+    case SerialRestartTarget::Reader:
       silentRestartToReader();
       break;
   }
 }
 
-void runCommand(const SerialCommand& cmd) {
-  switch (cmd.type) {
-    case SerialCommand::Type::Invalid:
-      return replyErr(cmd, cmd.error);
-    case SerialCommand::Type::Ping: {
-      char detail[32];
-      snprintf(detail, sizeof(detail), "uptime=%lu", millis());
-      return replyOk(cmd, detail);
-    }
-    case SerialCommand::Type::State:
-      return sendState(cmd);
-    case SerialCommand::Type::Screenshot:
-      return sendScreenshot();
-    case SerialCommand::Type::Click:
-      // Busy while a frame is pending or drawing; the host retries.
-      return activityManager.consoleClick(cmd.click) ? replyOk(cmd) : replyErr(cmd, "busy");
-    case SerialCommand::Type::Turn:
-      // Page turns only; menus take CLICK NEXT/PREV.
-      if (!activityManager.isForegroundReader()) return replyErr(cmd, "no book in front");
-      return activityManager.remoteTurn(cmd.forward, cmd.chapter) ? replyOk(cmd) : replyErr(cmd, "busy");
-    case SerialCommand::Type::Menu:
-      return activityManager.remoteShortcut(true) ? replyOk(cmd) : replyErr(cmd, "busy or no book in front");
-    case SerialCommand::Type::Home:
-      // Answered once Home has painted (pollSerialConsole), so a script's next
-      // step never races the reader closing.
-      activityManager.goHome();
-      homeRequestedAt = millis();
-      homePending = true;
-      return;
-    case SerialCommand::Type::Open:
-      return openBook(cmd);
-    case SerialCommand::Type::Restart:
-      return restart(cmd);
+// A new command needs a row here, a handler and a line in SerialCommand.h.
+struct Command {
+  std::string_view name;
+  bool takesArgument;  // false: any argument is refused before the handler runs
+  void (*run)(const SerialCommand& cmd, const Context& context);
+};
+constexpr Command COMMANDS[] = {
+    {"PING", false, sendPing},
+    {"STATE", false, sendState},
+    {"SCREENSHOT", false, [](const SerialCommand&, const Context&) { sendScreenshot(); }},
+    {"CLICK", true, click},
+    {"TURN", true, turnPage},
+    {"MENU", false, openMenu},
+    {"HOME", false, goHome},
+    {"OPEN", true, openBook},
+    {"RESTART", true, restart},
+    {"KEY", true, pressKey},
+    {"TAP", true, tapScreen},
+    {"LIGHT", true, setLight},
+    {"WIFI", true, joinWifi},
+};
+
+void runCommand(const SerialCommand& cmd, const Context& context) {
+  for (const Command& command : COMMANDS) {
+    if (command.name != cmd.name) continue;
+    if (!command.takesArgument && !cmd.arg.empty()) return replyErr(cmd.name, BAD_ARGUMENT);
+    return command.run(cmd, context);
   }
+  replyErr(cmd.name, "unknown command");
 }
-#endif  // ENABLE_SERIAL_CONTROL
+#endif  // CROSSPOINT_SERIAL_TEST_HOOKS
 
 // Reads and runs at most one command; true as pollSerialConsole() describes.
 bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
   // Act only on a full line, so a slow or partial write never stalls the main
   // loop or runs a cut-off command.
-#if defined(ENABLE_SERIAL_CONTROL) || defined(CROSSPOINT_SERIAL_TEST_HOOKS)
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   static SerialLineBuffer<256> input;  // room for OPEN with a long path, or a hook line
 #else
   static SerialLineBuffer<32> input;  // CMD:SCREENSHOT is all a release build takes
@@ -336,22 +365,19 @@ bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] Mapped
     if (byte < 0 || !input.feed(static_cast<char>(byte))) continue;
     const std::string_view text = input.line();
     if (text.substr(0, 4) != "CMD:") continue;
-    const std::string_view body = text.substr(4);
+    // At the idle clock the USB link can briefly look unplugged and lose output.
+    powerManager.setPowerSaving(false);
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-    if (!input.overflowed() && runInputHook(body, renderer, mappedInput)) return true;
-#endif
-#ifdef ENABLE_SERIAL_CONTROL
-    const SerialCommand cmd = parseSerialCommand(body);
+    const SerialCommand cmd = serial_command::split(text.substr(4));
     if (input.overflowed()) {
-      replyErr(cmd, "line too long");
+      replyErr(cmd.name, "line too long");
       continue;
     }
-    runCommand(cmd);
+    runCommand(cmd, {renderer, mappedInput});
     // One command per main-loop pass, so an injected click reaches its frame.
     return true;
 #else
-    // Release builds keep only the screenshot and ignore anything else.
-    if (!input.overflowed() && serial_command_detail::trim(body) == "SCREENSHOT") sendScreenshot();
+    if (!input.overflowed() && serial_command::trim(text.substr(4)) == "SCREENSHOT") sendScreenshot();
     return false;
 #endif
   }
@@ -361,7 +387,7 @@ bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] Mapped
 }  // namespace
 
 bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-#ifdef ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   finishHome();
 #endif
   const bool acted = readCommand(renderer, mappedInput);

@@ -1,6 +1,6 @@
 #pragma once
 
-// USB serial control console: reads one "CMD:" line per call from the log
+// USB serial control console: reads at most one "CMD:" line per call from the log
 // serial and carries it out (grammar in util/SerialCommand.h). Every command
 // except SCREENSHOT and the input hooks answers with one line, "CMD_OK <NAME> ..."
 // or "CMD_ERR <NAME> <reason>", so a host script can drive the reader for tests
@@ -8,11 +8,10 @@
 // mappedInputManager.update() and activityManager.loop(), so an injected click
 // reaches the screen in the same frame.
 //
-// The other CMD: commands need ENABLE_SERIAL_CONTROL, which only development
-// environments set; release builds ignore them. The input hooks
-// KEY, TAP, LIGHT and WIFI (in SerialConsole.cpp) need CROSSPOINT_SERIAL_TEST_HOOKS
-// instead, also set only there; KEY, TAP and LIGHT answer KEY_OK, KEY_ERR and so on,
-// and WIFI:<ssid>:<password> reports only in the log.
+// Everything but SCREENSHOT needs CROSSPOINT_SERIAL_TEST_HOOKS, which only
+// development environments set; release builds ignore the other commands. The input
+// hooks KEY, TAP and LIGHT answer KEY_OK, KEY_ERR and so on, and
+// WIFI:<ssid>:<password> reports only in the log.
 class GfxRenderer;
 class MappedInputManager;
 

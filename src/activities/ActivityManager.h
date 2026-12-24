@@ -116,7 +116,7 @@ class ActivityManager {
   bool isForegroundReader() const;
   bool isRemoteReaderContext() const;
   bool remoteClick(RemoteButton button);
-#ifdef ENABLE_SERIAL_CONTROL
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   // The same click from the USB serial console (SerialConsole), on any screen. False while a screen
   // change or frame is pending, a frame is drawing, or any physical button is held.
   bool consoleClick(RemoteButton button);

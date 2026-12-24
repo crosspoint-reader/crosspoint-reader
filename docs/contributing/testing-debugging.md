@@ -36,16 +36,31 @@ python3 scripts/debugging_monitor.py
 
 ## Serial console
 
-Development builds (`pio run -e default`, or another environment without `gh_release`
-in its name) take commands over the USB serial port, so a script can press buttons,
-open books, restart and take screenshots. Release builds keep only `SCREENSHOT` and
-ignore the rest. Send one line per command, `CMD:<NAME> ...`; it is answered with
-`CMD_OK <NAME> ...` or `CMD_ERR <NAME> <reason>`. The grammar is in
-`src/util/SerialCommand.h`. The input hooks `KEY`, `TAP`, `LIGHT` and
-`WIFI:<ssid>:<password>` are parsed in `src/SerialConsole.cpp`. `KEY`, `TAP` and
-`LIGHT` answer `KEY_OK`, `TAP_ERR` and so on. `WIFI` joins the network, starts the
-web server and reports only in the log; the SSID ends at the first `:`, and the join
-gives up after 30 seconds.
+Development builds (`pio run -e default`, or any environment that sets
+`CROSSPOINT_SERIAL_TEST_HOOKS` in `platformio.ini`) take commands over the USB serial
+port, so a script can press buttons, open books, restart and take screenshots. Release
+builds keep only `SCREENSHOT` and ignore the rest. Sticky is not reachable this way: its
+USB port goes through a UART bridge.
+
+Send one line per command, `CMD:<NAME> ...`, and wait for its reply before the next one.
+In `debugging_monitor.py`, type the command without `CMD:`. The commands and their
+arguments are listed in `src/util/SerialCommand.h`.
+
+- Most commands answer `CMD_OK <NAME> ...` or `CMD_ERR <NAME> <reason>`. When the reason
+  starts with `busy`, retry for a few seconds; it can also mean that there is no such page
+  or no EPUB in front.
+- `STATE` answers `key=value` fields. Ignore keys you do not know. `book` is always last and
+  runs to the end of the line, because a path can contain spaces.
+- `OPEN` answers when opening starts; check `STATE` afterwards. `HOME` answers once Home is
+  shown, or fails after 10 seconds. Leaving a network screen can restart the device instead,
+  and then no `HOME` reply comes.
+- `SCREENSHOT` sends `SCREENSHOT_START:<bytes>`, the raw framebuffer, then `SCREENSHOT_END`.
+  If the transfer stalls, fewer bytes arrive, then `SCREENSHOT_ERROR:<reason>` if the host
+  still reads. Use a read timeout.
+- `KEY`, `TAP` and `LIGHT` answer `KEY_OK`, `TAP_ERR` and so on. `KEY` clicks at once;
+  `CLICK` answers `busy` until the screen can take the click.
+- `WIFI:<ssid>:<password>` joins the network, starts the web server and reports only in the
+  log. The SSID ends at the first `:`, and the join gives up after 30 seconds.
 
 ## Useful bug report contents
 

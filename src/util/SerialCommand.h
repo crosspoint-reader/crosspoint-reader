@@ -4,42 +4,28 @@
 
 #include "RemoteButtonInput.h"
 
-// One line of the USB serial control console, after its "CMD:" prefix: a command
-// name in capitals, then its argument, if any. Pure, so the grammar is
-// host-tested; SerialConsole carries the commands out.
+// The grammar of the USB serial console: one line after its "CMD:" prefix is a
+// command name in capitals, then its argument, if any. Pure, so it is host-tested;
+// SerialConsole.cpp holds the command table and carries the commands out.
 //
 //   PING                          uptime, to check the link
-//   STATE                         screen in front, open book and heap
+//   STATE                         screen in front, whether a reader is open, heap, last opened book
 //   SCREENSHOT                    raw framebuffer (scripts/debugging_monitor.py)
-//   CLICK CONFIRM|BACK|NEXT|PREV  one click, on any screen
+//   CLICK CONFIRM|BACK|NEXT|PREV  one click, on any screen; busy until the screen can take it
 //   TURN NEXT|PREV [CHAPTER]      a page or chapter turn in the reader
-//   MENU                          the reader menu
-//   HOME                          back to Home
-//   OPEN [COLD] /path             open a book; COLD first drops its laid-out chapters
-//   RESTART [HOME|READER]         reboot normally, or silently into Home or the open book
-//
-// The input hooks KEY, TAP, LIGHT and WIFI:<ssid>:<password> (no space after
-// WIFI) are parsed in SerialConsole.cpp instead; KEY, TAP and LIGHT answer
-// KEY_OK, KEY_ERR and so on.
+//   MENU                          the reader menu (EPUB only)
+//   HOME                          back to Home; answered once Home is shown
+//   OPEN [COLD] /path             open a book; COLD (EPUB only) first drops its laid-out chapters
+//   RESTART [HOME|READER]         reboot normally, or silently into Home or the last opened book
+//   KEY CONFIRM|BACK|HOME|NEXT|PREV, TAP <fx> <fy> [ms], LIGHT <percent>, WIFI:<ssid>:<password>
 struct SerialCommand {
-  enum class Type { Invalid, Ping, State, Screenshot, Click, Turn, Menu, Home, Open, Restart };
-  enum class RestartTarget { Boot, Home, Reader };
-
-  Type type = Type::Invalid;
-  std::string_view name;   // as sent, for the reply
-  const char* error = "";  // why an Invalid line was refused
-  RemoteButton click = RemoteButton::None;
-  bool forward = true;    // TURN
-  bool chapter = false;   // TURN
-  bool cold = false;      // OPEN
-  std::string_view path;  // OPEN
-  RestartTarget restart = RestartTarget::Boot;
+  std::string_view name;
+  std::string_view arg;
 };
 
-namespace serial_command_detail {
+enum class SerialRestartTarget { Boot, Home, Reader };
 
-// One reason for every malformed argument; the grammar above lists the forms.
-constexpr const char* kBadArgument = "bad argument";
+namespace serial_command {
 
 constexpr std::string_view trim(std::string_view s) {
   while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
@@ -49,97 +35,57 @@ constexpr std::string_view trim(std::string_view s) {
   return s;
 }
 
-constexpr SerialCommand invalid(SerialCommand cmd, const char* error) {
-  cmd.type = SerialCommand::Type::Invalid;
-  cmd.error = error;
-  return cmd;
-}
-
-}  // namespace serial_command_detail
-
-constexpr SerialCommand parseSerialCommand(std::string_view line) {
-  using namespace serial_command_detail;
-  using Type = SerialCommand::Type;
-
+// The name ends at the first space or ':'. After a space the argument is trimmed;
+// after ':' its leading spaces are kept, as an SSID may start with one.
+constexpr SerialCommand split(std::string_view line) {
   line = trim(line);
-  const size_t space = line.find(' ');
-  SerialCommand cmd;
-  cmd.name = line.substr(0, space);
-  const std::string_view arg = space == std::string_view::npos ? std::string_view{} : trim(line.substr(space + 1));
-
-  constexpr struct {
-    std::string_view name;
-    Type type;
-  } bare[] = {{"PING", Type::Ping},
-              {"STATE", Type::State},
-              {"SCREENSHOT", Type::Screenshot},
-              {"MENU", Type::Menu},
-              {"HOME", Type::Home}};
-  for (const auto& entry : bare) {
-    if (cmd.name != entry.name) continue;
-    if (!arg.empty()) return invalid(cmd, kBadArgument);
-    cmd.type = entry.type;
-    return cmd;
-  }
-
-  if (cmd.name == "CLICK") {
-    if (arg == "CONFIRM")
-      cmd.click = RemoteButton::Confirm;
-    else if (arg == "BACK")
-      cmd.click = RemoteButton::Back;
-    else if (arg == "NEXT")
-      cmd.click = RemoteButton::Next;
-    else if (arg == "PREV")
-      cmd.click = RemoteButton::Previous;
-    else
-      return invalid(cmd, kBadArgument);
-    cmd.type = Type::Click;
-    return cmd;
-  }
-
-  if (cmd.name == "TURN") {
-    std::string_view direction = arg;
-    constexpr std::string_view chapterSuffix = " CHAPTER";
-    if (direction.size() > chapterSuffix.size() &&
-        direction.substr(direction.size() - chapterSuffix.size()) == chapterSuffix) {
-      cmd.chapter = true;
-      direction = trim(direction.substr(0, direction.size() - chapterSuffix.size()));
-    }
-    if (direction == "NEXT")
-      cmd.forward = true;
-    else if (direction == "PREV")
-      cmd.forward = false;
-    else
-      return invalid(cmd, kBadArgument);
-    cmd.type = Type::Turn;
-    return cmd;
-  }
-
-  if (cmd.name == "OPEN") {
-    std::string_view path = arg;
-    constexpr std::string_view coldPrefix = "COLD ";
-    if (path.substr(0, coldPrefix.size()) == coldPrefix) {
-      cmd.cold = true;
-      path = trim(path.substr(coldPrefix.size()));
-    }
-    if (path.empty() || path.front() != '/') return invalid(cmd, kBadArgument);
-    cmd.path = path;
-    cmd.type = Type::Open;
-    return cmd;
-  }
-
-  if (cmd.name == "RESTART") {
-    if (arg.empty())
-      cmd.restart = SerialCommand::RestartTarget::Boot;
-    else if (arg == "HOME")
-      cmd.restart = SerialCommand::RestartTarget::Home;
-    else if (arg == "READER")
-      cmd.restart = SerialCommand::RestartTarget::Reader;
-    else
-      return invalid(cmd, kBadArgument);
-    cmd.type = Type::Restart;
-    return cmd;
-  }
-
-  return invalid(cmd, "unknown command");
+  const size_t end = line.find_first_of(" :");
+  if (end == std::string_view::npos) return {line, line.substr(line.size())};
+  const std::string_view rest = line.substr(end + 1);
+  return {line.substr(0, end), line[end] == ' ' ? trim(rest) : rest};
 }
+
+// The parsers below return false for a malformed argument.
+
+constexpr bool parseClick(const std::string_view arg, RemoteButton& button) {
+  if (arg == "CONFIRM")
+    button = RemoteButton::Confirm;
+  else if (arg == "BACK")
+    button = RemoteButton::Back;
+  else if (arg == "NEXT")
+    button = RemoteButton::Next;
+  else if (arg == "PREV")
+    button = RemoteButton::Previous;
+  else
+    return false;
+  return true;
+}
+
+constexpr bool parseTurn(std::string_view arg, bool& forward, bool& chapter) {
+  constexpr std::string_view chapterSuffix = " CHAPTER";
+  chapter = arg.size() > chapterSuffix.size() && arg.substr(arg.size() - chapterSuffix.size()) == chapterSuffix;
+  if (chapter) arg = trim(arg.substr(0, arg.size() - chapterSuffix.size()));
+  forward = arg == "NEXT";
+  return forward || arg == "PREV";
+}
+
+constexpr bool parseOpen(std::string_view arg, std::string_view& path, bool& cold) {
+  constexpr std::string_view coldPrefix = "COLD ";
+  cold = arg.substr(0, coldPrefix.size()) == coldPrefix;
+  path = cold ? trim(arg.substr(coldPrefix.size())) : arg;
+  return !path.empty() && path.front() == '/';
+}
+
+constexpr bool parseRestart(const std::string_view arg, SerialRestartTarget& target) {
+  if (arg.empty())
+    target = SerialRestartTarget::Boot;
+  else if (arg == "HOME")
+    target = SerialRestartTarget::Home;
+  else if (arg == "READER")
+    target = SerialRestartTarget::Reader;
+  else
+    return false;
+  return true;
+}
+
+}  // namespace serial_command
