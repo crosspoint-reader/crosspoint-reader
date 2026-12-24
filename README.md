@@ -7,7 +7,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 ### Now running on:
 
 - **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
+- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4, Boox Picco and the Waveshare ESP32-S3-ePaper-3.97 dev board.
 - **ESP32C61-based** OnePage Reader
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
@@ -33,6 +33,8 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 - **Tilt page turn (X3 and Sticky)**.
 
 - **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+
+- **Display calibration (EEGO A4)**. Open Settings → Display → Calibrate Display. Keep the reader on while it takes three readings. The screen can fade for about 35 seconds. If calibration fails, the reader keeps the previous setting.
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
@@ -251,7 +253,7 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 
 ```text
 .crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
+├── epub_<hash>_<size>_<mtime>/ # one directory per book path and source identity
 │   ├── progress.bin     # reading position (chapter, page, etc.)
 │   ├── cover.bmp        # generated cover image
 │   ├── book.bin         # metadata: title, author, spine, TOC
@@ -266,7 +268,9 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 └── recent.json          # recent books list
 ```
 
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
+CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay available after an upgrade. The first time CrossPoint uses a book after upgrading, it moves its older `epub_<hash>` cache to the new size-and-date key and keeps the reading position. Chapter layout is rebuilt once. Replacing a book outside CrossPoint selects a new cache when the file size or modification time changes.
+
+To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, and device settings.
 
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 

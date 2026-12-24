@@ -41,6 +41,8 @@ class InflateStream {
     Error,  // Corrupt/truncated stream, or decompression failed.
   };
 
+  enum class Adler32 { Verify, Skip };
+
   using FillFn = size_t (*)(void* ctx, const uint8_t** data);
 
   InflateStream() = default;
@@ -61,8 +63,9 @@ class InflateStream {
   // Provide compressed input on demand. ctx is passed back to fn verbatim.
   void setFill(FillFn fn, void* ctx);
 
-  // Declare the input zlib-wrapped (2-byte header + trailing adler32).
-  void setZlibWrapped() { zlibWrapped = true; }
+  // Parse the zlib header. Reading to stream completion consumes the trailer even when Adler-32 verification is
+  // skipped.
+  void setZlibWrapped(Adler32 checksum = Adler32::Verify);
 
   // Decompress exactly len bytes into dest. Returns false if the stream ends
   // or errors before producing len bytes.
@@ -86,7 +89,7 @@ class InflateStream {
   FillFn fill = nullptr;
   void* fillCtx = nullptr;
   bool inputExhausted = false;
-  bool zlibWrapped = false;
+  uint8_t framingFlags = 0;
   bool finished = false;
 
   // One-shot mode: tinfl needs the output buffer start for back-references.

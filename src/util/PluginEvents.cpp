@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <Fnv1a.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
@@ -65,8 +66,7 @@ std::string outboxPath(const Subscriber& sub) { return std::string(sub.dir) + OU
 
 // FNV-1a, never 0 (0 marks an unfiltered handler).
 uint32_t metaKeyHash(const char* key) {
-  uint32_t hash = 2166136261u;
-  for (; *key; key++) hash = (hash ^ static_cast<uint8_t>(*key)) * 16777619u;
+  const uint32_t hash = fnv1a::hash(key, strlen(key));
   return hash == 0 ? 1 : hash;
 }
 
@@ -80,11 +80,13 @@ const char* eventBook(JsonVariantConst vars) {
 
 namespace pluginevents {
 
-void refreshSubscriptions() {
+void refreshSubscriptions() { refreshSubscriptions(PluginLocations::scanPlugins()); }
+
+void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered) {
   for (auto& sub : subscribers) sub = Subscriber{};
 
   size_t slot = 0;
-  for (const auto& entry : PluginLocations::scanPlugins()) {
+  for (const auto& entry : discovered) {
     if (!entry.hasDevice) continue;
     if (slot >= MAX_EVENT_PLUGINS) {
       LOG_ERR("PEVT", "subscription table full; ignoring %s", entry.name.c_str());

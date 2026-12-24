@@ -14,6 +14,7 @@
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
 #include "Epub/ReaderRenderSpec.h"
+#include "Epub/VisibleTextUtils.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -36,10 +37,8 @@ class ChapterHtmlSlimParser {
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
-  // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
-  // hyphenated: a title split across lines mid-word reads badly.
-  int headingDepth = INT_MAX;
-  bool blockHyphenationEnabled() const { return hyphenationEnabled && headingDepth == INT_MAX; }
+  // Headings are not hyphenated: a title split across lines mid-word reads badly.
+  bool blockHyphenationEnabled() const { return hyphenationEnabled && !blockStyleStack.back().isHeading; }
   // buffer for building up words from characters, will auto break if longer than this
   // leave one char at end for null pointer
   char partWordBuffer[MAX_WORD_SIZE + 1] = {};
@@ -87,6 +86,8 @@ class ChapterHtmlSlimParser {
     bool hasSup = false, sup = false;
     bool hasSub = false, sub = false;
     bool hasSmallCaps = false, smallCaps = false;
+    bool hasTextTransform = false;
+    CssTextTransform textTransform = CssTextTransform::None;
     bool hasWhiteSpace = false, preserveWhitespace = false;
     // Inline font size: a multiple of the parent size, or of the body size when rem.
     bool hasFontScale = false, fontScaleRem = false;
@@ -111,6 +112,8 @@ class ChapterHtmlSlimParser {
   bool effectiveSup = false;
   bool effectiveSub = false;
   bool effectiveSmallCaps = false;
+  CssTextTransform effectiveTextTransform = CssTextTransform::None;
+  bool capitalizePending = false;  // text-transform: capitalize has not reached this word's first letter
   bool effectivePreserveWhitespace = false;
   // Embedded font-family for the next word after PublisherFonts filtering; 0 = reader font.
   uint32_t effectiveFontFamily = 0;
@@ -226,10 +229,9 @@ class ChapterHtmlSlimParser {
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
-  bool insideBody = false;
   bool htmlEnded_ = false;
   bool syntheticCharacterData = false;
-  uint16_t nonVisibleTextDepth = 0;
+  VisibleTextUtils::Scope visibleTextScope;
 
   // Footnote link tracking
   bool insideFootnoteLink = false;
@@ -266,6 +268,8 @@ class ChapterHtmlSlimParser {
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
   void armFirstLetterDropCap(const char* tagName, const std::string& classAttr, const char* idAttr);
+  // Applies the element's ::first-line small caps to the block it starts.
+  void applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr);
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   void layoutCurrentBlock(bool includeLastLine);

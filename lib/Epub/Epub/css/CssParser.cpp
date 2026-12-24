@@ -59,6 +59,13 @@ constexpr std::string_view CONTEXT_SEPARATOR{"\x1f", 1};
 constexpr std::string_view ID_MARKER = "#";
 constexpr std::string_view CLASS_MARKER = ".";
 constexpr std::string_view FIRST_LETTER_MARKER = "::first-letter";
+constexpr std::string_view FIRST_LINE_MARKER = "::first-line";
+
+constexpr std::string_view pseudoMarker(const CssPseudo pseudo) {
+  return pseudo == CssPseudo::FirstLetter ? FIRST_LETTER_MARKER
+         : pseudo == CssPseudo::FirstLine ? FIRST_LINE_MARKER
+                                          : std::string_view{};
+}
 // A stored key is the (reordered) selector plus the context separator.
 constexpr size_t MAX_STORED_KEY_LENGTH = MAX_SELECTOR_LENGTH + 1;
 
@@ -450,7 +457,7 @@ constexpr std::array STYLE_LENGTH_FIELDS = {
     &CssStyle::paddingRight, &CssStyle::imageHeight, &CssStyle::imageWidth,    &CssStyle::fontSize,
 };
 constexpr size_t STYLE_LENGTH_FIELD_COUNT = STYLE_LENGTH_FIELDS.size();
-constexpr size_t STYLE_WIRE_BYTES = 5 + STYLE_LENGTH_FIELD_COUNT * (sizeof(decltype(CssLength::value)) + 1) + 6 + 13 +
+constexpr size_t STYLE_WIRE_BYTES = 5 + STYLE_LENGTH_FIELD_COUNT * (sizeof(decltype(CssLength::value)) + 1) + 6 + 14 +
                                     sizeof(uint32_t) + sizeof(uint32_t);
 constexpr uint8_t MAX_INITIAL_LETTER = 6;
 
@@ -485,40 +492,9 @@ void encodeStyleWire(const CssStyle& style, uint8_t (&out)[STYLE_WIRE_BYTES]) {
   out[offset++] = style.floatLeft ? 1 : 0;
   out[offset++] = style.initialLetter;
   out[offset++] = style.preserveWhitespace ? 1 : 0;
+  out[offset++] = static_cast<uint8_t>(style.textTransform);
 
-  uint32_t definedBits = 0;
-  if (style.defined.textAlign) definedBits |= 1 << 0;
-  if (style.defined.fontStyle) definedBits |= 1 << 1;
-  if (style.defined.fontWeight) definedBits |= 1 << 2;
-  if (style.defined.textDecoration) definedBits |= 1 << 3;
-  if (style.defined.textIndent) definedBits |= 1 << 4;
-  if (style.defined.marginTop) definedBits |= 1 << 5;
-  if (style.defined.marginBottom) definedBits |= 1 << 6;
-  if (style.defined.marginLeft) definedBits |= 1 << 7;
-  if (style.defined.marginRight) definedBits |= 1 << 8;
-  if (style.defined.paddingTop) definedBits |= 1 << 9;
-  if (style.defined.paddingBottom) definedBits |= 1 << 10;
-  if (style.defined.paddingLeft) definedBits |= 1 << 11;
-  if (style.defined.paddingRight) definedBits |= 1 << 12;
-  if (style.defined.imageHeight) definedBits |= 1 << 13;
-  if (style.defined.imageWidth) definedBits |= 1 << 14;
-  if (style.defined.display) definedBits |= 1 << 15;
-  if (style.defined.direction) definedBits |= 1 << 16;
-  if (style.defined.verticalAlign) definedBits |= 1 << 17;
-  if (style.defined.listStyleType) definedBits |= 1 << 18;
-  if (style.defined.fontSize) definedBits |= 1 << 19;
-  if (style.defined.smallCaps) definedBits |= 1 << 20;
-  if (style.defined.pageBreakBefore) definedBits |= 1 << 21;
-  if (style.defined.pageBreakAfter) definedBits |= 1 << 22;
-  if (style.defined.borderTop) definedBits |= 1 << 23;
-  if (style.defined.borderRight) definedBits |= 1 << 24;
-  if (style.defined.borderBottom) definedBits |= 1 << 25;
-  if (style.defined.borderLeft) definedBits |= 1 << 26;
-  if (style.defined.shaded) definedBits |= 1 << 27;
-  if (style.defined.floatLeft) definedBits |= 1 << 28;
-  if (style.defined.initialLetter) definedBits |= 1 << 29;
-  if (style.defined.whiteSpace) definedBits |= 1u << 30;
-  if (style.defined.fontFamily) definedBits |= 1u << 31;
+  const uint32_t definedBits = style.defined.bits();
   memcpy(out + offset, &definedBits, sizeof(definedBits));
   offset += sizeof(definedBits);
   memcpy(out + offset, &style.fontFamily, sizeof(style.fontFamily));
@@ -594,42 +570,14 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
   const uint8_t preserveWhitespace = in[offset++];
   if (preserveWhitespace > 1) return false;
   style.preserveWhitespace = preserveWhitespace != 0;
+  const uint8_t textTransform = in[offset++];
+  if (textTransform > static_cast<uint8_t>(CssTextTransform::Unset)) return false;
+  style.textTransform = static_cast<CssTextTransform>(textTransform);
 
   uint32_t definedBits = 0;
   memcpy(&definedBits, in + offset, sizeof(definedBits));
   offset += sizeof(definedBits);
-  style.defined.textAlign = (definedBits & 1 << 0) != 0;
-  style.defined.fontStyle = (definedBits & 1 << 1) != 0;
-  style.defined.fontWeight = (definedBits & 1 << 2) != 0;
-  style.defined.textDecoration = (definedBits & 1 << 3) != 0;
-  style.defined.textIndent = (definedBits & 1 << 4) != 0;
-  style.defined.marginTop = (definedBits & 1 << 5) != 0;
-  style.defined.marginBottom = (definedBits & 1 << 6) != 0;
-  style.defined.marginLeft = (definedBits & 1 << 7) != 0;
-  style.defined.marginRight = (definedBits & 1 << 8) != 0;
-  style.defined.paddingTop = (definedBits & 1 << 9) != 0;
-  style.defined.paddingBottom = (definedBits & 1 << 10) != 0;
-  style.defined.paddingLeft = (definedBits & 1 << 11) != 0;
-  style.defined.paddingRight = (definedBits & 1 << 12) != 0;
-  style.defined.imageHeight = (definedBits & 1 << 13) != 0;
-  style.defined.imageWidth = (definedBits & 1 << 14) != 0;
-  style.defined.display = (definedBits & 1 << 15) != 0;
-  style.defined.direction = (definedBits & 1 << 16) != 0;
-  style.defined.verticalAlign = (definedBits & 1 << 17) != 0;
-  style.defined.listStyleType = (definedBits & 1 << 18) != 0;
-  style.defined.fontSize = (definedBits & 1 << 19) != 0;
-  style.defined.smallCaps = (definedBits & 1 << 20) != 0;
-  style.defined.pageBreakBefore = (definedBits & 1 << 21) != 0;
-  style.defined.pageBreakAfter = (definedBits & 1 << 22) != 0;
-  style.defined.borderTop = (definedBits & 1 << 23) != 0;
-  style.defined.borderRight = (definedBits & 1 << 24) != 0;
-  style.defined.borderBottom = (definedBits & 1 << 25) != 0;
-  style.defined.borderLeft = (definedBits & 1 << 26) != 0;
-  style.defined.shaded = (definedBits & 1 << 27) != 0;
-  style.defined.floatLeft = (definedBits & 1 << 28) != 0;
-  style.defined.initialLetter = (definedBits & 1 << 29) != 0;
-  style.defined.whiteSpace = (definedBits & 1u << 30) != 0;
-  style.defined.fontFamily = (definedBits & 1u << 31) != 0;
+  style.defined = CssPropertyFlags::fromBits(definedBits);
   memcpy(&style.fontFamily, in + offset, sizeof(style.fontFamily));
   return true;
 }
@@ -750,7 +698,7 @@ void CssParser::noteRuleShape(const std::string_view storedKey) {
   const std::string_view subject = storedKey.substr(0, separator);
   hasIdRules_ = hasIdRules_ || subject.find('#') != std::string_view::npos;
   hasCompoundRules_ = hasCompoundRules_ || std::count(subject.begin(), subject.end(), '.') >= 2;
-  hasFirstLetterRules_ = hasFirstLetterRules_ || subject.find(':') != std::string_view::npos;
+  hasPseudoElementRules_ = hasPseudoElementRules_ || subject.find(':') != std::string_view::npos;
 }
 
 CssParser::RuleInsertResult CssParser::insertOrMerge(const KeyPieces& key, const CssStyle& style) {
@@ -1089,6 +1037,18 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     });
     style.smallCaps = smallCaps;
     style.defined.smallCaps = 1;
+  } else if (iequalsAscii(name, "text-transform")) {
+    // An unsupported value is ignored, so an earlier valid declaration stands.
+    const std::string_view v = trimAsciiWhitespace(value);
+    if (iequalsAscii(v, "uppercase")) {
+      style.textTransform = CssTextTransform::Uppercase;
+    } else if (iequalsAscii(v, "lowercase")) {
+      style.textTransform = CssTextTransform::Lowercase;
+    } else if (iequalsAscii(v, "capitalize")) {
+      style.textTransform = CssTextTransform::Capitalize;
+    } else if (iequalsAscii(v, "none")) {
+      style.textTransform = CssTextTransform::None;
+    }
   } else if (iequalsAscii(name, "page-break-before") || iequalsAscii(name, "break-before")) {
     style.pageBreakBefore = interpretForcedBreak(value);
     style.defined.pageBreakBefore = 1;
@@ -1195,7 +1155,7 @@ CssStyle CssParser::parseDeclarations(std::string_view declBlock) {
 
 void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const CssStyle& style) {
   // Skip rules that don't define any supported properties to save RAM.
-  if (!style.defined.anySet()) {
+  if (!style.defined.anySet() && !style.hasTextTransform()) {
     return;
   }
 
@@ -1209,13 +1169,16 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
           return;
         }
 
-        // ::first-letter (or legacy :first-letter) rules are stored under their own key.
-        bool firstLetter = false;
-        for (const std::string_view suffix : {FIRST_LETTER_MARKER, FIRST_LETTER_MARKER.substr(1)}) {
-          if (!firstLetter && sel.size() > suffix.size() &&
-              iequalsAscii(sel.substr(sel.size() - suffix.size()), suffix)) {
-            sel.remove_suffix(suffix.size());
-            firstLetter = true;
+        // ::first-letter and ::first-line (or legacy single-colon) rules are stored under their own key.
+        CssPseudo pseudo = CssPseudo::None;
+        for (const CssPseudo candidate : {CssPseudo::FirstLetter, CssPseudo::FirstLine}) {
+          const std::string_view marker = pseudoMarker(candidate);
+          for (const std::string_view suffix : {marker, marker.substr(1)}) {
+            if (pseudo == CssPseudo::None && sel.size() > suffix.size() &&
+                iequalsAscii(sel.substr(sel.size() - suffix.size()), suffix)) {
+              sel.remove_suffix(suffix.size());
+              pseudo = candidate;
+            }
           }
         }
 
@@ -1249,7 +1212,7 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
           key.add(CLASS_MARKER);
           key.add(subject.classes[i]);
         }
-        if (firstLetter) key.add(FIRST_LETTER_MARKER);
+        if (pseudo != CssPseudo::None) key.add(pseudoMarker(pseudo));
         if (hasAncestor) {
           key.add(CONTEXT_SEPARATOR);
           key.add(context);
@@ -1530,10 +1493,10 @@ CssAncestor CssParser::makeAncestor(const std::string_view tagName, const std::s
 
 CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::string_view classAttr,
                                  const std::string_view idAttr, const CssAncestor* ancestors,
-                                 const size_t ancestorCount, const bool firstLetter) const {
+                                 const size_t ancestorCount, const CssPseudo pseudo) const {
   // Lookup borrows the stored rules and merges scalar fields without allocating.
   CssStyle result;
-  if (entryCount_ == 0 || (firstLetter && !hasFirstLetterRules_)) return result;
+  if (entryCount_ == 0 || (pseudo != CssPseudo::None && !hasPseudoElementRules_)) return result;
 
   std::string_view classes[MAX_ELEMENT_CLASSES];
   size_t classCount = 0;
@@ -1604,7 +1567,7 @@ CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::stri
         }
         const KeyPieces base = key;
         const auto addPseudo = [&] {
-          if (firstLetter) key.add(FIRST_LETTER_MARKER);
+          if (pseudo != CssPseudo::None) key.add(pseudoMarker(pseudo));
         };
         if (withTag || withId) {
           addPseudo();
