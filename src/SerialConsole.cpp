@@ -14,7 +14,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <string>
 
 #include "CrossPointState.h"
@@ -38,7 +37,8 @@
 
 namespace {
 
-// The name as echoed in replies and the log: up to its first ':', so a refused
+#ifdef ENABLE_SERIAL_CONTROL
+// The name as echoed in replies: up to its first ':', so a refused
 // WIFI:<ssid>:<password> line never echoes the password.
 std::string_view replyName(const SerialCommand& cmd) { return cmd.name.substr(0, cmd.name.find(':')); }
 
@@ -49,15 +49,9 @@ void replyOk(const SerialCommand& cmd, const char* detail = "") {
 
 void replyErr(const SerialCommand& cmd, const char* reason) {
   const std::string_view name = replyName(cmd);
-  // Also in the device log, worded so the host never mistakes it for the reply.
-  // A busy click is routine (the host retries), so it stays at debug level.
-  if (std::strcmp(reason, "busy") == 0) {
-    LOG_DBG("CON", "%.*s refused: %s", static_cast<int>(name.size()), name.data(), reason);
-  } else {
-    LOG_ERR("CON", "%.*s refused: %s", static_cast<int>(name.size()), name.data(), reason);
-  }
   logSerial.printf("CMD_ERR %.*s %s\n", static_cast<int>(name.size()), name.data(), reason);
 }
+#endif  // ENABLE_SERIAL_CONTROL
 
 void sendScreenshot() {
   // Like the button screenshot: keep the render task from drawing into the
@@ -142,11 +136,10 @@ bool parseSerialNumber(const char* start, const char* end, long& value) {
 
 // KEY, LIGHT, TAP and WIFI, with their own replies or log lines. Returns false
 // for any other command.
-bool runInputHook(const SerialCommand& parsed, const std::string_view line, GfxRenderer& renderer,
-                  MappedInputManager& mappedInput) {
-  if (parsed.name != "KEY" && parsed.name != "LIGHT" && parsed.name != "TAP" && parsed.name.substr(0, 5) != "WIFI:") {
-    return false;
-  }
+bool runInputHook(const std::string_view line, GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  const std::string_view trimmed = serial_command_detail::trim(line);
+  const std::string_view name = trimmed.substr(0, trimmed.find(' '));
+  if (name != "KEY" && name != "LIGHT" && name != "TAP" && name.substr(0, 5) != "WIFI:") return false;
   String cmd(line.data(), line.size());
   cmd.trim();
   if (cmd == "KEY" || cmd.startsWith("KEY ")) {
@@ -291,14 +284,8 @@ void restart(const SerialCommand& cmd) {
       break;
   }
 }
-#endif  // ENABLE_SERIAL_CONTROL
 
 void runCommand(const SerialCommand& cmd) {
-#ifndef ENABLE_SERIAL_CONTROL
-  // Release builds keep only the screenshot.
-  if (cmd.type == SerialCommand::Type::Screenshot) return sendScreenshot();
-  return replyErr(cmd, "serial control is not in this build");
-#else
   switch (cmd.type) {
     case SerialCommand::Type::Invalid:
       return replyErr(cmd, cmd.error);
@@ -332,8 +319,8 @@ void runCommand(const SerialCommand& cmd) {
     case SerialCommand::Type::Restart:
       return restart(cmd);
   }
-#endif
 }
+#endif  // ENABLE_SERIAL_CONTROL
 
 // Reads and runs at most one command; true as pollSerialConsole() describes.
 bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
@@ -350,19 +337,21 @@ bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] Mapped
     const std::string_view text = input.line();
     if (text.substr(0, 4) != "CMD:") continue;
     const std::string_view body = text.substr(4);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    if (!input.overflowed() && runInputHook(body, renderer, mappedInput)) return true;
+#endif
+#ifdef ENABLE_SERIAL_CONTROL
     const SerialCommand cmd = parseSerialCommand(body);
     if (input.overflowed()) {
       replyErr(cmd, "line too long");
       continue;
     }
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-    if (runInputHook(cmd, body, renderer, mappedInput)) return true;
-#endif
     runCommand(cmd);
     // One command per main-loop pass, so an injected click reaches its frame.
-#ifdef ENABLE_SERIAL_CONTROL
     return true;
 #else
+    // Release builds keep only the screenshot and ignore anything else.
+    if (!input.overflowed() && serial_command_detail::trim(body) == "SCREENSHOT") sendScreenshot();
     return false;
 #endif
   }

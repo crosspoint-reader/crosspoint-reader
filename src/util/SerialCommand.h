@@ -38,6 +38,9 @@ struct SerialCommand {
 
 namespace serial_command_detail {
 
+// One reason for every malformed argument; the grammar above lists the forms.
+constexpr const char* kBadArgument = "bad argument";
+
 constexpr std::string_view trim(std::string_view s) {
   while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
   while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
@@ -74,7 +77,7 @@ constexpr SerialCommand parseSerialCommand(std::string_view line) {
               {"HOME", Type::Home}};
   for (const auto& entry : bare) {
     if (cmd.name != entry.name) continue;
-    if (!arg.empty()) return invalid(cmd, "takes no argument");
+    if (!arg.empty()) return invalid(cmd, kBadArgument);
     cmd.type = entry.type;
     return cmd;
   }
@@ -89,7 +92,7 @@ constexpr SerialCommand parseSerialCommand(std::string_view line) {
     else if (arg == "PREV")
       cmd.click = RemoteButton::Previous;
     else
-      return invalid(cmd, "expects CONFIRM, BACK, NEXT or PREV");
+      return invalid(cmd, kBadArgument);
     cmd.type = Type::Click;
     return cmd;
   }
@@ -107,7 +110,7 @@ constexpr SerialCommand parseSerialCommand(std::string_view line) {
     else if (direction == "PREV")
       cmd.forward = false;
     else
-      return invalid(cmd, "expects NEXT or PREV, optionally followed by CHAPTER");
+      return invalid(cmd, kBadArgument);
     cmd.type = Type::Turn;
     return cmd;
   }
@@ -119,7 +122,7 @@ constexpr SerialCommand parseSerialCommand(std::string_view line) {
       cmd.cold = true;
       path = trim(path.substr(coldPrefix.size()));
     }
-    if (path.empty() || path.front() != '/') return invalid(cmd, "expects an absolute path");
+    if (path.empty() || path.front() != '/') return invalid(cmd, kBadArgument);
     cmd.path = path;
     cmd.type = Type::Open;
     return cmd;
@@ -133,7 +136,7 @@ constexpr SerialCommand parseSerialCommand(std::string_view line) {
     else if (arg == "READER")
       cmd.restart = SerialCommand::RestartTarget::Reader;
     else
-      return invalid(cmd, "expects nothing, HOME or READER");
+      return invalid(cmd, kBadArgument);
     cmd.type = Type::Restart;
     return cmd;
   }

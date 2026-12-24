@@ -17,7 +17,7 @@ TEST(SerialCommand, BareCommandsTakeNoArgument) {
   const auto cmd = parseSerialCommand("HOME now");
   EXPECT_EQ(cmd.type, Type::Invalid);
   EXPECT_EQ(cmd.name, "HOME");
-  EXPECT_STREQ(cmd.error, "takes no argument");
+  EXPECT_STREQ(cmd.error, "bad argument");
 }
 
 TEST(SerialCommand, TerminalLineEndingsAndPaddingAreIgnored) {
