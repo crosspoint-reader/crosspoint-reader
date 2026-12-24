@@ -171,7 +171,9 @@ class EpubReaderActivity final : public ReaderActivity {
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
 
-  static constexpr int BUILD_PAGES_PER_CHUNK = 8;
+  // Recheck navigation targets after each page. For an immediate turn, aim to build one page ahead.
+  static constexpr int FOREGROUND_BUILD_PAGES = 1;
+  static constexpr int CATCH_UP_BUILD_PAGES = 2;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
   static constexpr size_t BACKGROUND_BUILD_MIN_FREE_HEAP = 32 * 1024;
   static constexpr size_t BACKGROUND_BUILD_MIN_MAX_ALLOC = 16 * 1024;
@@ -246,6 +248,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Selection to restore when returning from a dictionary lookup.
   ClipSelectionActivity::Selection pendingLookupSelection;
   ClipSelectionActivity::Selection lookupReturnSelection;
+  std::optional<StrId> buildClipSelectionWindow(int endExclusive);
   void startClipSelection(int initialX = -1, int initialY = -1,
                           ClipSelectionActivity::Mode mode = ClipSelectionActivity::Mode::Clip);
   int clippingAtPoint(const Page& page, int x, int y) const;

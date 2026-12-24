@@ -644,16 +644,19 @@ int Section::getTocIndexForPage(const int page) const {
 }
 
 uint16_t Section::estimatedTotalPages() const {
+  const auto boundedEstimate = [this](const uint64_t estimate) -> uint16_t {
+    if (estimate <= pageCount || pageCount >= 60000) return pageCount;
+    return static_cast<uint16_t>(std::min<uint64_t>(estimate, 60000));
+  };
+
   // Extrapolation from a suspended session's watermark trailer. A static snapshot, so no EMA
   // damping is needed. Also the best guess while a rebuild is running but hasn't laid out
   // enough pages yet to extrapolate from its own progress.
-  const auto partialEstimate = [this]() -> uint16_t {
+  const auto partialEstimate = [this, &boundedEstimate]() -> uint16_t {
     if (!partial_ || partialBytesConsumed_ == 0 || partialTotalBytes_ <= partialBytesConsumed_) {
       return pageCount;
     }
-    const uint64_t est = static_cast<uint64_t>(partialPageCount_) * partialTotalBytes_ / partialBytesConsumed_;
-    if (est <= pageCount) return pageCount;
-    return est > 60000 ? 60000 : static_cast<uint16_t>(est);
+    return boundedEstimate(static_cast<uint64_t>(partialPageCount_) * partialTotalBytes_ / partialBytesConsumed_);
   };
 
   if (!build_) {
@@ -661,12 +664,16 @@ uint16_t Section::estimatedTotalPages() const {
   }
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
-  if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();
+  if (builtPageCount_ == 0 || consumed == 0 || total <= consumed || (partial_ && builtPageCount_ < partialPageCount_)) {
+    return partialEstimate();
+  }
 
   // Raw extrapolation: scale the pages built so far by the fraction of HTML still unparsed. This
   // re-derives from a growing, non-uniform sample, so it jitters up and down as the build crosses
   // dense vs sparse regions of the chapter.
   const uint64_t raw = static_cast<uint64_t>(builtPageCount_) * total / consumed;
+  // Don't seed the moving average with an unrepresentative first page.
+  if (hasProvisionalPageCount()) return boundedEstimate(raw);
 
   // Damp that jitter with an exponential moving average. Step it once per build advance (keyed on
   // bytesConsumed) rather than per status-bar redraw, so the smoothing rate doesn't depend on how
@@ -680,9 +687,7 @@ uint16_t Section::estimatedTotalPages() const {
   }
   build_->smoothedAtConsumed = consumed;
 
-  const uint64_t est = static_cast<uint64_t>(build_->smoothedEstimate + 0.5f);
-  if (est <= pageCount) return pageCount;  // never fewer than the pages already available
-  return est > 60000 ? 60000 : static_cast<uint16_t>(est);
+  return boundedEstimate(static_cast<uint64_t>(build_->smoothedEstimate + 0.5f));
 }
 
 // Write the LUTs and anchor map into the open tmp .bin, patch the header with the built
@@ -1154,6 +1159,12 @@ std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex)
   return resultPage;
 }
 
+std::optional<uint32_t> Section::pendingPageStart() const {
+  // A rebuild can still be behind the last page available from a partial cache.
+  if (!build_ || builtPageCount_ != pageCount) return std::nullopt;
+  return build_->parser->pendingPageStart();
+}
+
 std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page) const {
   if (build_ && page < build_->lut.size()) {
     return build_->lut[page].visibleTextOffset;
@@ -1191,14 +1202,14 @@ std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page
   return result;
 }
 
-std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offset,
-                                                             const bool preferFirstAtOffset) const {
-  const auto findInEntries = [offset, preferFirstAtOffset](const auto& entries) -> std::optional<uint16_t> {
+std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offset, const bool preferFirstAtOffset,
+                                                             const int savedPage) const {
+  const auto findInEntries = [offset, preferFirstAtOffset, savedPage](const auto& entries) -> std::optional<uint16_t> {
     if (entries.empty()) return std::nullopt;
     uint16_t result = 0;
     for (size_t i = 0; i < entries.size(); i++) {
       const uint32_t pageStart = entries[i].visibleTextOffset;
-      if (preferFirstAtOffset && pageStart == offset) {
+      if (pageStart == offset && (preferFirstAtOffset || static_cast<int>(i) == savedPage)) {
         return static_cast<uint16_t>(i);
       }
       if (pageStart > offset) break;
@@ -1210,7 +1221,8 @@ std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offs
   if (build_ && !build_->lut.empty()) {
     // Resolve within the active build's known range. Later offsets may still be
     // covered by an on-disk partial that the resumed build has not reached yet.
-    if (offset <= build_->lut.back().visibleTextOffset) {
+    if (buildReachedVisibleTextOffset(offset, savedPage) ||
+        (offset == build_->lut.back().visibleTextOffset && (preferFirstAtOffset || savedPage < 0))) {
       return findInEntries(build_->lut);
     }
   }
@@ -1260,10 +1272,11 @@ std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offs
       lastPageStart = starts[i];
       if (lastPageStart > offset) return result;
       result = static_cast<uint16_t>(base + i);
-      if (preferFirstAtOffset && lastPageStart == offset) return result;
+      if (lastPageStart == offset && (preferFirstAtOffset || result == savedPage)) return result;
     }
   }
-  if (partial && offset > lastPageStart) {
+  // Without an exact saved-page match, the tie can continue beyond the partial cache.
+  if (partial && (offset > lastPageStart || (offset == lastPageStart && savedPage >= 0))) {
     return std::nullopt;
   }
   return result;

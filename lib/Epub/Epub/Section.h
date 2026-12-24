@@ -108,9 +108,13 @@ class Section {
   bool buildSomeMore(int maxPages, bool (*yieldNow)() = nullptr);
   bool isBuilding() const { return static_cast<bool>(build_); }
   bool isBuildComplete() const { return buildComplete_; }
-  // Best-known total page count: the exact pageCount once finalized, or a smoothed byte-based
-  // estimate (pages so far scaled by totalBytes/bytesConsumed, damped by an EMA) while a giant spine
-  // is still building, so "page X of Y" / progress don't read off the small build watermark.
+  // A chapter heading or cover can dominate the first few pages.
+  bool hasProvisionalPageCount() const {
+    constexpr int MIN_SAMPLE_PAGES = 8;
+    return (isBuilding() || isPartial()) && pageCount < MIN_SAMPLE_PAGES;
+  }
+  // Extrapolate from byte progress, smoothing only after the provisional sample.
+  // Finalized sections return the exact total.
   uint16_t estimatedTotalPages() const;
   void abandonBuild();
   // Persist an in-progress build as a partial section file (version sentinel + LUTs +
@@ -163,19 +167,18 @@ class Section {
   // Exact zero-based visible Unicode-codepoint offset where a rendered page
   // starts. Available from both an active build and finalized/partial caches.
   std::optional<uint32_t> getVisibleTextOffsetForPage(uint16_t page) const;
+  // Visible-text offset of the unfinished page, if known and the build has caught up with the cache.
+  std::optional<uint32_t> pendingPageStart() const;
 
-  // Derive the local page containing an exact visible-text offset. When
-  // preferFirstAtOffset is true, ties caused by zero-width content such as an
-  // image-only page select the first page at that offset.
-  std::optional<uint16_t> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const;
+  // Image-only pages can share a text offset. Unless the first match is requested,
+  // prefer the saved page if it starts at that offset, otherwise use the last match.
+  std::optional<uint16_t> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false,
+                                                      int savedPage = -1) const;
 
-  // True once the active build has laid out a page starting at or past `offset`, i.e.
-  // getPageForVisibleTextOffset() can resolve it from the build without laying out more.
-  // Lets a caller build to a content target instead of a page number, which is what a
-  // re-pagination needs: the old page index no longer names the same content.
-  // False with no build running -- there is nothing left to wait for, so the on-disk
-  // cache answers directly.
-  bool buildReachedVisibleTextOffset(uint32_t offset) const {
-    return build_ && !build_->lut.empty() && offset <= build_->lut.back().visibleTextOffset;
+  // Stop at an exact saved position or build past the offset to resolve ties after reflow.
+  bool buildReachedVisibleTextOffset(uint32_t offset, int savedPage) const {
+    if (!build_ || build_->lut.empty()) return false;
+    return offset < build_->lut.back().visibleTextOffset ||
+           (savedPage >= 0 && savedPage < builtPageCount_ && build_->lut[savedPage].visibleTextOffset == offset);
   }
 };
