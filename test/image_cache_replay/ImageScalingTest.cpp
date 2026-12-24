@@ -185,6 +185,22 @@ TEST_F(ImageScalingTest, RgbPngMatchesIndependentSamplingAndDisabledConverter) {
 
 TEST_F(ImageScalingTest, NonuniformJpegMatchesDisabledConverterAcrossScaleBranches) { matrix(true); }
 
+TEST_F(ImageScalingTest, BilinearJpegClampsAtDecodedBlockStart) {
+  FileTest::files["scale.jpg"] = {std::begin(WIDE_JPEG), std::end(WIDE_JPEG)};
+  renderer.orientation = GfxRenderer::Portrait;
+  renderer.mode = GfxRenderer::GRAYSCALE_LSB;
+  renderer.physicalHeight = renderer.rows = 776;  // Clip before the black stripe.
+  config.x = config.y = 0;
+  config.maxWidth = 792;
+  config.maxHeight = 60;
+
+  // At 1.5x, x=768 maps just below source column 512. Reading the previous
+  // row's black last pixel instead of clamping drops gray 104 below a dither threshold.
+  ASSERT_NO_FATAL_FAILURE(compare(true));
+  EXPECT_EQ(frame, expectedFrame([&](int x, int y) { return dither(104, x, y); }));
+  expectCache(expectedCache([&](int x, int y) { return x < renderer.getScreenWidth() ? dither(104, x, y) : 0; }));
+}
+
 TEST_F(ImageScalingTest, ScaledPortraitScratchOomMatchesDisabledConverters) {
   FileTest::files["scale.png"] = makeRgbPng(WIDTH, HEIGHT);
   FileTest::files["scale.jpg"] = {std::begin(SCALING_JPEG), std::end(SCALING_JPEG)};

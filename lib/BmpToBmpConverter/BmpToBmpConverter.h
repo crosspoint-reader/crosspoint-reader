@@ -5,7 +5,7 @@ class Print;
 
 class BmpToBmpConverter {
   static bool bmpFileToBmpStreamInternal(HalFile& bmpFile, Print& bmpOut, bool crop, bool originalThresholds,
-                                         bool gray8);
+                                         bool gray8Requested);
 
  public:
   // Scales a BMP to the portrait display the way book covers are converted: crop or fit, then one Atkinson

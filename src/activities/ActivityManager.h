@@ -13,6 +13,7 @@
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
 #include "settings/SettingsSection.h"
+#include "util/EdgeLightSlide.h"
 #include "util/ScreenshotInfo.h"
 
 class Activity;    // forward declaration
@@ -42,6 +43,9 @@ class ActivityManager {
   MappedInputManager& mappedInput;
   std::vector<std::unique_ptr<Activity>> stackActivities;
   std::unique_ptr<Activity> currentActivity;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  EdgeLightSlide edgeLightSlide;
+#endif
 
   void exitActivity(const RenderLock& lock);
 

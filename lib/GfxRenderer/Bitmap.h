@@ -8,38 +8,6 @@
 #include "BitmapHelpers.h"
 #include "RowWindow.h"
 
-#pragma pack(push, 1)
-struct BmpHeader {
-  struct {
-    uint16_t bfType;
-    uint32_t bfSize;
-    uint16_t bfReserved1;
-    uint16_t bfReserved2;
-    uint32_t bfOffBits;
-  } fileHeader;
-  struct {
-    uint32_t biSize;
-    int32_t biWidth;
-    int32_t biHeight;
-    uint16_t biPlanes;
-    uint16_t biBitCount;
-    uint32_t biCompression;
-    uint32_t biSizeImage;
-    int32_t biXPelsPerMeter;
-    int32_t biYPelsPerMeter;
-    uint32_t biClrUsed;
-    uint32_t biClrImportant;
-  } infoHeader;
-  struct RgbQuad {
-    uint8_t rgbBlue;
-    uint8_t rgbGreen;
-    uint8_t rgbRed;
-    uint8_t rgbReserved;
-  };
-  RgbQuad colors[2];
-};
-#pragma pack(pop)
-
 enum class BmpReaderError : uint8_t {
   Ok = 0,
   FileInvalid,
@@ -87,9 +55,9 @@ class Bitmap {
   HalFile& source() const { return file; }
   // File offset just past the pixel data.
   uint32_t dataEnd() const { return bfOffBits + static_cast<uint32_t>(rowBytes) * static_cast<uint32_t>(height); }
-  // True for a 1- or 2-bit bitmap at `path` with nothing stored after its
-  // pixel data and no "<path>.nogray" marker beside it: its 8-bit gray copy
-  // has not been attempted yet.
+  // True when the bitmap at `path` is damaged, or when it is a 1- or 2-bit one
+  // with no complete 8-bit gray copy of the same size after its pixel data and
+  // no "<path>.nogray" marker beside it.
   static bool lacksGrayCopy(const std::string& path);
   bool hasNativePalette() const { return nativePalette; }
 

@@ -17,6 +17,7 @@ foreach(variant IN ITEMS Default C3Enabled S3Model)
     ${REPO_ROOT}/lib/ImageOps/include)
   target_compile_definitions(${target} PRIVATE BMP_ROW_TEST_VARIANT="${variant}")
   if(variant STREQUAL "Default")
+    target_compile_definitions(${target} PRIVATE CROSSPOINT_GRAY_UI=1)
     target_sources(${target} PRIVATE BmpToBmpTest.cpp ${REPO_ROOT}/lib/BmpToBmpConverter/BmpToBmpConverter.cpp)
     target_include_directories(${target} BEFORE PRIVATE ${REPO_ROOT}/test/gif_support/stubs)
     target_include_directories(${target} PRIVATE

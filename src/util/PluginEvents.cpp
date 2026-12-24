@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <Fnv1a.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
@@ -65,8 +66,7 @@ std::string outboxPath(const Subscriber& sub) { return std::string(sub.dir) + OU
 
 // FNV-1a, never 0 (0 marks an unfiltered handler).
 uint32_t metaKeyHash(const char* key) {
-  uint32_t hash = 2166136261u;
-  for (; *key; key++) hash = (hash ^ static_cast<uint8_t>(*key)) * 16777619u;
+  const uint32_t hash = fnv1a::hash(key, strlen(key));
   return hash == 0 ? 1 : hash;
 }
 

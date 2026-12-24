@@ -9,8 +9,16 @@ options depend on the device.
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
   On Metalio E-Ink4-Plus it also contains **Shortcut Button** (Press, Double Press,
-  Long Press), which offers the same actions as Home button gestures.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+  Long Press), which offers the same actions as Home button gestures. By default,
+  Press is Confirm and the other two are Ignore.
+- **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
+
+On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
+gestures** lets a vertical slide along the left screen edge set the brightness
+and, where the light has a warmth control, along the right edge set the warmth.
+Start the slide away from the top and bottom of the screen. The slide works only
+while reading and while the light is on, and it never turns the light on or off.
+The setting is off by default.
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
 right. The remapping preview follows this order.
