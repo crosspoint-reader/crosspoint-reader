@@ -8,7 +8,7 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
 - **Slide Switch** (BOOX Picco) controls **Frontlight** by default. You can also
   choose **Night Mode**, **Touch controls while reading**, or **Disabled**.
   Choosing **Disabled** keeps all three settings as they are. Moving the switch

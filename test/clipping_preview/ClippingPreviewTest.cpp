@@ -321,6 +321,18 @@ TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
   EXPECT_NE(accents, all);
 }
 
+TEST(ClippingHighlight, LegacySignatureIncludesParagraphIndent) {
+  ReaderRenderSpec spec;
+  const auto two = readerRenderSpecSignature(spec);
+  spec.paragraphIndentSpaces = 0;
+  const auto zero = readerRenderSpecSignature(spec);
+  spec.paragraphIndentSpaces = PARAGRAPH_INDENT_BOOK_STYLE;
+  const auto bookStyle = readerRenderSpecSignature(spec);
+  EXPECT_NE(two, zero);
+  EXPECT_NE(two, bookStyle);
+  EXPECT_NE(zero, bookStyle);
+}
+
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {
   EXPECT_EQ(selectionGeometry::keepVisible(0, 20, 40, 700), 40);
   EXPECT_EQ(selectionGeometry::keepVisible(735, 20, 40, 700), -15);

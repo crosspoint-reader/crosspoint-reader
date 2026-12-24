@@ -189,12 +189,15 @@ constexpr SettingDef SETTINGS_TABLE[] = {
 #endif
     toggle(StrId::STR_FOCUS_READING, &S::focusReadingEnabled, "focusReadingEnabled", StrId::STR_CAT_READER,
            TEXT_SETTINGS),
+    toggle(StrId::STR_READING_GUIDELINES, &S::readingGuidelinesEnabled, "readingGuidelinesEnabled",
+           StrId::STR_CAT_READER, TEXT_SETTINGS),
     toggle(StrId::STR_HYPHENATION, &S::hyphenationEnabled, "hyphenationEnabled", StrId::STR_CAT_READER, TEXT_SETTINGS),
     choice(StrId::STR_ORIENTATION, &S::orientation, ORIENTATION_IDS, "orientation", StrId::STR_CAT_READER),
     toggle(StrId::STR_EXTRA_SPACING, &S::extraParagraphSpacing, "extraParagraphSpacing", StrId::STR_CAT_READER,
            TEXT_SETTINGS),
-    value(StrId::STR_PARAGRAPH_INDENTATION, &S::paragraphIndentSpaces, {0, 5, 1}, "paragraphIndentSpaces",
-          StrId::STR_CAT_READER, TEXT_SETTINGS),
+    // UI callers replace this entry with buildParagraphIndentSetting(); CrossPointSettings saves it manually.
+    choice(StrId::STR_PARAGRAPH_INDENTATION, nullptr, {}, "paragraphIndentSpaces", StrId::STR_CAT_READER,
+           TEXT_SETTINGS),
     toggle(StrId::STR_TEXT_AA, &S::textAntiAliasing, "textAntiAliasing", StrId::STR_CAT_READER, TEXT_SETTINGS),
     choice(StrId::STR_IMAGES, &S::imageRendering,
            LABELS<StrId::STR_IMAGES_DISPLAY, StrId::STR_IMAGES_PLACEHOLDER, StrId::STR_IMAGES_SUPPRESS,
@@ -228,27 +231,16 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     // chrome is button-navigable); only the touch controls are hidden.
     toggle(StrId::STR_TOUCH_READER_CONTROLS, &S::touchReaderControls, "touchReaderControls", StrId::STR_CAT_CONTROLS,
            TOUCH_ONLY),
-    choice(StrId::STR_NEXT_PAGE_GESTURE, &S::pageTurnGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "pageTurnGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
-    choice(StrId::STR_PREV_PAGE_GESTURE, &S::previousPageGesture,
-           LABELS<StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                  StrId::STR_DISABLED>,
-           "previousPageGesture", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_SWIPE_NEXT_PAGE, &S::nextPageSwipe, "nextPageSwipe", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_SWIPE_PREV_PAGE, &S::prevPageSwipe, "prevPageSwipe", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
     toggle(StrId::STR_EDGE_LIGHT_SWIPES, &S::edgeLightSwipes, "edgeLightSwipes", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
 #endif
-    // The reader-menu gesture choice only makes sense where the menu stays
-    // reachable without the tap and the bottom edge is free (the capacitive
-    // Home key); everywhere else the bottom-edge up-swipe is Home and the
-    // center tap is the primary path, so the setting stays at its Tap default.
-    // Persisted under the legacy "tapForReaderMenu" key: old saves map
-    // 0 = Off, 1 = Tap. Only touch builds have the Home key, because the touch
-    // controller reports it.
-    choice(StrId::STR_SHOW_READER_MENU, &S::showReaderMenu,
-           LABELS<StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP>, "tapForReaderMenu",
-           StrId::STR_CAT_CONTROLS, HOME_KEY_ONLY),
+    // The bottom-edge swipe only makes sense where the menu stays reachable
+    // without it and the edge is free (the capacitive Home key); everywhere else
+    // that swipe is Home, and the center tap is the primary path. Only touch
+    // builds have the Home key, because the touch controller reports it.
+    toggle(StrId::STR_SWIPE_UP_READER_MENU, &S::menuSwipeUp, "menuSwipeUp", StrId::STR_CAT_CONTROLS, HOME_KEY_ONLY),
 #endif
     toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &S::frontButtonFollowOrientation, "frontButtonFollowOrientation",
            StrId::STR_CAT_CONTROLS, BUTTONS_ONLY),
@@ -410,8 +402,11 @@ constexpr SettingDef SETTINGS_TABLE[] = {
 constexpr bool rowsAreValid() {
   for (const SettingDef& d : SETTINGS_TABLE) {
     if (d.source == Source::Builder) continue;
-    // The font size row is a placeholder without a field.
-    if (d.source == Source::Field && !d.access.field && d.nameId != StrId::STR_FONT_SIZE) return false;
+    // Placeholder rows replaced in forEachSetting() have no field.
+    if (d.source == Source::Field && !d.access.field && d.nameId != StrId::STR_FONT_SIZE &&
+        d.nameId != StrId::STR_PARAGRAPH_INDENTATION) {
+      return false;
+    }
     for (const SettingDef* other = SETTINGS_TABLE; other != &d; ++other) {
       if (other->key && std::string_view(other->key) == d.key) return false;
     }
