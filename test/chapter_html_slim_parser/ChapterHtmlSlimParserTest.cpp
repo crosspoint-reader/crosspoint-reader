@@ -1774,6 +1774,14 @@ TEST_F(ChapterTableBorderTest, ColumnWidthsFollowCjkBreaksAndPadding) {
   EXPECT_EQ(measureTable("<table><tr><td>一行目</td><td>1</td></tr></table>").prefWidth[0], 3 * glyph + 2 * 3);
   parser.characterSpacing = 0;
   renderer.boldGlyphAdvance = 12;
+  // <b> and <strong> measure bold, also for part of a word, and end with the cell.
+  const auto bold = measureTable(
+      "<table><tr><td><b>4,567</b></td><td><strong>12</strong>345</td><td><b>1<b/>2</td><td>4,567</td></tr></table>");
+  EXPECT_EQ(bold.minWidth[0], 5 * 12);
+  EXPECT_EQ(bold.minWidth[1], 2 * 12 + 3 * glyph);
+  EXPECT_EQ(bold.minWidth[2], 2 * 12);
+  EXPECT_EQ(bold.minWidth[3], number);
+  EXPECT_EQ(measureTable("<table><tr><th><b>1</b>23</th><td>1</td></tr></table>").minWidth[0], 3 * 12);
   parser.focusReadingEnabled = true;
   EXPECT_EQ(measureTable("<table><tr><td>4,567</td><td>1</td></tr></table>").minWidth[0], 5 * 12);
 }

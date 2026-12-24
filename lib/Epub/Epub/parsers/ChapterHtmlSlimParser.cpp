@@ -1225,7 +1225,9 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
   bool skipCell = false;
   bool inRowGroup = false;  // inside thead, tbody or tfoot
   int lineWidth = 0;
+  EpdFontFamily::Style cellStyle = EpdFontFamily::REGULAR;
   EpdFontFamily::Style style = EpdFontFamily::REGULAR;
+  int boldNesting = 0;  // open <b> and <strong> in the cell
 
   const auto finishRun = [&] {
     if (wordWidth == 0 || column < 0) return;
@@ -1354,11 +1356,18 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
         skipCell = strstr(tagText, "colspan") != nullptr || strstr(tagText, "rowspan") != nullptr;
         if (++column >= static_cast<int>(MAX_GRID_TABLE_COLUMNS)) return -1;
         out.columns = static_cast<uint8_t>(std::max<int>(out.columns, column + 1));
-        style = tag == "th" ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+        cellStyle = tag == "th" ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+        style = cellStyle;
+        boldNesting = 0;
         if (!skipCell) out.padding[column] = std::max(out.padding[column], cellPadding(tag));
       }
     } else if (tag == "br") {
       finishLine();
+    } else if (tag == "b" || tag == "strong") {
+      if (!inCell || tagText[tagLength - 1] == '/') return 0;
+      flushChunk();  // the word goes on in the other weight
+      boldNesting = std::max(0, boldNesting + (closing ? -1 : 1));
+      style = boldNesting > 0 ? EpdFontFamily::BOLD : cellStyle;
     } else if (tag == "p" || tag == "div" || tag == "li" || (tag.size() == 2 && tag[0] == 'h')) {
       finishWord();  // block markup inside a cell collapses to a word boundary
     }
