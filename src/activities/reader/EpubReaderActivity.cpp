@@ -1138,7 +1138,7 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  auto [prevTriggered, nextTriggered, noHold] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
@@ -1159,7 +1159,7 @@ void EpubReaderActivity::loop() {
   }
 
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool longPress = !fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+  const bool longPress = !noHold && heldMs >= ReaderUtils::SKIP_HOLD_MS;
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP) {
     const bool succeeded = skipPages(nextTriggered ? 1 : -1);
     notePageTurn(false, succeeded);
@@ -1170,8 +1170,10 @@ void EpubReaderActivity::loop() {
 
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE) {
     // A button keeps its turning direction in every orientation, so holding it
-    // again goes on to the next one and does not undo the last rotation.
-    const bool stepBack = nextTriggered != mappedInput.isHeldPageButtonSwapped();
+    // again goes on to the next one and does not undo the last rotation. A touch
+    // has no button role, so its own direction counts.
+    const bool touchTurn = touch.prev || touch.next;
+    const bool stepBack = touchTurn ? touch.next : nextTriggered != mappedInput.isHeldPageButtonSwapped();
     const uint8_t newOrientation =
         stepBack ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
                  : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;

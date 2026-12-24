@@ -63,7 +63,8 @@ inline FrontPageTurnButtons getFrontPageTurnButtons(const MappedInputManager& in
 struct PageTurnResult {
   bool prev;
   bool next;
-  bool fromTilt;
+  // A tilt or a Power click is never a long press; the held time belongs to another button.
+  bool noHold;
 };
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
@@ -82,7 +83,7 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool next = input.homeButtonAction() == HomeButtonAction::NextPage || tiltNext ||
                     pageButtonTriggered(MappedInputManager::Button::PageForward) || powerTurn ||
                     pageButtonTriggered(frontButtons.next);
-  return {prev, next, tiltPrev || tiltNext};
+  return {prev, next, tiltPrev || tiltNext || powerTurn};
 }
 
 // Action of the tapped grid cell, or None when nothing was tapped. Touch off

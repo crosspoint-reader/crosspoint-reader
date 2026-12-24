@@ -24,9 +24,12 @@ detect_turn = reader[detect_turn_start:detect_turn_end]
 long_press = source[source.index("bool MappedInputManager::wasLongPressed("):
                     source.index("unsigned long MappedInputManager::getHeldTime()")]
 epub_reader = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
-rotation_step = epub_reader[epub_reader.index("    const bool stepBack = "):
-                            epub_reader.index("    if (touch.prev || touch.next) haptic_feedback::touchAction(true);",
-                                              epub_reader.index("    const bool stepBack = "))]
+rotation_start = epub_reader.index("    const bool touchTurn = ")
+rotation_step = epub_reader[rotation_start:
+                            epub_reader.index("    if (touch.prev || touch.next) haptic_feedback::touchAction(true);", rotation_start)]
+update_start = source.index("void MappedInputManager::update(")
+latch_clear_start = source.index("  for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown)", update_start)
+latch_clear = source[latch_clear_start:source.index("\n}\n", update_start) + 1]
 
 stub = r"""
 #pragma once
@@ -34,6 +37,7 @@ stub = r"""
 struct HalGPIO {
   enum { BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER };
   int pressed = -1;
+  int alsoPressed = -1;
   // A hold in progress: the button is down with no press or release edge.
   bool holdOnly = false;
   int released = -1;
@@ -42,7 +46,7 @@ struct HalGPIO {
   bool hasTouch() const { return touch; }
   bool wasPressed(uint8_t b) const { return !holdOnly && pressed == b; }
   bool wasReleased(uint8_t b) const { return (!holdOnly && pressed == b) || released == b; }
-  bool isPressed(uint8_t b) const { return pressed == b; }
+  bool isPressed(uint8_t b) const { return pressed == b || alsoPressed == b; }
   bool isCapacitivePagePressed(uint8_t) const { return false; }
   bool isPowerButtonPhysicallyPressed() const { return isPressed(BTN_POWER); }
 };
@@ -98,6 +102,9 @@ bool migrate(bool missing, uint8_t savedSide) {
 bool MappedInputManager::wasPressed(Button b) const { return mapButton(b, &HalGPIO::wasPressed); }
 bool MappedInputManager::wasReleased(Button b) const { return mapButton(b, &HalGPIO::wasReleased); }
 unsigned long MappedInputManager::getHeldTime() const { return gpio.heldTime; }
+// update() itself needs the whole board; only its latch clearing matters here.
+void MappedInputManager::update(bool) const {
+""" + latch_clear + r"""}
 struct HalHaptics {
   static void longPress(bool, uint8_t) {}
 };
@@ -146,6 +153,19 @@ void checkPreview(GfxRenderer& renderer) {
     }
   }
 }
+struct TouchTurn {
+  bool prev = false, next = false;
+};
+// The reader's own lines: the direction, applyOrientation() and consumeHeldButtons().
+int rotate(GfxRenderer& renderer, MappedInputManager& mappedInput, const bool nextTriggered, const TouchTurn touch = {}) {
+  const uint8_t before = SETTINGS.orientation;
+  const auto applyOrientation = [&renderer](const uint8_t orientation) {
+    SETTINGS.orientation = orientation;
+    renderer.orientation = static_cast<GfxRenderer::Orientation>(orientation);
+  };
+""" + rotation_step + r"""
+  return (SETTINGS.orientation - before + 4) % 4;
+}
 // Long press to rotate: the reader's own step, then what its loop does around it.
 int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappedInput, const int physical,
                  const bool leaveReaderBeforeRelease = false) {
@@ -154,14 +174,7 @@ int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappe
   gpio.heldTime = SKIP_HOLD_MS;
   const auto turn = detectPageTurn(mappedInput);
   assert(turn.prev != turn.next);
-  const bool nextTriggered = turn.next;
-  const uint8_t before = SETTINGS.orientation;
-  const auto applyOrientation = [&renderer](const uint8_t orientation) {
-    SETTINGS.orientation = orientation;
-    renderer.orientation = static_cast<GfxRenderer::Orientation>(orientation);
-  };
-  // The reader's own lines: the direction, applyOrientation() and consumeHeldButtons().
-""" + rotation_step + r"""
+  const int step = rotate(renderer, mappedInput, turn.next);
   // Still held under the new mapping: no second rotation.
   gpio.heldTime += 100;
   const auto held = detectPageTurn(mappedInput);
@@ -180,11 +193,11 @@ int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappe
   gpio.pressed = -1;
   gpio.holdOnly = false;
   gpio.released = physical;
+  mappedInput.update();
+  assert(mappedInput.longPressFiredButtons == 0);
   assert(mappedInput.consumeSuppressedRelease());
   assert(mappedInput.suppressedReleaseButtons == 0);
   renderer.orientation = rotated;
-  gpio.released = -1;
-  mappedInput.longPressFiredButtons = 0;  // update() clears the latch of a button that is up
   // A short press afterwards turns one page.
   gpio.released = physical;
   gpio.heldTime = 100;
@@ -192,7 +205,7 @@ int rotateByHold(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappe
   const auto shortPress = detectPageTurn(mappedInput);
   assert(shortPress.prev != shortPress.next);
   gpio.released = -1;
-  return (SETTINGS.orientation - before + 4) % 4;
+  return step;
 }
 // The hold passes the threshold between two loops and the button is up at the next one.
 int rotateOnRelease(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& mappedInput, const int physical) {
@@ -203,17 +216,88 @@ int rotateOnRelease(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& ma
   assert(!mappedInput.consumeSuppressedRelease());
   const auto turn = detectPageTurn(mappedInput);
   assert(turn.prev != turn.next);
-  const bool nextTriggered = turn.next;
-  const uint8_t before = SETTINGS.orientation;
-  const auto applyOrientation = [&renderer](const uint8_t orientation) {
-    SETTINGS.orientation = orientation;
-    renderer.orientation = static_cast<GfxRenderer::Orientation>(orientation);
-  };
-""" + rotation_step + r"""
+  const int step = rotate(renderer, mappedInput, turn.next);
   // Nothing is held, so nothing stays latched.
   assert(mappedInput.longPressFiredButtons == 0 && mappedInput.suppressedReleaseButtons == 0);
   gpio.released = -1;
-  return (SETTINGS.orientation - before + 4) % 4;
+  return step;
+}
+// A second button is down while a page button rotates the screen.
+void checkSecondHeldButton(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& input, const int physical) {
+  using Button = MappedInputManager::Button;
+  const auto rotateWith = [&](const int other) {
+    gpio.pressed = physical;
+    gpio.alsoPressed = other;
+    gpio.holdOnly = true;
+    gpio.heldTime = SKIP_HOLD_MS;
+    const auto turn = detectPageTurn(input);
+    rotate(renderer, input, turn.next);
+  };
+  const auto release = [&](int& button) {
+    gpio.released = button;
+    button = -1;
+    input.update();
+    const bool swallowed = input.consumeSuppressedRelease();
+    gpio.released = -1;
+    return swallowed;
+  };
+  // Back, Confirm and Power keep their role: their release still acts.
+  for (int other : {HalGPIO::BTN_BACK, HalGPIO::BTN_CONFIRM, HalGPIO::BTN_POWER}) {
+    rotateWith(other);
+    assert(!release(gpio.alsoPressed));
+    assert(release(gpio.pressed));
+  }
+  // A Power click set to turn pages turns one page and does not rotate again.
+  SETTINGS.shortPwrBtn = CrossPointSettings::PAGE_TURN;
+  input.powerButtonInput.begin(false, false);
+  input.powerButtonInput.update(true, false, 100, 400);
+  rotateWith(HalGPIO::BTN_POWER);
+  gpio.alsoPressed = -1;
+  gpio.released = HalGPIO::BTN_POWER;
+  input.powerButtonInput.update(false, true, 200, 400);
+  assert(!input.consumeSuppressedRelease());
+  const auto click = detectPageTurn(input);
+  assert(click.next && !click.prev && click.noHold);
+  gpio.released = -1;
+  input.powerButtonInput.update(false, false, 0, 400);
+  assert(release(gpio.pressed));
+  SETTINGS.shortPwrBtn = 255;
+  // A release that was already suppressed stays suppressed.
+  input.suppressNextRelease(Button::Confirm);
+  rotateWith(HalGPIO::BTN_CONFIRM);
+  assert(release(gpio.alsoPressed));
+  assert(release(gpio.pressed));
+  // A second page button neither rotates again nor turns a page.
+  for (int other : {HalGPIO::BTN_LEFT, HalGPIO::BTN_RIGHT, HalGPIO::BTN_UP, HalGPIO::BTN_DOWN}) {
+    if (other == physical) continue;
+    rotateWith(other);
+    const auto held = detectPageTurn(input);
+    assert(!held.prev && !held.next);
+    assert(release(gpio.alsoPressed));
+    assert(release(gpio.pressed));
+  }
+  assert(input.longPressFiredButtons == 0 && input.suppressedReleaseButtons == 0);
+  gpio.holdOnly = false;
+}
+// A long touch rotates by its own direction, with or without a button down.
+void checkTouchRotation(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& input) {
+  for (int start = 0; start < 4; ++start) {
+    for (int held : {-1, int(HalGPIO::BTN_LEFT), int(HalGPIO::BTN_RIGHT), int(HalGPIO::BTN_UP), int(HalGPIO::BTN_DOWN)}) {
+      for (bool next : {false, true}) {
+        for (bool buttonNext : {false, true}) {
+          SETTINGS.orientation = start;
+          renderer.orientation = static_cast<GfxRenderer::Orientation>(start);
+          gpio.pressed = held;
+          gpio.holdOnly = true;
+          assert(rotate(renderer, input, next || buttonNext, {!next, next}) == (next ? 3 : 1));
+          gpio.pressed = -1;
+          input.update();
+          input.suppressedReleaseButtons = 0;
+        }
+      }
+    }
+  }
+  gpio.holdOnly = false;
 }
 int checkLongPressRotation(HalGPIO& gpio, GfxRenderer& renderer, MappedInputManager& input) {
   int holds = 0;
@@ -246,7 +330,9 @@ int checkLongPressRotation(HalGPIO& gpio, GfxRenderer& renderer, MappedInputMana
             for (int hold = 0; hold < 4; ++hold) assert(rotateOnRelease(gpio, renderer, input, physical) == step);
             assert(SETTINGS.orientation == CrossPointSettings::PORTRAIT);
             holds += 12;
+            checkSecondHeldButton(gpio, renderer, input, physical);
           }
+          checkTouchRotation(gpio, renderer, input);
         }
       }
     }
@@ -350,4 +436,4 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + directory,
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"), str(tmp / "orientation.cpp"), "-o", str(tmp / "orientation")], check=True)
     subprocess.run([str(tmp / "orientation")], check=True)
-print("Passed: front/side page turns, 3,360 button mappings, 1,536 long-press rotations, legacy settings, and all 16 rotation previews")
+print("Passed: front/side page turns, 3,360 button mappings, 1,536 long-press rotations, second held buttons, long touches, legacy settings, and all 16 rotation previews")

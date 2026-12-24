@@ -509,15 +509,20 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
 }
 
 void MappedInputManager::consumeHeldButtons() const {
-  // The old latches name buttons by their role before the change.
-  longPressFiredButtons = 0;
-  suppressedReleaseButtons = 0;
+  // Back, Confirm and Power keep their role, so their latches stay as they are.
+  // The other latches name buttons by their role before the change.
+  constexpr uint16_t fixedRoles = (1u << static_cast<uint8_t>(Button::Back)) |
+                                  (1u << static_cast<uint8_t>(Button::Confirm)) |
+                                  (1u << static_cast<uint8_t>(Button::Power));
+  longPressFiredButtons &= fixedRoles;
+  suppressedReleaseButtons &= fixedRoles;
   for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
-    if (!isPressed(static_cast<Button>(value))) continue;
-    longPressFiredButtons |= 1u << value;
+    const uint16_t bit = 1u << value;
+    if ((fixedRoles & bit) != 0 || !isPressed(static_cast<Button>(value))) continue;
+    longPressFiredButtons |= bit;
     // Only the physical roles: a role that follows the orientation or covers two
     // buttons could match another button's release later.
-    if (value <= static_cast<uint8_t>(Button::Power)) suppressedReleaseButtons |= 1u << value;
+    if (value <= static_cast<uint8_t>(Button::Down)) suppressedReleaseButtons |= bit;
   }
 }
 
