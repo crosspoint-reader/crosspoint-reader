@@ -277,19 +277,24 @@ void ReaderActivity::loop() {
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
   auto [prevTriggered, nextTriggered, noHold] = ReaderUtils::detectPageTurn(mappedInput);
-  prevTriggered = prevTriggered || touch.prev;
-  nextTriggered = nextTriggered || touch.next;
+  const bool touchTurn = touch.prev || touch.next;
+  if (touchTurn) {
+    // A touch has its own direction and held time, whatever else happens in this frame.
+    prevTriggered = touch.prev;
+    nextTriggered = touch.next;
+    noHold = false;
+  }
   if (!prevTriggered && !nextTriggered) return;
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
-  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+  const unsigned long heldMs = touchTurn ? touch.heldMs : mappedInput.getHeldTime();
   const bool skip =
       !noHold && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
 
   const bool changed = skip ? skipPages(prevTriggered ? -10 : 10) : pageTurn(!prevTriggered);
   // A skip is navigation, not reading: it never counts toward session dwell.
   notePageTurn(!skip && !prevTriggered, changed);
-  if (changed && (touch.prev || touch.next)) haptic_feedback::touchAction(skip);
+  if (changed && touchTurn) haptic_feedback::touchAction(skip);
   requestUpdate();
 }
 
