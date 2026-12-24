@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <AsciiText.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
@@ -39,6 +40,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -993,11 +995,28 @@ void setup() {
 }
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+// `end` must be a terminator or point into a terminated buffer: strtol stops at
+// the first non-digit, so a token ending at whitespace or '\0' is read bounded.
 static bool parseSerialNumber(const char* start, const char* end, long& value) {
   char* next;
   errno = 0;
   value = strtol(start, &next, 10);
   return next != start && next == end && errno != ERANGE && value >= 0;
+}
+
+// Takes the next whitespace-separated token out of [cursor, end), leaving cursor
+// just after it. The view is empty once only whitespace is left.
+static std::string_view nextSerialToken(const char*& cursor, const char* end) {
+  while (cursor < end && isspace(static_cast<unsigned char>(*cursor))) ++cursor;
+  const char* start = cursor;
+  while (cursor < end && !isspace(static_cast<unsigned char>(*cursor))) ++cursor;
+  return {start, static_cast<size_t>(cursor - start)};
+}
+
+// Parses a whole token as a 0..1 fraction, in decimal or scientific notation.
+// NaN and infinity parse but fail the range test, so they are rejected too.
+static bool parseSerialFraction(const std::string_view token, float& value) {
+  return tryParseNumber(token, value) && value >= 0.0f && value <= 1.0f;
 }
 #endif
 
@@ -1115,13 +1134,14 @@ void loop() {
         float fx = -1.0f;
         float fy = -1.0f;
         long holdMs = 0;
-        int afterX = 0, afterY = 0;
-        const char* args = cmd.c_str() + 3;
-        const char* end = cmd.c_str() + cmd.length();
-        if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
-            isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
-            (args + afterY == end ||
-             (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+        const char* cursor = cmd.c_str() + 3;
+        const char* const end = cmd.c_str() + cmd.length();
+        const std::string_view xToken = nextSerialToken(cursor, end);
+        const std::string_view yToken = nextSerialToken(cursor, end);
+        const std::string_view holdToken = nextSerialToken(cursor, end);
+        const std::string_view extraToken = nextSerialToken(cursor, end);
+        if (extraToken.empty() && parseSerialFraction(xToken, fx) && parseSerialFraction(yToken, fy) &&
+            (holdToken.empty() || parseSerialNumber(holdToken.data(), holdToken.data() + holdToken.size(), holdMs))) {
           // Inverse of GfxRenderer::tapToLogical's orientation mapping.
           float nx = fx;
           float ny = fy;
