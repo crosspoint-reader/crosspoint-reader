@@ -34,7 +34,8 @@ class LevelRows {
 
 // The caller has already positioned the optional cache writer at this row.
 // Copy out the levels now; the cache band may be cleared at the next advanceTo().
-void finishDitheredRow(uint8_t* row, int width, int x, int y, DirectCacheWriter* cache);
+void finishDitheredRow(uint8_t* row, int width, int x, int y, const imageops::OrderedGrayMap* grayMap,
+                       DirectCacheWriter* cache);
 
 }  // namespace portraitImage
 #endif

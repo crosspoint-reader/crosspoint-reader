@@ -4,6 +4,10 @@
 #include "Arduino.h"
 #include "FontCacheManager.h"
 
+namespace imageops {
+struct OrderedGrayMap;
+}
+
 // Only target metadata is simulated; production DirectPixelWriter performs writes.
 class GfxRenderer {
  public:
@@ -14,6 +18,7 @@ class GfxRenderer {
   Orientation orientation = Portrait;
   bool absolute = false;
   bool ditherBw = false;
+  const imageops::OrderedGrayMap* imageDitherGrayMap = nullptr;
   int originY = 0;
   int rows = 480;
   int physicalWidth = 800;
@@ -27,6 +32,8 @@ class GfxRenderer {
   Orientation getOrientation() const { return orientation; }
   bool grayPlanesAreAbsolute() const { return absolute; }
   bool imagesDitheredInBw() const { return ditherBw; }
+  void setImageDitherGrayMap(const imageops::OrderedGrayMap* grayMap) { imageDitherGrayMap = grayMap; }
+  const imageops::OrderedGrayMap* getImageDitherGrayMap() const { return imageDitherGrayMap; }
   int getDisplayWidthBytes() const { return (physicalWidth + 7) / 8; }
   int getDisplayWidth() const { return physicalWidth; }
   int getDisplayHeight() const { return physicalHeight; }
