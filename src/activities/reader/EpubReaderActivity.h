@@ -21,6 +21,7 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#include "util/BookmarkPage.h"
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -40,6 +41,10 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> cachedVisibleTextOffset;
   std::optional<uint32_t> currentPageVisibleOffset;
   std::optional<uint32_t> pendingOffsetJump;
+  std::optional<BookmarkPage::Jump> pendingBookmarkJump;
+  BookmarkPage::Anchors bookmarkAnchors;
+  std::optional<std::pair<int, int>> bookmarkDeferredAt;  // chapter and page
+  bool pageLoadFailed = false;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
   int8_t pendingManualTurn = 0;
@@ -255,8 +260,10 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();
-  void addBookmark();
+  bool addBookmark();
   void updateBookmarkFlag();
+  std::optional<BookmarkPage::Anchor> resolveBookmarkAnchor(int spineIndex, const std::string& xpath) const;
+  bool finishLayoutForToggle();
 
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();

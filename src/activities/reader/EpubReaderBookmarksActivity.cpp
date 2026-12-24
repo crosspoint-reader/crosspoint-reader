@@ -51,7 +51,7 @@ void EpubReaderBookmarksActivity::rebuildBookmarkRowItems() {
   bookmarkSubtitles.reserve(bookmarks.size());
   bookmarkRowItems.reserve(bookmarks.size());
   for (const auto& bookmark : bookmarks) {
-    const auto tocIndex = epub->getTocIndexForSpineIndex(bookmark.computedSpineIndex);
+    const auto tocIndex = epub->getTocIndexForSpineIndex(BookmarkPage::locate(bookmark, *epub).spineIndex);
     const auto tocTitle = (tocIndex >= 0) ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
     std::string subtitle = std::to_string((int)(std::clamp(bookmark.percentage, 0.0f, 1.0f) * 100.0f + 0.5f)) + "% - ";
     if (bookmark.computedChapterPageCount > 0) {
@@ -76,19 +76,7 @@ void EpubReaderBookmarksActivity::openSelectedBookmark() {
   }
   const auto& bookmark = bookmarks.at(nav.selected);
   ProgressChangeResult result{};
-  result.xpath = bookmark.xpath;
-  result.percentage = bookmark.percentage;
-  result.hasSavedProgress = true;
-  result.hasVisibleTextOffset = bookmark.hasVisibleTextOffset;
-  result.visibleTextOffset = bookmark.visibleTextOffset;
-  // The offset is spine-relative, so carry its spine even when the legacy page hints below
-  // are stale. The reader validates the index.
-  result.spineIndex = bookmark.computedSpineIndex;
-  if (bookmark.computedChapterPageCount > 0 && bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
-      bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
-    result.page = bookmark.computedChapterProgress;
-    result.totalPages = bookmark.computedChapterPageCount;
-  }
+  result.bookmark = BookmarkPage::Jump{BookmarkPage::locate(bookmark, *epub), bookmark.xpath};
   setResult(std::move(result));
   finish();
 }
