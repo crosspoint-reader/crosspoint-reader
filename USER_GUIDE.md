@@ -319,6 +319,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Focus Reading**: Bolds the first part of each word to create visual fixation points, similar to Bionic Reading. This can help improve reading speed and focus; options are "ON" or "OFF" (default).
 
+- **Reading Guidelines**: Draws a thin horizontal line under each line of body text in EPUB, TXT and Markdown books. Headings and blank lines get no line. With a line spacing of 0%, the line can touch tall letters below it. In Japanese books, it can also touch the small reading marks (ruby) of the next line at +10% and +20% spacing. Options are "ON" or "OFF" (default).
+
 #### 3.6.3 Controls
 
 Controls are grouped into Home button gestures, Power button, Front buttons,

@@ -360,6 +360,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t publisherFonts = 1;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
+  // Reading Guidelines - draws a thin line under each line of body text
+  uint8_t readingGuidelinesEnabled = 0;
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";

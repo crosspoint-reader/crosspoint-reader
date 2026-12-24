@@ -178,7 +178,7 @@ void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
 
   // Render the page underneath
   if (page) {
-    page->render(renderer, SETTINGS.getReaderFontId(), marginLeft, marginTop);
+    EpubReaderUtils::renderPage(renderer, *page, SETTINGS.getReaderFontId(), marginLeft, marginTop);
   }
 
   if (cursorActive) {

@@ -189,6 +189,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
 #endif
     toggle(StrId::STR_FOCUS_READING, &S::focusReadingEnabled, "focusReadingEnabled", StrId::STR_CAT_READER,
            TEXT_SETTINGS),
+    toggle(StrId::STR_READING_GUIDELINES, &S::readingGuidelinesEnabled, "readingGuidelinesEnabled",
+           StrId::STR_CAT_READER, TEXT_SETTINGS),
     toggle(StrId::STR_HYPHENATION, &S::hyphenationEnabled, "hyphenationEnabled", StrId::STR_CAT_READER, TEXT_SETTINGS),
     choice(StrId::STR_ORIENTATION, &S::orientation, ORIENTATION_IDS, "orientation", StrId::STR_CAT_READER),
     toggle(StrId::STR_EXTRA_SPACING, &S::extraParagraphSpacing, "extraParagraphSpacing", StrId::STR_CAT_READER,
