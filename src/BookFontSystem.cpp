@@ -89,8 +89,9 @@ void BookFontSystem::close() {
     renderer_->unregisterTtfFont(loaded.fontId);
     renderer_->removeFont(loaded.fontId);
   }
-  loaded_.clear();
-  families_.clear();
+  // Swap, not clear(): this object is static, and a kept buffer would fragment the heap.
+  std::vector<Loaded>().swap(loaded_);
+  std::vector<Family>().swap(families_);
   epub_.reset();
 }
 

@@ -297,6 +297,18 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
                              [](const PageElement& element) { return !isBorderBox(element); });
 }
 
+void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                            const int bodyWidth) const {
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
+    const int offset = line.guidelineOffset(renderer, fontId);
+    if (offset == 0) continue;
+    const int width = bodyWidth - element->xPos - line.getBlockStyle().rightInset();
+    renderer.fillRect(xOffset + element->xPos, yOffset + element->yPos + offset, width, 1, true);
+  }
+}
+
 void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) const {
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset,
                              [](const PageElement& element) { return element.getTag() == TAG_PageImage; });

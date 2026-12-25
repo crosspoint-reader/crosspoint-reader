@@ -36,6 +36,7 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "TapZonesSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
@@ -92,8 +93,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
       return shared || field == &CrossPointSettings::sideButtonLayout ||
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
-      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::nextPageSwipe ||
+             field == &CrossPointSettings::prevPageSwipe || field == &CrossPointSettings::menuSwipeUp ||
              field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
@@ -168,6 +169,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_CAP_TOUCH
+    if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
+      addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
+    }
+#endif
   }
 
   for (auto& setting : all) {
@@ -405,6 +411,15 @@ void SettingsActivity::toggleSelectedSetting() {
         auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
         if (!activity) {
           LOG_ERR("SET", "OOM: Home button settings");
+          return;
+        }
+        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        return;
+      }
+      case SettingAction::TapZones: {
+        auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput);
+        if (!activity) {
+          LOG_ERR("SET", "OOM: Tap zones settings");
           return;
         }
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
