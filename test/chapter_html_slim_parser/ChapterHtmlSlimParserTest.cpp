@@ -3150,6 +3150,126 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
   }
 }
 
+namespace {
+using RectFills = std::vector<GfxRenderer::RectFill>;
+
+// Guides of every line, drawn as if the lines were one page with the body at (0, 0).
+RectFills guidelinesOf(const GfxRenderer& renderer, const std::vector<std::unique_ptr<Page>>& pages, const int width) {
+  renderer.rectFills.clear();
+  for (const auto& page : pages) page->renderGuidelines(renderer, 0, 0, 0, width);
+  return renderer.rectFills;
+}
+}  // namespace
+
+TEST(ReadingGuidelines, SitAQuarterEmBelowTheBaselineWhateverTheLetters) {
+  GfxRenderer renderer;
+  Page page;
+  const auto addLine = [&page](const std::vector<std::string>& words, const int16_t y, const BlockStyle& style = {}) {
+    auto block = std::make_unique<TextBlock>(words, std::vector<int16_t>(words.size()),
+                                             std::vector<EpdFontFamily::Style>(words.size()), std::vector<uint8_t>{},
+                                             std::vector<uint16_t>{}, style);
+    page.elements.push_back(std::make_unique<PageLine>(std::move(block), style.leftInset(), y));
+  };
+  BlockStyle heading;
+  heading.isHeading = true;
+  BlockStyle quote;
+  quote.marginLeft = 20;
+  quote.paddingRight = 30;
+  addLine({"Title"}, 0, heading);
+  addLine({"aaa"}, 20);
+  addLine({" ", "\u2003", "\u3000"}, 40);  // blank paragraph
+  addLine({"gjp", "\u00c9"}, 60);
+  addLine({" ", "a"}, 80, quote);
+
+  page.renderGuidelines(renderer, 0, 10, 100, 200);
+  // Fixture font: ascender 12, em 16.
+  EXPECT_EQ(renderer.rectFills, (RectFills{{10, 136, 200, 1}, {10, 176, 200, 1}, {30, 196, 150, 1}}));
+}
+
+TEST(ReadingGuidelines, FollowTheBaselineOfRubyAndLargerWords) {
+  GfxRenderer renderer;
+  renderer.fontMap.emplace(7, EpdFontFamily(12, nullptr));
+  renderer.fontAscenders[7] = 20;
+  const std::vector<std::string> words{"word"};
+  const std::vector<EpdFontFamily::Style> styles{EpdFontFamily::REGULAR};
+  const TextBlock ruby(words, {0}, styles, {}, {}, BlockStyle(), {"ruby"});
+  EXPECT_EQ(ruby.guidelineOffset(renderer, 0), 6 + 12 + 4);
+  TextBlock larger(words, {0}, styles, {}, {});
+  const uint8_t slots[] = {1};
+  ASSERT_TRUE(larger.setWordFonts(slots, {7, 0, 0}));
+  EXPECT_EQ(larger.guidelineOffset(renderer, 0), 20 + 4);
+}
+
+TEST_F(ChapterBlockDecorationTest, GuidelinesSkipEveryHeadingLine) {
+  for (const char* tag : {"h1", "h2", "h3", "h4", "h5", "h6"}) {
+    open(tag, nullptr);
+    text("Title");
+    open("br", nullptr);
+    close("br");
+    text("subtitle");
+    open("div", nullptr);
+    text("nested");
+    close("div");
+    close(tag);
+  }
+  EXPECT_EQ(elementsWithTag(TAG_PageLine).size(), 18u);
+  EXPECT_TRUE(guidelinesOf(renderer, pages, parser.viewportWidth).empty());
+  open("p", nullptr);
+  text("body");
+  close("p");
+  EXPECT_EQ(elementsWithTag(TAG_PageLine).size(), 19u);
+  EXPECT_EQ(guidelinesOf(renderer, pages, parser.viewportWidth).size(), 1u);
+}
+
+TEST_F(ChapterBlockDecorationTest, GuidelinesSkipHeadingTextAfterAnImage) {
+  parser.epub = std::make_shared<Epub>();
+  parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
+  parser.imageRendering = 0;
+  const ScopedTempDir tempDir;
+  parser.imageBasePath = (tempDir.path() / "heading-").string();
+  Epub::enableGifProbeForTest = true;
+  const XML_Char* image[] = {"src", "ornament.gif", nullptr};
+  open("h1", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "img", image);
+  close("img");
+  text("Title");
+  close("h1");
+  EXPECT_EQ(elementsWithTag(TAG_PageImage).size(), 1u);
+  EXPECT_EQ(elementsWithTag(TAG_PageLine).size(), 1u);
+  EXPECT_TRUE(guidelinesOf(renderer, pages, parser.viewportWidth).empty());
+}
+
+TEST_F(ChapterBlockDecorationTest, GuidelinesStartBesideADropCap) {
+  open("p", nullptr);
+  open("span", "float: left; font-size: 3em");
+  text("T");
+  close("span");
+  text("he " + words(60));
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  const auto guides = guidelinesOf(renderer, pages, parser.viewportWidth);
+  ASSERT_EQ(guides.size(), lines.size());
+  ASSERT_GT(guides.size(), 4u);
+  EXPECT_GT(guides[2].x, 0);
+  EXPECT_EQ(guides[3].x, 0);
+  for (const auto& guide : guides) EXPECT_EQ(guide.x + guide.width, parser.viewportWidth);
+}
+
+TEST_F(ChapterTableBorderTest, GuidelinesStayInsideTheirCell) {
+  const XML_Char* attributes[] = {"border", "1", nullptr};
+  table(attributes, nullptr);
+  const auto boxes = elementsWithTag(TAG_PageBorderBox);
+  const auto guides = guidelinesOf(renderer, pages, parser.viewportWidth);
+  ASSERT_EQ(boxes.size(), 2u);
+  ASSERT_EQ(guides.size(), 2u);
+  EXPECT_EQ(guides[0].y, guides[1].y);
+  EXPECT_GT(guides[0].y, boxes[0]->yPos);
+  EXPECT_GT(guides[0].x, boxes[0]->xPos);
+  EXPECT_LT(guides[0].x + guides[0].width, boxes[1]->xPos);
+  EXPECT_GT(guides[1].x, boxes[1]->xPos);
+  EXPECT_LT(guides[1].x + guides[1].width, parser.viewportWidth);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SpanFootnoteTargetsResolveToTheirPage) {
   constexpr int NOTES = 40;
   std::string html = "<html><head><title>Notes</title></head><body>";

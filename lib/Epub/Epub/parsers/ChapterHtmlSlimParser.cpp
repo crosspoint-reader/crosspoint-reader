@@ -1704,6 +1704,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
       auto& line = tableCellLines[column][lineIndex];
       auto style = line->getBlockStyle();
       style.marginLeft = static_cast<int16_t>(columnX(column));
+      style.marginRight = static_cast<int16_t>(viewportWidth - style.marginLeft - columnWidths[column]);
       line->setBlockStyle(style);
 
       currentPageNextY = static_cast<int16_t>(rowY - maxTopPadding + topPadding[column]);
@@ -2301,6 +2302,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                   resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
                                              ? CssTextAlign::Justify
                                              : static_cast<CssTextAlign>(self->paragraphAlignment);
+                  resetStyle.isHeading = self->currentTextBlock->getBlockStyle().isHeading;
                   self->currentTextBlock->setBlockStyle(resetStyle);
                 }
 
@@ -2468,8 +2470,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       headerBlockStyle.alignment = cssStyle.textAlign;
     }
     self->applyBlockFontScale(headerBlockStyle, cssStyle, name);
-    headerBlockStyle.keepWithNext = true;
-    self->headingDepth = std::min(self->headingDepth, self->depth);
+    headerBlockStyle.isHeading = true;
     self->openBoxScope(headerBlockStyle, cssStyle);
     const auto accumulated =
         self->blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
@@ -3136,11 +3137,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->boldUntilDepth = INT_MAX;
   }
 
-  // Leaving heading: the block opened after it hyphenates again
-  if (self->headingDepth == self->depth) {
-    self->headingDepth = INT_MAX;
-  }
-
   // Leaving italic tag
   if (self->italicUntilDepth == self->depth) {
     self->italicUntilDepth = INT_MAX;
@@ -3664,7 +3660,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   if (includeLastLine) {
     // A heading's lines on this page wait to move with what follows it.
     keepWithNextLines =
-        blockStyle.keepWithNext
+        blockStyle.isHeading
             ? static_cast<uint8_t>(std::min<size_t>(MAX_CARRIED_LINES, keepWithNextLines + paragraphLinesOnPage))
             : 0;
     paragraphLinesOnPage = 0;
