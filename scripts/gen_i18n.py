@@ -22,8 +22,9 @@ reports any translation keys that are never used.  Pass --strip-unused to
 omit those keys from the generated output entirely.  With --strip-unused,
 keys used only inside #if blocks that are disabled for this build are also
 omitted.  Macro values come from --build-flags (the PlatformIO build passes
-the environment's flags) and the defaults in the SDK's BoardConfig.h.  Without
-that option, every macro is unknown and keeps its strings.
+the environment's flags) and the defaults in the SDK's BoardConfig.h and the
+board headers it includes.  Without that option, every macro is unknown and
+keeps its strings.
 
 Usage:
     python gen_i18n.py [translations_dir [output_dir]] [options]
@@ -351,8 +352,20 @@ def parse_build_defines(flags: str) -> Dict[str, str]:
 def load_config_macros(header: str, build_flags: str) -> Dict[str, float]:
     """Return the truth value of each macro set by *build_flags* or by the defaults in *header*."""
     macros = {name: eval_condition(value, {}, MAYBE) for name, value in parse_build_defines(build_flags).items()}
+    _read_header_macros(Path(header), macros, set())
+    return macros
+
+
+def _read_header_macros(header: Path, macros: Dict[str, float], seen: Set[Path]) -> None:
+    """Add the macros of *header* and of the files it includes by relative path, each read once."""
+    seen.add(header.resolve())
     # scan_lines() reads macros as it goes, so each #define affects the lines after it.
-    for active, directive, arg, _ in scan_lines(Path(header).read_text(encoding="utf-8"), macros, undefined=NO):
+    for active, directive, arg, _ in scan_lines(header.read_text(encoding="utf-8"), macros, undefined=NO):
+        if directive == "include" and active != NO and arg.startswith('"'):
+            included = header.parent / arg.strip().strip('"')
+            if included.is_file() and included.resolve() not in seen:
+                _read_header_macros(included, macros, seen)
+            continue
         m = _DEFINE_RE.fullmatch(arg)
         if active == NO or not m:
             continue
@@ -360,7 +373,6 @@ def load_config_macros(header: str, build_flags: str) -> Dict[str, float]:
             macros[m.group(1)] = eval_condition(m.group(2) or "", macros, MAYBE) if active == YES else MAYBE
         elif directive == "undef":
             macros.pop(m.group(1), None)
-    return macros
 
 
 def find_used_string_keys(

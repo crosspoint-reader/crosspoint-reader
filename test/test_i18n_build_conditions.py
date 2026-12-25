@@ -55,6 +55,19 @@ class ConfigMacrosTest(unittest.TestCase):
     def test_build_flag_overrides_default(self):
         self.assertEqual(self.load("-DDEV_X=1 -DCAP_A=0")["CAP_A"], NO)
 
+    def test_relative_includes_are_read_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "boards").mkdir()
+            (Path(tmp) / "boards/X.h").write_text(
+                '#include "../Config.h"\n#ifndef DEV_X\n#define DEV_X 0\n#endif\n#if DEV_X\n#define BOARD_A 1\n#endif\n'
+            )
+            header = Path(tmp) / "Config.h"
+            header.write_text(
+                '#include <Missing.h>\n#include "boards/X.h"\n#ifndef BOARD_A\n#define BOARD_A 0\n#endif\n#define CAP_A BOARD_A\n'
+            )
+            self.assertEqual(load_config_macros(str(header), "-DDEV_X=1")["CAP_A"], YES)
+            self.assertEqual(load_config_macros(str(header), ""), {"DEV_X": NO, "BOARD_A": NO, "CAP_A": NO})
+
     def test_build_defines(self):
         self.assertEqual(
             parse_build_defines('-DA -DB=0 -D C=2 -DV=\\"1.0\\" -Os -DGONE=1 -UGONE -U ALSO -DALSO'),

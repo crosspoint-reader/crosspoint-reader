@@ -162,7 +162,7 @@ Build with `pio run -e <environment>`. X3 and X4 share a binary with runtime
 board selection; different MCU families require separate binaries. Check the
 current workflow matrices before claiming build coverage or published assets.
 
-The [FreeInk SDK profiles](../../freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h)
+The [FreeInk SDK profiles](../../freeink-sdk/libs/hardware/BoardConfig/boards/)
 cover additional hardware. An SDK profile does not by itself establish
 CrossPoint release support or hardware verification. The M5Paper v1.1 and
 LilyGo T5 S3 examples below are local profiles outside the current CI matrix.
@@ -225,7 +225,7 @@ build_flags =
 lib_deps =
   ${base.lib_deps}
   ; LgfxEpdConfig for the T5 S3 (pins, PCA9535/TPS65185 power sequence)
-  BoardT5S3=symlink://freeink-sdk/libs/hardware/BoardT5S3
+  BoardT5S3=symlink://freeink-sdk/libs/hardware/BoardConfig/boards/lilygo/t5s3
   ; LovyanGFX Panel_EPD drives the controller-less ED047TC1 panel
   m5stack/M5GFX @ 0.2.20
 ```
