@@ -229,7 +229,7 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 #if CROSSPOINT_DESSEN_APPS
-      noteBackgroundAppEnd(pendingResult);
+      const bool afterBackgroundApp = noteBackgroundAppEnd(pendingResult);
 #endif
 
       // A missing book can pop the reader before it paints over the A4 splash.
@@ -257,6 +257,12 @@ void ActivityManager::loop() {
           lock.unlock();  // Handler may acquire its own lock
           handler(pendingResult);
         }
+#if CROSSPOINT_DESSEN_APPS
+        if (afterBackgroundApp && pendingAction == PendingAction::None) {
+          if (lock.ownsLock()) lock.unlock();  // the screen takes its own to read its list again
+          currentActivity->afterBackgroundApp();
+        }
+#endif
 
         // Request an update to ensure the popped activity gets re-rendered
         if (pendingAction == PendingAction::None) {
@@ -281,6 +287,7 @@ void ActivityManager::loop() {
         }
       } else if (pendingAction == PendingAction::Push) {
         // Move current activity to stack
+        if (currentActivity) currentActivity->onCovered();
         stackActivities.push_back(std::move(currentActivity));
         // The parent's header back rect must not route taps on the pushed
         // screen (which may draw no header of its own).
@@ -360,14 +367,15 @@ bool ActivityManager::runBackgroundApp() {
   return true;
 }
 
-void ActivityManager::noteBackgroundAppEnd(const ActivityResult& result) {
+bool ActivityManager::noteBackgroundAppEnd(const ActivityResult& result) {
   const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
-  if (!ended) return;
+  if (!ended) return false;
   constexpr uint8_t MAX_TRIES = 3;
   const auto ran = std::exchange(runningApp, {});
   if (ended->end == BackgroundAppResult::End::Interrupted && backgroundApp.app.empty() && ran.tries < MAX_TRIES) {
     backgroundApp = ran;
   }
+  return true;
 }
 #endif
 

@@ -261,4 +261,47 @@ TEST(PluginHttpAbort, CancelBeforeSendStartsNoTransport) {
   EXPECT_FALSE(Storage.exists("/new.part"));
 }
 
+// reader.progress: plugin a wants each chapter of its books, plugin b every 10
+// points of its own. Only b's book is open.
+void setupProgress() {
+  setup({"a", "b"}, R"({"events":{"reader.progress":{"app":"app.bin","mode":"launch","require_meta":"a"}}})", "");
+  Storage.files["/plugins/b/device.json"] =
+      R"({"events":{"reader.progress":{"app":"app.bin","mode":"launch","every":10,"require_meta":"b"}}})";
+  Storage.files["/plugins/a/app.bin"] = "a";
+  Storage.files["/plugins/b/app.bin"] = "b";
+  Storage.files["/books/b.epub.meta.json"] = R"({"b":"7"})";
+  pluginevents::refreshSubscriptions();
+}
+
+TEST(PluginEventProgress, PaceComesFromTheBooksOwnHandlers) {
+  setupProgress();
+  EXPECT_EQ(pluginevents::progressInterval("/books/b.epub"), 10);
+  // A book both take: each chapter wins.
+  Storage.files["/books/ab.epub.meta.json"] = R"({"a":"1","b":"2"})";
+  EXPECT_EQ(pluginevents::progressInterval("/books/ab.epub"), 0);
+  // Neither plugin's book.
+  EXPECT_EQ(pluginevents::progressInterval("/books/other.epub"), -1);
+}
+
+TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
+  setupProgress();
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  EXPECT_EQ(launch.app, "/plugins/b/app.bin");
+  const std::string first = Storage.files[launch.outbox];
+  ASSERT_FALSE(first.empty());
+  EXPECT_EQ(first, launch.line);
+  const auto id = [](const std::string& line) {
+    const size_t at = line.find("\"id\":\"") + 6;
+    return line.substr(at, line.find('"', at) - at);
+  };
+  ASSERT_TRUE(launch.requeue());
+  const std::string both = Storage.files[launch.outbox];
+  ASSERT_EQ(both.size() > first.size(), true);
+  const std::string again = both.substr(first.size());
+  EXPECT_EQ(id(again), id(first));  // the app tells a retry by its id
+  EXPECT_NE(again.find("\"percent\":\"20\""), std::string::npos);
+  // a's queue got nothing: the book is not one of its.
+  EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+}
+
 }  // namespace

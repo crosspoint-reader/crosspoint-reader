@@ -815,6 +815,8 @@ bool CrosspointServices::serviceAsyncWork() {
       break;
     }
     case Op::WifiStart: {
+      // Set again by any way this join fails; a background run then waits a while.
+      wifiFailed_ = false;
       if (WiFi.status() == WL_CONNECTED) {
         result_ = 0;
         break;
@@ -825,6 +827,7 @@ bool CrosspointServices::serviceAsyncWork() {
       auto cred = last.empty() ? std::nullopt : WIFI_STORE.findCredential(last);
       if (!cred) cred = WIFI_STORE.getCredentialAt(0);
       if (!cred) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_UNAVAILABLE;
         break;
       }
@@ -835,6 +838,7 @@ bool CrosspointServices::serviceAsyncWork() {
       LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
               static_cast<unsigned>(ESP.getMaxAllocHeap()));
       if (!WiFi.mode(WIFI_STA)) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_IO;
         break;
       }

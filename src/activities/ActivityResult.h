@@ -90,6 +90,7 @@ struct BackgroundAppResult {
     Shown,        // it had something to ask, and took the screen for it
   };
   End end;
+  bool pageCovered = false;  // a screen (the light panel) was drawn over the page behind
 };
 
 using ResultVariant = std::variant<std::monostate, WifiResult, KeyboardResult, MenuResult, ChapterResult, PercentResult,

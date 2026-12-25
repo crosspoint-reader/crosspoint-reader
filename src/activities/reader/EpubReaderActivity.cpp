@@ -1196,8 +1196,14 @@ void EpubReaderActivity::loop() {
   }
 
   const bool sectionLoaded = section != nullptr;
+#if CROSSPOINT_DESSEN_APPS
+  if (sectionLoaded) reopenedForApp = false;
+  const bool waitForChapter = pendingManualTurn != 0 || reopenedForApp;
+#else
+  const bool waitForChapter = pendingManualTurn != 0;
+#endif
   // While a chapter loads, presses can adjust turns carried over from the previous chapter.
-  if (sectionLoaded ? turnGuardActive : pendingManualTurn != 0) {
+  if (sectionLoaded ? turnGuardActive : waitForChapter) {
     pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
     pendingManualTurnTouch = touch.prev || touch.next;
     return;
@@ -1579,8 +1585,8 @@ void EpubReaderActivity::closeBookForApp() {
   epub.reset();
 }
 
-bool EpubReaderActivity::runBehindPage(std::string app, const bool opening) {
-  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(app), false, std::string(),
+bool EpubReaderActivity::runBehindPage(pluginevents::BackgroundLaunch launch, const bool opening) {
+  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, launch.app, false, std::string(),
                                                        /*background=*/true);
   if (!activity) {
     LOG_ERR("ERS", "OOM: background sync app");
@@ -1596,42 +1602,51 @@ bool EpubReaderActivity::runBehindPage(std::string app, const bool opening) {
     }
     spine = currentSpineIndex;
     page = section->currentPage;
+    const ScreenshotInfo info = getScreenshotInfo();
+    closedPercent = info.progressPercent;
+    closedEndPercent = info.endProgressPercent;
     // Its memory is the app's for now; the page stays on the panel.
     closeBookForApp();
-    leavingForApp = true;
+    closedForApp = true;
   }
-  startActivityForResult(std::move(activity), [this, opening, spine, page](const ActivityResult& result) {
-    const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
-    const auto end = ended ? ended->end : BackgroundAppResult::End::Shown;
-    leavingForApp = false;
-    // Its place is read from the card again: the app may have moved it.
-    bool loaded = false;
-    {
-      RenderLock lock;
-      cachedVisibleTextOffset.reset();
-      loaded = loadBook();
-    }
-    if (!loaded) {
-      if (!handleLoadFailure()) finish();
-      return;
-    }
-    pageOnPanel = end != BackgroundAppResult::End::Shown && currentSpineIndex == spine && nextPageNumber == page;
-    if (!pageOnPanel) pagesUntilFullRefresh = 1;
-    // Tried again once the reader has settled on a page.
-    if (end == BackgroundAppResult::End::Interrupted && ++behindPageTries < 3) {
-      behindPageRetry = true;
-      behindPageRetryOpening = opening;
-    } else {
-      behindPageTries = 0;
-    }
-    lastPageTurnTime = millis();
-    requestUpdate();
-  });
+  startActivityForResult(
+      std::move(activity), [this, launch = std::move(launch), opening, spine, page](const ActivityResult& result) {
+        const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
+        const auto end = ended ? ended->end : BackgroundAppResult::End::Shown;
+        closedForApp = false;
+        // Its place is read from the card again: the app may have moved it.
+        bool loaded = false;
+        {
+          RenderLock lock;
+          cachedVisibleTextOffset.reset();
+          loaded = loadBook();
+        }
+        if (!loaded) {
+          if (!handleLoadFailure()) finish();
+          return;
+        }
+        reopenedForApp = true;
+        const bool covered = ended && ended->pageCovered;
+        pageOnPanel =
+            end != BackgroundAppResult::End::Shown && !covered && currentSpineIndex == spine && nextPageNumber == page;
+        if (!pageOnPanel) pagesUntilFullRefresh = 1;
+        // Tried again once the reader has settled on a page.
+        if (end == BackgroundAppResult::End::Interrupted && ++behindPageTries < 3) {
+          behindPageRetry = true;
+          behindPageRetryOpening = opening;
+          behindPageRetryLaunch = launch;
+        } else {
+          behindPageTries = 0;
+        }
+        lastPageTurnTime = millis();
+        requestUpdate();
+      });
   return true;
 }
 
 bool EpubReaderActivity::syncWhileReading() {
-  const int every = pluginevents::progressInterval();
+  if (progressEvery == -2) progressEvery = pluginevents::progressInterval(bookPath.c_str());
+  const int every = progressEvery;
   if ((every < 0 && !openingPending && !behindPageRetry) || !SETTINGS.pluginsEnabled || automaticPageTurnActive ||
       footnoteDepth > 0 || overlay != Overlay::None || isAtEndOfBook()) {
     return false;
@@ -1646,6 +1661,7 @@ bool EpubReaderActivity::syncWhileReading() {
     return false;
   }
   bool opening = openingPending;
+  const bool retry = behindPageRetry;
   int percent = 0;
   int endPercent = 0;
   {
@@ -1667,18 +1683,22 @@ bool EpubReaderActivity::syncWhileReading() {
   openingPending = false;
   behindPageRetry = false;
   if (!DessenAppActivity::backgroundRunAllowed()) return false;
-  std::string app;
-  if (opening) {
-    app = pluginevents::appForOpening(bookPath.c_str());
+  pluginevents::BackgroundLaunch launch;
+  if (retry) {
+    // The same event again, with its id, for an app that may have read it once.
+    launch = std::move(behindPageRetryLaunch);
+    if (!launch.requeue()) return false;
+  } else if (opening) {
+    launch = pluginevents::appForOpening(bookPath.c_str());
   } else {
     char at[8];
     char end[8];
     snprintf(at, sizeof(at), "%d", percent);
     snprintf(end, sizeof(end), "%d", endPercent);
     flushReaderSession();  // the app sends the reading time up to here
-    app = pluginevents::appForProgress(bookPath.c_str(), at, end);
+    launch = pluginevents::appForProgress(bookPath.c_str(), at, end);
   }
-  return !app.empty() && runBehindPage(std::move(app), opening);
+  return !launch.app.empty() && runBehindPage(std::move(launch), opening);
 }
 #endif
 

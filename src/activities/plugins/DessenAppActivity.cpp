@@ -261,7 +261,7 @@ void DessenAppActivity::endBackground(const BackgroundAppResult::End end) {
   }
   LOG_INF("DSN", "Background run: %lu ms, end %d: %s", millis() - backgroundStart, static_cast<int>(end),
           appPath.c_str());
-  setResult(BackgroundAppResult{end});
+  setResult(BackgroundAppResult{end, coveredUnseen});
 }
 
 void DessenAppActivity::loopInBackground() {
@@ -455,11 +455,13 @@ void DessenAppActivity::loop() {
   // replace this activity, so there is nothing to finish afterwards.
   if (state == dessen::State::Launch) {
     switch (host.launch()) {
-      case dessen::Launch::Reader:
-        // From an app that ran before a book, so as not to run it again.
-        if (!(nextBook.empty() ? activityManager.goToReader(host.launchPath()) : returnToReader(host.launchPath())))
-          leaveApp();
+      case dessen::Launch::Reader: {
+        // Back to the book the app ran before, so as not to run it again; any
+        // other book opens as from Home.
+        const bool sameBook = !nextBook.empty() && nextBook == host.launchPath();
+        if (!(sameBook ? returnToReader(nextBook) : activityManager.goToReader(host.launchPath()))) leaveApp();
         break;
+      }
       case dessen::Launch::App: {
         // A home launcher (or any app) opening another dessen app as a shortcut.
         // Replace this activity like open_book does: when the opened app exits,

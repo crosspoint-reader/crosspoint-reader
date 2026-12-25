@@ -96,7 +96,7 @@ class CrosspointServices : public dessen::Services {
   bool serviceAsyncWork();
   // An app had WiFi on since boot: what WiFi keeps for good is already gone from the free heap.
   static bool wifiStartedBefore();
-  // The app asked for WiFi, and no network was joined.
+  // The app's last WiFi join found no network (no saved one, the radio, or a timeout).
   bool wifiFailed() const { return wifiFailed_; }
   // The keyboard prompt the app asked for.
   const std::string& keyboardPrompt() const { return prompt_; }

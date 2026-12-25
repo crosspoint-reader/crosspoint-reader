@@ -36,6 +36,8 @@ class DessenAppActivity final : public Activity {
   bool handleHomeGesture() override;
   bool skipLoopDelay() override { return background; }
   bool opensBookNext() const override { return !nextBook.empty(); }
+  // A screen over a run nobody sees (the light panel) draws over the page behind.
+  void onCovered() override { coveredUnseen = coveredUnseen || background; }
 
   // Runs the app to its end without a screen, on the way into sleep. The activity
   // is not entered, and the caller holds the RenderLock. Nothing the app draws is
@@ -73,6 +75,7 @@ class DessenAppActivity final : public Activity {
   const std::string nextBook;  // opens when the app ends, however it does; "" = none
   bool background;             // nothing shown yet; false once the app has the screen
   bool revealPending = false;  // its frame is drawn and not on the panel yet (render task)
+  bool coveredUnseen = false;  // a screen opened over the background run: the page needs drawing again
   unsigned long backgroundStart = 0;
   KeyWatch keys;
   freeink::ui::GfxRendererTarget uiTarget;

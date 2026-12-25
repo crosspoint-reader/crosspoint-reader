@@ -576,9 +576,24 @@ static void runPluginAppOnSleep(const bool allowNetwork) {
   }
   constexpr uint32_t LIMIT_MS = 30000;
   RenderLock lock;
+#if FREEINK_DEVICE_PICCO
+  // USB can come during the run as well: the sleep screen is set aside and put
+  // back however the app ends. 48 KB of PSRAM, for the run only.
+  const size_t frameSize = renderer.getBufferSize();
+  std::unique_ptr<uint8_t, void (*)(void*)> sleepFrame(
+      static_cast<uint8_t*>(heap_caps_malloc(frameSize, MALLOC_CAP_SPIRAM)), heap_caps_free);
+  if (!sleepFrame) {
+    LOG_ERR("SLP", "Sleep app skipped: no room for the sleep screen");
+    return;
+  }
+  memcpy(sleepFrame.get(), renderer.getFrameBuffer(), frameSize);
+#endif
   if (!app->runUnattended([] { return joinWifiForSleep(false); }, LIMIT_MS)) {
     LOG_INF("SLP", "Sleep app did not finish: %s", path.c_str());
   }
+#if FREEINK_DEVICE_PICCO
+  memcpy(renderer.getFrameBuffer(), sleepFrame.get(), frameSize);
+#endif
 }
 #endif
 

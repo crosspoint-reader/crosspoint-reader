@@ -77,6 +77,8 @@ std::string sleepAppPath;
 std::string callerAppPath;
 // The same for a "mode": "background" handler, with its event (takeBackgroundLaunch()).
 pluginevents::BackgroundLaunch backgroundLaunch;
+// The event behind callerAppPath, kept for a retry (appForOpening(), appForProgress()).
+pluginevents::BackgroundLaunch callerLaunch;
 
 bool opensApp(const char* mode) { return strcmp(mode, "launch") == 0 || strcmp(mode, "background") == 0; }
 
@@ -108,6 +110,20 @@ uint32_t metaKeyHash(const char* key) {
 const char* eventBook(JsonVariantConst vars) {
   const char* book = vars["book"] | "";
   return book[0] != '\0' ? book : (vars["path"] | "");
+}
+
+// Whether a handler's "require_meta" (its key's hash, 0 = none) holds for the
+// book. The sidecar is read on the first call that needs it and kept in `meta`.
+bool bookHasMeta(const char* book, const uint32_t wanted, pluginhttp::Headers& meta, bool& loaded) {
+  if (wanted == 0) return true;
+  if (!loaded) {
+    if (book[0] != '\0') pluginhttp::loadConfigFile(std::string(book) + ".meta.json", meta);
+    loaded = true;
+  }
+  for (const auto& kv : meta) {
+    if (!kv.second.empty() && metaKeyHash(kv.first.c_str()) == wanted) return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -293,29 +309,16 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
   }
 
   // The book's sidecar, read once and shared by every filtered handler.
+  const char* book = eventBook(doc["vars"]);
   pluginhttp::Headers meta;
   bool metaLoaded = false;
   bool armedReplacer = false;  // a "replaces: end of book" handler actually fired and launched
   for (const auto& sub : subscribers) {
     if (sub.name[0] == '\0' || !(sub.mask & eventBit(e))) continue;
     const uint32_t wanted = sub.metaKeyHash[static_cast<size_t>(e)];
-    if (wanted != 0) {
-      // Filtered at queue time, so other books' events take no outbox space
-      // and never make the sleep path bring WiFi up.
-      if (!metaLoaded) {
-        const char* book = eventBook(doc["vars"]);
-        if (book[0] != '\0') pluginhttp::loadConfigFile(std::string(book) + ".meta.json", meta);
-        metaLoaded = true;
-      }
-      bool matched = false;
-      for (const auto& kv : meta) {
-        if (!kv.second.empty() && metaKeyHash(kv.first.c_str()) == wanted) {
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) continue;
-    }
+    // Filtered at queue time, so other books' events take no outbox space
+    // and never make the sleep path bring WiFi up.
+    if (!bookHasMeta(book, wanted, meta, metaLoaded)) continue;
     const std::string path = (sub.appMask & eventBit(e)) ? appOutboxPath(sub) : outboxPath(sub);
     HalFile file = Storage.open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND);
     if (!file || !file.isOpen()) {
@@ -358,6 +361,7 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
         backgroundLaunch = {std::move(target), path, line, 0};
         continue;
       }
+      if (callerRunsApp(e)) callerLaunch = {target, path, line, 0};
       launchPath = std::move(target);
       // An EOB replacement really took the handoff (replacesEob is a plugin-wide
       // flag, so also require this to be the reader.end event).
@@ -397,35 +401,41 @@ std::string takeSleepApp() {
 }
 
 namespace {
-std::string appFor(const Event e, const Var* vars, const size_t varCount) {
+BackgroundLaunch appFor(const Event e, const Var* vars, const size_t varCount) {
+  callerLaunch = {};
   emit(e, vars, varCount);
-  std::string p;
-  p.swap(callerAppPath);
-  return p;
+  callerAppPath.clear();
+  BackgroundLaunch launch;
+  std::swap(launch, callerLaunch);
+  return launch;
 }
 }  // namespace
 
-std::string appForOpening(const char* book) {
+BackgroundLaunch appForOpening(const char* book) {
   const Var vars[] = {{"book", book}};
   return appFor(Event::ReaderOpening, vars, 1);
 }
 
 std::string appForSync(const char* book) {
   const Var vars[] = {{"book", book}};
-  return appFor(Event::ReaderSync, vars, 1);
+  return appFor(Event::ReaderSync, vars, 1).app;
 }
 
-int progressInterval() {
+int progressInterval(const char* book) {
   int interval = -1;
+  pluginhttp::Headers meta;
+  bool metaLoaded = false;
   for (const auto& sub : subscribers) {
     if (sub.name[0] == '\0' || !(sub.launchMask & eventBit(Event::ReaderProgress))) continue;
+    // Only the handlers that take this book's events set its pace.
+    if (!bookHasMeta(book, sub.metaKeyHash[static_cast<size_t>(Event::ReaderProgress)], meta, metaLoaded)) continue;
     // Each chapter wins over percentage points: 0 is the smallest.
     if (interval < 0 || sub.every < interval) interval = sub.every;
   }
   return interval;
 }
 
-std::string appForProgress(const char* book, const char* percent, const char* endPercent) {
+BackgroundLaunch appForProgress(const char* book, const char* percent, const char* endPercent) {
   const Var vars[] = {{"book", book}, {"percent", percent}, {"end_percent", endPercent}};
   return appFor(Event::ReaderProgress, vars, 3);
 }

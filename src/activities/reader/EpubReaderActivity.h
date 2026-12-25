@@ -21,6 +21,7 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#include "util/PluginEvents.h"
 #include "util/ReadingMark.h"
 
 class EpubReaderActivity final : public ReaderActivity {
@@ -270,7 +271,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool runSyncApp(std::string app);
   // Runs a plugin app while the page stays on the panel: the book is closed for its memory, and
   // open again before the next key is acted on.
-  bool runBehindPage(std::string app, bool opening);
+  bool runBehindPage(pluginevents::BackgroundLaunch launch, bool opening);
   void closeBookForApp();  // under RenderLock
   // Runs the "reader.opening" app once the first page is up, and the "reader.progress" one once
   // the book was read on far enough.
@@ -278,6 +279,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // A run a key press ended is tried again later, as the same event.
   bool behindPageRetry = false;
   bool behindPageRetryOpening = false;
+  pluginevents::BackgroundLaunch behindPageRetryLaunch;
+  int progressEvery = -2;  // progressInterval() for this book; -2 = not asked yet
+  // Open again after an app ran behind the page, its chapter not yet laid out: a
+  // turn pressed meanwhile (one the app gave back) waits for it.
+  bool reopenedForApp = false;
   uint8_t behindPageTries = 0;
   ReadingMark readingMark;
   int progressCheckedSpine = -1;

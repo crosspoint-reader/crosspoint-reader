@@ -88,7 +88,7 @@ class ActivityManager {
   uint32_t quietVisit = 0;
   // True when it was started.
   bool runBackgroundApp();
-  void noteBackgroundAppEnd(const ActivityResult& result);
+  bool noteBackgroundAppEnd(const ActivityResult& result);  // true: a background app ended
 #endif
   uint32_t screenVisit = 0;
   // The screen visit whose frame the render task painted last.

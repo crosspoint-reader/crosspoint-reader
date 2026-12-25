@@ -47,8 +47,8 @@ struct Entry;
 // "reader.sync" and "reader.progress" are for launch-mode app handlers too. Both
 // close the book for the app's memory and open it again when the app ends. The
 // first takes Sync Progress over for its books. The second has an "every" of
-// "chapter" (default) or 1 to 50 percentage points, and its app runs unseen, with
-// WiFi joined (DessenAppActivity).
+// "chapter" (default) or 1 to 50 percentage points, and its app runs unseen
+// (DessenAppActivity). WiFi is not joined for it: the app joins when it needs to.
 // "require_meta": "<key>" queues an event for that handler only when the
 // event's book ("book", or "path" for book.downloaded) has a sidecar with a
 // non-empty value for the key.
@@ -158,18 +158,21 @@ BackgroundLaunch takeBackgroundLaunch();
 // sleep path takes it once the sleep screen is up and runs it without a screen.
 std::string takeSleepApp();
 
-// Emits "reader.opening" once a book's first page is up. Returns the path of the
-// app to run behind it, or "". It never arms takePendingLaunch().
-std::string appForOpening(const char* book);
+// Emits "reader.opening" once a book's first page is up. Returns the app to run
+// behind it with its event, for a retry (an empty app: none). It never arms
+// takePendingLaunch().
+BackgroundLaunch appForOpening(const char* book);
 
 // Emits "reader.sync". Returns the path of the app that syncs this book, or "".
 std::string appForSync(const char* book);
 
-// The smallest "every" a "reader.progress" handler asks for (ReadingMark), or -1
-// without one. Cheap: the reader asks on each page.
-int progressInterval();
+// The smallest "every" a "reader.progress" handler for this book asks for
+// (ReadingMark), or -1 without one. Handlers whose "require_meta" the book does
+// not have are left out, so this reads the book's sidecar: ask once per book.
+int progressInterval(const char* book);
 
-// Emits "reader.progress". Returns the path of the app to run behind the page, or "".
-std::string appForProgress(const char* book, const char* percent, const char* endPercent);
+// Emits "reader.progress". Returns the app to run behind the page with its event,
+// as appForOpening() does.
+BackgroundLaunch appForProgress(const char* book, const char* percent, const char* endPercent);
 
 }  // namespace pluginevents

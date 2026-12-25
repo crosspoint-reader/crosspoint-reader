@@ -117,11 +117,17 @@ void ReaderActivity::onExit() {
   flushReaderSession();
 
   if (!leavingForApp && pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
-    const ScreenshotInfo info = getScreenshotInfo();
+    int at = closedPercent;
+    int end = closedEndPercent;
+    if (!closedForApp) {
+      const ScreenshotInfo info = getScreenshotInfo();
+      at = info.progressPercent;
+      end = info.endProgressPercent;
+    }
     char percent[8];
     char endPercent[8];
-    snprintf(percent, sizeof(percent), "%d", info.progressPercent);
-    snprintf(endPercent, sizeof(endPercent), "%d", info.endProgressPercent);
+    snprintf(percent, sizeof(percent), "%d", at);
+    snprintf(endPercent, sizeof(endPercent), "%d", end);
     const pluginevents::Var vars[] = {{"book", bookPath.c_str()}, {"percent", percent}, {"end_percent", endPercent}};
     pluginevents::emit(pluginevents::Event::ReaderExit, vars, 3);
   }
@@ -191,11 +197,17 @@ bool ReaderActivity::handleEndOfBookReached() {
 
   bool replacementArmed = false;
   if (pluginevents::anySubscriber(pluginevents::Event::ReaderEnd)) {
-    const ScreenshotInfo info = getScreenshotInfo();
+    int at = closedPercent;
+    int end = closedEndPercent;
+    if (!closedForApp) {
+      const ScreenshotInfo info = getScreenshotInfo();
+      at = info.progressPercent;
+      end = info.endProgressPercent;
+    }
     char percent[8];
     char endPercent[8];
-    snprintf(percent, sizeof(percent), "%d", info.progressPercent);
-    snprintf(endPercent, sizeof(endPercent), "%d", info.endProgressPercent);
+    snprintf(percent, sizeof(percent), "%d", at);
+    snprintf(endPercent, sizeof(endPercent), "%d", end);
     const pluginevents::Var vars[] = {{"book", bookPath.c_str()}, {"percent", percent}, {"end_percent", endPercent}};
     replacementArmed = pluginevents::emit(pluginevents::Event::ReaderEnd, vars, 3);
   }
