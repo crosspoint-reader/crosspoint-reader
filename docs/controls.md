@@ -8,7 +8,7 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
 - **Hold on text** contains **Look Up**, **Clip** and **Bookmark**, the buttons shown after pressing and holding a word (Look Up only when the selected dictionary is installed).
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and

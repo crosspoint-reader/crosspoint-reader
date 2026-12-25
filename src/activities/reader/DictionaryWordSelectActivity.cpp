@@ -8,6 +8,7 @@
 
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
+#include "EpubReaderUtils.h"
 #include "components/UITheme.h"
 
 namespace {
@@ -150,7 +151,7 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   auto scope = fcm->createPrewarmScope();
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
   scope.endScanAndPrewarm();
-  if (page) page->render(renderer, fontId, marginLeft, marginTop);
+  if (page) EpubReaderUtils::renderPage(renderer, *page, fontId, marginLeft, marginTop);
   // The shade marks a word on the page, so it goes when the page does.
   if (page && highlightWidth > 0) {
     renderer.fillRectDither(highlightX, highlightY, highlightWidth, highlightHeight, Color::LightGray,
