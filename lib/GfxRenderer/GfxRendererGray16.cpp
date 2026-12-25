@@ -100,7 +100,8 @@ void GfxRenderer::grayArcEdge(const int radius, const int innerRadius, const int
   }
 }
 
-// How the Metalio E-Ink4-Plus drives each level of a gray UI frame, measured on
+// How the Metalio E-Ink4-Plus drives each level of a gray UI frame with the
+// EPDiy driver; other drivers refuse the table and use their own. Measured on
 // the glass from photographed test ramps (see the SDK's EpdiyDriver for what
 // the three numbers mean). The panel's own table pushes a gray toward black
 // before clearing it, which showed the screen being left as a black-and-white

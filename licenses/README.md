@@ -40,6 +40,7 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | ArduinoJson, SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. |
 | uzlib | Zlib-style terms in the source files. |
 | FreeInk SDK | MIT, with separate licenses for third-party code and assets. |
+| SQUID display driver | MIT. Its waveform data and type declarations keep their own licenses (MIT, Apache-2.0, LGPL-3.0) in `freeink-sdk/libs/display/squid/third_party/`. |
 | FreeType | FreeType License in `freeink-sdk/libs/font/FreeInkFont/third_party/freetype/FTL.TXT`. |
 | stb_truetype | MIT or its public-domain alternative. |
 | ESP-IDF | Apache-2.0 and separate terms for some components. |
