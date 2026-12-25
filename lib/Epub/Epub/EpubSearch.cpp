@@ -317,22 +317,22 @@ class EpubSearchStreamer final : public Print {
   }
 
   void finishTag() {
-    const std::string_view name(tagName, tagNameLen);
+    tagName[tagNameLen] = '\0';
     if (!tagIsClose) {
-      if (VisibleTextUtils::equalsTag(name, "html") || VisibleTextUtils::equalsTag(name, "head")) {
+      if (strcasecmp(tagName, "html") == 0 || strcasecmp(tagName, "head") == 0) {
         sawDocumentRoot = true;
-      } else if (VisibleTextUtils::equalsTag(name, "body")) {
+      } else if (strcasecmp(tagName, "body") == 0) {
         sawDocumentRoot = true;
         insideBody = true;
         nonVisibleDepth = 0;
       }
-      if (!tagSelfClose && VisibleTextUtils::isNonVisibleElement(name)) {
+      if (!tagSelfClose && VisibleTextUtils::isNonVisibleElement(tagName)) {
         ++nonVisibleDepth;
       }
     } else {
-      if (VisibleTextUtils::equalsTag(name, "body")) {
+      if (strcasecmp(tagName, "body") == 0) {
         insideBody = false;
-      } else if (nonVisibleDepth > 0 && VisibleTextUtils::isNonVisibleElement(name)) {
+      } else if (nonVisibleDepth > 0 && VisibleTextUtils::isNonVisibleElement(tagName)) {
         --nonVisibleDepth;
       }
     }

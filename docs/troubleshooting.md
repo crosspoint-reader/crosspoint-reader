@@ -55,6 +55,6 @@ This document shows common issues and possible solutions while using the device 
 **Solutions:**
 
 1. When connection fails, you'll be prompted to "Forget Network"
-2. Select **Yes** to remove the saved password
+2. Select **Forget Network?** to remove the saved password
 3. Reconnect and enter the password again
 4. Choose to save the new password

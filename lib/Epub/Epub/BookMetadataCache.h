@@ -2,6 +2,7 @@
 
 #include <BufferedFile.h>
 #include <HalStorage.h>
+#include <PathIndexEntry.h>
 
 #include <algorithm>
 #include <deque>
@@ -73,24 +74,9 @@ class BookMetadataCache {
 
   // Index for fast href→spineIndex lookup. Exists only during a large EPUB's
   // TOC pass; a bare deque member would hold its first node for every open book.
-  struct SpineHrefIndexEntry {
-    uint64_t hrefHash;  // FNV-1a 64-bit hash
-    uint16_t hrefLen;   // length for collision reduction
-    int16_t spineIndex;
-  };
-  std::unique_ptr<std::deque<SpineHrefIndexEntry>> spineHrefIndex;
+  std::unique_ptr<std::deque<PathIndexEntry>> spineHrefIndex;
 
   static constexpr uint16_t LARGE_SPINE_THRESHOLD = 400;
-
-  // FNV-1a 64-bit hash function
-  static uint64_t fnvHash64(const std::string& s) {
-    uint64_t hash = 14695981039346656037ull;
-    for (char c : s) {
-      hash ^= static_cast<uint8_t>(c);
-      hash *= 1099511628211ull;
-    }
-    return hash;
-  }
 
   uint32_t writeSpineEntry(HalFile& file, const SpineEntry& entry) const;
   uint32_t writeTocEntry(HalFile& file, const TocEntry& entry) const;

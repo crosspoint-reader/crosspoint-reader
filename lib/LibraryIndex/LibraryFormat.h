@@ -20,6 +20,8 @@
 // straddles a record; and since recordStart is 512-aligned and 128 divides 512,
 // every chunk read is aligned by construction rather than by remembering to.
 
+#include <Fnv1a.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -46,14 +48,7 @@ inline constexpr uint16_t CLIX_MAX_RECORDS = 4096;
 // Complete-path fingerprint stored in front of every record's name blob.
 // Shared by the builder's reconciliation and the browser's recent-book lookup,
 // which must agree byte-for-byte on the hash of the same path.
-inline uint64_t clixPathHash(const char* data, const size_t len) {
-  uint64_t hash = 14695981039346656037ULL;  // FNV-1a 64
-  for (size_t i = 0; i < len; i++) {
-    hash ^= static_cast<unsigned char>(data[i]);
-    hash *= 1099511628211ULL;
-  }
-  return hash;
-}
+inline uint64_t clixPathHash(const char* data, const size_t len) { return fnv1a::hash64(data, len); }
 
 enum ClixFlags : uint8_t {
   CLIX_FLAG_RANKS_DEGRADED = 1 << 0,

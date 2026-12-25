@@ -209,9 +209,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Test firmware comment and measurements
+      - name: Test firmware comment, measurements and i18n generator
         run: |
           python3 -m unittest discover -s test -p test_firmware_stats.py
+          python3 -m unittest discover -s test -p test_i18n_build_conditions.py
           node --test test/firmware_comment.test.js
 
       - name: Install build tools

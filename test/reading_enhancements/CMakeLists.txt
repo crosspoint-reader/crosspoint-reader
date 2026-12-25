@@ -2,6 +2,7 @@ add_executable(ReadingEnhancementsTest
   ReadingEnhancementsTest.cpp
   ${REPO_ROOT}/lib/Epub/Epub/EpubSearch.cpp
   ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 
 target_include_directories(ReadingEnhancementsTest PRIVATE
@@ -10,6 +11,7 @@ target_include_directories(ReadingEnhancementsTest PRIVATE
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub
   ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/Utf8
 )
 
 target_link_libraries(ReadingEnhancementsTest PRIVATE
