@@ -130,9 +130,12 @@ class HalDisplay {
   // Measures and records VCOM_DC where the panel supports it (EEGO A4). Takes
   // several seconds and disturbs the image on screen: redraw afterwards.
   void refreshVcom() { einkDisplay.refreshVcom(); }
-#if FREEINK_DEVICE_EEGO_A4
-  uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
-#endif
+  // Measures, applies and stores the VCOM. Returns it in the panel driver's
+  // unit, or 0 on failure (the stored VCOM is kept). Redraw afterwards.
+  bool supportsVcomCalibration() const { return einkDisplay.supportsVcomCalibration(); }
+  int calibrateVcom() { return einkDisplay.calibrateVcom(); }
+  // About how long calibrateVcom() takes, for a prompt.
+  int vcomCalibrationSeconds() const { return einkDisplay.vcomCalibrationSeconds(); }
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 

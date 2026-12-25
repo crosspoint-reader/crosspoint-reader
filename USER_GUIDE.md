@@ -239,6 +239,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Quick Resume on Auto-Sleep**: Whether to enable the "Quick Resume" sleep screen when the device goes to sleep due to inactivity (Display > Time to Auto-Sleep). This is useful for quickly resuming reading without waiting for the device to fully wake up and load the book. This overwrites the Sleep Screen Cover Mode when enabled.
 
+- **Calibrate Display** (EEGO A4 and Metalio E-Ink4-Plus): Measures the panel and adjusts its driving voltage. The screen can fade while it runs (about 35 seconds on the EEGO A4, 10 on the E-Ink4-Plus). Keep the reader on until it is done.
+
 - **Status Bar**: Configure the status bar displayed while reading:
   
   - "None" - No status bar
