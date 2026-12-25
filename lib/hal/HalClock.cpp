@@ -8,6 +8,9 @@
 HalClock halClock;  // Singleton instance
 
 void HalClock::begin() {
+  // The first clock read allocates ESP-IDF's time locks and never frees them. Do it here, before
+  // the heap fills up, not in the first XML parse of a book.
+  (void)time(nullptr);
   _available = _sdkRtc.begin();
   LOG_INF("CLK", _available ? "SDK RTC found" : "RTC not found");
 }
@@ -34,7 +37,7 @@ void HalClock::setTimezone(const char* posixTz) {
   _lastPollMs = 0;  // re-derive local time under the new rule immediately
 }
 
-bool HalClock::localTime(struct tm& out) const {
+bool HalClock::cachedUtc(time_t& out) const {
   if (!_available) return false;
 
   const unsigned long now = millis();
@@ -43,12 +46,29 @@ bool HalClock::localTime(struct tm& out) const {
     if (_sdkRtc.now(dt)) {
       _cachedUtc = epochFromUtc(dt);
       _hasCachedTime = true;
+      _lastReadMs = now;
     } else if (!_hasCachedTime) {
       return false;
     }
     _lastPollMs = now != 0 ? now : 1;  // 0 doubles as the invalidation sentinel
   }
-  localtime_r(&_cachedUtc, &out);
+  out = _cachedUtc;
+  return true;
+}
+
+bool HalClock::utcNow(time_t& out) const {
+  time_t cached;
+  if (!cachedUtc(cached)) return false;
+  const unsigned long age = millis() - _lastReadMs;
+  if (age >= 3 * CLOCK_POLL_MS) return false;
+  out = cached + static_cast<time_t>(age / 1000);
+  return true;
+}
+
+bool HalClock::localTime(struct tm& out) const {
+  time_t utc;
+  if (!cachedUtc(utc)) return false;
+  localtime_r(&utc, &out);
   return true;
 }
 
@@ -104,6 +124,7 @@ bool HalClock::syncFromNTP() {
       if (ok) {
         _cachedUtc = epochFromUtc(dt);
         _hasCachedTime = true;
+        _lastReadMs = millis();  // the chip now holds this reading
         _lastPollMs = 0;
         LOG_INF("CLK", "RTC set to %04u-%02u-%02u %02u:%02u:%02u UTC", dt.year, dt.month, dt.day, dt.hour, dt.minute,
                 dt.second);

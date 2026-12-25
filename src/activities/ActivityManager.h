@@ -13,6 +13,7 @@
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
 #include "settings/SettingsSection.h"
+#include "util/EdgeLightSlide.h"
 #include "util/ScreenshotInfo.h"
 
 class Activity;    // forward declaration
@@ -42,6 +43,9 @@ class ActivityManager {
   MappedInputManager& mappedInput;
   std::vector<std::unique_ptr<Activity>> stackActivities;
   std::unique_ptr<Activity> currentActivity;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  EdgeLightSlide edgeLightSlide;
+#endif
 
   void exitActivity(const RenderLock& lock);
 
@@ -90,7 +94,7 @@ class ActivityManager {
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
   void goToFileBrowser(std::string path = {});
-  void goToLibrary();
+  bool goToLibrary();
   void goToBrowser();
   void goToPlugins();
   // False when the reader or image viewer could not be created; the current screen stays.
@@ -99,7 +103,8 @@ class ActivityManager {
   void goToBoot();
   void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);
   void goToCrashReport();
-  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false);
+  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false,
+              bool forceDefaultHome = false);
 
   // This will move current activity to stack instead of deleting it
   void pushActivity(std::unique_ptr<Activity>&& activity);

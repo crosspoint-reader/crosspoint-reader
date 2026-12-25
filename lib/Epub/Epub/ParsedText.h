@@ -171,7 +171,6 @@ class ParsedText {
                                              (smallCaps ? EpdFontFamily::SMALL_CAPS : 0));
   }
   std::string getRubyTextAt(size_t index) const { return index < rubyTexts.size() ? rubyTexts[index] : std::string(); }
-  void ensureRubyCapacity();
   void suppressFirstLineIndent() { firstLineConsumed = true; }
   // CSS ::first-line font-variant: small-caps for this paragraph.
   void setFirstLineSmallCaps(const bool on) { firstLineSmallCaps = on; }

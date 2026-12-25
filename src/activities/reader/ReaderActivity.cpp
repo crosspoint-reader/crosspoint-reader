@@ -6,7 +6,6 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
 #include <cctype>
@@ -149,8 +148,9 @@ void ReaderActivity::flushReaderSession() {
   const bool binaryMatch = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY;
   const std::string document = (subscribed || binaryMatch) ? KOReaderDocumentId::calculate(bookPath) : std::string();
   readingSessionLog::append(binaryMatch ? document : KOReaderDocumentId::calculateFromFilename(bookPath), bookPath,
-                            getBookTitle(), readerSession.startTime(), readerSession.durationSeconds(),
-                            readerSession.startProgressBp(), readerSession.endProgressBp());
+                            getBookTitle(), readerSession.startTime(), readerSession.startFromChip(),
+                            readerSession.durationSeconds(), readerSession.startProgressBp(),
+                            readerSession.endProgressBp());
 
   const bool validDocument =
       document.size() == 32 && std::all_of(document.begin(), document.end(), [](const unsigned char c) {
@@ -180,6 +180,66 @@ bool ReaderActivity::handleBackNavigation() {
   return ReaderUtils::handleBackNavigation(mappedInput, activityManager, bookPath.c_str(),
                                            {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
 }
+
+bool ReaderActivity::handleEndOfBookReached() {
+  if (!isAtEndOfBook()) {
+    readerEndEmitted = false;
+    return false;
+  }
+  if (readerEndEmitted) return false;
+  readerEndEmitted = true;
+
+  bool replacementArmed = false;
+  if (pluginevents::anySubscriber(pluginevents::Event::ReaderEnd)) {
+    const ScreenshotInfo info = getScreenshotInfo();
+    char percent[8];
+    char endPercent[8];
+    snprintf(percent, sizeof(percent), "%d", info.progressPercent);
+    snprintf(endPercent, sizeof(endPercent), "%d", info.endProgressPercent);
+    const pluginevents::Var vars[] = {{"book", bookPath.c_str()}, {"percent", percent}, {"end_percent", endPercent}};
+    replacementArmed = pluginevents::emit(pluginevents::Event::ReaderEnd, vars, 3);
+  }
+
+  // Full takeover: only when a "replaces: end of book" handler actually armed
+  // (passed metadata filtering), not merely because one is subscribed. If
+  // filtering left no replacement, fall through so the firmware menu still draws.
+  if (replacementArmed) {
+    onEndOfBookReplaced();    // the book is finished; commit finished-book handling (subclass)
+    onReturnFromEndOfBook();  // no redraw: the app covers the screen, and the reader repaints when it closes
+    return true;
+  }
+  return false;
+}
+
+#if FREEINK_CAP_TOUCH
+bool ReaderActivity::handleTapZone(const bool rtlBook) {
+  const auto action = ReaderUtils::tappedZoneAction(renderer, mappedInput, rtlBook);
+  if (action == tap_zones::Action::None || action == tap_zones::Action::Prev || action == tap_zones::Action::Next ||
+      action == tap_zones::Action::Menu) {
+    return false;
+  }
+  return onTapZoneAction(action);
+}
+
+bool ReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  switch (action) {
+    case tap_zones::Action::Back:
+      haptic_feedback::touchAction();
+      if (SETTINGS.backShortToFileBrowser) {
+        activityManager.goToFileBrowser(bookPath);
+      } else {
+        onGoHome();
+      }
+      return true;
+    case tap_zones::Action::FullRefresh:
+      haptic_feedback::touchAction();
+      handleForcedRefresh();
+      return true;
+    default:
+      return false;
+  }
+}
+#endif
 
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
   if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
@@ -238,9 +298,13 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 void ReaderActivity::loop() {
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
+  if (handleEndOfBookReached()) return;
   if (handleEndOfBookMenu()) return;
   if (handleFormatInput()) return;
   if (handleBackNavigation()) return;
+#if FREEINK_CAP_TOUCH
+  if (!isAtEndOfBook() && handleTapZone()) return;
+#endif
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
@@ -277,12 +341,16 @@ void ReaderActivity::render(RenderLock&&) {
     renderer.displayBuffer();
     onEndOfBookRendered();
     markPageRendered();
-    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    bool fromChip = false;
+    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+    readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
     return;
   }
 
   renderBook();
-  readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  bool fromChip = false;
+  const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+  readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
 }
 
 bool ReaderActivity::handleForcedRefresh() {

@@ -235,8 +235,8 @@ void finishHome() {
 
 void goHome(const SerialCommand&, const Context&) {
   // finishHome() answers once Home has painted, so a script's next step never
-  // races the reader closing.
-  activityManager.goHome();
+  // races the reader closing. A custom home launcher is skipped: it is not Home.
+  activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
   homeRequestedAt = millis();
   homePending = true;
 }
