@@ -1751,9 +1751,7 @@ bool EpubReaderActivity::skipPages(int amount) {
 bool EpubReaderActivity::handleLoadFailure() {
 #if CROSSPOINT_BOOK_MODULES
   if (loadModuleError != BookModule::Error::None) {
-    const char* options[1] = {I18N.get(StrId::STR_OK_BUTTON)};
-    loadFailurePopup.showMessage("", I18N.get(bookModuleErrorText(loadModuleError)), options, 1, 0,
-                                 [this](int) { finish(); });
+    showBookModuleError(loadFailurePopup, loadModuleError, [this](int) { finish(); });
     requestUpdate();
     return true;
   }

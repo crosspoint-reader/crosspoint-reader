@@ -1,36 +1,31 @@
-#include "PdfReaderChapterSelectionActivity.h"
-
-#if CROSSPOINT_BOOK_MODULES
+#include "PageChapterSelectionActivity.h"
 
 #include <I18n.h>
 
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 
-void PdfReaderChapterSelectionActivity::onEnter() {
+void PageChapterSelectionActivity::onEnter() {
   UiListActivity::onEnter();
-  const auto& chapters = pdf->getChapters();
   rows.reserve(chapters.size());
   for (const auto& chapter : chapters) {
-    if (chapter.page <= currentPage) nav.selected = static_cast<int>(rows.size());
     freeink::ui::ListItem item;
-    item.label = chapter.title.c_str();
+    item.label = *chapter.title ? chapter.title : tr(STR_UNNAMED);
     item.actionValue = static_cast<int16_t>(rows.size());
     rows.push_back(item);
   }
+  nav.selected = current;
 }
 
-const char* PdfReaderChapterSelectionActivity::headerTitle() const { return tr(STR_SELECT_CHAPTER); }
-
-void PdfReaderChapterSelectionActivity::activateIndex(const int index) {
+void PageChapterSelectionActivity::activateIndex(const int index) {
   if (index < 0 || index >= listCount()) return;
+  // The row leaves this screen; a lingering flash would gray an unrelated element on the next render.
   app.clearTapFlash();
-  setResult(PageResult{pdf->getChapters()[index].page});
+  setResult(PageResult{chapters[index].page});
   finish();
 }
 
-bool PdfReaderChapterSelectionActivity::handleButtons() {
-  // Both act on release, so that the reader below does not see the same press.
+bool PageChapterSelectionActivity::handleButtons() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     ActivityResult result;
     result.isCancelled = true;
@@ -45,7 +40,7 @@ bool PdfReaderChapterSelectionActivity::handleButtons() {
   return false;
 }
 
-void PdfReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
+void PageChapterSelectionActivity::buildScreen(UiScreen& screen) {
   screen.setContentMarginFromScreen(safeAreaContentMargin(renderer));
   freeink::ui::ListProps props = makeListProps();
   props.items = rows.data();
@@ -55,4 +50,6 @@ void PdfReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
   screen.list(props);
 }
 
-#endif
+void PageChapterSelectionActivity::drawChrome() {
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_SELECT_CHAPTER));
+}

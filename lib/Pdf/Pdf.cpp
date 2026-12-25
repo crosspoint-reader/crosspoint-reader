@@ -2,28 +2,24 @@
 
 #if CROSSPOINT_BOOK_MODULES
 
-#include <BitmapHelpers.h>
+#include <BmpStreamWriter.h>
+#include <Epub.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
-#include <Memory.h>
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 namespace {
 constexpr const char* TAG = "PDF";
 constexpr uint32_t SLOW_MS = 10 * 1000;  // a failure after this time is not tried again
 constexpr const char* SLOW_IMAGE_FILE = "/slow_image.txt";
+constexpr const char* THUMB_FILE = "/thumb_[HEIGHT].bmp";
 }  // namespace
 
 std::string Pdf::cachePathFor(const std::string& path, const std::string& identitySource) {
-  HalFile source = Storage.open(identitySource.c_str());
-  if (!source) LOG_ERR(TAG, "Could not open the book to identify its cache: %s", identitySource.c_str());
-  return "/.crosspoint/pdf_" + std::to_string(std::hash<std::string>{}(path)) + "_" +
-         std::to_string(source ? source.fileSize64() : 0) + "_" +
-         std::to_string(source ? source.modificationTime() : 0);
+  return Epub::makeCachePath(path, "/.crosspoint", identitySource, nullptr, "/pdf_");
 }
 
 Pdf::Pdf(std::string path)
@@ -38,21 +34,27 @@ BookModule::Error Pdf::openModule() {
   return error;
 }
 
+// Decides after each call whether it is worth another one, with a newly loaded module.
+bool Pdf::tryAgain(BookModule::Error& error, bool& used, const uint32_t start) {
+  if (error == BookModule::Error::None) return false;
+  module.reset();
+  // The reader waits, so there is no second try for a page that already took long.
+  if (error != BookModule::Error::OutOfMemory || !used || millis() - start >= SLOW_MS) return false;
+  used = false;
+  LOG_INF(TAG, "Out of memory, trying again");
+  error = openModule();
+  return error == BookModule::Error::None;
+}
+
 template <typename Call>
 BookModule::Error Pdf::callModule(Call&& call) {
-  const bool used = module != nullptr;
+  bool used = module != nullptr;
   auto error = used ? BookModule::Error::None : openModule();
   if (error != BookModule::Error::None) return error;
   const uint32_t start = millis();
-  error = call();
-  // The reader waits, so there is no second try for a page that already took long.
-  if (error == BookModule::Error::OutOfMemory && used && millis() - start < SLOW_MS) {
-    LOG_INF(TAG, "Out of memory, trying again");
-    error = openModule();
-    if (error != BookModule::Error::None) return error;
+  do {
     error = call();
-  }
-  if (error != BookModule::Error::None) module.reset();
+  } while (tryAgain(error, used, start));
   return error;
 }
 
@@ -107,6 +109,10 @@ bool Pdf::loadProgress(const std::string& cachePath, Progress& progress) {
          file.read(&progress, sizeof(progress)) == sizeof(progress);
 }
 
+std::string Pdf::thumbBmpPathFor(const std::string& path) { return cachePathFor(path) + THUMB_FILE; }
+
+std::string Pdf::getThumbBmpPath() const { return cachePath + THUMB_FILE; }
+
 std::string Pdf::getThumbBmpPath(const int height) const {
   return cachePath + "/thumb_" + std::to_string(height) + ".bmp";
 }
@@ -114,17 +120,20 @@ std::string Pdf::getThumbBmpPath(const int height) const {
 bool Pdf::generateThumbBmp(const int height) {
   const std::string bmpPath = getThumbBmpPath(height);
   if (Storage.exists(bmpPath.c_str())) return true;
-  return writeFirstPage(bmpPath, height * 0.6f, height, true, 1);
+  return writeFirstPage(bmpPath, height * 0.6f, height, true);
 }
 
-bool Pdf::generateCoverBmp(const int width, const int height) {
-  const std::string bmpPath = getCoverBmpPath();
-  if (Storage.exists(bmpPath.c_str())) return true;
-  return writeFirstPage(bmpPath, width, height, false, 2);
+bool Pdf::makeThumbBmp(const std::string& path, const int height) { return Pdf(path).generateThumbBmp(height); }
+
+std::string Pdf::makeCoverBmp(const std::string& path, const int width, const int height) {
+  Pdf pdf(path);
+  const std::string bmpPath = pdf.cachePath + "/cover.bmp";
+  if (Storage.exists(bmpPath.c_str()) || pdf.writeFirstPage(bmpPath, width, height, false)) return bmpPath;
+  LOG_ERR(TAG, "Failed to generate the cover");
+  return "";
 }
 
-bool Pdf::writeFirstPage(const std::string& bmpPath, const float boxWidth, const float boxHeight, const bool fillBox,
-                         const int bitsPerPixel) {
+bool Pdf::writeFirstPage(const std::string& bmpPath, const float boxWidth, const float boxHeight, const bool isThumb) {
   constexpr uint32_t MAX_SIDE = 2000;
   // Home and the sleep screen ask for these images again and again.
   const std::string slowPath = cachePath + SLOW_IMAGE_FILE;
@@ -144,15 +153,11 @@ bool Pdf::writeFirstPage(const std::string& bmpPath, const float boxWidth, const
   if (load() != BookModule::Error::None || pageInfo(0, info) != BookModule::Error::None) return failed();
   const float scaleX = boxWidth / info.width;
   const float scaleY = boxHeight / info.height;
-  const float scale = fillBox ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY);
+  const float scale = isThumb ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY);
   const uint32_t width = std::clamp<uint32_t>(std::lround(info.width * scale), 1, MAX_SIDE);
   const uint32_t height = std::clamp<uint32_t>(std::lround(info.height * scale), 1, MAX_SIDE);
-  const uint32_t rowBytes = (width * bitsPerPixel + 31) / 32 * 4;
   const auto gray = HalMemory::allocatePsram(size_t{width} * height);
-  const auto row = makeUniqueNoThrow<uint8_t[]>(rowBytes);
-  Atkinson1BitDitherer mono(width);
-  AtkinsonDitherer levels(width, true);
-  if (!gray || !row || !mono.isValid() || !levels.isValid()) {
+  if (!gray) {
     LOG_ERR(TAG, "OOM: %ux%u page image", static_cast<unsigned>(width), static_cast<unsigned>(height));
     return false;
   }
@@ -160,19 +165,9 @@ bool Pdf::writeFirstPage(const std::string& bmpPath, const float boxWidth, const
 
   HalFile bmp;
   if (!Storage.openFileForWrite(TAG, bmpPath, bmp)) return false;
-  bool written = writeBmpHeader(bmp, width, height, bitsPerPixel, BmpRowOrder::TopDown);
-  for (uint32_t y = 0; y < height && written; y++) {
-    memset(row.get(), 0, rowBytes);
-    for (uint32_t x = 0; x < width; x++) {
-      const uint8_t value = gray[size_t{y} * width + x];
-      const uint32_t bit = x * bitsPerPixel;
-      const uint8_t level = bitsPerPixel == 1 ? mono.processPixel(value, x) : levels.processPixel(value, x);
-      row[bit / 8] |= level << (8 - bitsPerPixel - bit % 8);
-    }
-    mono.nextRow();
-    levels.nextRow();
-    written = bmp.write(row.get(), rowBytes) == rowBytes;
-  }
+  BmpStreamWriter writer;
+  bool written = writer.begin(bmp, width, height, isThumb, true);
+  for (uint32_t y = 0; y < height && written; y++) written = writer.writeRow(gray.get() + size_t{y} * width, y);
   written = bmp.close() && written;
   if (!written) Storage.remove(bmpPath.c_str());
   return written;

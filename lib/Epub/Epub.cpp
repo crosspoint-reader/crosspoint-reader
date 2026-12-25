@@ -28,8 +28,8 @@
 #include "Epub/parsers/TocNcxParser.h"
 
 namespace {
-std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
-  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir, const char* prefix = "/epub_") {
+  return cacheDir + prefix + std::to_string(std::hash<std::string>{}(filepath));
 }
 
 // The TXT/MD converter always runs to the end and reports a short write as an error. After an allowed
@@ -55,7 +55,7 @@ class EarlyStopSink final : public Print {
 }  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                const std::string& identitySourcePath, bool* identityRead) {
+                                const std::string& identitySourcePath, bool* identityRead, const char* prefix) {
   uint64_t fileSize = 0;
   uint32_t modificationTime = 0;
   HalFile source = Storage.open(identitySourcePath.c_str());
@@ -67,7 +67,7 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
   }
   if (identityRead) *identityRead = static_cast<bool>(source);
 
-  return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
+  return pathOnlyCachePath(filepath, cacheDir, prefix) + "_" + std::to_string(fileSize) + "_" +
          std::to_string(modificationTime);
 }
 

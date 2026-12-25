@@ -51,18 +51,20 @@ class Pdf {
   static bool loadProgress(const std::string& cachePath, Progress& progress);
 
   // Images of the first page. The thumbnail covers 0.6 * height by height, the cover fits into the given size.
-  std::string getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
+  std::string getThumbBmpPath() const;
+  static std::string thumbBmpPathFor(const std::string& path);
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height);
-  std::string getCoverBmpPath() const { return cachePath + "/cover.bmp"; }
-  bool generateCoverBmp(int width, int height);
+  static bool makeThumbBmp(const std::string& path, int height);
+  static std::string makeCoverBmp(const std::string& path, int width, int height);  // its path, empty on failure
 
  private:
   // Loads the module if a failed call dropped it. When memory ran out, tries once more without old caches.
   template <typename Call>
   BookModule::Error callModule(Call&& call);
+  bool tryAgain(BookModule::Error& error, bool& used, uint32_t start);
   BookModule::Error openModule();
-  bool writeFirstPage(const std::string& bmpPath, float boxWidth, float boxHeight, bool fillBox, int bitsPerPixel);
+  bool writeFirstPage(const std::string& bmpPath, float boxWidth, float boxHeight, bool isThumb);
 
   std::string path;
   std::string cachePath;

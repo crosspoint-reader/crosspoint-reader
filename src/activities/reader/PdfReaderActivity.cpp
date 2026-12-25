@@ -14,7 +14,7 @@
 #include "EpubReaderBookmarksActivity.h"
 #include "EpubReaderPercentSelectionActivity.h"
 #include "HapticFeedback.h"
-#include "PdfReaderChapterSelectionActivity.h"
+#include "PageChapterSelectionActivity.h"
 #include "ProgressFile.h"
 #include "ReaderUtils.h"
 #include "SettingLabels.h"
@@ -72,8 +72,7 @@ bool PdfReaderActivity::loadBook() {
 
 bool PdfReaderActivity::handleLoadFailure() {
   if (loadError == BookModule::Error::None) return false;
-  const char* options[] = {I18N.get(StrId::STR_OK_BUTTON)};
-  popup.showMessage("", I18N.get(bookModuleErrorText(loadError)), options, 1, 0, [](int) {});
+  showBookModuleError(popup, loadError, [](int) {});
   requestUpdate();
   return true;
 }
@@ -331,11 +330,19 @@ std::string PdfReaderActivity::chapterTitle(const uint32_t page) const {
 }
 
 void PdfReaderActivity::selectChapter() {
-  startActivityForResult(std::make_unique<PdfReaderChapterSelectionActivity>(renderer, mappedInput, pdf, progress.page),
-                         [this](const ActivityResult& result) {
-                           if (!result.isCancelled) goToPage(std::get<PageResult>(result.data).page);
-                           requestUpdate();
-                         });
+  std::vector<PageChapterSelectionActivity::Chapter> rows;
+  rows.reserve(pdf->getChapters().size());
+  int current = 0;
+  for (const auto& chapter : pdf->getChapters()) {
+    if (chapter.page <= progress.page) current = static_cast<int>(rows.size());
+    rows.push_back({chapter.title.c_str(), chapter.page});
+  }
+  startActivityForResult(
+      std::make_unique<PageChapterSelectionActivity>(renderer, mappedInput, pdf, std::move(rows), current),
+      [this](const ActivityResult& result) {
+        if (!result.isCancelled) goToPage(std::get<PageResult>(result.data).page);
+        requestUpdate();
+      });
 }
 
 void PdfReaderActivity::selectPercent() {

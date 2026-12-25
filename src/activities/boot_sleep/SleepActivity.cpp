@@ -1175,12 +1175,8 @@ void SleepActivity::renderCoverSleepScreen() const {
     coverBmpPath = lastXtc.getCoverBmpPath();
 #if CROSSPOINT_BOOK_MODULES
   } else if (FsHelpers::hasPdfExtension(APP_STATE.openEpubPath)) {
-    Pdf lastPdf(APP_STATE.openEpubPath);
-    if (!lastPdf.generateCoverBmp(renderer.getScreenWidth(), renderer.getScreenHeight())) {
-      LOG_ERR("SLP", "Failed to generate PDF cover bmp");
-      return (this->*renderNoCoverSleepScreen)();
-    }
-    coverBmpPath = lastPdf.getCoverBmpPath();
+    coverBmpPath = Pdf::makeCoverBmp(APP_STATE.openEpubPath, renderer.getScreenWidth(), renderer.getScreenHeight());
+    if (coverBmpPath.empty()) return (this->*renderNoCoverSleepScreen)();
 #endif
   } else if (FsHelpers::hasReflowableBookExtension(APP_STATE.openEpubPath)) {
     // Handle EPUB, TXT, or Markdown file
