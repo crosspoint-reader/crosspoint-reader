@@ -65,6 +65,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
+#include "util/BookModuleError.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
@@ -293,6 +294,9 @@ bool EpubReaderActivity::loadBook() {
     // Surfaced by handleLoadFailure() as a dialog; loadedEpub dies with this
     // scope, so carry the reason out in a member.
     loadProtectionError = loadedEpub->getProtectionError();
+#if CROSSPOINT_BOOK_MODULES
+    loadModuleError = loadedEpub->getModuleError();
+#endif
     LOG_ERR("ERS", "Failed to load EPUB%s%s", loadProtectionError.empty() ? "" : ": ", loadProtectionError.c_str());
     return false;
   }
@@ -1745,6 +1749,15 @@ bool EpubReaderActivity::skipPages(int amount) {
 // instead of silently falling back to the previous screen. Exact error
 // strings are set by openProtectedBook (ContentProtection.cpp).
 bool EpubReaderActivity::handleLoadFailure() {
+#if CROSSPOINT_BOOK_MODULES
+  if (loadModuleError != BookModule::Error::None) {
+    const char* options[1] = {I18N.get(StrId::STR_OK_BUTTON)};
+    loadFailurePopup.showMessage("", I18N.get(bookModuleErrorText(loadModuleError)), options, 1, 0,
+                                 [this](int) { finish(); });
+    requestUpdate();
+    return true;
+  }
+#endif
   if (loadProtectionError.empty()) return false;
   const std::string& perr = loadProtectionError;
   StrId msg = StrId::STR_DRM_PROTECTED_FILE;

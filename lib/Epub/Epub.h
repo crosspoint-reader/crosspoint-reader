@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Epub/BookMetadataCache.h"
+#include "Epub/ModuleBook.h"
 #include "Epub/css/CssParser.h"
 
 class ZipFile;
@@ -43,6 +44,12 @@ class Epub {
   // Optional encrypted-entry accessor. Entries are decoded in memory and stay
   // encrypted at rest. Null when the accessor is not needed or unavailable.
   std::unique_ptr<freeink::content::ContentDecryptor> decryptor;
+  // A text file that Txt converts, Markdown included unless a module reads it.
+  bool isText = false;
+#if CROSSPOINT_BOOK_MODULES
+  // Set when a format module on the card provides this book's content instead of a ZIP archive.
+  std::unique_ptr<ModuleBook> moduleBook;
+#endif
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
 
@@ -51,6 +58,8 @@ class Epub {
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false,
                        bool* noCoverPathFound = nullptr);
   bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
+  // True when the cover is a file on the card that can be converted where it is.
+  bool coverIsCardFile(const std::string& href) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
@@ -77,6 +86,9 @@ class Epub {
   const std::string& getPath() const;
   // Empty unless the encrypted-entry accessor failed to open.
   const std::string& getProtectionError() const { return protectionError; }
+#if CROSSPOINT_BOOK_MODULES
+  BookModule::Error getModuleError() const { return moduleBook ? moduleBook->lastError() : BookModule::Error::None; }
+#endif
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;

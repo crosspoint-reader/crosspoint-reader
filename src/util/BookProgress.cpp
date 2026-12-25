@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Pdf.h>
 #include <Txt.h>
 #include <Xtc.h>
 
@@ -53,5 +54,13 @@ int loadBookProgress(const std::string& path) {
     if (page >= xtc->getPageCount()) return 100;
     return xtc->calculateProgress(page);
   }
+#if CROSSPOINT_BOOK_MODULES
+  if (FsHelpers::hasPdfExtension(path)) {
+    Pdf::Progress progress;
+    if (!Pdf::loadProgress(Pdf::cachePathFor(path), progress) || !progress.pageCount) return -1;
+    if (progress.page >= progress.pageCount) return 100;
+    return static_cast<int>((uint64_t{progress.page} + 1) * 100 / progress.pageCount);
+  }
+#endif
   return -1;
 }

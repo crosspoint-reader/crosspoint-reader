@@ -20,7 +20,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Reader engine**: EPUB 2/3 rendering with embedded-style option, image handling, hyphenation, kerning, adaptive table layouts, native CJK ruby annotations, chapter navigation, footnotes, bookmarks, dictionary lookups ([StarDict](docs/dictionary.md)), go-to-percent, auto page turn, orientation control, focus reading, KOReader progress sync and more.
 
-- **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`.
+- **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`. On ESP32-S3 devices with PSRAM, [modules on the SD card](docs/book-modules.md) add `.pdf`, `.md`, `.fb2`, and `.mobi/.azw3`.
 
 - **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
 

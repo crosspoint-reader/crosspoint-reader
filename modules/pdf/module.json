@@ -1,0 +1,27 @@
+{
+  "name": "pdf",
+  "version": "1",
+  "sources": ["Pdf.cpp", "PdfFile.cpp", "Stream.cpp", "Fax.cpp", "Jbig2.cpp", "Lexer.cpp", "Color.cpp", "Canvas.cpp",
+              "Font.cpp", "Image.cpp", "Jpeg.cpp", "Interpreter.cpp"],
+  "embed": { "sans": "fonts/sans.ttf", "serif": "fonts/serif.ttf", "mono": "fonts/mono.ttf" },
+  "deps": {
+    "pdfio": {
+      "sources": ["pdfio-aes.c", "pdfio-array.c", "pdfio-common.c", "pdfio-content.c", "pdfio-crypto.c",
+                  "pdfio-dict.c", "pdfio-file.c", "pdfio-md5.c", "pdfio-object.c", "pdfio-page.c", "pdfio-rc4.c",
+                  "pdfio-sha256.c", "pdfio-stream.c", "pdfio-string.c", "pdfio-token.c", "pdfio-value.c", "ttf.c"]
+    },
+    "zlib": {
+      "sources": ["adler32.c", "crc32.c", "deflate.c", "inffast.c", "inflate.c", "inftrees.c", "trees.c", "zutil.c"]
+    },
+    "freetype": {
+      "include": ["include"],
+      "sources": ["src/base/ftbase.c", "src/base/ftbitmap.c", "src/base/ftcid.c", "src/base/ftdebug.c",
+                  "src/base/ftglyph.c", "src/base/ftinit.c", "src/base/ftstroke.c", "src/cff/cff.c", "src/cid/type1cid.c",
+                  "src/psaux/psaux.c", "src/pshinter/pshinter.c", "src/psnames/psnames.c", "src/sfnt/sfnt.c",
+                  "src/smooth/smooth.c", "src/truetype/truetype.c", "src/type1/type1.c"]
+    },
+    "stb": {}
+  },
+  "defines": ["HAVE_TIMEGM=1", "timegm=mktime", "FT2_BUILD_LIBRARY", "FT_CONFIG_MODULES_H=<FreeTypeModules.h>",
+              "FT_CONFIG_OPTIONS_H=<FreeTypeOptions.h>"]
+}

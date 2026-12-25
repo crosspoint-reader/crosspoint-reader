@@ -1,0 +1,742 @@
+Changes to PDFio 1.6.7 for readers with little memory:
+- Objects in object streams are read when they are used, not all when the file is opened. Books with many of them did not
+  fit into memory. One unpacked stream is kept.
+- An object that an incremental update replaced is no longer taken from the older object stream.
+- Tables start small and grow by doubling. Large buffers moved off the stack.
+
+--- a/pdfio-array.c
++++ b/pdfio-array.c
+@@ -313,7 +313,7 @@
+ 
+   if (pdf->num_arrays >= pdf->alloc_arrays)
+   {
+-    pdfio_array_t **temp = realloc(pdf->arrays, (pdf->alloc_arrays + 16) * sizeof(pdfio_array_t *));
++    pdfio_array_t **temp = realloc(pdf->arrays, (pdf->alloc_arrays ? pdf->alloc_arrays * 2 : 16) * sizeof(pdfio_array_t *));
+ 
+     if (!temp)
+     {
+@@ -322,7 +322,7 @@
+     }
+ 
+     pdf->arrays       = temp;
+-    pdf->alloc_arrays += 16;
++    pdf->alloc_arrays = pdf->alloc_arrays ? pdf->alloc_arrays * 2 : 16;
+   }
+ 
+   pdf->arrays[pdf->num_arrays ++] = a;
+@@ -728,13 +728,13 @@
+ {
+   if (a->num_values >= a->alloc_values)
+   {
+-    _pdfio_value_t *temp = (_pdfio_value_t *)realloc(a->values, (a->alloc_values + 16) * sizeof(_pdfio_value_t));
++    _pdfio_value_t *temp = (_pdfio_value_t *)realloc(a->values, (a->alloc_values ? a->alloc_values * 2 : 4) * sizeof(_pdfio_value_t));
+ 
+     if (!temp)
+       return (false);
+ 
+     a->values       = temp;
+-    a->alloc_values += 16;
++    a->alloc_values = a->alloc_values ? a->alloc_values * 2 : 4;
+   }
+ 
+   a->values[a->num_values ++] = *v;
+--- a/pdfio-dict.c
++++ b/pdfio-dict.c
+@@ -169,7 +169,7 @@
+ 
+   if (pdf->num_dicts >= pdf->alloc_dicts)
+   {
+-    pdfio_dict_t **temp = (pdfio_dict_t **)realloc(pdf->dicts, (pdf->alloc_dicts + 16) * sizeof(pdfio_dict_t *));
++    pdfio_dict_t **temp = (pdfio_dict_t **)realloc(pdf->dicts, (pdf->alloc_dicts ? pdf->alloc_dicts * 2 : 16) * sizeof(pdfio_dict_t *));
+ 
+     if (!temp)
+     {
+@@ -178,7 +178,7 @@
+     }
+ 
+     pdf->dicts       = temp;
+-    pdf->alloc_dicts += 16;
++    pdf->alloc_dicts = pdf->alloc_dicts ? pdf->alloc_dicts * 2 : 16;
+   }
+ 
+   pdf->dicts[pdf->num_dicts ++] = dict;
+@@ -1083,7 +1083,7 @@
+   if (dict->num_pairs >= dict->alloc_pairs)
+   {
+     // Expand the dictionary...
+-    _pdfio_pair_t *temp = (_pdfio_pair_t *)realloc(dict->pairs, (dict->alloc_pairs + 8) * sizeof(_pdfio_pair_t));
++    _pdfio_pair_t *temp = (_pdfio_pair_t *)realloc(dict->pairs, (dict->alloc_pairs ? dict->alloc_pairs * 2 : 4) * sizeof(_pdfio_pair_t));
+ 
+     if (!temp)
+     {
+@@ -1092,7 +1092,7 @@
+     }
+ 
+     dict->pairs       = temp;
+-    dict->alloc_pairs += 8;
++    dict->alloc_pairs = dict->alloc_pairs ? dict->alloc_pairs * 2 : 4;
+   }
+ 
+   pair = dict->pairs + dict->num_pairs;
+--- a/pdfio-file.c
++++ b/pdfio-file.c
+@@ -24,7 +24,7 @@
+ static const char	*get_info_string(pdfio_file_t *pdf, const char *key);
+ static char		*get_iso_date(time_t t, char *buffer, size_t bufsize);
+ static struct lconv	*get_lconv(void);
+-static bool		load_obj_stream(pdfio_obj_t *obj);
++static bool		add_objstm(pdfio_file_t *pdf, size_t number);
+ static bool		load_pages(pdfio_file_t *pdf, pdfio_obj_t *obj, size_t depth);
+ static bool		load_xref(pdfio_file_t *pdf, off_t xref_offset, pdfio_password_cb_t password_cb, void *password_data);
+ static bool		repair_xref(pdfio_file_t *pdf, pdfio_password_cb_t password_cb, void *password_data);
+@@ -161,6 +161,8 @@
+   for (i = 0; i < pdf->num_strings; i ++)
+     free(pdf->strings[i]);
+   free(pdf->strings);
++  free(pdf->objstm_data);
++  free(pdf->objstms);
+ 
+   for (current = pdf->strbuffers; current; current = next)
+   {
+@@ -400,7 +402,7 @@
+   // Expand the objects array as needed
+   if (pdf->num_objs >= pdf->alloc_objs)
+   {
+-    pdfio_obj_t **temp = (pdfio_obj_t **)realloc(pdf->objs, (pdf->alloc_objs + 32) * sizeof(pdfio_obj_t *));
++    pdfio_obj_t **temp = (pdfio_obj_t **)realloc(pdf->objs, (pdf->alloc_objs ? pdf->alloc_objs * 2 : 32) * sizeof(pdfio_obj_t *));
+ 
+     if (!temp)
+     {
+@@ -410,7 +412,7 @@
+     }
+ 
+     pdf->objs       = temp;
+-    pdf->alloc_objs += 32;
++    pdf->alloc_objs = pdf->alloc_objs ? pdf->alloc_objs * 2 : 32;
+   }
+ 
+   pdf->objs[pdf->num_objs ++] = obj;
+@@ -1438,7 +1440,7 @@
+   // Expand the objects array as needed
+   if (pdf->num_objs >= pdf->alloc_objs)
+   {
+-    pdfio_obj_t **temp = (pdfio_obj_t **)realloc(pdf->objs, (pdf->alloc_objs + 32) * sizeof(pdfio_obj_t *));
++    pdfio_obj_t **temp = (pdfio_obj_t **)realloc(pdf->objs, (pdf->alloc_objs ? pdf->alloc_objs * 2 : 32) * sizeof(pdfio_obj_t *));
+ 
+     if (!temp)
+     {
+@@ -1448,7 +1450,7 @@
+     }
+ 
+     pdf->objs       = temp;
+-    pdf->alloc_objs += 32;
++    pdf->alloc_objs = pdf->alloc_objs ? pdf->alloc_objs * 2 : 32;
+   }
+ 
+   obj->pdf        = pdf;
+@@ -1812,105 +1814,46 @@
+ 
+ 
+ //
+-// 'load_obj_stream()' - Load an object stream.
+-//
+-// Object streams are Adobe's complicated solution for saving a few
+-// kilobytes in an average PDF file at the expense of massively more
+-// complicated reader applications.
+-//
+-// Each object stream starts with pairs of object numbers and offsets,
+-// followed by the object values (typically dictionaries).  For
+-// simplicity pdfio loads all of these values into memory so that we
+-// don't later have to randomly access compressed stream data to get
+-// a dictionary.
++// 'add_objstm()' - Add the objects of an object stream.
+ //
+ 
+ static bool				// O - `true` on success, `false` on error
+-load_obj_stream(pdfio_obj_t *obj)	// I - Object to load
++add_objstm(pdfio_file_t *pdf,		// I - PDF file
++           size_t       number)		// I - Object number of the stream
+ {
+-  pdfio_stream_t	*st;		// Stream
+-  _pdfio_token_t	tb;		// Token buffer/stack
+-  char			buffer[32];	// Token
+-  size_t		number,		// Object number
+-			cur_obj,	// Current object
+-			num_objs = 0;	// Number of objects
+-  pdfio_obj_t		*objs[16384];	// Objects
+-  int			count;		// Count of objects
+-
++  const char	*ptr;			// Pointer into the stream
++  char		*next;			// End of a number
++  int		count;			// Number of objects
+ 
+-  PDFIO_DEBUG("load_obj_stream(obj=%p(%d))\n", (void *)obj, (int)obj->number);
+ 
+-  // Open the object stream...
+-  if ((st = pdfioObjOpenStream(obj, true)) == NULL)
+-  {
+-    _pdfioFileError(obj->pdf, "Unable to open compressed object stream %lu.", (unsigned long)obj->number);
++  if (!_pdfioObjStreamLoad(pdf, number))
+     return (false);
+-  }
+-
+-  count = _pdfioDictGetInteger(pdfioObjGetDict(obj), "N");
+ 
+-  PDFIO_DEBUG("load_obj_stream: N=%d\n", count);
++  count = _pdfioDictGetInteger(pdfioObjGetDict(pdfioFileFindObj(pdf, number)), "N");
+ 
+-  _pdfioTokenInit(&tb, obj->pdf, (_pdfio_tconsume_cb_t)pdfioStreamConsume, (_pdfio_tpeek_cb_t)pdfioStreamPeek, st);
+-
+-  // Read the object numbers from the beginning of the stream...
+-  while (count > 0 && _pdfioTokenGet(&tb, buffer, sizeof(buffer)))
++  // The stream starts with pairs of object numbers and offsets...
++  for (ptr = pdf->objstm_data; count > 0; count --, ptr = next)
+   {
+-    // Stop if this isn't an object number...
+-    PDFIO_DEBUG("load_obj_stream: %s\n", buffer);
+-    if (!isdigit(buffer[0] & 255))
++    size_t	member = (size_t)strtoumax(ptr, &next, 10);
++					// Object number
++    pdfio_obj_t	*obj;			// Object
++
++    if (next == ptr)
+       break;
+ 
+-    // Stop if we have too many objects...
+-    if (num_objs >= (sizeof(objs) / sizeof(objs[0])))
+-    {
+-      _pdfioFileError(obj->pdf, "Too many compressed objects in one stream.");
+-      pdfioStreamClose(st);
++    if ((obj = pdfioFileFindObj(pdf, member)) == NULL && (obj = add_obj(pdf, member, 0, 0)) == NULL)
+       return (false);
+-    }
+-
+-    // Add the object in memory...
+-    number = (size_t)strtoimax(buffer, NULL, 10);
+-
+-    if ((objs[num_objs] = pdfioFileFindObj(obj->pdf, number)) == NULL)
+-      objs[num_objs] = add_obj(obj->pdf, number, 0, 0);
+-
+-    num_objs ++;
+-
+-    // Skip offset
+-    _pdfioTokenGet(&tb, buffer, sizeof(buffer));
+-    PDFIO_DEBUG("load_obj_stream: %ld at offset %s\n", (long)number, buffer);
+-
+-    // One less compressed object...
+-    count --;
+-  }
+-
+-  PDFIO_DEBUG("load_obj_stream: num_objs=%lu\n", (unsigned long)num_objs);
+ 
+-  // Read the objects themselves...
+-  for (cur_obj = 0; cur_obj < num_objs; cur_obj ++)
+-  {
+-    _pdfio_value_t v, *vptr;		// Value
++    if (!obj->offset)
++      obj->objstm = number;
+ 
+-    if (objs[cur_obj]->value.type == PDFIO_VALTYPE_NONE)
+-      vptr = &(objs[cur_obj]->value);
+-    else
+-      vptr = &v;
++    ptr = next;
++    strtoumax(ptr, &next, 10);
+ 
+-    if (!_pdfioValueRead(obj->pdf, obj, &tb, vptr, 0))
+-    {
+-      _pdfioFileError(obj->pdf, "Unable to read compressed object.");
+-      pdfioStreamClose(st);
+-      return (false);
+-    }
+-
+-    if (vptr == &v)
+-      _pdfioValueDelete(vptr);
++    if (next == ptr)
++      break;
+   }
+ 
+-  // Close the stream and return
+-  pdfioStreamClose(st);
+-
+   return (true);
+ }
+ 
+@@ -2058,8 +2001,6 @@
+       size_t		w_total;	// Total length
+       pdfio_stream_t	*st;		// Stream
+       unsigned char	buffer[32];	// Read buffer
+-      size_t		num_sobjs = 0,	// Number of object streams
+-			sobjs[16384];	// Object streams to load
+       pdfio_obj_t	*current;	// Current object
+ 
+       if ((number = strtoimax(line, &ptr, 10)) < 1)
+@@ -2241,6 +2182,25 @@
+ 
+           PDFIO_DEBUG("load_xref: number=%u type=%u offset=%lu generation=%u\n", (unsigned)number, w[0] ? buffer[0] : 0, (unsigned long)offset, (unsigned)generation);
+ 
++	  if (w[0] > 0 && buffer[0] == 2)
++	  {
++	    // Compressed object, "offset" is the number of its object stream.  Newer
++	    // cross-reference sections come first, so an existing object stays.
++	    if ((current = pdfioFileFindObj(pdf, (size_t)number)) == NULL)
++	    {
++	      if ((current = add_obj(pdf, (size_t)number, 0, 0)) == NULL)
++	      {
++	        pdfioStreamClose(st);
++	        return (false);
++	      }
++
++	      current->objstm = (size_t)offset;
++	    }
++
++	    number ++;
++	    continue;
++	  }
++
+ 	  // Create a placeholder for the object in memory...
+ 	  if ((current = pdfioFileFindObj(pdf, (size_t)number)) != NULL)
+ 	  {
+@@ -2251,46 +2211,15 @@
+               // Newer version of an existing object - update the references...
+               current->generation = (unsigned short)generation;
+ 
+-	      if (w[0] == 0 || buffer[0] == 1)
+-	      {
+-		// Location of object...
+-		current->offset = (off_t)offset;
+-	      }
+-	      else if (number != offset)
+-	      {
+-		// Object is part of a stream, offset is the object number...
+-		current->offset = 0;
+-	      }
++	      // Location of object...
++	      current->offset = (off_t)offset;
++	      current->objstm = 0;
+ 
+ 	      PDFIO_DEBUG("load_xref: new offset=%u\n", (unsigned)current->offset);
+ 	    }
+ 	  }
+ 
+-	  if (w[0] > 0 && buffer[0] == 2)
+-	  {
+-	    // Object streams need to be loaded into memory, so add them
+-	    // to the list of objects to load later as needed...
+-	    for (i = 0; i < num_sobjs; i ++)
+-	    {
+-	      if (sobjs[i] == (size_t)offset)
+-		break;
+-	    }
+-
+-	    if (i >= num_sobjs)
+-	    {
+-	      if (num_sobjs < (sizeof(sobjs) / sizeof(sobjs[0])))
+-	      {
+-		sobjs[num_sobjs ++] = (size_t)offset;
+-	      }
+-	      else
+-	      {
+-		_pdfioFileError(pdf, "Too many object streams.");
+-		pdfioStreamClose(st);
+-	        return (false);
+-	      }
+-	    }
+-	  }
+-	  else if (!current)
++	  if (!current)
+ 	  {
+ 	    // Add this object...
+ 	    if (!add_obj(pdf, (size_t)number, (unsigned short)generation, (off_t)offset))
+@@ -2324,25 +2253,6 @@
+ 	if (pdf->encrypt_dict && !_pdfioCryptoUnlock(pdf, password_cb, password_data))
+ 	  return (false);
+       }
+-
+-      // Load any object streams that are left...
+-      PDFIO_DEBUG("load_xref: %lu compressed object streams to load.\n", (unsigned long)num_sobjs);
+-
+-      for (i = 0; i < num_sobjs; i ++)
+-      {
+-        if ((obj = pdfioFileFindObj(pdf, sobjs[i])) != NULL)
+-        {
+-	  PDFIO_DEBUG("load_xref: Loading compressed object stream %lu (pdf=%p, obj->pdf=%p).\n", (unsigned long)sobjs[i], (void *)pdf, (void *)obj->pdf);
+-
+-          if (!load_obj_stream(obj))
+-            return (false);
+-	}
+-	else
+-	{
+-	  _pdfioFileError(pdf, "Unable to find compressed object stream %lu.", (unsigned long)sobjs[i]);
+-	  return (false);
+-	}
+-      }
+     }
+     else if (!strncmp(line, "xref", 4) && (!line[4] || isspace(line[4] & 255)))
+     {
+@@ -2582,8 +2492,6 @@
+   intmax_t	number;			// Object number
+   int		generation;		// Generation number
+   size_t	i;			// Looping var
+-  size_t	num_sobjs = 0;		// Number of object streams
+-  pdfio_obj_t	*sobjs[16384];		// Object streams to load
+   pdfio_dict_t	*backup_trailer = NULL;	// Backup trailer dictionary
+   pdfio_obj_t	*pages_obj;		// Pages object
+ 
+@@ -2621,6 +2529,7 @@
+           if ((obj = pdfioFileFindObj(pdf, (size_t)number)) != NULL)
+           {
+             obj->offset = line_offset;
++            obj->objstm = 0;
+ 
+             if (obj->value.type != PDFIO_VALTYPE_NONE)
+             {
+@@ -2666,11 +2575,24 @@
+               // Possible object or XRef stream...
+ 	      obj->stream_offset = _pdfioFileTell(pdf);
+ 
+-	      if (type && !strcmp(type, "ObjStm") && num_sobjs < (sizeof(sobjs) / sizeof(sobjs[0])))
++	      if (type && !strcmp(type, "ObjStm"))
+ 	      {
+ 	        PDFIO_DEBUG("repair_xref: Object stream...\n");
+-		sobjs[num_sobjs] = obj;
+-		num_sobjs ++;
++		if (pdf->num_objstms >= pdf->alloc_objstms)
++		{
++		  size_t *temp = (size_t *)realloc(pdf->objstms, (pdf->alloc_objstms + 256) * sizeof(size_t));
++
++		  if (!temp)
++		  {
++		    _pdfioFileError(pdf, "Unable to allocate memory for object streams.");
++		    return (false);
++		  }
++
++		  pdf->objstms       = temp;
++		  pdf->alloc_objstms += 256;
++		}
++
++		pdf->objstms[pdf->num_objstms ++] = obj->number;
+ 	      }
+ 
+ 	      if (type && !strcmp(type, "XRef") && !pdf->trailer_dict)
+@@ -2769,11 +2691,11 @@
+     return (false);
+ 
+   // Load any stream objects...
+-  PDFIO_DEBUG("repair_xref: Found %lu stream objects.\n", (unsigned long)num_sobjs);
++  PDFIO_DEBUG("repair_xref: Found %lu stream objects.\n", (unsigned long)pdf->num_objstms);
+ 
+-  for (i = 0; i < num_sobjs; i ++)
++  for (i = 0; i < pdf->num_objstms; i ++)
+   {
+-    if (!load_obj_stream(sobjs[i]))
++    if (!add_objstm(pdf, pdf->objstms[i]))
+       return (false);
+   }
+ 
+--- a/pdfio-object.c
++++ b/pdfio-object.c
+@@ -443,6 +443,199 @@
+ 
+ 
+ //
++// Position in an object stream in memory.
++//
++
++typedef struct objstm_reader_s
++{
++  const char	*ptr,			// Current position
++		*end;			// End of the content
++} objstm_reader_t;
++
++
++//
++// 'objstm_peek()' - Copy bytes of an object stream in memory.
++//
++
++static ssize_t				// O - Number of bytes copied
++objstm_peek(objstm_reader_t *reader,	// I - Current position
++            void            *buffer,	// I - Buffer or `NULL`
++            size_t          bytes)	// I - Size of buffer
++{
++  size_t	length = (size_t)(reader->end - reader->ptr);
++					// Bytes that are left
++
++
++  if (length > bytes)
++    length = bytes;
++
++  if (buffer)
++    memcpy(buffer, reader->ptr, length);
++
++  return ((ssize_t)length);
++}
++
++
++//
++// 'objstm_consume()' - Skip bytes of an object stream in memory.
++//
++
++static ssize_t				// O - Number of bytes skipped
++objstm_consume(objstm_reader_t *reader,	// I - Current position
++               size_t          bytes)	// I - Number of bytes to skip
++{
++  ssize_t	length = objstm_peek(reader, NULL, bytes);
++					// Bytes that are left
++
++
++  reader->ptr += length;
++
++  return (length);
++}
++
++
++//
++// '_pdfioObjStreamLoad()' - Uncompress an object stream into memory.
++//
++
++bool					// O - `true` on success, `false` on failure
++_pdfioObjStreamLoad(
++    pdfio_file_t *pdf,			// I - PDF file
++    size_t       number)		// I - Object number of the stream
++{
++  pdfio_obj_t	*obj = pdfioFileFindObj(pdf, number);
++					// Object stream
++  pdfio_stream_t *st;			// Stream
++  size_t	length = 0,		// Length of the content
++		alloc_length = 32768,	// Size of the buffer
++		first,			// Offset of the first object
++		i;			// Looping var
++  ssize_t	bytes;			// Bytes read
++  char		*data;			// Buffer
++
++
++  // An object stream is never compressed itself...
++  if (!obj || obj->objstm || (st = pdfioObjOpenStream(obj, true)) == NULL)
++  {
++    _pdfioFileError(pdf, "Unable to open compressed object stream %lu.", (unsigned long)number);
++    return (false);
++  }
++
++  data = (char *)malloc(alloc_length);
++
++  while (data && (bytes = pdfioStreamRead(st, data + length, alloc_length - length - 1)) > 0)
++  {
++    length += (size_t)bytes;
++
++    if (length + 1 >= alloc_length)
++    {
++      char *temp = NULL;		// Larger buffer
++
++      if (alloc_length < PDFIO_MAX_OBJSTM)
++        temp = (char *)realloc(data, alloc_length * 2);
++
++      if (!temp)
++        free(data);
++
++      data         = temp;
++      alloc_length *= 2;
++    }
++  }
++
++  pdfioStreamClose(st);
++
++  if (!data)
++  {
++    _pdfioFileError(pdf, "Unable to allocate memory for object stream %lu.", (unsigned long)number);
++    return (false);
++  }
++
++  // Nul bytes are white space between the numbers at the start, but would end their scan...
++  first = (size_t)pdfioDictGetNumber(pdfioObjGetDict(obj), "First");
++
++  for (i = 0; i < length && i < first; i ++)
++  {
++    if (!data[i])
++      data[i] = ' ';
++  }
++
++  data[length] = '\0';
++
++  free(pdf->objstm_data);
++  pdf->objstm_data   = data;
++  pdf->objstm_length = length;
++  pdf->objstm_number = number;
++
++  return (true);
++}
++
++
++//
++// 'load_compressed()' - Load an object from its object stream.
++//
++
++static bool				// O - `true` on success, `false` on failure
++load_compressed(pdfio_obj_t *obj)	// I - Object
++{
++  pdfio_file_t	*pdf = obj->pdf;	// PDF file
++  const char	*ptr;			// Pointer into the object stream
++  char		*next;			// End of a number
++  size_t	i,			// Looping var
++		count,			// Number of objects in the stream
++		first;			// Offset of the first object
++  pdfio_dict_t	*dict;			// Dictionary of the object stream
++  _pdfio_token_t tb;			// Token buffer/stack
++  objstm_reader_t reader;		// Position in the object stream
++
++
++  if ((pdf->objstm_number != obj->objstm || !pdf->objstm_data) && !_pdfioObjStreamLoad(pdf, obj->objstm))
++    return (false);
++
++  dict  = pdfioObjGetDict(pdfioFileFindObj(pdf, obj->objstm));
++  count = (size_t)pdfioDictGetNumber(dict, "N");
++  first = (size_t)pdfioDictGetNumber(dict, "First");
++
++  // The stream starts with pairs of object numbers and offsets...
++  for (i = 0, ptr = pdf->objstm_data; i < count; i ++, ptr = next)
++  {
++    size_t	number = (size_t)strtoumax(ptr, &next, 10),
++					// Object number
++		offset;			// Offset from the first object
++
++    if (next == ptr)
++      break;
++
++    ptr    = next;
++    offset = (size_t)strtoumax(ptr, &next, 10);
++
++    if (next == ptr)
++      break;
++
++    if (number != obj->number)
++      continue;
++
++    if (offset > PDFIO_MAX_OBJSTM || first > PDFIO_MAX_OBJSTM || first + offset > pdf->objstm_length)
++      break;
++
++    reader.ptr = pdf->objstm_data + first + offset;
++    reader.end = pdf->objstm_data + pdf->objstm_length;
++
++    _pdfioTokenInit(&tb, pdf, (_pdfio_tconsume_cb_t)objstm_consume, (_pdfio_tpeek_cb_t)objstm_peek, &reader);
++
++    if (_pdfioValueRead(pdf, obj, &tb, &obj->value, 0))
++      return (true);
++
++    memset(&obj->value, 0, sizeof(obj->value));
++    break;
++  }
++
++  _pdfioFileError(pdf, "Unable to read compressed object %lu.", (unsigned long)obj->number);
++
++  return (false);
++}
++
++
++//
+ // '_pdfioObjLoad()' - Load an object dictionary/value.
+ //
+ 
+@@ -457,6 +650,10 @@
+ 
+   PDFIO_DEBUG("_pdfioObjLoad(obj=%p(%lu)), offset=%lu\n", (void *)obj, (unsigned long)obj->number, (unsigned long)obj->offset);
+ 
++  // Objects in object streams...
++  if (obj->objstm)
++    return (load_compressed(obj));
++
+   // Seek to the start of the object and read its header...
+   if (_pdfioFileSeek(obj->pdf, obj->offset, SEEK_SET) != obj->offset)
+   {
+--- a/pdfio-string.c
++++ b/pdfio-string.c
+@@ -749,7 +749,7 @@
+   if (pdf->num_strings >= pdf->alloc_strings)
+   {
+     // Expand the string array...
+-    char **temp = (char **)realloc(pdf->strings, (pdf->alloc_strings + 128) * sizeof(char *));
++    char **temp = (char **)realloc(pdf->strings, (pdf->alloc_strings ? pdf->alloc_strings * 2 : 128) * sizeof(char *));
+ 
+     if (!temp)
+     {
+@@ -758,7 +758,7 @@
+     }
+ 
+     pdf->strings       = temp;
+-    pdf->alloc_strings += 128;
++    pdf->alloc_strings = pdf->alloc_strings ? pdf->alloc_strings * 2 : 128;
+   }
+ 
+   // Insert the string...
+--- a/pdfio-value.c
++++ b/pdfio-value.c
+@@ -210,9 +210,17 @@
+         if ((templen & 1) == 0 && (!memcmp(temp, "\376\377", 2) || !memcmp(temp, "\377\376", 2)))
+         {
+           // Convert UTF-16 to UTF-8...
+-          char	utf8[4096];		// Temporary string
++          char	*utf8 = (char *)_pdfioStringAllocBuffer(pdf);
++					// Temporary string, too large for the stack of a recursive function
+ 
+-          _pdfio_utf16cpy(utf8, temp, templen, sizeof(utf8));
++	  if (!utf8)
++	  {
++	    _pdfioStringFreeBuffer(pdf, (char *)temp);
++	    _pdfioFileError(pdf, "Unable to read encrypted string - out of memory.");
++	    return (false);
++	  }
++
++          _pdfio_utf16cpy(utf8, temp, templen, PDFIO_MAX_STRING);
+ 
+ 	  if ((timeval = get_date_time((char *)utf8)) != 0)
+ 	  {
+@@ -225,6 +233,8 @@
+ 	    // Copy the decrypted string back to the value...
+ 	    v->value.string = pdfioStringCreate(pdf, utf8);
+ 	  }
++
++	  _pdfioStringFreeBuffer(pdf, utf8);
+         }
+         else if ((timeval = get_date_time((char *)temp)) != 0)
+         {
+--- a/pdfio-private.h
++++ b/pdfio-private.h
+@@ -94,8 +94,9 @@
+ //
+ 
+ #  define PDFIO_BUF_SIZE	8192	// File buffer size
++#  define PDFIO_MAX_OBJSTM	16777216	// Maximum size of an uncompressed object stream
+ #  define PDFIO_MAX_DEPTH	32	// Maximum nesting depth for values
+-#  define PDFIO_MAX_STRING	131072	// Maximum length of string
++#  define PDFIO_MAX_STRING	32768	// Maximum length of string
+ 
+ typedef void (*_pdfio_extfree_t)(void *);
+ 					// Extension data free function
+@@ -314,6 +315,12 @@
+   size_t	num_strings,		// Number of strings
+ 		alloc_strings;		// Allocated strings
+   char		**strings;		// Nul-terminated strings
++  size_t	objstm_number;		// Object number of the object stream in memory
++  char		*objstm_data;		// Its uncompressed content, nul-terminated
++  size_t	objstm_length;		// Length of the content
++  size_t	num_objstms,		// Number of object streams found by a repair
++		alloc_objstms;		// Allocated object streams
++  size_t	*objstms;		// Object numbers of these streams
+   _pdfio_strbuf_t *strbuffers;		// String buffers
+ };
+ 
+@@ -321,6 +328,7 @@
+ {
+   pdfio_file_t	*pdf;			// PDF file
+   size_t	number;			// Number
++  size_t	objstm;			// Number of the object stream that contains the object, if any
+   unsigned short generation;		// Generation
+   off_t		offset,			// Offset to object in file
+ 		length_offset,		// Offset to /Length in object dict
+@@ -419,6 +427,7 @@
+ 
+ extern void		_pdfioObjDelete(pdfio_obj_t *obj) _PDFIO_INTERNAL;
+ extern void		*_pdfioObjGetExtension(pdfio_obj_t *obj) _PDFIO_INTERNAL;
++extern bool		_pdfioObjStreamLoad(pdfio_file_t *pdf, size_t number) _PDFIO_INTERNAL;
+ extern bool		_pdfioObjLoad(pdfio_obj_t *obj) _PDFIO_INTERNAL;
+ extern void		_pdfioObjSetExtension(pdfio_obj_t *obj, void *data, _pdfio_extfree_t datafree) _PDFIO_INTERNAL;
+ extern bool		_pdfioObjWriteHeader(pdfio_obj_t *obj) _PDFIO_INTERNAL;

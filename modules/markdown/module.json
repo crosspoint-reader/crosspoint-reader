@@ -1,0 +1,6 @@
+{
+  "name": "markdown",
+  "version": "1",
+  "sources": ["Markdown.cpp"],
+  "deps": { "md4c": { "sources": ["src/md4c.c", "src/md4c-html.c", "src/entity.c"], "include": ["src"] } }
+}

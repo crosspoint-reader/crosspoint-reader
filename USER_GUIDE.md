@@ -45,6 +45,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
     - [Links and footnotes](#links-and-footnotes)
     - [Dictionary Lookup](#dictionary-lookup)
     - [System Navigation](#system-navigation)
+    - [PDF, Markdown, FB2 and MOBI](#pdf-markdown-fb2-and-mobi-some-devices)
     - [Supported Languages](#supported-languages)
   - [5. Reader Menu](#5-reader-menu)
     - [5.1 Chapter Selection](#51-chapter-selection)
@@ -730,6 +731,17 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.
 * **Reader Menu:** Press **Confirm** to open the **[Reader Menu](#5-reader-menu)**, which includes chapter navigation, reading options, and more.
 * **Long-press Confirm (configurable):** Holding **Confirm** runs the function chosen by the **Menu long press** setting in **[Controls Settings](#363-controls)** — including bookmarks, KOReader Sync, dictionary lookup, or clipping selection. A short press always opens the Reader Menu.
+
+### PDF, Markdown, FB2 and MOBI (some devices)
+
+On devices with an ESP32-S3 chip, such as the X4 Pro, CrossPoint can also open these formats. They need a format module on the SD card. Copy the `.cpm` files that belong to your firmware to a folder named `modules` in the root of the card. Install modules only from a source that you trust, because they contain program code. See [docs/book-modules.md](docs/book-modules.md) for the supported devices and features.
+
+Markdown, FB2 and MOBI books open like EPUB books. PDF pages are shown as images: text size and font settings do not change them. Bookmarks, clippings, the dictionary and KOReader Sync are not available in a PDF. Press **Confirm** or use the Reader Menu tap zone for the chapters (if the PDF has them), **Go to %**, the orientation, and **Page View**:
+
+* **Fit Width:** Uses the full width of the screen. A page that is too long is shown in parts.
+* **Fit Page:** Shows the page without its margins.
+* **Two Columns:** Enlarges each half of the page, for papers with two columns.
+* **Whole Page with Margins:** Shows the page as it is.
 
 ### Supported Languages
 

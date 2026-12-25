@@ -1,5 +1,6 @@
 #include "Txt.h"
 
+#include <BookModule.h>
 #include <Epub/BookMetadataCache.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -14,7 +15,12 @@
 #include "TxtToHtml.h"
 
 bool Txt::isTxtOrMd(std::string_view path) {
-  return FsHelpers::hasTxtExtension(path) || FsHelpers::hasMarkdownExtension(path);
+  if (!FsHelpers::hasMarkdownExtension(path)) return FsHelpers::hasTxtExtension(path);
+#if CROSSPOINT_BOOK_MODULES
+  return BookModule::findFile(BookModule::nameFor(path)).empty();
+#else
+  return true;
+#endif
 }
 
 std::string Txt::findCompanionCoverImage(const std::string& filepath) {
@@ -117,6 +123,11 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
     Storage.mkdir(cachePath.c_str());
   } else {
     invalidateCache(cachePath);
+#if CROSSPOINT_BOOK_MODULES
+    // Markdown shares this folder with its module, which must not take the new cache for its own.
+    const std::string signature = cachePath + BOOK_MODULE_SIGNATURE_FILE;
+    if (Storage.exists(signature.c_str())) Storage.remove(signature.c_str());
+#endif
   }
 
   if (!bookMetadataCache->beginWrite()) {
