@@ -155,6 +155,9 @@ constexpr uint32_t MIN_ARENA_MAX_ALLOC = 6000;
 // without PSRAM: the app's memory stays allocated while it waits, and the rest
 // is too little for a handshake. The app never learns of it. Its frame is kept
 // on the card meanwhile and put back, as it may draw over it next.
+// Where AppNetwork keeps the app's screen while TLS borrows the framebuffer.
+constexpr char FRAME_PATH[] = "/.crosspoint/dessen_frame.bin";
+
 class AppNetwork {
  public:
   // Takes `request` ("METHOD\0URL\0..."): its text moves to the arena too, as a
@@ -189,7 +192,8 @@ class AppNetwork {
   }
   ~AppNetwork() {
     if (!renderer_) return;
-    std::string().swap(request_);  // it may be in the arena
+    std::string().swap(request_);                     // it may be in the arena
+    HttpDownloader::releaseLastContentDisposition();  // so may this
     arena_.reset();
     restoreFrame(*renderer_);
   }
@@ -199,15 +203,13 @@ class AppNetwork {
   const char* request() const { return request_.c_str(); }
 
  private:
-  static constexpr char FRAME_PATH[] = "/.crosspoint/dessen_frame.bin";
-
   static bool saveFrame(const GfxRenderer& renderer) {
     HalFile file;
     const uint8_t* frame = renderer.getFrameBuffer();
     if (!frame || !Storage.openFileForWrite("DSN", FRAME_PATH, file)) return false;
     const size_t size = renderer.getBufferSize();
-    const bool saved = file.write(frame, size) == size;
-    file.close();
+    const bool written = file.write(frame, size) == size;
+    const bool saved = file.close() && written;
     if (!saved) LOG_ERR("DSN", "Frame not saved; TLS stays on the heap");
     return saved;
   }
@@ -766,6 +768,8 @@ int CrosspointServices::netStart(const char* request, uint32_t len, const uint8_
 }
 
 int CrosspointServices::fetchStart(const char* request, uint32_t len, const char* dest) {
+  // The download would overwrite the app's saved screen while it is held there.
+  if (strcmp(dest, FRAME_PATH) == 0) return DSN_ERR_INVALID;
   pending_ = Op::Fetch;
   done_ = false;
   head_.assign(request, len);

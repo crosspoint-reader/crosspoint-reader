@@ -60,6 +60,13 @@ class HttpDownloader {
   static const std::string& lastContentDisposition();
 
   /**
+   * Free lastContentDisposition()'s memory. Call it before a scope that
+   * routes allocations elsewhere (TlsFrameBufferArena) ends, since the header
+   * is kept past the request.
+   */
+  static void releaseLastContentDisposition();
+
+  /**
    * Stream the response body to onData as it arrives, without buffering it.
    */
   static bool fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username = "",
