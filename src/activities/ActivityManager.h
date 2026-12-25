@@ -71,6 +71,13 @@ class ActivityManager {
   // This variable must only be set by the main loop, to avoid race conditions
   std::atomic<bool> requestedUpdate{false};
 
+  // Tracks submitted render notifications vs. the latest count covered by a
+  // completed render pass so drainPendingRenders() closes the gap between
+  // clearing requestedUpdate and renderTaskLoop() acquiring RenderLock.
+  std::atomic<uint32_t> submittedRenderCount{0};
+  std::atomic<uint32_t> completedRenderCount{0};
+  void notifyRenderTask();
+
   // Counts screen changes, so the Bluetooth page turner can tell one visit of a book from the next.
   // Written by the main loop under RenderLock; the render task captures it under that lock.
   uint32_t screenVisit = 0;
@@ -138,6 +145,11 @@ class ActivityManager {
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
+
+  // Drain any in-flight or queued render (including a follow-up repaint queued
+  // after a transient popup) without starting a fresh render when already idle.
+  // Must NOT be called from the render task or while holding a RenderLock.
+  void drainPendingRenders(int maxPasses = 2);
 };
 
 extern ActivityManager activityManager;  // singleton, to be defined in main.cpp

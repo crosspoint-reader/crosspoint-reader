@@ -83,9 +83,18 @@ void ActivityManager::renderTaskTrampoline(void* param) {
   self->renderTaskLoop();
 }
 
+void ActivityManager::notifyRenderTask() {
+  if (!renderTaskHandle) {
+    return;
+  }
+  submittedRenderCount.fetch_add(1, std::memory_order_release);
+  xTaskNotify(renderTaskHandle, 1, eIncrement);
+}
+
 void ActivityManager::renderTaskLoop() {
+  uint32_t consumedRenderCount = 0;
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    consumedRenderCount += ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
@@ -98,6 +107,7 @@ void ActivityManager::renderTaskLoop() {
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
+    completedRenderCount.store(consumedRenderCount, std::memory_order_release);
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&activityManagerSpinlock);
@@ -145,8 +155,8 @@ void ActivityManager::loop() {
     // An exclusive-storage activity must restart rather than navigate away:
     // processing a pending action here could re-enable filesystem users while
     // the USB host still owns the raw SD card.
-    if (requestedUpdate.exchange(false) && renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
+    if (requestedUpdate.exchange(false)) {
+      notifyRenderTask();
     }
     return;
   }
@@ -221,8 +231,9 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // A missing book can pop the reader before it paints over the A4 splash.
-      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
+      // Returning from a reader to Home must promote FULL_REFRESH so heavy book
+      // text/images do not ghost on Home (and on A4 also clears an early pop).
+      const bool cleanHome = stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
@@ -260,6 +271,14 @@ void ActivityManager::loop() {
       // Current activity has requested a new activity to be launched
       RenderLock lock;
 
+      // Leaving Home for any non-sleep screen (Replace or Push) must clear with
+      // FULL_REFRESH so high-contrast Home cover cards do not ghost on the next UI.
+      const bool leavingHome = currentActivity && currentActivity->isHomeActivity();
+      if ((pendingAction == PendingAction::Replace && leavingHome) ||
+          (pendingAction == PendingAction::Push && leavingHome)) {
+        renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
+      }
+
       if (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep) {
         // Destroy the current activity
         exitActivity(lock);
@@ -291,9 +310,7 @@ void ActivityManager::loop() {
   if (requestedUpdate.exchange(false)) {
     // Using direct notification to signal the render task to update
     // Increment counter so multiple rapid calls won't be lost
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    notifyRenderTask();
   }
 }
 
@@ -429,9 +446,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
-  // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
+  // After a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
-  if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+  if (isReaderActivity()) cleanInitialRefresh = true;
 #if CROSSPOINT_DESSEN_APPS
   if (!forceDefaultHome && SETTINGS.pluginsEnabled && SETTINGS.customHomeApp[0] != '\0') {
     std::string path = SETTINGS.customHomeApp;
@@ -551,9 +568,7 @@ void ActivityManager::prepareForSleep() {
 
 void ActivityManager::requestUpdate(bool immediate) {
   if (immediate) {
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    notifyRenderTask();
   } else {
     // Deferring the update until current loop is finished
     // This is to avoid multiple updates being requested in the same loop
@@ -586,8 +601,19 @@ void ActivityManager::requestUpdateAndWait() {
   // Cannot call while holding RenderLock or it will cause a deadlock
   assert(!holdingRenderLock && "Cannot call requestUpdateAndWait() while holding RenderLock");
 
-  xTaskNotify(renderTaskHandle, 1, eIncrement);
+  notifyRenderTask();
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+}
+
+void ActivityManager::drainPendingRenders(int maxPasses) {
+  for (int i = 0; i < maxPasses; ++i) {
+    const bool pending = requestedUpdate.exchange(false, std::memory_order_acq_rel);
+    const bool queued = static_cast<int32_t>(submittedRenderCount.load(std::memory_order_acquire) -
+                                             completedRenderCount.load(std::memory_order_acquire)) > 0;
+    const bool busy = RenderLock::peek();
+    if (!pending && !queued && !busy) break;
+    requestUpdateAndWait();
+  }
 }
 
 // RenderLock

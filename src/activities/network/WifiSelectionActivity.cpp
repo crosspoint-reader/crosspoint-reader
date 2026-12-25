@@ -7,8 +7,10 @@
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_mac.h>
+#include <esp_wifi.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -23,6 +25,24 @@ namespace fui = freeink::ui;
 namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
+wifi_event_id_t g_wifiEventId = 0;
+std::atomic<uint8_t> g_lastDisconnectReason{0};
+std::atomic<uint32_t> g_wifiAttemptGen{0};
+std::atomic<uint32_t> g_lastDisconnectGen{0};
+std::atomic<bool> g_wifiAttemptActive{false};
+
+bool isAuthFailureReason(const uint8_t reason) {
+  return reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_AUTH_FAIL ||
+         reason == WIFI_REASON_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_MIC_FAILURE;
+}
+
+void onWifiDisconnectEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    if (!g_wifiAttemptActive.load(std::memory_order_acquire)) return;
+    g_lastDisconnectReason.store(info.wifi_sta_disconnected.reason, std::memory_order_release);
+    g_lastDisconnectGen.store(g_wifiAttemptGen.load(std::memory_order_acquire), std::memory_order_release);
+  }
+}
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -58,6 +78,10 @@ void WifiSelectionActivity::onScanEvent(const fui::ActionEvent&, void* user) {
 
 void WifiSelectionActivity::onEnter() {
   Activity::onEnter();
+  g_lastDisconnectReason.store(0, std::memory_order_release);
+  if (g_wifiEventId == 0) {
+    g_wifiEventId = WiFi.onEvent(onWifiDisconnectEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
 
   // Load saved WiFi credentials - SD card operations need lock as we use SPI
   // for both
@@ -130,6 +154,11 @@ void WifiSelectionActivity::onEnter() {
 
 void WifiSelectionActivity::onExit() {
   Activity::onExit();
+  g_wifiAttemptActive.store(false, std::memory_order_release);
+  if (g_wifiEventId != 0) {
+    WiFi.removeEvent(g_wifiEventId);
+    g_wifiEventId = 0;
+  }
 
   LOG_DBG("WIFI", "Free heap at onExit start: %d bytes", ESP.getFreeHeap());
 
@@ -444,12 +473,20 @@ void WifiSelectionActivity::attemptConnection() {
   connectionStartTime = millis();
   connectedIP.clear();
   connectionError.clear();
+  g_wifiAttemptActive.store(false, std::memory_order_release);
   requestUpdate();
 
   WiFi.persistent(false);  // Credentials are managed by WifiCredentialStore; suppress SDK NVS auto-connect
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
   delay(100);
+
+  // Clear stale async disconnect state after tearing down any prior attempt and
+  // advance the attempt generation before starting the new association.
+  g_wifiAttemptGen.fetch_add(1, std::memory_order_acq_rel);
+  g_lastDisconnectGen.store(0, std::memory_order_release);
+  g_lastDisconnectReason.store(0, std::memory_order_release);
+  g_wifiAttemptActive.store(true, std::memory_order_release);
 
   // Scan all channels so networks with multiple APs use the strongest matching
   // BSSID instead of the first match found by the framework's default fast scan.
@@ -484,6 +521,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
 
   if (status == WL_CONNECTED) {
     // Successfully connected
+    g_wifiAttemptActive.store(false, std::memory_order_release);
     IPAddress ip = WiFi.localIP();
     char ipStr[16];
     snprintf(ipStr, sizeof(ipStr), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
@@ -541,9 +579,16 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) {
+    const uint32_t currentGen = g_wifiAttemptGen.load(std::memory_order_acquire);
+    const uint8_t reason = (g_lastDisconnectGen.load(std::memory_order_acquire) == currentGen)
+                               ? g_lastDisconnectReason.load(std::memory_order_acquire)
+                               : 0;
+    g_wifiAttemptActive.store(false, std::memory_order_release);
     connectionError = tr(STR_ERROR_GENERAL_FAILURE);
     if (status == WL_NO_SSID_AVAIL) {
       connectionError = tr(STR_ERROR_NETWORK_NOT_FOUND);
+    } else if (isAuthFailureReason(reason)) {
+      connectionError = std::string(tr(STR_ERROR_MSG)) + " " + tr(STR_AUTH_FAILED);
     }
     if (autoConnecting) {
       handleAutoConnectFailure();
@@ -559,8 +604,14 @@ void WifiSelectionActivity::checkConnectionStatus() {
   const bool laterAutoAttempt = autoConnecting && autoAttemptedSsids.size() > 1;
   const unsigned long timeoutMs = laterAutoAttempt ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
   if (millis() - connectionStartTime > timeoutMs) {
+    const uint32_t currentGen = g_wifiAttemptGen.load(std::memory_order_acquire);
+    const uint8_t reason = (g_lastDisconnectGen.load(std::memory_order_acquire) == currentGen)
+                               ? g_lastDisconnectReason.load(std::memory_order_acquire)
+                               : 0;
+    g_wifiAttemptActive.store(false, std::memory_order_release);
     WiFi.disconnect();
-    connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
+    connectionError = isAuthFailureReason(reason) ? std::string(tr(STR_ERROR_MSG)) + " " + tr(STR_AUTH_FAILED)
+                                                  : std::string(tr(STR_ERROR_CONNECTION_TIMEOUT));
     if (autoConnecting) {
       handleAutoConnectFailure();
       return;
