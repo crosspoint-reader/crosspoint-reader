@@ -13,7 +13,7 @@ class EpubReaderBookmarksActivity final : public UiListActivity {
   // The list rides the UiListActivity scaffold (themed rows, touch routing);
   // the title keeps its legacy draw, and OptionPopup keeps its legacy overlay
   // rendering for the delete confirmation.
-  std::shared_ptr<Epub> epub;
+  std::shared_ptr<Epub> epub;  // for the chapter titles; null for other formats
   std::string epubPath;
   std::vector<BookmarkEntry> bookmarks;
   // Row buffers derived from `bookmarks`, rebuilt only when it changes

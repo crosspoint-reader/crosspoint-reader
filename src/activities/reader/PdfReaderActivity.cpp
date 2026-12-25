@@ -7,10 +7,13 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "CrossPointSettings.h"
+#include "EpubReaderBookmarksActivity.h"
 #include "EpubReaderPercentSelectionActivity.h"
+#include "HapticFeedback.h"
 #include "PdfReaderChapterSelectionActivity.h"
 #include "ProgressFile.h"
 #include "ReaderUtils.h"
@@ -19,6 +22,8 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookModuleError.h"
+#include "util/BookmarkFile.h"
+#include "util/BookmarkUtil.h"
 
 namespace {
 constexpr const char* TAG = "PDFR";
@@ -35,6 +40,15 @@ constexpr int STATUS_BAR_GAP = 6;
 constexpr float SPLIT_FROM = 1.15f;
 // Pages with little on them are not enlarged beyond their neighbors.
 constexpr float MIN_CONTENT_WIDTH = 0.6f;
+constexpr float MAX_ZOOM = 6;
+// A zoom this close to the view mode or to the whole page becomes exactly that.
+constexpr float ZOOM_SNAP = 1.1f;
+constexpr float SWIPE_STEP = 0.75f;  // of the screen width
+constexpr float VIEW_EDGE = 0.002f;  // of the page
+
+const char* chapterText(const Pdf::Chapter& chapter) {  // without the indent for its level
+  return chapter.title.c_str() + strspn(chapter.title.c_str(), " ");
+}
 }  // namespace
 
 bool PdfReaderActivity::loadBook() {
@@ -52,6 +66,7 @@ bool PdfReaderActivity::loadBook() {
   if (!Pdf::loadProgress(pdf->getCachePath(), progress)) progress = {};
   if (progress.page >= pdf->getPageCount()) progress.page = pdf->getPageCount() - 1;
   if (progress.viewMode >= static_cast<uint8_t>(ViewMode::COUNT)) progress.viewMode = 0;
+  BookmarkFile::load(bookPath, bookmarks);
   return true;
 }
 
@@ -88,36 +103,231 @@ bool PdfReaderActivity::handleFormatInput() {
     discardImages();
     requestUpdate();
   }
+  if (bookmarkMessage && millis() - bookmarkMessageTime >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+    bookmarkMessage = false;
+    requestUpdate();
+  }
   if (isAtEndOfBook()) return false;
+  if (handlePinch() || followLink()) return true;
+  if (mappedInput.homeButtonAction() == HomeButtonAction::Bookmark ||
+      (!mappedInput.hasTouch() && SETTINGS.longPressMenuFunction == CrossPointSettings::LP_MENU_BOOKMARK &&
+       mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ReaderUtils::BOOKMARK_HOLD_MS))) {
+    toggleBookmark();
+    return true;
+  }
+  if (originCount && !mappedInput.wasBackGesture() && mappedInput.wasReleased(MappedInputManager::Button::Back) &&
+      mappedInput.getHeldTime() < ReaderUtils::GO_BACK_OR_HOME_MS) {
+    return goBack();
+  }
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
-  if (!touchMenu && !mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return false;
-  if (touchMenu) haptic_feedback::touchAction();
-  openMenu();
+  if (touchMenu || mappedInput.homeButtonAction() == HomeButtonAction::ReaderMenu ||
+      mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (touchMenu) haptic_feedback::touchAction();
+    openMenu();
+    return true;
+  }
+  return handleZoomedSwipe();
+}
+
+#if FREEINK_CAP_TOUCH
+bool PdfReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  if (action == tap_zones::Action::ToggleBookmark) {
+    toggleBookmark();
+  } else if (action == tap_zones::Action::Bookmarks) {
+    openBookmarks();
+  } else if (action != tap_zones::Action::Back || !goBack()) {
+    return ReaderActivity::onTapZoneAction(action);
+  }
+  haptic_feedback::touchAction();
+  return true;
+}
+#endif
+
+bool PdfReaderActivity::pageOffset(const int x, const int y, float& left, float& top) const {
+  const Rect screen = pageArea();
+  const Rect view = viewArea(scaled(layout), screen, progress.view, viewTop);
+  const int column = x - screen.x - (screen.width - view.width) / 2;
+  const int row = y - screen.y - (screen.height - view.height) / 2;
+  left = (view.x + column) / zoomOf(layout);
+  top = (view.y + row) / zoomOf(layout);
+  return column >= 0 && column < view.width && row >= 0 && row < view.height;
+}
+
+bool PdfReaderActivity::handlePinch() {
+  float change;
+  int x, y;
+  if (!SETTINGS.touchReaderControls || !mappedInput.wasPinch(change, &x, &y)) return false;
+  RenderLock lock(*this);
+  if (layout.page != progress.page) return true;  // not on the screen yet
+  float left, top;
+  pageOffset(x, y, left, top);
+  left = std::clamp((left - layout.left) / layout.width, 0.0f, 1.0f);
+  top = std::clamp((top - layout.top) / layout.height, 0.0f, 1.0f);
+
+  const float target = std::min(zoomOf(layout) * change, MAX_ZOOM);
+  wholePage = true;
+  const float fit = zoomOf(layout);
+  wholePage = fit < 1 / ZOOM_SNAP && target < fit * ZOOM_SNAP;
+  zoom = wholePage || (target > 1 / ZOOM_SNAP && target < ZOOM_SNAP) ? 1 : std::max(target, fit);
+  if (zoomed()) {
+    // The place between the fingers stays there. renderBook() keeps the view on the page.
+    const Rect screen = pageArea();
+    viewLeft = left - (x - screen.x) / (layout.width * zoomOf(layout));
+    viewTop = top - (y - screen.y) / (layout.height * zoomOf(layout));
+  } else {
+    progress.view = viewAt(layout, left, top);
+  }
+  next.reset();  // its size is of no more use, and the zoomed page may need the memory
+  haptic_feedback::touchAction();
+  requestUpdate();
+  return true;
+}
+
+// Moves a zoomed page. Past its left and right edge a swipe turns the page as usual.
+bool PdfReaderActivity::handleZoomedSwipe() {
+  if (!zoomed() || !SETTINGS.touchReaderControls) return false;
+  using Swipe = MappedInputManager::SwipeDir;
+  const Swipe direction = mappedInput.wasSwipe();
+  if (direction == Swipe::None) return false;
+  if (direction == Swipe::Up || direction == Swipe::Down) {
+    notePageTurn(direction == Swipe::Up, pageTurn(direction == Swipe::Up));
+  } else {
+    RenderLock lock(*this);
+    if (layout.page != progress.page) return true;
+    const float visible = pageArea().width / (layout.width * zoomOf(layout));
+    const float step = direction == Swipe::Left ? visible * SWIPE_STEP : -visible * SWIPE_STEP;
+    const float target = std::clamp(viewLeft + step, 0.0f, std::max(0.0f, 1 - visible));
+    if (std::fabs(target - viewLeft) < VIEW_EDGE) return false;
+    viewLeft = target;
+  }
+  haptic_feedback::touchAction();
+  requestUpdate();
+  return true;
+}
+
+bool PdfReaderActivity::followLink() {
+  int x, y;
+  if (!SETTINGS.touchReaderControls || !mappedInput.wasScreenTapped(x, y)) return false;
+  RenderLock lock(*this);
+  if (layout.page != progress.page || !layout.links) return false;
+  float left, top;
+  uint32_t target;
+  if (!pageOffset(x, y, left, top) || !pdf->findLink(progress.page, left / layout.scale, top / layout.scale, target) ||
+      target == progress.page) {
+    return false;
+  }
+  if (originCount == MAX_ORIGINS) {
+    std::copy(origins + 1, origins + MAX_ORIGINS, origins);
+    --originCount;
+  }
+  origins[originCount++] = {progress.page, progress.view, viewLeft, viewTop};
+  moveTo(target);
+  haptic_feedback::touchAction();
+  requestUpdate();
+  return true;
+}
+
+bool PdfReaderActivity::goBack() {
+  if (!originCount) return false;
+  RenderLock lock(*this);
+  const Origin& origin = origins[--originCount];
+  progress.page = origin.page;
+  progress.view = origin.view;
+  viewLeft = origin.left;
+  viewTop = origin.top;
+  requestUpdate();
   return true;
 }
 
 void PdfReaderActivity::openMenu() {
   struct Item {
     StrId label;
-    void (PdfReaderActivity::*action)();
+    void (*action)(PdfReaderActivity&);
   };
-  static constexpr Item ITEMS[] = {{StrId::STR_SELECT_CHAPTER, &PdfReaderActivity::selectChapter},
-                                   {StrId::STR_GO_TO_PERCENT, &PdfReaderActivity::selectPercent},
-                                   {StrId::STR_PDF_VIEW, &PdfReaderActivity::selectViewMode},
-                                   {StrId::STR_ORIENTATION, &PdfReaderActivity::selectOrientation}};
-  const int first = pdf->getChapters().empty() ? 1 : 0;
+  static constexpr Item ITEMS[] = {{StrId::STR_BACK, [](PdfReaderActivity& self) { self.goBack(); }},
+                                   {StrId::STR_SELECT_CHAPTER, [](PdfReaderActivity& self) { self.selectChapter(); }},
+                                   {StrId::STR_BOOKMARKS, [](PdfReaderActivity& self) { self.openBookmarks(); }},
+                                   {StrId::STR_TOGGLE_BOOKMARK, [](PdfReaderActivity& self) { self.toggleBookmark(); }},
+                                   {StrId::STR_GO_TO_PERCENT, [](PdfReaderActivity& self) { self.selectPercent(); }},
+                                   {StrId::STR_PDF_VIEW, [](PdfReaderActivity& self) { self.selectViewMode(); }},
+                                   {StrId::STR_ORIENTATION, [](PdfReaderActivity& self) { self.selectOrientation(); }}};
+  // Devices with a Back button use that.
+  const bool available[] = {originCount > 0 && mappedInput.hasTouch(), !pdf->getChapters().empty(), !bookmarks.empty()};
   StrId labels[std::size(ITEMS)];
-  const int count = static_cast<int>(std::size(ITEMS)) - first;
-  for (int i = 0; i < count; i++) labels[i] = ITEMS[first + i].label;
+  std::array<uint8_t, std::size(ITEMS)> rows;
+  int count = 0;
+  for (size_t i = 0; i < std::size(ITEMS); i++) {
+    if (i < std::size(available) && !available[i]) continue;
+    rows[count] = static_cast<uint8_t>(i);
+    labels[count++] = ITEMS[i].label;
+  }
   popup.show(StrId::STR_READER_MENU, labels, count, 0,
-             [this, first](const int index) { (this->*ITEMS[first + index].action)(); });
+             [this, rows](const int index) { ITEMS[rows[index]].action(*this); });
   requestUpdate();
+}
+
+void PdfReaderActivity::moveTo(const uint32_t page, const bool atEnd) {
+  progress.page = page;
+  progress.view = atEnd ? LAST_VIEW : 0;
+  viewTop = atEnd ? 1 : 0;
 }
 
 void PdfReaderActivity::goToPage(const uint32_t page) {
   RenderLock lock(*this);
-  progress.page = std::min(page, pdf->getPageCount() - 1);
-  progress.view = 0;
+  moveTo(std::min(page, pdf->getPageCount() - 1));
+}
+
+void PdfReaderActivity::openBookmarks() {
+  startActivityForResult(std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, nullptr, bookPath),
+                         [this](const ActivityResult& result) {
+                           {
+                             RenderLock lock(*this);
+                             BookmarkFile::load(bookPath, bookmarks);
+                           }
+                           if (!result.isCancelled) {
+                             goToPage(std::get<ProgressChangeResult>(result.data).visibleTextOffset);
+                           }
+                           requestUpdate();
+                         });
+}
+
+void PdfReaderActivity::toggleBookmark() {
+  {
+    RenderLock lock(*this);
+    const auto place = std::lower_bound(
+        bookmarks.begin(), bookmarks.end(), progress.page,
+        [](const BookmarkEntry& bookmark, const uint32_t page) { return bookmark.visibleTextOffset < page; });
+    bookmarkRemoved = place != bookmarks.end() && place->visibleTextOffset == progress.page;
+    if (bookmarkRemoved) {
+      bookmarks.erase(place);
+    } else {
+      const uint32_t count = pdf->getPageCount();
+      BookmarkEntry entry;
+      entry.summary = chapterTitle(progress.page);
+      if (entry.summary.empty()) entry.summary = pdf->getTitle();
+      entry.summary = BookmarkUtil::sanitizeBookmarkSummary(std::move(entry.summary));
+      entry.percentage = static_cast<float>(progress.page) / count;
+      if (count <= UINT16_MAX) {
+        entry.computedChapterPageCount = count;
+        entry.computedChapterProgress = progress.page;
+      }
+      entry.visibleTextOffset = progress.page;
+      entry.hasVisibleTextOffset = true;
+      bookmarks.insert(place, std::move(entry));
+    }
+  }
+  if (!BookmarkFile::save(bookPath, bookmarks)) LOG_ERR(TAG, "Failed to save bookmarks");
+  bookmarkMessage = true;
+  bookmarkMessageTime = millis();
+  requestUpdate();
+}
+
+std::string PdfReaderActivity::chapterTitle(const uint32_t page) const {
+  const char* title = "";
+  for (const auto& chapter : pdf->getChapters()) {
+    if (chapter.page <= page && *chapterText(chapter)) title = chapterText(chapter);
+  }
+  return title;
 }
 
 void PdfReaderActivity::selectChapter() {
@@ -150,6 +360,8 @@ void PdfReaderActivity::selectViewMode() {
                progress.keepMargins = index == WHOLE_PAGE;
                progress.viewMode = index == WHOLE_PAGE ? static_cast<uint8_t>(ViewMode::FitPage) : index;
                progress.view = 0;
+               zoom = 1;
+               wholePage = false;
                discardImages();
              });
 }
@@ -165,41 +377,47 @@ void PdfReaderActivity::selectOrientation() {
 bool PdfReaderActivity::pageTurn(const bool isForward) {
   if (!pdf) return false;
   RenderLock lock(*this);
-  if (isForward) {
-    if (isAtEndOfBook()) return false;
-    if (layout.page == progress.page && progress.view + 1 < layout.views()) {
-      ++progress.view;
-    } else {
-      ++progress.page;
-      progress.view = 0;
+  if (isForward && isAtEndOfBook()) return false;
+  if (zoomed()) {
+    if (layout.page == progress.page) {
+      const float height = layout.height * zoomOf(layout);
+      const float last = std::max(0.0f, 1 - pageArea().height / height);
+      const float step = (pageArea().height - VIEW_OVERLAP) / height;
+      if (isForward ? viewTop < last - VIEW_EDGE : viewTop > VIEW_EDGE) {
+        viewTop = std::clamp(isForward ? viewTop + step : viewTop - step, 0.0f, last);
+        return true;
+      }
     }
+  } else if (isForward ? layout.page == progress.page && progress.view + 1 < layout.views() : progress.view > 0) {
+    progress.view += isForward ? 1 : -1;
     return true;
   }
-  if (progress.view > 0) {
-    --progress.view;
-  } else if (progress.page > 0) {
-    --progress.page;
-    progress.view = LAST_VIEW;
-  } else {
-    return false;
-  }
+  if (!isForward && progress.page == 0) return false;
+  moveTo(isForward ? progress.page + 1 : progress.page - 1, !isForward);
   return true;
 }
 
+// To the next or previous chapter, or by a number of pages when the book has no chapters.
 bool PdfReaderActivity::skipPages(const int amount) {
   if (!pdf) return false;
   RenderLock lock(*this);
-  const int64_t target = std::clamp<int64_t>(int64_t{progress.page} + amount, 0, pdf->getPageCount());
-  if (target == progress.page) return false;
-  progress.page = target;
-  progress.view = 0;
+  const bool inside = zoomed() ? viewTop > VIEW_EDGE : progress.view > 0;  // not at the top of the page
+  int64_t target = int64_t{progress.page} + amount;
+  const auto& chapters = pdf->getChapters();
+  if (!chapters.empty()) {
+    target = amount > 0 ? pdf->getPageCount() : 0;
+    for (const auto& chapter : chapters) {
+      if (amount > 0 && chapter.page > progress.page) target = std::min<int64_t>(target, chapter.page);
+      if (amount < 0 && chapter.page < progress.page + inside) target = std::max<int64_t>(target, chapter.page);
+    }
+  }
+  target = std::clamp<int64_t>(target, 0, pdf->getPageCount());
+  if (target == progress.page && !(amount < 0 && inside)) return false;
+  moveTo(target);
   return true;
 }
 
-void PdfReaderActivity::onReturnFromEndOfBook() {
-  progress.page = pdf->getPageCount() - 1;
-  progress.view = LAST_VIEW;
-}
+void PdfReaderActivity::onReturnFromEndOfBook() { moveTo(pdf->getPageCount() - 1, true); }
 
 Rect PdfReaderActivity::pageArea() const {
   int top, right, bottom, left;
@@ -243,22 +461,51 @@ bool PdfReaderActivity::layOut(const uint32_t page, Layout& out) {
   out.height = std::max(1, static_cast<int>(info.contentHeight * out.scale));
   const int step = std::max(1, screen.height - VIEW_OVERLAP);
   out.rows = out.height <= screen.height ? 1 : (out.height - VIEW_OVERLAP + step - 1) / step;
+  out.links = info.hasLinks;
   out.page = page;
   return true;
 }
 
-Rect PdfReaderActivity::viewArea(const Layout& layout, const Rect& screen, const int view) {
+float PdfReaderActivity::zoomOf(const Layout& layout) const {
+  if (!wholePage) return zoom;
+  const Rect screen = pageArea();
+  return std::min({1.0f, float(screen.width) / layout.width, float(screen.height) / layout.height});
+}
+
+PdfReaderActivity::Layout PdfReaderActivity::scaled(Layout layout) const {
+  if (!zoomed()) return layout;
+  const float factor = zoomOf(layout);
+  layout.scale *= factor;
+  layout.left = static_cast<int>(layout.left * factor);
+  layout.top = static_cast<int>(layout.top * factor);
+  layout.width = std::max(1, static_cast<int>(layout.width * factor));
+  layout.height = std::max(1, static_cast<int>(layout.height * factor));
+  return layout;
+}
+
+int PdfReaderActivity::viewAt(const Layout& layout, const float left, const float top) {
+  const int row = std::min(static_cast<int>(top * layout.rows), layout.rows - 1);
+  const int column = std::min(static_cast<int>(left * layout.columns), layout.columns - 1);
+  return column * layout.rows + row;
+}
+
+Rect PdfReaderActivity::viewArea(const Layout& layout, const Rect& screen, const int view, const float top) const {
   const int column = view / layout.rows;
   const int row = view % layout.rows;
   const int spareWidth = std::max(0, layout.width - screen.width);
   const int spareHeight = std::max(0, layout.height - screen.height);
+  if (zoomed()) {
+    return Rect{layout.left + std::clamp(static_cast<int>(lroundf(viewLeft * layout.width)), 0, spareWidth),
+                layout.top + std::clamp(static_cast<int>(lroundf(top * layout.height)), 0, spareHeight),
+                std::min(layout.width, screen.width), std::min(layout.height, screen.height)};
+  }
   return Rect{layout.left + (layout.columns > 1 ? spareWidth * column / (layout.columns - 1) : 0),
               layout.top + (layout.rows > 1 ? spareHeight * row / (layout.rows - 1) : 0),
               std::min(layout.width, screen.width), std::min(layout.height, screen.height)};
 }
 
 bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, PageImage& image) {
-  if (image.page == layout.page && view.x >= image.area.x && view.y >= image.area.y &&
+  if (image.page == layout.page && image.scale == layout.scale && view.x >= image.area.x && view.y >= image.area.y &&
       view.x + view.width <= image.area.x + image.area.width &&
       view.y + view.height <= image.area.y + image.area.height) {
     return true;
@@ -298,6 +545,7 @@ bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, Pag
     mono.nextRow();
   }
   image.page = layout.page;
+  image.scale = layout.scale;
   image.area = area;
   LOG_DBG(TAG, "Page %lu: %dx%d rendered in %lu ms, dithered in %lu ms", static_cast<unsigned long>(layout.page + 1),
           area.width, area.height, static_cast<unsigned long>(rendered - start),
@@ -306,9 +554,13 @@ bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, Pag
 }
 
 void PdfReaderActivity::prepareNextPage() {
-  if (progress.view + 1 < layout.views() || progress.page + 1 >= pdf->getPageCount()) return;
+  const bool more = zoomed() ? viewTop + pageArea().height / (layout.height * zoomOf(layout)) < 1 - VIEW_EDGE
+                             : progress.view + 1 < layout.views();
+  if (more || progress.page + 1 >= pdf->getPageCount()) return;
   if (HalMemory::getPsramHeap().freeBytes < PSRAM_RESERVE + MAX_IMAGE_BYTES) return;
-  if (layOut(progress.page + 1, nextLayout)) prepareImage(nextLayout, viewArea(nextLayout, pageArea(), 0), next);
+  if (!layOut(progress.page + 1, nextLayout)) return;
+  const Layout drawn = scaled(nextLayout);
+  prepareImage(drawn, viewArea(drawn, pageArea(), 0, 0), next);
 }
 
 void PdfReaderActivity::drawLevels(const PageImage& image, const Rect& view, const Rect& screen,
@@ -335,14 +587,15 @@ void PdfReaderActivity::drawStatusBar() const {
   const auto titleMode = SETTINGS.statusBarSpec().titleMode;
   std::string title = titleMode == CrossPointSettings::STATUS_BAR_TITLE::HIDE_TITLE ? "" : pdf->getTitle();
   if (titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
-    for (const auto& chapter : pdf->getChapters()) {
-      const size_t start = chapter.title.find_first_not_of(' ');  // titles are indented by level
-      if (chapter.page <= progress.page && start != std::string::npos) title = chapter.title.substr(start);
-    }
+    std::string chapter = chapterTitle(progress.page);
+    if (!chapter.empty()) title = std::move(chapter);
   }
   const int page = static_cast<int>(progress.page) + 1;
   const int count = static_cast<int>(pdf->getPageCount());
-  GUI.drawStatusBar(renderer, page * 100.0f / count, page, count, title);
+  const bool bookmarked = std::any_of(bookmarks.begin(), bookmarks.end(), [this](const BookmarkEntry& bookmark) {
+    return bookmark.visibleTextOffset == progress.page;
+  });
+  GUI.drawStatusBar(renderer, page * 100.0f / count, page, count, title, 0, 0, true, bookmarked);
 }
 
 void PdfReaderActivity::display(const PageImage& image, const Rect& view, const Rect& screen) {
@@ -411,8 +664,20 @@ void PdfReaderActivity::renderBook() {
   Rect view;
   if (ready) {
     progress.view = std::min<int>(progress.view, layout.views() - 1);
-    view = viewArea(layout, screen, progress.view);
-    ready = prepareImage(layout, view, shown);
+    const Layout drawn = scaled(layout);
+    view = viewArea(drawn, screen, progress.view, viewTop);
+    viewLeft = float(view.x - drawn.left) / drawn.width;
+    viewTop = float(view.y - drawn.top) / drawn.height;
+    if (zoomed()) {
+      // The column in the middle of the screen, or the first one when all are visible.
+      const float middle = drawn.width > view.width ? viewLeft + view.width / 2.0f / drawn.width : 0;
+      progress.view = viewAt(layout, middle, viewTop);
+    }
+    ready = prepareImage(drawn, view, shown);
+    if (!ready && next.levels) {
+      next.reset();  // the memory was needed here
+      ready = prepareImage(drawn, view, shown);
+    }
   } else {
     progress.view = 0;
   }
@@ -424,6 +689,9 @@ void PdfReaderActivity::renderBook() {
                               EpdFontFamily::BOLD);
     drawStatusBar();
     renderer.displayBuffer();
+  }
+  if (bookmarkMessage) {
+    GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
   }
   markPageRendered();
   saveProgress();

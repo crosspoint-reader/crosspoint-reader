@@ -109,8 +109,6 @@ class MappedInputManager {
   // the long-press opened. The SDK owns that latch and self-clears it once the
   // contact ends.
   bool wasScreenLongPress(int& x, int& y) const;
-  // Two-finger pinch on release (multi-touch boards): scale < 1 in, > 1 out.
-  bool wasPinch(float& scale) const { return gpio.wasPinch(scale); }
   bool isScreenTouchHeld(int& x, int& y) const;
   // Raw release edge, also true when the contact ended in a swipe or drag-off
   // (which wasScreenTapped never reports). InputSnapshot builders forward it
@@ -138,6 +136,9 @@ class MappedInputManager {
   RowTouch colTouch(int& col, int left, int colStep, int colCount, int yStart, int yEnd, int colWidth = 0) const;
 
   SwipeDir wasSwipe(int* startX = nullptr, int* startY = nullptr) const;
+  // Two-finger pinch or spread around a point of the screen, reported on release (multi-touch boards).
+  // Scale is above 1 when the fingers moved apart.
+  bool wasPinch(float& scale, int* centerX = nullptr, int* centerY = nullptr) const;
   // Back = left-to-right swipe anchored at the left edge. Public so swipe-mode
   // page turns (reader) can exclude it from a plain SwipeDir::Right.
   bool wasBackGesture() const;

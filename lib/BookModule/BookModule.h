@@ -39,6 +39,8 @@ class BookModule {
   Error pageCount(uint32_t& count);
   Error pageInfo(uint32_t page, CpmPageInfo& info);
   Error renderPage(const CpmPageRequest& request);
+  // Page that a link leads to. The point is in page points from the top left corner. False when there is no link.
+  Error findLink(uint32_t page, float x, float y, uint32_t& target, bool& found);
 
  private:
   explicit BookModule(std::string cachePath);

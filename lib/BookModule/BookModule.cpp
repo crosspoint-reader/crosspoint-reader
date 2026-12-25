@@ -23,7 +23,6 @@ namespace {
 constexpr const char* TAG = "MOD";
 constexpr const char* MODULE_DIRS[] = {"/modules/", "/.crosspoint/modules/"};
 constexpr const char* INDEX_FILE = "/module.idx";
-constexpr size_t CACHE_LINE = 64;
 constexpr uint32_t WORKER_STACK_BYTES = 96 * 1024;  // PSRAM, only during a call
 constexpr size_t PSRAM_RESERVE = 256 * 1024;        // never given to a module
 #if configNUM_CORES > 1
@@ -32,8 +31,17 @@ constexpr BaseType_t WORKER_CORE = 1;  // the watchdog checks only the idle task
 constexpr BaseType_t WORKER_CORE = 0;
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32S3
+constexpr uint16_t ARCH = CPM_ARCH_ESP32S3;
 // The same PSRAM page appears at a fixed distance on the instruction bus.
 constexpr uint32_t INSTRUCTION_BUS_OFFSET = SOC_IROM_LOW - SOC_DROM_LOW;
+#elif CONFIG_IDF_TARGET_ESP32S31
+constexpr uint16_t ARCH = CPM_ARCH_ESP32S31;
+constexpr uint32_t INSTRUCTION_BUS_OFFSET = 0;
+#if CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT
+#error "This option forbids code in PSRAM that is also written as data"
+#endif
+#endif
 
 BookModule::Error toError(const CpmStatus status) {
   switch (status) {
@@ -71,7 +79,7 @@ int32_t readAt(void* ctx, const uint32_t offset, void* out, const uint32_t bytes
 
 bool headerIsUsable(const CpmFileHeader& header, const uint32_t fileBytes) {
   const uint64_t expected = sizeof(header) + uint64_t{header.imageBytes} + uint64_t{header.relocCount} * 4;
-  return header.magic == CPM_FILE_MAGIC && header.abiVersion == CPM_ABI_VERSION && header.arch == CPM_ARCH_ESP32S3 &&
+  return header.magic == CPM_FILE_MAGIC && header.abiVersion == CPM_ABI_VERSION && header.arch == ARCH &&
          expected == fileBytes && header.imageBytes % 4 == 0 && header.imageBytes <= header.memoryBytes &&
          header.memoryBytes <= CPM_MAX_MEMORY_BYTES && header.entryOffset < header.imageBytes &&
          memchr(header.name, 0, sizeof(header.name)) && memchr(header.version, 0, sizeof(header.version));
@@ -162,9 +170,11 @@ BookModule::Error BookModule::loadImage(const std::string& modulePath) {
   }
 
   // Whole cache lines, so the sync below never touches a neighbor's data.
+  constexpr size_t CACHE_LINE = 64;
+  static_assert(CPM_IMAGE_ALIGNMENT % CACHE_LINE == 0);
   const size_t bytes = (size_t{header.memoryBytes} + CACHE_LINE - 1) & ~(CACHE_LINE - 1);
   const size_t relocBytes = size_t{header.relocCount} * sizeof(uint32_t);
-  image = heap_caps_aligned_alloc(CACHE_LINE, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  image = heap_caps_aligned_alloc(CPM_IMAGE_ALIGNMENT, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   const auto relocations = HalMemory::allocatePsram(relocBytes + 1);
   if (!image || !relocations) {
     LOG_ERR(TAG, "OOM: module image, %u bytes", static_cast<unsigned>(bytes + relocBytes));
@@ -185,10 +195,14 @@ BookModule::Error BookModule::loadImage(const std::string& modulePath) {
   memset(base + header.imageBytes, 0, bytes - header.imageBytes);
 
   const uint32_t delta = reinterpret_cast<uint32_t>(base) - header.linkBase;
+  if (delta % CPM_IMAGE_ALIGNMENT) return Error::Incompatible;
   const auto* offsets = reinterpret_cast<const uint32_t*>(relocations.get());
   for (uint32_t i = 0; i < header.relocCount; i++) {
-    if (offsets[i] % 4 != 0 || offsets[i] >= header.imageBytes) return Error::Incompatible;
-    *reinterpret_cast<uint32_t*>(base + offsets[i]) += delta;
+    if (offsets[i] > header.imageBytes - sizeof(uint32_t)) return Error::Incompatible;
+    uint32_t word;
+    memcpy(&word, base + offsets[i], sizeof(word));
+    word += delta;
+    memcpy(base + offsets[i], &word, sizeof(word));
   }
 
   // Code was written as data: push it to PSRAM, then drop what the instruction cache holds for that range.
@@ -313,6 +327,24 @@ BookModule::Error BookModule::pageInfo(const uint32_t page, CpmPageInfo& info) {
       [](BookModule& self, void* raw) {
         const auto& args = *static_cast<Args*>(raw);
         return self.module->pageInfo(args.page, &args.info);
+      },
+      &args);
+}
+
+BookModule::Error BookModule::findLink(const uint32_t page, const float x, const float y, uint32_t& target,
+                                       bool& found) {
+  struct Args {
+    uint32_t page;
+    float x, y;
+    uint32_t& target;
+    bool& found;
+  } args{page, x, y, target, found};
+  return run(
+      [](BookModule& self, void* raw) {
+        const auto& args = *static_cast<Args*>(raw);
+        const CpmStatus status = self.module->findLink(args.page, args.x, args.y, &args.target);
+        args.found = status == CPM_OK;
+        return status == CPM_NOT_FOUND || status == CPM_UNSUPPORTED ? CPM_OK : status;
       },
       &args);
 }

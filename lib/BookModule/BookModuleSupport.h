@@ -4,9 +4,10 @@
 #include <sdkconfig.h>
 #endif
 
-// Loadable format modules need PSRAM that is also visible on the instruction bus.
+// Loadable format modules need PSRAM that can also hold code.
 // Everywhere else the code and the extra file types are left out of the build.
-#if defined(BOARD_HAS_PSRAM) && defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(SIMULATOR)
+#if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR) && \
+    (defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S31))
 #define CROSSPOINT_BOOK_MODULES 1
 #else
 #define CROSSPOINT_BOOK_MODULES 0

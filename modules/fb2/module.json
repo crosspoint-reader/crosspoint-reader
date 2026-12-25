@@ -1,7 +1,0 @@
-{
-  "name": "fb2",
-  "version": "1",
-  "sources": ["Fb2.cpp", "Fb2Index.cpp"],
-  "deps": { "expat": { "path": "lib/expat", "sources": ["xmlparse.c", "xmlrole.c", "xmltok.c"], "include": ["."] } },
-  "defines": ["XML_DTD=1", "XML_GE=1", "XML_CONTEXT_BYTES=0", "XML_POOR_ENTROPY=1"]
-}

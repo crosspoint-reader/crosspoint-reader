@@ -45,6 +45,8 @@ class Pdf {
 
   BookModule::Error pageInfo(uint32_t page, CpmPageInfo& info);
   BookModule::Error renderPage(const CpmPageRequest& request);
+  // Page that a link at this point of a page leads to, in points from the top left corner.
+  bool findLink(uint32_t page, float x, float y, uint32_t& target);
 
   static bool loadProgress(const std::string& cachePath, Progress& progress);
 

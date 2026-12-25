@@ -1,6 +1,0 @@
-{
-  "name": "mobi",
-  "version": "1",
-  "sources": ["Mobi.cpp", "MobiFile.cpp", "MobiIndex.cpp", "Html.cpp"],
-  "deps": { "htmlEntities": { "path": "lib/Epub/Epub", "sources": ["htmlEntities.cpp"], "include": ["."] } }
-}

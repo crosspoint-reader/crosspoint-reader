@@ -510,7 +510,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   } else {
     newCachePath = getBookCachePath(newPath);
   }
-  const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
+  const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath) || FsHelpers::hasPdfExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
   bool cacheMoved = false;

@@ -434,6 +434,18 @@ MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int* startX, int* star
   }
 }
 
+bool MappedInputManager::wasPinch(float& scale, int* centerX, int* centerY) const {
+  float nx = 0.0f;
+  float ny = 0.0f;
+  if (!gpio.wasPinch(scale, nx, ny)) return false;
+  int x = 0;
+  int y = 0;
+  renderer.tapToLogical(nx, ny, x, y);
+  if (centerX) *centerX = x;
+  if (centerY) *centerY = y;
+  return true;
+}
+
 // Edge classification (which swipe counts as an edge gesture) lives in the
 // SDK; only the MEANING of each edge — back, menu, home, light panel, and the
 // home-key remap — is decided here.

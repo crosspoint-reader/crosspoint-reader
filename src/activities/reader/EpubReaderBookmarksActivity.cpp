@@ -29,10 +29,6 @@ EpubReaderBookmarksActivity::EpubReaderBookmarksActivity(GfxRenderer& renderer, 
 void EpubReaderBookmarksActivity::onEnter() {
   UiListActivity::onEnter();
 
-  if (!epub) {
-    return;
-  }
-
   BookmarkFile::load(epubPath, bookmarks);  // clears `bookmarks` first; a missing file leaves it empty
   LOG_DBG("EPB", "Loaded %d bookmarks for book: %s", static_cast<int>(bookmarks.size()), epubPath.c_str());
   rebuildBookmarkRowItems();
@@ -45,20 +41,18 @@ void EpubReaderBookmarksActivity::onEnter() {
 void EpubReaderBookmarksActivity::rebuildBookmarkRowItems() {
   bookmarkSubtitles.clear();
   bookmarkRowItems.clear();
-  if (!epub) {
-    return;
-  }
   bookmarkSubtitles.reserve(bookmarks.size());
   bookmarkRowItems.reserve(bookmarks.size());
   for (const auto& bookmark : bookmarks) {
-    const auto tocIndex = epub->getTocIndexForSpineIndex(bookmark.computedSpineIndex);
-    const auto tocTitle = (tocIndex >= 0) ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
-    std::string subtitle = std::to_string((int)(std::clamp(bookmark.percentage, 0.0f, 1.0f) * 100.0f + 0.5f)) + "% - ";
+    std::string subtitle = std::to_string((int)(std::clamp(bookmark.percentage, 0.0f, 1.0f) * 100.0f + 0.5f)) + "%";
     if (bookmark.computedChapterPageCount > 0) {
-      subtitle += std::to_string(bookmark.computedChapterProgress + 1) + "/" +
-                  std::to_string(bookmark.computedChapterPageCount) + " - ";
+      subtitle += " - " + std::to_string(bookmark.computedChapterProgress + 1) + "/" +
+                  std::to_string(bookmark.computedChapterPageCount);
     }
-    subtitle += tocTitle;
+    if (epub) {
+      const auto tocIndex = epub->getTocIndexForSpineIndex(bookmark.computedSpineIndex);
+      subtitle += " - " + (tocIndex >= 0 ? epub->getTocItem(tocIndex).title : std::string(tr(STR_UNNAMED)));
+    }
     bookmarkSubtitles.push_back(std::move(subtitle));
 
     fui::ListItem item;
@@ -84,7 +78,8 @@ void EpubReaderBookmarksActivity::openSelectedBookmark() {
   // The offset is spine-relative, so carry its spine even when the legacy page hints below
   // are stale. The reader validates the index.
   result.spineIndex = bookmark.computedSpineIndex;
-  if (bookmark.computedChapterPageCount > 0 && bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
+  if (epub && bookmark.computedChapterPageCount > 0 &&
+      bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
       bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
     result.page = bookmark.computedChapterProgress;
     result.totalPages = bookmark.computedChapterPageCount;

@@ -358,11 +358,9 @@ bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEn
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 
-bool HalGPIO::wasPinch(float& scale) const {
-  float nx = 0.0f;
-  float ny = 0.0f;
+bool HalGPIO::wasPinch(float& scale, float& nxCenter, float& nyCenter) const {
   unsigned long durationMs = 0;
-  return inputMgr.wasMultiTouchPinch(scale, nx, ny, durationMs);
+  return inputMgr.wasMultiTouchPinch(scale, nxCenter, nyCenter, durationMs);
 }
 
 bool HalGPIO::wasTouchActivity() const {

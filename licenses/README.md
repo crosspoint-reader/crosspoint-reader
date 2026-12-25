@@ -69,8 +69,7 @@ Their compatibility with the combined GPL firmware remains an open question.
 The source requirements for some platform binary libraries also remain open.
 Keep these questions separate from the notice changes.
 
-The book-format modules are separate files on the SD card. Their notices are in `modules.txt`.
-Publish that file, `Apache-2.0.txt`, `borrowed-code.txt`, `platform.txt` and `modules/pdf/fonts/OFL.txt` with the modules.
+The book-format modules are separate files on the SD card. They have their own repository, with their own notices.
 
 ## Release files
 

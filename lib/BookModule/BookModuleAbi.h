@@ -12,12 +12,15 @@ extern "C" {
 #endif
 
 #define CPM_FILE_MAGIC 0x464D5043u  // "CPMF"
-#define CPM_ABI_VERSION 1u
+#define CPM_ABI_VERSION 2u
 #define CPM_ARCH_ESP32S3 1u
+#define CPM_ARCH_ESP32S31 2u
+#define CPM_IMAGE_ALIGNMENT 4096u      // RISC-V code splits an address into its upper 20 and its lower 12 bits
 #define CPM_MAX_MEMORY_BYTES 3145728u  // of a loaded module, without its allocations
 
 // Start of a .cpm file. The image follows, then relocCount image offsets (uint32_t).
-// Each offset names a word that holds a link-time address; the loader adds the load delta to it.
+// Each offset names a word that holds a link-time address, or an instruction with the upper bits of one, which
+// need not be aligned to 4 bytes. The loader adds the load delta, a multiple of CPM_IMAGE_ALIGNMENT, to it.
 typedef struct CpmFileHeader {
   uint32_t magic;
   uint16_t abiVersion;
@@ -90,6 +93,7 @@ typedef struct CpmPageInfo {
   float height;
   // Bounds of the visible marks, for cropping blank margins.
   float contentX, contentY, contentWidth, contentHeight;
+  uint32_t hasLinks;  // 1 when findLink() can find something
 } CpmPageInfo;
 
 // Renders the page area starting at (x, y), in pixels of the scaled page, into an 8-bit gray buffer.
@@ -110,6 +114,8 @@ typedef struct CpmModule {
   CpmStatus (*pageCount)(uint32_t* count);
   CpmStatus (*pageInfo)(uint32_t page, CpmPageInfo* info);
   CpmStatus (*renderPage)(const CpmPageRequest* request);
+  // Page that a link at this point leads to, in points from the top left corner. CPM_NOT_FOUND without such a link.
+  CpmStatus (*findLink)(uint32_t page, float x, float y, uint32_t* target);
   void (*shutdown)(void);  // releases every allocation; needs little stack
 } CpmModule;
 

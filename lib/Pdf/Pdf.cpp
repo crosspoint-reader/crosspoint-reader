@@ -94,6 +94,12 @@ BookModule::Error Pdf::renderPage(const CpmPageRequest& request) {
   return callModule([&] { return module->renderPage(request); });
 }
 
+bool Pdf::findLink(const uint32_t page, const float x, const float y, uint32_t& target) {
+  bool found = false;
+  const auto error = callModule([&] { return module->findLink(page, x, y, target, found); });
+  return error == BookModule::Error::None && found && target < pageCount;
+}
+
 bool Pdf::loadProgress(const std::string& cachePath, Progress& progress) {
   HalFile file;
   const std::string progressPath = cachePath + "/progress.bin";
