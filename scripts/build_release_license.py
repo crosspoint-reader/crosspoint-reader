@@ -116,6 +116,10 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         "LICENSE", "NOTICE", "libs/assets/Icons/lucide/LICENSE",
         "libs/font/FreeInkFont/third_party/freetype/LICENSE.TXT",
         "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
+        "libs/display/squid/LICENSE",
+        "libs/display/squid/third_party/metalio_waveforms/LICENSE.metalio",
+        "libs/display/squid/third_party/metalio_waveforms/src/LICENSE.gray8",
+        "libs/display/squid/third_party/epdiy_types/LICENSE.epdiy",
     ):
         text += section(f"FreeInk SDK/{filename}", (sdk / filename).read_text())
     text += section(

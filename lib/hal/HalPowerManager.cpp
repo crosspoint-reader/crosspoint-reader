@@ -38,7 +38,7 @@ void HalPowerManager::begin() {
   // no-op on boards without a configurable charger.
   if (BatteryMonitor::configureCharger()) LOG_INF("PWR", "Charger configured");
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // EPDiy's two line producers keep the S31 LCD stream fed only at 320 MHz.
+  // Full speed: the display driver renders frames while the panel is scanned.
   // Rendering holds a Lock, so every draw runs at normalFreq.
   setCpuFrequencyMhz(320);
 #endif

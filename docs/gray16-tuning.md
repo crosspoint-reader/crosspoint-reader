@@ -10,10 +10,17 @@ compiled only for that board, and the numbers in `kGrayUiLevels`
 (`lib/GfxRenderer/GfxRendererGray16.cpp`) are that panel's. Another panel needs its
 own driver support in the SDK and its own session.
 
+**The table and the serial commands work only with the SDK's EPDiy driver.** The
+E-Ink4-Plus build uses SQUID, which draws the 16 levels with the panel's own
+table and refuses the commands ("this panel has no level tuning"). To tune, build
+with `-DFREEINK_USE_SQUID=0` and the `lib_deps` that
+`freeink-sdk/docs/metalio-eink4-plus-support.md` gives for EPDiy.
+
 ## Where 16 levels are used
 
 - **UI screens** use two edge grays by default (text, icon and corner edges),
-  drawn with `kGrayUiLevels`. Flat fills and cover thumbnails use dithering.
+  drawn with `kGrayUiLevels` where the driver supports it. Flat fills and cover
+  thumbnails use dithering.
 - **The sleep cover** is shown in all 16 levels
   (`GfxRenderer::displayGray16Bitmap`). It is a still, so it is drawn in one
   clean frame of the panel's own table, which has the smoothest levels. It needs
@@ -132,8 +139,8 @@ Finish on the real UI: load the table with `SET` and `ON`, change screens a few
 times, and look for what a photo cannot show: leftovers of the previous screen,
 and how the change itself looks.
 
-When the numbers are right, copy them into `kGrayUiLevels`. That table is what a
-normal build uses; the serial commands only change the copy in memory.
+When the numbers are right, copy them into `kGrayUiLevels`. That table is what an
+EPDiy build uses; the serial commands only change the copy in memory.
 
 ## Asking an agent to do it
 
