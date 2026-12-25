@@ -35,23 +35,49 @@ TEST(SerialCommand, TerminalLineEndingsAndPaddingAreIgnored) {
   EXPECT_EQ(split("PING\r").name, "PING");
   EXPECT_EQ(split("  STATE  \r\n").name, "STATE");
   EXPECT_EQ(split("  STATE  \r\n").arg, "");
-  EXPECT_EQ(split("CLICK   CONFIRM\r").arg, "CONFIRM");
+  EXPECT_EQ(split("TURN   NEXT\r").arg, "NEXT");
 }
 
-TEST(SerialCommand, ClickNamesEachRemoteButton) {
-  RemoteButton button = RemoteButton::None;
-  EXPECT_TRUE(parseClick("CONFIRM", button));
-  EXPECT_EQ(button, RemoteButton::Confirm);
-  EXPECT_TRUE(parseClick("BACK", button));
-  EXPECT_EQ(button, RemoteButton::Back);
-  EXPECT_TRUE(parseClick("NEXT", button));
-  EXPECT_EQ(button, RemoteButton::Next);
-  EXPECT_TRUE(parseClick("PREV", button));
-  EXPECT_EQ(button, RemoteButton::Previous);
+TEST(SerialCommand, APressIsShortUnlessItSaysOtherwise) {
+  std::string_view key;
+  uint8_t times = 0;
+  uint16_t holdMs = 0;
+  EXPECT_TRUE(parsePress("CONFIRM", key, times, holdMs));
+  EXPECT_EQ(key, "CONFIRM");
+  EXPECT_EQ(times, 1);
+  EXPECT_EQ(holdMs, ButtonPressQueue::SHORT_HOLD_MS);
 
-  EXPECT_FALSE(parseClick("", button));
-  EXPECT_FALSE(parseClick("confirm", button));
-  EXPECT_FALSE(parseClick("UP", button));
+  EXPECT_TRUE(parsePress("BACK:LONG", key, times, holdMs));
+  EXPECT_EQ(key, "BACK");
+  EXPECT_EQ(times, 1);
+  EXPECT_EQ(holdMs, ButtonPressQueue::LONG_HOLD_MS);
+
+  EXPECT_TRUE(parsePress("POWER:DOUBLE", key, times, holdMs));
+  EXPECT_EQ(times, 2);
+  EXPECT_EQ(holdMs, ButtonPressQueue::SHORT_HOLD_MS);
+
+  EXPECT_TRUE(parsePress("UP:350", key, times, holdMs));
+  EXPECT_EQ(times, 1);
+  EXPECT_EQ(holdMs, 350);
+}
+
+TEST(SerialCommand, AMalformedPressIsRefused) {
+  std::string_view key;
+  uint8_t times = 0;
+  uint16_t holdMs = 0;
+  for (const char* arg : {"", ":LONG", "UP:", "UP:long", "UP:0", "UP:-5", "UP:10001", "UP:350 ms", "UP:LONG:350"}) {
+    EXPECT_FALSE(parsePress(arg, key, times, holdMs)) << arg;
+  }
+}
+
+TEST(SerialCommand, MillisecondsStayInRange) {
+  uint32_t ms = 7;
+  EXPECT_FALSE(parseMilliseconds("", 600000, ms));
+  EXPECT_FALSE(parseMilliseconds("600001", 600000, ms));
+  EXPECT_FALSE(parseMilliseconds("4294967297", 600000, ms));  // 1 if it wrapped
+  EXPECT_EQ(ms, 7u) << "a refused argument leaves the default";
+  EXPECT_TRUE(parseMilliseconds("600000", 600000, ms));
+  EXPECT_EQ(ms, 600000u);
 }
 
 TEST(SerialCommand, TurnTakesADirectionAndOptionalChapter) {

@@ -1,5 +1,7 @@
 add_executable(SerialCommandTest
   SerialCommandTest.cpp
+  ButtonPressQueueTest.cpp
+  IdleGateTest.cpp
 )
 
 target_include_directories(SerialCommandTest PRIVATE

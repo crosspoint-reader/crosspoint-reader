@@ -11,10 +11,12 @@
 #include <HalStorage.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 
 #include "CrossPointState.h"
@@ -32,6 +34,8 @@
 #include <memory>
 
 #include "network/CrossPointWebServer.h"
+#include "util/ButtonPressQueue.h"
+#include "util/IdleGate.h"
 #include "util/TaskWatchdog.h"
 #endif
 
@@ -56,7 +60,8 @@ void sendScreenshot() {
   RenderLock lock;
   const uint32_t bufferSize = display.getBufferSize();
   const uint8_t* frame = display.getFrameBuffer();
-  logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
+  logSerial.printf("SCREENSHOT_START:%u:%u:%u\n", static_cast<unsigned>(bufferSize),
+                   static_cast<unsigned>(display.getDisplayWidth()), static_cast<unsigned>(display.getDisplayHeight()));
   // write() can take only part of the frame when the USB TX buffer is full, so
   // keep sending the rest; give up only after a second without progress.
   constexpr unsigned long STALL_LIMIT_MS = 1000;
@@ -136,6 +141,84 @@ bool parseSerialNumber(const char* start, const char* end, long& value) {
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
 
+// BTN's presses, played out at the input sampler's pace.
+ButtonPressQueue presses;
+IdleGate idleGate;
+constexpr uint32_t IDLE_DEFAULT_TIMEOUT_MS = 10000;
+constexpr uint32_t IDLE_MAX_TIMEOUT_MS = 600000;
+
+// Called for every input sample (HalGPIO::setSyntheticButtons).
+uint8_t heldButtons() {
+  if (presses.idle()) return 0;
+  uint8_t committed = 0;
+  for (uint8_t i = HalGPIO::BTN_BACK; i <= HalGPIO::BTN_POWER; ++i) {
+    if (gpio.isPressed(i)) committed |= static_cast<uint8_t>(1u << i);
+  }
+  return presses.step(millis(), committed);
+}
+
+// For a command whose effect comes through the input path: IDLE then waits until it is handled.
+void followInput() { idleGate.noteEffect(presses.takenPresses()); }
+
+void pressButton(const SerialCommand& cmd, const Context&) {
+  static constexpr struct {
+    std::string_view name;
+    uint8_t index;
+  } KEYS[] = {{"BACK", HalGPIO::BTN_BACK},   {"CONFIRM", HalGPIO::BTN_CONFIRM}, {"LEFT", HalGPIO::BTN_LEFT},
+              {"RIGHT", HalGPIO::BTN_RIGHT}, {"UP", HalGPIO::BTN_UP},           {"DOWN", HalGPIO::BTN_DOWN},
+              {"POWER", HalGPIO::BTN_POWER}};
+  std::string_view name;
+  uint8_t times = 0;
+  uint16_t holdMs = 0;
+  if (!serial_command::parsePress(cmd.arg, name, times, holdMs)) return replyErr(cmd.name, BAD_ARGUMENT);
+  const auto* key = std::find_if(std::begin(KEYS), std::end(KEYS), [&](const auto& k) { return k.name == name; });
+  if (key == std::end(KEYS)) return replyErr(cmd.name, BAD_ARGUMENT);
+  if (!gpio.setSyntheticButtons(heldButtons)) return replyErr(cmd.name, "not supported on this board");
+  if (presses.freeSlots() < times) return replyErr(cmd.name, "busy");
+  for (uint8_t i = 0; i < times; ++i) presses.push(key->index, holdMs);
+  followInput();
+  replyOk(cmd.name);
+}
+
+void waitIdle(const SerialCommand& cmd, const Context&) {
+  uint32_t timeout = IDLE_DEFAULT_TIMEOUT_MS;
+  if (!cmd.arg.empty() && !serial_command::parseMilliseconds(cmd.arg, IDLE_MAX_TIMEOUT_MS, timeout)) {
+    return replyErr(cmd.name, BAD_ARGUMENT);
+  }
+  // One wait at a time, so that each IDLE gets its own answer.
+  if (!idleGate.begin(millis(), timeout)) replyErr(cmd.name, "busy");
+}
+
+// Answers a waiting IDLE. The screen has handled the input of the pass before by now.
+void finishIdle(const MappedInputManager& mappedInput) {
+  if (!idleGate.active()) return;
+  IdleGate::Sample sample;
+  sample.nowMs = millis();
+  sample.busy = activityManager.hasPendingTransition() ? "transition"
+                : activityManager.isRenderBusy()       ? "render"
+                                                       : nullptr;
+  sample.effectHandled = presses.idle() && !mappedInput.hasRemoteClick() && !gpio.injectedTapPending();
+  sample.renderPasses = activityManager.renderPassCount();
+  sample.droppedPresses = presses.droppedPresses();
+  sample.takenPresses = presses.takenPresses();
+  char detail[32];
+  switch (idleGate.step(sample)) {
+    case IdleGate::Verdict::Waiting:
+      break;
+    case IdleGate::Verdict::Idle:
+      snprintf(detail, sizeof(detail), "%lu", static_cast<unsigned long>(idleGate.elapsedMs(sample.nowMs)));
+      replyOk("IDLE", detail);
+      break;
+    case IdleGate::Verdict::TimedOut:
+      snprintf(detail, sizeof(detail), "timeout %s", idleGate.reason());
+      replyErr("IDLE", detail);
+      break;
+    case IdleGate::Verdict::PressDropped:
+      replyErr("IDLE", "press dropped");
+      break;
+  }
+}
+
 // The input hooks KEY, LIGHT, TAP and WIFI have their own replies or log lines.
 
 // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
@@ -148,7 +231,9 @@ void pressKey(const SerialCommand& cmd, const Context& context) {
                               : key == "NEXT"  ? RemoteButton::Next
                               : key == "PREV"  ? RemoteButton::Previous
                                                : RemoteButton::None;
-  logSerial.print(context.mappedInput.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
+  const bool clicked = context.mappedInput.injectRemoteClick(button);
+  if (clicked) followInput();
+  logSerial.print(clicked ? "KEY_OK\n" : "KEY_ERR\n");
 }
 
 // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
@@ -197,7 +282,9 @@ void tapScreen(const SerialCommand& cmd, const Context& context) {
       default:
         break;
     }
-    logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+    const bool tapped = gpio.injectTap(nx, ny, holdMs);
+    if (tapped) followInput();
+    logSerial.print(tapped ? "TAP_OK\n" : "TAP_ERR\n");
   } else {
     logSerial.print("TAP_ERR\n");
   }
@@ -247,21 +334,44 @@ void sendPing(const SerialCommand& cmd, const Context&) {
   replyOk(cmd.name, detail);
 }
 
-void sendState(const SerialCommand& cmd, const Context&) {
+const char* orientationName(const GfxRenderer::Orientation orientation) {
+  switch (orientation) {
+    case GfxRenderer::Portrait:
+      return "portrait";
+    case GfxRenderer::LandscapeClockwise:
+      return "landscape_cw";
+    case GfxRenderer::PortraitInverted:
+      return "portrait_inverted";
+    case GfxRenderer::LandscapeCounterClockwise:
+      return "landscape_ccw";
+  }
+  return "";
+}
+
+void sendState(const SerialCommand& cmd, const Context& context) {
+  ScreenshotInfo info;
+  GfxRenderer::Orientation orientation;
+  {
+    RenderLock lock;  // the render task writes these too
+    info = activityManager.getScreenshotInfo();
+    orientation = context.renderer.getOrientation();
+  }
+  char position[56] = "";
+  int used = 0;
+  if (info.spineIndex >= 0) used = snprintf(position, sizeof(position), " spine=%d", info.spineIndex + 1);
+  if (info.readerType != ScreenshotInfo::ReaderType::None) {
+    snprintf(position + used, sizeof(position) - used, " page=%d pages=%d", info.currentPage, info.totalPages);
+  }
   const auto heap = HalMemory::getInternalHeap();
-  char detail[384];
+  char detail[512];
   // The book path goes last: it may contain spaces.
-  snprintf(detail, sizeof(detail), "activity=%s reading=%d uptime=%lu heap=%u maxblock=%u minheap=%u book=%s",
-           activityManager.foregroundName(), activityManager.isReaderActivity() ? 1 : 0, millis(),
+  snprintf(detail, sizeof(detail),
+           "activity=%s stack=%s reading=%d%s orientation=%s uptime=%lu heap=%u maxblock=%u minheap=%u book=%s",
+           activityManager.foregroundName(), activityManager.stackedNames().c_str(),
+           activityManager.isReaderActivity() ? 1 : 0, position, orientationName(orientation), millis(),
            static_cast<unsigned>(heap.freeBytes), static_cast<unsigned>(heap.largestBlockBytes),
            static_cast<unsigned>(heap.minFreeBytes), APP_STATE.openEpubPath.c_str());
   replyOk(cmd.name, detail);
-}
-
-void click(const SerialCommand& cmd, const Context&) {
-  RemoteButton button = RemoteButton::None;
-  if (!serial_command::parseClick(cmd.arg, button)) return replyErr(cmd.name, BAD_ARGUMENT);
-  return activityManager.consoleClick(button) ? replyOk(cmd.name) : replyErr(cmd.name, "busy");
 }
 
 void turnPage(const SerialCommand& cmd, const Context&) {
@@ -269,7 +379,9 @@ void turnPage(const SerialCommand& cmd, const Context&) {
   bool chapter = false;
   if (!serial_command::parseTurn(cmd.arg, forward, chapter)) return replyErr(cmd.name, BAD_ARGUMENT);
   if (!activityManager.isForegroundReader()) return replyErr(cmd.name, "no book in front");
-  return activityManager.remoteTurn(forward, chapter) ? replyOk(cmd.name) : replyErr(cmd.name, "busy or no such page");
+  if (!activityManager.remoteTurn(forward, chapter)) return replyErr(cmd.name, "busy or no such page");
+  followInput();
+  replyOk(cmd.name);
 }
 
 void openMenu(const SerialCommand& cmd, const Context&) {
@@ -329,7 +441,8 @@ constexpr Command COMMANDS[] = {
     {"PING", false, sendPing},
     {"STATE", false, sendState},
     {"SCREENSHOT", false, [](const SerialCommand&, const Context&) { sendScreenshot(); }},
-    {"CLICK", true, click},
+    {"BTN", true, pressButton},
+    {"IDLE", true, waitIdle},
     {"TURN", true, turnPage},
     {"MENU", false, openMenu},
     {"HOME", false, goHome},
@@ -389,6 +502,7 @@ bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] Mapped
 bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   finishHome();
+  finishIdle(mappedInput);
 #endif
   const bool acted = readCommand(renderer, mappedInput);
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
@@ -399,7 +513,8 @@ bool pollSerialConsole(GfxRenderer& renderer, MappedInputManager& mappedInput) {
 
 bool serialConsoleKeepsAwake() {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-  return debugWifiConnecting || (debugWebServer && debugWebServer->isRunning());
+  return !presses.idle() || idleGate.isWaiting() || debugWifiConnecting ||
+         (debugWebServer && debugWebServer->isRunning());
 #else
   return false;
 #endif

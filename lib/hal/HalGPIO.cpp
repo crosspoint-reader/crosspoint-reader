@@ -308,6 +308,16 @@ void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
 }
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+bool HalGPIO::setSyntheticButtons(uint8_t (*held)()) {
+  static bool installed = false;
+  if (!installed && InputManager::hasButtonHook()) return false;
+  InputManager::setButtonHook(held);
+  installed = true;
+  return true;
+}
+#endif
+
 bool HalGPIO::hasEdgeSideButtons() const {
   return BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3 ||
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3Uc8279 ||

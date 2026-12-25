@@ -1,18 +1,21 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
-#include "RemoteButtonInput.h"
+#include "ButtonPressQueue.h"
 
 // The grammar of the USB serial console: one line after its "CMD:" prefix is a
 // command name in capitals, then its argument, if any. Pure, so it is host-tested;
 // SerialConsole.cpp holds the command table and carries the commands out.
 //
 //   PING                          uptime, to check the link
-//   STATE                         screen in front, whether a reader is open, heap, last opened book
+//   STATE                         screens, orientation, page in the reader, heap, last opened book
 //   SCREENSHOT                    raw framebuffer (scripts/debugging_monitor.py)
-//   CLICK CONFIRM|BACK|NEXT|PREV  one click, on any screen; busy until the screen can take it
-//                                 (temporary: do not build on it, BTN with raw presses will replace it)
+//   BTN <key>[:LONG|:DOUBLE|:<ms>]  a key held down like a real one, then released: BACK, CONFIRM,
+//                                 LEFT, RIGHT, UP, DOWN or POWER; busy while four are queued
+//   IDLE [<ms>]                   answered once the input so far is handled and its frame drawn, or
+//                                 "timeout <what kept it busy>" after ms (default 10000)
 //   TURN NEXT|PREV [CHAPTER]      a page or chapter turn in the reader
 //   MENU                          the reader menu (EPUB only)
 //   HOME                          back to Home; answered once Home is shown
@@ -48,17 +51,36 @@ constexpr SerialCommand split(std::string_view line) {
 
 // The parsers below return false for a malformed argument.
 
-constexpr bool parseClick(const std::string_view arg, RemoteButton& button) {
-  if (arg == "CONFIRM")
-    button = RemoteButton::Confirm;
-  else if (arg == "BACK")
-    button = RemoteButton::Back;
-  else if (arg == "NEXT")
-    button = RemoteButton::Next;
-  else if (arg == "PREV")
-    button = RemoteButton::Previous;
-  else
-    return false;
+// A plain decimal number from 1 to max; max stays below 400 million, so nothing wraps.
+constexpr bool parseMilliseconds(const std::string_view arg, const uint32_t max, uint32_t& ms) {
+  uint32_t value = 0;
+  for (const char c : arg) {
+    if (c < '0' || c > '9') return false;
+    value = value * 10 + static_cast<uint32_t>(c - '0');
+    if (value > max) return false;
+  }
+  if (value == 0) return false;
+  ms = value;
+  return true;
+}
+
+constexpr bool parsePress(const std::string_view arg, std::string_view& key, uint8_t& times, uint16_t& holdMs) {
+  const size_t colon = arg.find(':');
+  key = arg.substr(0, colon);
+  times = 1;
+  holdMs = ButtonPressQueue::SHORT_HOLD_MS;
+  if (key.empty()) return false;
+  if (colon == std::string_view::npos) return true;
+  const std::string_view how = arg.substr(colon + 1);
+  if (how == "LONG") {
+    holdMs = ButtonPressQueue::LONG_HOLD_MS;
+  } else if (how == "DOUBLE") {
+    times = 2;
+  } else {
+    uint32_t ms = 0;
+    if (!parseMilliseconds(how, ButtonPressQueue::MAX_HOLD_MS, ms)) return false;
+    holdMs = static_cast<uint16_t>(ms);
+  }
   return true;
 }
 

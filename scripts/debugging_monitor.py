@@ -262,6 +262,7 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
 
     expecting_screenshot = False
     screenshot_size = 0
+    screenshot_dimensions = (800, 480)
     screenshot_data = b""
 
     try:
@@ -273,7 +274,7 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
                 screenshot_data += data
                 if len(screenshot_data) == screenshot_size:
                     if Image:
-                        img = Image.frombytes("1", (800, 480), screenshot_data)
+                        img = Image.frombytes("1", screenshot_dimensions, screenshot_data)
                         # We need to rotate the image because the raw data is in landscape mode
                         img = img.transpose(Image.ROTATE_270)
                         img.save("screenshot.bmp")
@@ -300,7 +301,10 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
                         continue
 
                     if clean_line.startswith("SCREENSHOT_START:"):
-                        screenshot_size = int(clean_line.split(":")[1])
+                        # SCREENSHOT_START:<bytes>:<width>:<height>; older firmware sends only the bytes
+                        fields = [int(field) for field in clean_line.split(":")[1:]]
+                        screenshot_size = fields[0]
+                        screenshot_dimensions = tuple(fields[1:3]) if len(fields) >= 3 else (800, 480)
                         expecting_screenshot = True
                         continue
                     elif clean_line == "SCREENSHOT_END":
