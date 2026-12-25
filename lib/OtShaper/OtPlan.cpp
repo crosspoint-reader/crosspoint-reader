@@ -225,6 +225,14 @@ LookupSettings Plan::settings(const int table, const size_t i) const {
   out.perSyllable = lookup.flags & lookupbits::PER_SYLLABLE;
   if (const FilterRecords* r = fontFilters_[table]) {
     out.hasDigest = true;
+    if (!r->subtableDigests) {
+      const Table& ids = r->subtableStarts;
+      const uint32_t index = 3u * lookup.index;
+      out.digestPool = r->lookupDigests;
+      out.digest = readDigest(out.digestPool + DIGEST_BYTES * ids.u8(index));
+      out.subtableDigests = ids.data() + ids.u16(index + 1);
+      return out;
+    }
     out.digest = readDigest(r->lookupDigests + DIGEST_BYTES * lookup.index);
     out.subtableDigests = r->subtableDigests + DIGEST_BYTES * r->firstSubtable(lookup.index);
   } else if (!lookupDigests_[table].empty()) {

@@ -115,6 +115,7 @@ struct ApplyContext {
   unsigned lastBaseUntil = 0;
 
   // Subtable digests of the top-level lookup (not of nested ones).
+  const uint8_t* digestPool = nullptr;
   const uint8_t* subtableDigests = nullptr;
 
   // Match positions of the rule being applied: this nesting level's row of

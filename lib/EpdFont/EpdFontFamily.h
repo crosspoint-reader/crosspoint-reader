@@ -30,8 +30,8 @@ class EpdFontFamily {
   static constexpr uint8_t TEXT_DECORATION_MASK = static_cast<uint8_t>(UNDERLINE | STRIKETHROUGH);
 
   // pointSize becomes pixels at FONT_RASTER_DPI.
-  explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
-                         const EpdFont* italic = nullptr, const EpdFont* boldItalic = nullptr)
+  constexpr explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
+                                   const EpdFont* italic = nullptr, const EpdFont* boldItalic = nullptr)
       : regular(regular),
         bold(bold),
         italic(italic),

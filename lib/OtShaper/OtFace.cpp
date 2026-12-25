@@ -170,6 +170,37 @@ bool Face::init(const FaceTables& tables) {
 // own lookups, so no stored value can point outside the table.
 void Face::initFilters(const Table& cpac) {
   filters_[GSUB] = filters_[GPOS] = FilterRecords{};
+  if (cpac.u16(0) == 2 && hmtx_.empty()) {
+    // Built-in fonts: 16-bit advances, a pool of shared digests, then its indices for each table.
+    const uint32_t count = cpac.u16(2);
+    const uint32_t start = 16 + 2u * glyphCount_;
+    uint32_t pos = start + count * DIGEST_RECORD;
+    if (!count || count > 256 || pos > cpac.length()) return;
+    FilterRecords indexed[2];
+    for (int t = GSUB; t <= GPOS; ++t) {
+      const uint32_t n = cpac.u16(4 + 2 * t);
+      const uint32_t sub = cpac.u32(8 + 4 * t);
+      if (n != lookupCount(t) || sub > 65535 || 3 * n + sub > cpac.length() - pos) return;
+      const Table ids(cpac.data() + pos, 3 * n + sub);
+      uint32_t first = 0;
+      for (uint32_t i = 0; i < n; ++i) {
+        if (ids.u8(3 * i) >= count || ids.u16(3 * i + 1) != 3 * n + first) return;
+        first += subtableCount(lookup(t, i));
+      }
+      if (first != sub) return;
+      for (uint32_t i = 0; i < sub; ++i) {
+        if (ids.u8(3 * n + i) >= count) return;
+      }
+      indexed[t].lookupDigests = cpac.data() + start;
+      indexed[t].subtableStarts = ids;
+      pos += 3 * n + sub;
+    }
+    if (pos != cpac.length()) return;
+    hmtx_ = Table(cpac.data() + 16, 2u * glyphCount_);
+    filters_[GSUB] = indexed[GSUB];
+    filters_[GPOS] = indexed[GPOS];
+    return;
+  }
   if (cpac.u16(0) != 1) return;
   uint64_t offset = 16;
   FilterRecords found[2];
@@ -223,7 +254,10 @@ bool Face::nominalGlyph(const uint32_t cp, uint32_t* glyph) const {
 }
 
 int32_t Face::advance(const uint32_t glyph) const {
-  if (longMetrics_ == 0) return upem_ / 2;
+  if (longMetrics_ == 0) {
+    if (!hasPackedLayout()) return upem_ / 2;
+    return glyph < glyphCount_ ? hmtx_.u16(2 * glyph) : 0;
+  }
   if (glyph < bearingCount_) {
     const uint32_t metric = glyph < longMetrics_ ? glyph : longMetrics_ - 1u;
     return hmtx_.u16(4 * metric);

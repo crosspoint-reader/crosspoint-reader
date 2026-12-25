@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <PersistableStore.h>
 #include <SdCardFontRegistry.h>
@@ -103,12 +104,24 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Font family options (built-in fonts only; SD card fonts use sdFontFamilyName)
-  enum FONT_FAMILY { NOTOSANS = 0, FONT_FAMILY_COUNT };
+  enum FONT_FAMILY { NOTOSANS = 0, FREEINK_SERIF, FONT_FAMILY_COUNT };
   static constexpr uint8_t LEGACY_NOTOSERIF = 0;
   // Persisted IDs stay stable even though the built-in menu now starts at zero.
   static constexpr uint8_t STORED_NOTOSANS = 1;
+  static constexpr uint8_t STORED_FREEINK_SERIF = 3;
+  static constexpr const char* builtinFontName(uint8_t index) {
+    return index == FREEINK_SERIF ? "FreeInk Serif" : "FreeInk Sans";
+  }
+  static constexpr uint8_t BUILTIN_FONT_COUNT = builtinFonts::HAS_SERIF ? FONT_FAMILY_COUNT : FREEINK_SERIF;
+  // -1 for the name of an SD family. An empty UI font setting means Sans, and so does Serif without it.
+  static constexpr int builtinFontIndex(const std::string_view name) {
+    if (name.empty()) return NOTOSANS;
+    for (uint8_t i = 0; i < FONT_FAMILY_COUNT; ++i) {
+      if (name == builtinFontName(i)) return i < BUILTIN_FONT_COUNT ? i : NOTOSANS;
+    }
+    return -1;
+  }
   static constexpr uint8_t LEGACY_OPENDYSLEXIC = 2;
-  static constexpr uint8_t BUILTIN_FONT_COUNT = FONT_FAMILY_COUNT;
   // Reader font size is a point size, not an enum slot — see fontPointSize.
   // Legacy 1.4-and-earlier files stored a 0..3 SMALL/MEDIUM/LARGE/EXTRA_LARGE
   // slot; fromJson() folds that range up (see LEGACY_FONT_SIZE_MAX).

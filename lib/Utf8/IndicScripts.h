@@ -88,6 +88,21 @@ inline bool containsIndic(const char* utf8) {
   return false;
 }
 
+inline bool startsComplex(const unsigned char* p) {
+  return (p[0] == 0xE0 && p[1] >= 0xA4 && p[1] <= 0xBB) ||
+         (p[0] == 0xF0 && p[1] == 0x9E && (p[2] == 0x84 || p[2] == 0x85)) || (p[0] == 0xEA && p[1] == 0xAF) ||
+         (p[0] == 0xDE && p[1] >= 0x80 && p[1] <= 0xB1);
+}
+
+// True when `utf8` contains any codepoint of the Indic, Thai or Lao blocks. A byte scan.
+inline bool containsComplex(const char* utf8) {
+  if (utf8 == nullptr) return false;
+  for (const auto* p = reinterpret_cast<const unsigned char*>(utf8); *p; ++p) {
+    if (startsComplex(p)) return true;
+  }
+  return false;
+}
+
 // Viramas (Unicode canonical combining class 9): they kill a consonant's
 // inherent vowel and, in most scripts, bind the next consonant into a conjunct.
 inline constexpr uint32_t VIRAMAS[] = {0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD,

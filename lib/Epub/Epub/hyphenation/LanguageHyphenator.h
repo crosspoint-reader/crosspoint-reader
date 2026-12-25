@@ -5,7 +5,7 @@
 // Generic Liang-backed hyphenator that stores pattern metadata plus language-specific helpers.
 class LanguageHyphenator {
  public:
-  LanguageHyphenator(const SerializedHyphenationPatterns& patterns, bool (*isLetterFn)(uint32_t),
+  LanguageHyphenator(const SharedHyphenationPatterns& patterns, bool (*isLetterFn)(uint32_t),
                      size_t minPrefix = LiangWordConfig::kDefaultMinPrefix,
                      size_t minSuffix = LiangWordConfig::kDefaultMinSuffix)
       : patterns_(patterns), config_(isLetterFn, minPrefix, minSuffix) {}
@@ -18,6 +18,6 @@ class LanguageHyphenator {
   size_t minSuffix() const { return config_.minSuffix; }
 
  protected:
-  const SerializedHyphenationPatterns& patterns_;
+  const SharedHyphenationPatterns& patterns_;
   LiangWordConfig config_;
 };

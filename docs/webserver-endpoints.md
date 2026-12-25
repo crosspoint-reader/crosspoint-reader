@@ -259,8 +259,9 @@ Example item:
   "name": "Reader Font Size",
   "category": "Reader",
   "type": "enum",
-  "value": 1,
-  "options": ["12 pt", "14 pt", "16 pt", "18 pt"]
+  "value": 6,
+  "options": ["8 pt", "9 pt", "10 pt", "11 pt", "12 pt", "13 pt", "14 pt", "15 pt",
+              "16 pt", "17 pt", "18 pt", "19 pt", "20 pt", "21 pt", "22 pt"]
 }
 ```
 
@@ -271,8 +272,9 @@ on an X4, are left out of both the list and `POST /api/settings`.
 
 `value` is always an index into `options`, never the option's text. The
 `fontSize` options depend on the selected family. A `.cpfont` family installed
-at 10/12/14 pt offers those three sizes. TTF/OTF/TTC families offer the
-standard 12/14/16/18 pt sizes. The `fontFamily` and `dictionaryName` options
+at 10/12/14 pt offers those three sizes. Built-in fonts and TTF/OTF/TTC families
+offer every size from 8 to 22 pt. Older firmware listed only 12/14/16/18 pt for
+built-in fonts, so look the index up in `options` before you send one. The `fontFamily` and `dictionaryName` options
 also depend on the SD card contents.
 
 Types:
@@ -293,7 +295,7 @@ Applies a partial settings update from a JSON object.
 ```bash
 curl -X POST \
   -H "Content-Type: application/json" \
-  -d '{"fontSize":2,"showHiddenFiles":1}' \
+  -d '{"fontSize":6,"showHiddenFiles":1}' \
   http://crosspoint.local/api/settings
 ```
 

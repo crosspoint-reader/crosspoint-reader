@@ -87,7 +87,9 @@ void TextSettingsActivity::onEnter() {
 
   fonts_.clear();
   fonts_.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + (registry_ ? registry_->getFamilyCount() : 0));
-  fonts_.push_back({I18N.get(StrId::STR_NOTO_SANS), true, static_cast<uint8_t>(CrossPointSettings::NOTOSANS)});
+  for (uint8_t i = 0; i < CrossPointSettings::BUILTIN_FONT_COUNT; ++i) {
+    fonts_.push_back({CrossPointSettings::builtinFontName(i), true, i});
+  }
   if (registry_) {
     const auto& families = registry_->getFamilies();
     for (int i = 0; i < static_cast<int>(families.size()); i++) {

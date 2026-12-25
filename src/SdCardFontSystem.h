@@ -32,7 +32,7 @@ class SdCardFontSystem {
   SdCardFontSystem(const SdCardFontSystem&) = delete;
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
   /// Discover SD card fonts and load user's saved selection. Call once during setup.
-  void begin(GfxRenderer& renderer, const EpdFontFamily& small, const EpdFontFamily& ui10, const EpdFontFamily& ui12);
+  void begin(GfxRenderer& renderer);
 
   /// Ensure the correct SD font family is loaded for the current settings.
   /// Call before entering the reader or after settings change.
@@ -43,10 +43,11 @@ class SdCardFontSystem {
 
   static bool supportsUiFont(const SdCardFontFamilyInfo& family);
 
-  /// Bind the UI font to an installed family or the built-ins (empty name).
-  /// Returns false on failure, with the built-ins restored. The caller holds
+  /// Bind the UI font to an installed or built-in family (empty name: Sans).
+  /// Returns false on failure, with the built-in Sans restored. The caller holds
   /// RenderLock after startup.
   bool applyUiFont(GfxRenderer& renderer, const char* name);
+  /// Never empty: names the built-in family when no installed one is active.
   const char* activeUiFontName() const;
 #if CROSSPOINT_VECTOR_FONTS
   bool uiTtfFailed() const { return uiTtfFailed_.load(std::memory_order_relaxed); }
@@ -149,8 +150,8 @@ class SdCardFontSystem {
   SdCardFontManager manager_;
   SdCardFontManager uiCpfonts_;
   int cpfontUiIds_[3] = {};
-  const EpdFontFamily* builtinUiFonts_[3] = {};
-  char activeUiFontName_[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";
+  bool uiSerif_ = false;                                                  // Which built-in family menus use
+  char activeUiFontName_[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";  // Empty for a built-in family
   std::atomic<bool> registryDirty_{false};
 
 #if CROSSPOINT_VECTOR_FONTS

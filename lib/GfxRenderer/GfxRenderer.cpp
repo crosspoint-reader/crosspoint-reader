@@ -3,13 +3,14 @@
 #include <BidiUtils.h>
 #include <BoardConfig.h>
 #include <BuildScratch.h>
+#include <BuiltinFonts.h>
 #include <ComplexShaper.h>
-#include <FontDecompressor.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
 #include <ImageOpsConfig.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
+#include <LatinParts.h>
 #include <Logging.h>
 #include <MemoryManager.h>
 #include <SdCardFont.h>
@@ -24,6 +25,7 @@
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "InkRank.h"
 #include "RotateCoordinates.h"
 #include "ScaledGlyph.h"
 
@@ -104,7 +106,7 @@ int trackingUnlessShaped(const uint32_t leftCp, const uint32_t rightCp, const in
 // the logical codepoints — otherwise every RTL word measurement misses the fast
 // path and falls through to onGlyphMiss(), which opens the .cpfont and reads
 // glyph metadata + bitmap into the 8-slot overflow ring, once per glyph.
-// Tokens without RTL lead bytes (0xD6-0xDB) are skipped with a byte scan, so
+// Tokens without RTL lead bytes (0xD6-0xDB or 0xDD) are skipped with a byte scan, so
 // pure-LTR text pays almost nothing.
 void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
   const auto isBreak = [](const char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; };
@@ -117,7 +119,7 @@ void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
     bool hasRtlBytes = false;
     while (*p && !isBreak(*p)) {
       const auto b = static_cast<unsigned char>(*p);
-      hasRtlBytes = hasRtlBytes || (b >= 0xD6 && b <= 0xDB);
+      hasRtlBytes = hasRtlBytes || (b >= 0xD6 && b <= 0xDB) || b == 0xDD;
       ++p;
     }
     if (!hasRtlBytes) continue;
@@ -136,17 +138,6 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
   // SdCardFont overflow cast below. nullptr = zero-width glyph (e.g. space).
   if (fontData->vectorBitmapHandler != nullptr) {
     return fontData->vectorBitmapHandler(fontData->glyphMissCtx, glyph);
-  }
-  if (fontData->groups != nullptr) {
-    auto* fd = fontCacheManager_ ? fontCacheManager_->getDecompressor() : nullptr;
-    if (!fd) {
-      LOG_ERR("GFX", "Compressed font but no FontDecompressor set");
-      return nullptr;
-    }
-    // For page-buffer hits the pointer is stable for the page lifetime.
-    // For hot-group hits it is valid only until the next getBitmap() call — callers
-    // must consume it (draw the glyph) before requesting another bitmap.
-    return fd->getBitmap(fontData, glyph, source.index);
   }
   // For SD card fonts, check if the glyph was loaded on demand into the overflow
   // buffer.  getOverflowBitmap() returns:
@@ -632,6 +623,15 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   const glyphBitmap::Plane plane = mode == BW              ? glyphBitmap::Plane::BW
                                    : mode == GRAYSCALE_MSB ? glyphBitmap::Plane::GrayMSB
                                                            : glyphBitmap::Plane::GrayLSB;
+  if (_rank) {
+    if (!twoBit || !state || mode != GRAYSCALE_LSB || absoluteGrayPlanes) {
+      _rank->valid = false;
+      return;
+    }
+    target.rows = panelHeight;
+    glyphBitmap::drawRanked(bitmap, width, height, target, clip, *_rank);
+    return;
+  }
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
     glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, absoluteGrayPlanes, state, target, _grayPairMsb, clip);
@@ -652,6 +652,14 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     fillRect(sp(x), sp(y), sp(x + 1) - sp(x), sp(y + 1) - sp(y), state);
+    return;
+  }
+  if (_rank) {
+    if (state && renderMode == GRAYSCALE_LSB) {
+      fillRectImpl<Color::Black>(x, y, 1, 1, DitherMode::Replace);
+    } else {
+      rejectRank();
+    }
     return;
   }
   if (x < clipLeft_ || y < clipTop_ || x >= clipRight_ || y >= clipBottom_) return;
@@ -908,8 +916,9 @@ int GfxRenderer::smallCapsFontId(const int fontId) const {
 }
 
 namespace {
-const char* resolveBidiText(const char* text, std::string& visualBuffer, const BidiUtils::BidiBaseDir baseDir) {
-  if (BidiUtils::applyBidiVisual(text, visualBuffer, static_cast<int>(baseDir)) && !visualBuffer.empty()) {
+const char* resolveBidiText(const char* text, std::string& visualBuffer, const BidiUtils::BidiBaseDir baseDir,
+                            const bool supplement) {
+  if (BidiUtils::applyBidiVisual(text, visualBuffer, static_cast<int>(baseDir), supplement) && !visualBuffer.empty()) {
     return visualBuffer.c_str();
   }
   return text;
@@ -968,11 +977,24 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
                              const std::map<int, EpdFontFamily>& fonts, const int fontId,
                              const EpdFontFamily::Style style) {
   if (!text || *text == '\0') return {text, false};
-  // Bidi reorders and mirrors codepoints but adds none from these ranges.
   const Utf8TextScan scan = utf8ScanText(text);
-  const char* plain =
-      scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL ? resolveBidiText(text, visualBuffer, baseDir) : text;
+  // Only the built-in fonts have the joined forms of these letters.
+  bool supplement = false;
+  if (scan.arabicSupplement && !scan.tokenPlanes) {
+    const auto face = fonts.find(fontId);
+    const auto* data = face == fonts.end() ? nullptr : face->second.getData(style);
+    supplement = builtinFonts::isBuiltin(data);
+  }
+  const char* plain = scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL
+                          ? resolveBidiText(text, visualBuffer, baseDir, supplement)
+                          : text;
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
+  // The built-in fonts draw some accented letters from a base letter and a mark.
+  if (latin::mayNeedParts(plain)) {
+    const auto face = fonts.find(fontId);
+    const auto* data = face == fonts.end() ? nullptr : face->second.getData(style);
+    if (builtinFonts::isBuiltin(data)) plain = latin::split(plain, visualBuffer);
+  }
   if (!scan.complexScript) return {plain, false};
   const auto it = fonts.find(fontId);
   return resolveComplexText(plain, visualBuffer, it == fonts.end() ? nullptr : &it->second, style);
@@ -1247,6 +1269,11 @@ void GfxRenderer::fillRectDither(int x, int y, int width, int height, Color colo
 template <Color C>
 void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const int height,
                                const DitherMode mode) const {
+  constexpr int MAX_RANK_AREA = 8192;  // Rules and underlines. Large fills are faster in bands.
+  if (_rank && (C != Color::Black || renderMode != GRAYSCALE_LSB || width * height > MAX_RANK_AREA)) {
+    rejectRank();
+    return;
+  }
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
     uint8_t* lsb = _stripBuf;
@@ -1284,6 +1311,13 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   const int phyX1 = std::max(paX, pbX);  // inclusive
   int phyY0 = std::min(paY, pbY);
   int phyY1 = std::max(paY, pbY);
+
+  if (_rank) {
+    for (int py = phyY0; py <= phyY1; ++py) {
+      for (int px = phyX0; px <= phyX1; ++px) _rank->clear(py * panelWidthBytes * 8 + px);
+    }
+    return;
+  }
 
   // Strip mode: clip Y range to the active band and redirect writes.
   uint8_t* target = getWriteTarget();
@@ -1970,6 +2004,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, i
 #if CROSSPOINT_GRAY_UI
   canPack = canPack && !grayFrameActive_;
 #endif
+  canPack = canPack && !_rank;
 #ifdef BOARD_HAS_PSRAM
   canPack = canPack && !_grayPairMsb;
 #endif
@@ -2081,6 +2116,7 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidt
 #if CROSSPOINT_GRAY_UI
   canPack = canPack && !grayFrameActive_;
 #endif
+  canPack = canPack && !_rank;
 #ifdef BOARD_HAS_PSRAM
   canPack = canPack && !_grayPairMsb;
 #endif
@@ -2257,6 +2293,7 @@ void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoi
 static unsigned long start_ms = 0;
 
 void GfxRenderer::clearScreen(const uint8_t color) const {
+  if (rejectRank()) return;
   start_ms = millis();
   if (_stripActive) {
     // Clear only the active band's scratch, not the shared framebuffer.
@@ -2292,7 +2329,20 @@ void GfxRenderer::beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) cons
 }
 #endif
 
+void GfxRenderer::beginRankTarget(inkplane::Rank& rank) const {
+  beginStripTarget(rank.directory, 0, 1);
+  _rank = &rank;
+}
+
+// Only plain glyphs and black lines can be packed. Anything else makes the caller draw the page in bands.
+bool GfxRenderer::rejectRank() const {
+  if (!_rank) return false;
+  _rank->valid = false;
+  return true;
+}
+
 void GfxRenderer::endStripTarget() const {
+  _rank = nullptr;
 #ifdef BOARD_HAS_PSRAM
   _grayPairMsb = nullptr;
 #endif
@@ -2303,6 +2353,7 @@ void GfxRenderer::endStripTarget() const {
 }
 
 bool GfxRenderer::glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
+  if (_rank) return true;
   if (!_stripActive) {
     return true;
   }

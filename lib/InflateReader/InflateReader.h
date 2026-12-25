@@ -6,10 +6,9 @@
 
 // Streaming deflate decompressor wrapping uzlib.
 //
-// NOTE: retained ONLY for FontDecompressor's tiny one-shot flash-resident group
-// decompressions, where uzlib's ~1KB state beats tinfl's ~11KB on the
-// OOM-sensitive render path. All throughput paths (zip entries, PNG IDAT) use
-// InflateStream (lib/miniz), which decodes several times faster.
+// NOTE: used only for dictionary chunks (DictZip), where uzlib's ~1KB state beats
+// tinfl's ~11KB. All throughput paths (zip entries, PNG IDAT) use InflateStream
+// (lib/miniz), which decodes several times faster.
 //
 // Two modes:
 //   init(false)  — one-shot: input is a contiguous buffer, call read() once.

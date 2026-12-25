@@ -705,6 +705,65 @@ def generate_strings_header(
     _write_file(output_path, lines, verbose)
 
 
+MAX_BLOB_BYTES = 0x8000  # Offsets have 15 bits
+
+
+def _stored_size(text: str) -> int:
+    return len(text.encode("utf-8")) + 1
+
+
+def _drop_suffixes(strings) -> List[str]:
+    """Remove duplicates and strings that another string ends with."""
+    # Sorted by reversed text, a string directly precedes the longer ones that end with it.
+    ordered = sorted(set(strings), key=lambda s: s[::-1])
+    return [s for s, longer in zip(ordered, ordered[1:] + [None]) if longer is None or not longer.endswith(s)]
+
+
+def _place(code: str, strings: List[str], wanted: Set[str]) -> Tuple[Dict[str, int], int]:
+    """Return the offset of each wanted string, which may be the end of a stored one, and the blob size."""
+    offsets: Dict[str, int] = {}
+    end = 0
+    for s in strings:
+        end += _stored_size(s)
+        for i in range(len(s) + 1):
+            if s[i:] in wanted:
+                offsets.setdefault(s[i:], end - _stored_size(s[i:]))
+    if end > MAX_BLOB_BYTES:
+        raise ValueError(f"Language {code}: blob size ({end} bytes) exceeds the 15-bit offset limit")
+    return offsets, end
+
+
+def pack_strings(rows: Dict[str, List[str]]) -> Dict[str, Tuple[List[str], List[int]]]:
+    """Return the stored strings and offsets of each language. The first language must be English.
+
+    Spare room in the English blob holds the text that most other languages have in common.
+    """
+    english = next(iter(rows))
+    wanted = set().union(*rows.values())
+    shared = _drop_suffixes(rows[english])
+    known, used = _place(english, shared, wanted)
+
+    counts: Dict[str, int] = {}
+    for texts in rows.values():
+        for s in _drop_suffixes(set(texts) - known.keys()):
+            counts[s] = counts.get(s, 0) + 1
+    for s in sorted(counts, key=lambda s: (-counts[s], -_stored_size(s), s)):
+        if counts[s] > 1 and used + _stored_size(s) <= MAX_BLOB_BYTES:
+            shared.append(s)
+            used += _stored_size(s)
+
+    shared = _drop_suffixes(shared)
+    known, _ = _place(english, shared, wanted)
+    result = {english: (shared, [known[s] for s in rows[english]])}
+    for code, texts in rows.items():
+        if code == english:
+            continue
+        blob = _drop_suffixes(set(texts) - known.keys())
+        local, _ = _place(code, blob, wanted)
+        result[code] = blob, [known[s] | 0x8000 if s in known else local[s] for s in texts]
+    return result
+
+
 def generate_strings_cpp(
     languages: List[str],
     language_names: List[str],
@@ -741,52 +800,17 @@ def generate_strings_cpp(
     lines.append("};")
     lines.append("")
 
-    # Per-language flat string blobs and offset tables.
-    # Non-English languages skip strings identical to English; their offset
-    # tables use bit 15 (0x8000) to flag "use English blob at offset & 0x7FFF".
+    # Per-language flat string blobs and offset tables. Offsets with bit 15 (0x8000) set
+    # point into the English blob, which also holds text that other languages share.
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
-    en_strings = [translations[key][0] for key in string_keys]
-    en_offsets: List[int] = []
-
-    for lang_idx, code in enumerate(languages):
-        if code not in compiled:
-            continue
-        lang_strings = [translations[key][lang_idx] for key in string_keys]
-        is_english = lang_idx == 0
-
-        if is_english:
-            # Precompute byte offsets (UTF-8 encoded, +1 per string for null terminator)
-            offsets: List[int] = []
-            current_offset = 0
-            for s in lang_strings:
-                offsets.append(current_offset)
-                current_offset += len(s.encode("utf-8")) + 1
-            if current_offset > 0x7FFF:
-                raise ValueError(
-                    f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
-                )
-            en_offsets = list(offsets)
-            blob_strings = lang_strings
-        else:
-            offsets = []
-            current_offset = 0
-            blob_strings = []
-            for i, (s, en_s) in enumerate(zip(lang_strings, en_strings)):
-                if s == en_s:
-                    offsets.append(en_offsets[i] | 0x8000)
-                else:
-                    offsets.append(current_offset)
-                    current_offset += len(s.encode("utf-8")) + 1
-                    blob_strings.append(s)
-            if current_offset > 0x7FFF:
-                raise ValueError(
-                    f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
-                )
-
+    rows = {
+        code: [translations[key][i] for key in string_keys]
+        for i, code in enumerate(languages)
+        if code in compiled
+    }
+    for code, (blob_strings, offsets) in pack_strings(rows).items():
         # Flat string data blob — all strings concatenated with \0 separators.
         lines.append(f"const char STRINGS_{code}_DATA[] =")
         for text in blob_strings:

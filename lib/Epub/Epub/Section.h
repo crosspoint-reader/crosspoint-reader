@@ -118,7 +118,7 @@ class Section {
   // its pages instantly and only rebuild in the background. Called by the destructor, so
   // any teardown path (exit, sleep, navigation) keeps the work already done. Keeps a
   // pre-existing partial when it covers more pages than this build reached.
-  void suspendBuild();
+  void suspendBuild(bool keepPages = true);
   // True when a partial file was loaded: pageCount is a watermark, not the chapter total.
   bool isPartial() const { return partial_; }
 

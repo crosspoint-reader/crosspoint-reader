@@ -111,16 +111,17 @@ appear in the picker.
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
 font. If neither font covers a character, the reader skips it. Choose
-**Default** to restore the built-in menu fonts. USB Drive uses built-in fonts.
+**FreeInk Sans** (the default) to use the built-in font. USB Drive uses built-in fonts.
 File Transfer switches to built-in fonts when the web server starts.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI fonts lack characters from scripts such as Chinese, Japanese,
-and Korean. The reader can show replacement boxes in titles and file names
-even when the book text itself renders correctly.
+The built-in UI fonts cover Korean and about 4,500 common Chinese and Japanese
+characters. Indic scripts and rarer Chinese and Japanese characters can show as
+a box or `�` in titles and file names, even when an SD card font draws them in
+the book text.
 
-When **UI Font** is set to **Default**, CrossPoint can reuse the font you
+When **UI Font** is set to **FreeInk Sans**, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
 
@@ -157,7 +158,7 @@ When converting your own font, include the UI sizes:
       --name MyCJKFont \
       --output-dir ./MyCJKFont/
 
-With **UI Font** set to **Default**:
+With a built-in **UI Font**:
 
 - Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
   (see [Installing Fonts](#installing-fonts) and the interval presets for
@@ -168,12 +169,12 @@ With **UI Font** set to **Default**:
   actually contain a character the built-in font lacks are routed to the SD
   font.
 - The fallback is per *string*, not per glyph: a mixed title such as
-  `三体 Vol.1` renders entirely in the SD font (including the Latin part). If
+  `हिन्दी Vol.1` renders entirely in the SD font (including the Latin part). If
   that SD font is a `Mono` family, the Latin portion will appear half/full
   width.
 - If no SD font is selected (a built-in reading font is active), there is no
-  fallback and the UI again shows boxes for non-Latin text — pick an SD font
-  covering that script to restore it.
+  fallback. The UI then shows a box or `�` for characters the built-in font
+  lacks, such as Indic scripts and rarer Chinese and Japanese characters.
 
 ## Indic scripts
 
@@ -225,7 +226,7 @@ device:
 - **Fonts without shaping data** still get their vowel signs in the right
   order, but conjuncts show a visible virama (प्‌र, প্‌র).
 
-With **UI Font** set to **Default**, book titles and other interface text in
+With a built-in **UI Font**, book titles and other interface text in
 these scripts can use the selected reader family as a size-matched fallback.
 That is why these families include 8 and 10 pt files.
 
@@ -308,7 +309,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `tifinagh` | Tifinagh |
 | `symbols` | Math, currency, letterlike (℃ №), circled numbers and letters (① Ⓐ), arrows, box-drawing, misc symbols, dingbats |
 | `reading` | Literary fiction coverage: Latin, Greek, Cyrillic, math/symbol blocks, supplemental punctuation, and CJK quote marks |
-| `builtin` | Matches the firmware's built-in font conversion intervals |
+| `builtin` | Latin, Vietnamese, Cyrillic, punctuation, currency, arrows and math |
 
 Combine presets with commas: `--intervals latin-ext,greek,cyrillic`
 
