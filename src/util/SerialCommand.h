@@ -12,6 +12,7 @@
 //   STATE                         screen in front, whether a reader is open, heap, last opened book
 //   SCREENSHOT                    raw framebuffer (scripts/debugging_monitor.py)
 //   CLICK CONFIRM|BACK|NEXT|PREV  one click, on any screen; busy until the screen can take it
+//                                 (temporary: do not build on it, BTN with raw presses will replace it)
 //   TURN NEXT|PREV [CHAPTER]      a page or chapter turn in the reader
 //   MENU                          the reader menu (EPUB only)
 //   HOME                          back to Home; answered once Home is shown
