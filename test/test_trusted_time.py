@@ -13,6 +13,15 @@ STUBS = {
 #include <cstdlib>
 #include <ctime>
 #include <sys/time.h>
+// A clock the check can set; 0 reads the host clock. Function-like, so only
+// calls to time() are redirected.
+inline time_t fakeClock = 0;
+inline time_t testTime(time_t* out) {
+  const time_t v = fakeClock ? fakeClock : ::time(nullptr);
+  if (out) *out = v;
+  return v;
+}
+#define time(out) testTime(out)
 using portMUX_TYPE = int;
 #define portMUX_INITIALIZER_UNLOCKED 0
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -137,6 +146,15 @@ int main() {
   // startSync() does not wait: the clock counts as set once SNTP answers.
   assert(!trustedtime::syncedThisBoot() && syncCallback);
   timeval answer{};
+  // A server answering past 2100 is not today's date: the clock stays unset
+  // for apps, and the floor, which never lowers, stays where it was.
+  const int64_t floorBefore = storedFloor;
+  fakeClock = static_cast<time_t>(4102444800LL + 86400 * 30);
+  syncCallback(&answer);
+  trustedtime::note();
+  assert(!trustedtime::syncedThisBoot() && storedFloor == floorBefore);
+  fakeClock = 0;
+  assert(trustedtime::trustedNow() <= 4102444800LL);
   syncCallback(&answer);
   assert(trustedtime::syncedThisBoot());
   assert(trustedtime::syncNow(200));

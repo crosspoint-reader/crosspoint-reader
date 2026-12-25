@@ -66,8 +66,15 @@ void writeFloor(const int64_t value) {
 // Set by the SNTP callback's lwIP task, read by the main task.
 std::atomic<bool> syncedSinceBoot{false};
 
+bool plausibleNow() {
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+  return now >= MIN_VALID_EPOCH && now <= MAX_VALID_EPOCH;
+}
+
 // SNTP sync callback (lwIP task context; Preferences/NVS is mutex-guarded).
+// An answer outside the supported window is a bad server, not today's date.
 void onTimeSynced(struct timeval*) {
+  if (!plausibleNow()) return;
   syncedSinceBoot = true;
   note();
 }
@@ -99,7 +106,8 @@ void init() {
 
 void note() {
   const int64_t now = static_cast<int64_t>(time(nullptr));
-  if (now < MIN_VALID_EPOCH) return;
+  // Past the window too: the floor never lowers, so one bad sample would stick.
+  if (now < MIN_VALID_EPOCH || now > MAX_VALID_EPOCH) return;
   raiseFloor(now);
   if (now - readFloor() >= MIN_ADVANCE_SECS) writeFloor(now);
 }
@@ -137,7 +145,7 @@ bool syncNow(const uint32_t timeoutMs) {
   while (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED && static_cast<long>(deadline - millis()) > 0) {
     delay(100);
   }
-  const bool synced = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
+  const bool synced = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED && plausibleNow();
   if (synced) {
     syncedSinceBoot = true;
     note();
