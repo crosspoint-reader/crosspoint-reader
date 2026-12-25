@@ -76,6 +76,12 @@ class ActivityManager {
   uint32_t screenVisit = 0;
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Render passes started, and whether one is running (render() may let go of the render lock
+  // before it returns).
+  std::atomic<uint32_t> renderPassesStarted{0};
+  std::atomic<bool> renderPassActive{false};
+#endif
 
  public:
   explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -97,6 +103,7 @@ class ActivityManager {
   bool goToLibrary();
   void goToBrowser();
   void goToPlugins();
+  // False when the reader or image viewer could not be created; the current screen stays.
   bool goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
@@ -120,6 +127,16 @@ class ActivityManager {
   bool isForegroundReader() const;
   bool isRemoteReaderContext() const;
   bool remoteClick(RemoteButton button);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // For the serial console (SerialConsole), main loop only.
+  // Name of the screen in front, empty before the first one, and of those under it, bottom first.
+  const char* foregroundName() const;
+  std::string stackedNames() const;
+  bool hasPendingTransition() const { return pendingAction != PendingAction::None; }
+  // A frame is requested, being drawn, or waited for.
+  bool isRenderBusy() const;
+  uint32_t renderPassCount() const { return renderPassesStarted.load(std::memory_order_relaxed); }
+#endif
   // Home is in front and has painted a frame of its own (not one left from the screen before).
   bool isForegroundHomeShown() const;
   uint32_t visit() const { return screenVisit; }

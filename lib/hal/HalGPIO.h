@@ -159,6 +159,12 @@ class HalGPIO {
     tapHoldMs = holdMs;
     return true;
   }
+  // True from injectTap() until the loop pass that reports the tap's lift has ended.
+  bool injectedTapPending() const { return tapPhase != 0; }
+  // Asks `held` at every input sample for the buttons to hold down (1 << BTN_*). They enter
+  // through the SDK's board-button hook, so they pass the same debounce, hold timing and
+  // remapping as a key. False on a board that uses that hook itself.
+  bool setSyntheticButtons(uint8_t (*held)());
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 

@@ -95,7 +95,14 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+      renderPassActive.store(true, std::memory_order_release);
+      renderPassesStarted.fetch_add(1, std::memory_order_relaxed);
+#endif
       currentActivity->render(std::move(lock));
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+      renderPassActive.store(false, std::memory_order_release);
+#endif
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
@@ -501,6 +508,29 @@ bool ActivityManager::remoteClick(const RemoteButton button) {
   if (!isRemoteReaderContext() || RenderLock::peek() || requestedUpdate.load()) return false;
   return mappedInput.injectRemoteClick(button);
 }
+
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+const char* ActivityManager::foregroundName() const { return currentActivity ? currentActivity->name.c_str() : ""; }
+
+std::string ActivityManager::stackedNames() const {
+  std::string names;
+  for (const auto& activity : stackActivities) {
+    if (!names.empty()) names += ',';
+    names += activity->name;
+  }
+  return names;
+}
+
+bool ActivityManager::isRenderBusy() const {
+  taskENTER_CRITICAL(&activityManagerSpinlock);  // waitingTaskHandle's writers take this lock too
+  const bool renderWaitedFor = waitingTaskHandle != nullptr;
+  taskEXIT_CRITICAL(&activityManagerSpinlock);
+  // A frame the render task has been told about but not started shows none of these for an
+  // instant; IDLE's quiet window (IdleGate) is long enough to see the pass that follows.
+  return requestedUpdate.load() || renderPassActive.load(std::memory_order_acquire) || renderWaitedFor ||
+         RenderLock::peek();
+}
+#endif
 
 bool ActivityManager::isForegroundHomeShown() const {
   return pendingAction == PendingAction::None && currentActivity && currentActivity->name == "Home" &&
