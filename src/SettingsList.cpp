@@ -250,6 +250,9 @@ constexpr SettingDef SETTINGS_TABLE[] = {
            LABELS<StrId::STR_LONG_PRESS_BEHAVIOR_OFF, StrId::STR_LONG_PRESS_BEHAVIOR_SKIP,
                   StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION>,
            "longPressButtonBehavior", StrId::STR_CAT_CONTROLS),
+#if FREEINK_DEVICE_EEGO_A4
+    toggle(StrId::STR_USE_PREV_AS_POWER, &S::upperButtonPower, "upperButtonPower", StrId::STR_CAT_CONTROLS, WEB_HIDDEN),
+#endif
     built(buildLongPressMenuSetting),
     built(buildDoublePowerButtonSetting, DOUBLE_CLICK_ONLY),
     built(buildShortPowerButtonSetting),

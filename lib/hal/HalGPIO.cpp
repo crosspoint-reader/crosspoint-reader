@@ -6,6 +6,9 @@
 #include <SPI.h>
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
+#if FREEINK_DEVICE_EEGO_A4
+#include <driver/rtc_io.h>
+#endif
 
 #include <atomic>
 
@@ -134,6 +137,9 @@ void HalGPIO::begin() {
   if (BoardConfig::ACTIVE.usbDetect >= 0 && !BoardConfig::ACTIVE.usbDetectActiveHigh) {
     pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
   }
+#if FREEINK_DEVICE_EEGO_A4
+  rtc_gpio_deinit(static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.up));
+#endif
   inputMgr.begin();
 #if CROSSPOINT_TOUCH_EDGE_LATCH
   // Latch the touch INT edge so the idle loop can end its sleep slice on a
@@ -165,6 +171,11 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+#if FREEINK_DEVICE_EEGO_A4
+  if (upperShortcutEnabled) {
+    upperButton.update(millis(), inputMgr.wasPressed(BTN_UP), inputMgr.isPressed(BTN_UP), inputMgr.wasReleased(BTN_UP));
+  }
+#endif
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   tapPressEdge = false;
   if (tapPhase == 2) {
@@ -183,17 +194,32 @@ void HalGPIO::update() {
 
 bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 
-bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(buttonIndex); }
+bool HalGPIO::isPressed(uint8_t buttonIndex) const {
+#if FREEINK_DEVICE_EEGO_A4
+  if (upperShortcutEnabled && buttonIndex == BTN_UP) return false;
+#endif
+  return inputMgr.isPressed(buttonIndex);
+}
 
 void HalGPIO::prepareForDeepSleep() {
   if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
-bool HalGPIO::wasPressed(uint8_t buttonIndex) const { return inputMgr.wasPressed(buttonIndex); }
+bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
+#if FREEINK_DEVICE_EEGO_A4
+  if (upperShortcutEnabled && buttonIndex == BTN_UP) return upperButton.action == UpperButtonInput::Action::Tap;
+#endif
+  return inputMgr.wasPressed(buttonIndex);
+}
 
 bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed(); }
 
-bool HalGPIO::wasReleased(uint8_t buttonIndex) const { return inputMgr.wasReleased(buttonIndex); }
+bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
+#if FREEINK_DEVICE_EEGO_A4
+  if (upperShortcutEnabled && buttonIndex == BTN_UP) return upperButton.action == UpperButtonInput::Action::Tap;
+#endif
+  return inputMgr.wasReleased(buttonIndex);
+}
 
 bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
 
@@ -214,7 +240,12 @@ bool HalGPIO::rawInputActive() {
   return inputMgr.isAdcLadderPhysicallyPressed();
 }
 
-unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
+unsigned long HalGPIO::getHeldTime() const {
+#if FREEINK_DEVICE_EEGO_A4
+  if (upperButton.action == UpperButtonInput::Action::Tap) return 0;
+#endif
+  return inputMgr.getHeldTime();
+}
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
 
@@ -321,6 +352,10 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
+#if FREEINK_DEVICE_EEGO_A4
+bool HalGPIO::wokeFromUpperButton() const { return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0; }
+#endif
+
 bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
@@ -331,6 +366,18 @@ bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
     return true;
   }
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (wokeFromUpperButton()) {
+    const auto pin = BoardConfig::ACTIVE.input.up;
+    while (digitalRead(pin) == LOW && millis() < UpperButtonInput::HOLD_MS) delay(5);
+    if (digitalRead(pin) != LOW) return false;
+    // Debounce the held key here so the first loop cannot treat it as a new press.
+    inputMgr.update();
+    delay(10);
+    inputMgr.update();
+    return true;
+  }
+#endif
   constexpr unsigned long POWER_WAKE_STABILITY_MS = 10;
   const bool heldAtFirstSample = inputMgr.isPowerButtonPhysicallyPressed();
   const unsigned long sampleStart = millis();
@@ -383,6 +430,9 @@ HalGPIO::WakeupReason HalGPIO::getWakeupReason() const {
 
   const bool usbConnected = isUsbConnected();
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (resetReason == ESP_RST_DEEPSLEEP && wokeFromUpperButton()) return WakeupReason::PowerButton;
+#endif
   if (resetReason == ESP_RST_DEEPSLEEP &&
       (wakeupCause == ESP_SLEEP_WAKEUP_GPIO || wakeupCause == ESP_SLEEP_WAKEUP_EXT1)) {
     return WakeupReason::PowerButton;

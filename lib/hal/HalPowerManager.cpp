@@ -5,6 +5,9 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#if FREEINK_DEVICE_EEGO_A4
+#include <driver/rtc_io.h>
+#endif
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -15,7 +18,7 @@
 #include <HalFrontlight.h>
 #endif
 
-#if FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_EEGO_A4
 #include <driver/gpio.h>
 #endif
 
@@ -24,6 +27,16 @@
 #endif
 
 HalPowerManager powerManager;  // Singleton instance
+
+#if FREEINK_DEVICE_EEGO_A4
+void HalPowerManager::preloadPowerLatch() {
+  // The upper key cannot sustain battery power while the SDK releases the pad hold.
+  // Set the output high behind the hold so GPIO4 never drops during that handoff.
+  const auto latch = BoardConfig::ACTIVE.power.latch0;
+  gpio_set_level(static_cast<gpio_num_t>(latch), HIGH);
+  pinMode(latch, OUTPUT);
+}
+#endif
 
 // GPIO13 controls the X4 battery latch and the X3 SD power rail on the C3
 // Xteink boards. Other boards use it for unrelated signals, including the
@@ -154,6 +167,20 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   freeink::metalio::powerOff();
 #endif
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (gpio.upperShortcutActive()) {
+    // Power uses active-high EXT1. The upper key needs a separate active-low source.
+    const auto upper = static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.up);
+    // A stuck key must not keep the CPU awake indefinitely. Power remains armed.
+    const auto start = millis();
+    while (digitalRead(upper) == LOW && millis() - start < 5000) delay(10);
+    if (digitalRead(upper) == HIGH) {
+      rtc_gpio_pulldown_dis(upper);
+      rtc_gpio_pullup_en(upper);
+      esp_sleep_enable_ext0_wakeup(upper, 0);
+    }
+  }
+#endif
   if (wakeOnHeldButton) {
     freeink::PowerManager::armPowerButtonWakeup();
     freeink::PowerManager::deepSleep();

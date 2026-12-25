@@ -32,6 +32,16 @@ its assigned action. Set Double click to **Ignore** to remove this wait.
 Reader actions such as page turn and footnotes apply while reading. Sleep,
 screen refresh, Confirm, and the frontlight retain their usual behavior.
 
+On EEGO A4 and A4 Light, **Side buttons → Use Prev button as Power** is off
+by default. The label says **Next** when the upper button turns pages forward
+and **Prev** when the side buttons are disabled. Enable it to hold the upper
+page button for about 0.8 seconds to sleep.
+Upper-button wake is experimental. Hold the button until the device starts.
+If it stays asleep, use Power.
+A short press acts on release and follows the selected layout. Rotation and
+remapping leave the sleep shortcut on the physical upper button. This replaces
+its page-turn long press.
+
 On X4 Pro, set **Home button gestures → Tap → Browse Files** to return from
 a reading page to the folder containing the current book. You can also assign
 Browse Files to Double Tap or Long Press. These assignments apply while reading;

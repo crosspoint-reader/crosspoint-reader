@@ -293,6 +293,16 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sideButtonLayout = PREV_NEXT;
   uint8_t frontButtonFollowOrientation = 0;
   uint8_t sideButtonFollowOrientation = 0;
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t upperButtonPower = 0;
+
+  // Settings is portrait, but the label describes the saved reader layout.
+  bool upperButtonTurnsForward() const {
+    const bool swapped = orientation == INVERTED ||
+                         ((orientation == LANDSCAPE_CW || orientation == LANDSCAPE_CCW) && sideButtonFollowOrientation);
+    return sideButtonLayout == NEXT_NEXT || sideButtonLayout == (swapped ? PREV_NEXT : NEXT_PREV);
+  }
+#endif
   // Front button remap (logical -> hardware)
   // Used by MappedInputManager to translate logical buttons into physical front buttons.
   uint8_t frontButtonBack = FRONT_HW_BACK;

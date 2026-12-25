@@ -90,6 +90,9 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
     case ControlsGroup::Side:
+#if FREEINK_DEVICE_EEGO_A4
+      if (field == &CrossPointSettings::upperButtonPower) return true;
+#endif
       return shared || field == &CrossPointSettings::sideButtonLayout ||
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
@@ -181,6 +184,11 @@ void SettingsActivity::rebuildSettings() {
     if (section == SettingsSection::Controls && setting.valuePtr == &CrossPointSettings::longPressButtonBehavior) {
       setting.nameId = StrId::STR_PAGE_TURN_LONG_PRESS;
     }
+#if FREEINK_DEVICE_EEGO_A4
+    if (setting.valuePtr == &CrossPointSettings::upperButtonPower && SETTINGS.upperButtonTurnsForward()) {
+      setting.nameId = StrId::STR_USE_NEXT_AS_POWER;
+    }
+#endif
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
     if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
