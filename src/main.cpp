@@ -1298,6 +1298,13 @@ void loop() {
   }
 #endif
 
+#if FREEINK_CAP_TOUCH
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::Screenshot) {
+    RenderLock lock;
+    ScreenshotUtil::takeScreenshot(renderer);
+    return;
+  }
+#endif
   // Refresh screen when power button is short-pressed with FORCE_REFRESH setting.
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight) {
     toggleFrontlight();

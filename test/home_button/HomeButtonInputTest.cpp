@@ -52,6 +52,17 @@ TEST(HomeButtonInput, RecognizesConfiguredGestures) {
   EXPECT_EQ(input.update(11000, false, true, false, false, A::Home, A::Ignore, A::CreateClipping), A::CreateClipping);
 }
 
+TEST(HomeButtonInput, ScreenshotHoldConsumesPendingTap) {
+  using A = HomeButtonAction;
+  HomeButtonInput input;
+  auto tick = [&](uint32_t now, bool tap, bool held) {
+    return input.update(now, tap, held, false, false, A::Home, A::ToggleFrontlight, A::Screenshot);
+  };
+  EXPECT_EQ(tick(0, true, false), A::Ignore);
+  EXPECT_EQ(tick(500, false, true), A::Screenshot);
+  EXPECT_EQ(tick(900, false, false), A::Ignore);
+}
+
 TEST(HomeButtonInput, PowerWakeHoldAndReleaseAreConsumed) {
   PowerButtonInput input;
   input.begin(true, true);
