@@ -118,50 +118,60 @@ TEST(InBookSearchTest, MatchesOverlappingPrefixAndPreservesUtf8Boundaries) {
   EXPECT_EQ(cappedMatches.size(), 2u);
 }
 
-TEST(InBookSearchTest, SearchesFromCurrentChapterAndOffsetWithWrapAround) {
+TEST(InBookSearchTest, ExpandsOutwardNearestFirstFromCurrentChapterAndOffset) {
   const Epub epub(
       {
-          "<p>alpha one. alpha two.</p>",
+          "<p>ch0 alpha.</p>",
+          "<p>ch1 alpha.</p>",
           "<p>before alpha. at-page alpha. after alpha.</p>",
-          "<p>later alpha.</p>",
+          "<p>ch3 alpha.</p>",
+          "<p>ch4 alpha.</p>",
       },
-      {"Chapter 1", "Chapter 2", ""});
+      {"Chapter 0", "Chapter 1", "Chapter 2", "Chapter 3", ""});
 
-  // Start in spine 1 at visible offset 14 ("at-page alpha. after alpha."):
-  // Order should be:
-  // 1) spine 1 offset >= 14 ("at-page alpha", "after alpha")
-  // 2) spine 2 ("later alpha", fallback title "Section 3")
-  // 3) wrap to spine 0 ("alpha one", "alpha two")
-  // 4) earlier part of spine 1 ("before alpha")
+  // Start in spine 2 at visible offset 14 ("at-page alpha. after alpha."):
+  // Order (nearest-first outward):
+  // 1) spine 2 offset >= 14 ("at-page alpha", "after alpha")
+  // 2) spine 2 offset < 14 ("before alpha")
+  // 3) spine 3 (+1)
+  // 4) spine 1 (-1)
+  // 5) spine 4 (+2, fallback title "Section 5")
+  // 6) spine 0 (-2)
   EpubSearchOutput out;
-  ASSERT_TRUE(EpubSearch::search(epub, "alpha", out, /*startSpineIndex=*/1, /*startVisibleTextOffset=*/14));
+  ASSERT_TRUE(EpubSearch::search(epub, "alpha", out, /*startSpineIndex=*/2, /*startVisibleTextOffset=*/14));
   EXPECT_FALSE(out.truncated);
-  ASSERT_EQ(out.results.size(), 6u);
+  ASSERT_EQ(out.results.size(), 7u);
 
-  EXPECT_EQ(out.results[0].spineIndex, 1);
+  EXPECT_EQ(out.results[0].spineIndex, 2);
   EXPECT_EQ(out.results[0].visibleTextOffset, 22u);
   EXPECT_EQ(out.chapterTitles[out.results[0].chapterTitleIndex], "Chapter 2");
 
-  EXPECT_EQ(out.results[1].spineIndex, 1);
+  EXPECT_EQ(out.results[1].spineIndex, 2);
   EXPECT_EQ(out.results[1].visibleTextOffset, 35u);
   EXPECT_EQ(out.chapterTitles[out.results[1].chapterTitleIndex], "Chapter 2");
 
   EXPECT_EQ(out.results[2].spineIndex, 2);
-  EXPECT_EQ(out.results[2].visibleTextOffset, 6u);
-  EXPECT_EQ(out.chapterTitles[out.results[2].chapterTitleIndex], "Section 3");
+  EXPECT_EQ(out.results[2].visibleTextOffset, 7u);
+  EXPECT_EQ(out.chapterTitles[out.results[2].chapterTitleIndex], "Chapter 2");
 
-  EXPECT_EQ(out.results[3].spineIndex, 0);
-  EXPECT_EQ(out.results[3].visibleTextOffset, 0u);
-  EXPECT_EQ(out.chapterTitles[out.results[3].chapterTitleIndex], "Chapter 1");
+  EXPECT_EQ(out.results[3].spineIndex, 3);
+  EXPECT_EQ(out.results[3].visibleTextOffset, 4u);
+  EXPECT_EQ(out.chapterTitles[out.results[3].chapterTitleIndex], "Chapter 3");
 
-  EXPECT_EQ(out.results[4].spineIndex, 0);
-  EXPECT_EQ(out.results[4].visibleTextOffset, 11u);
+  EXPECT_EQ(out.results[4].spineIndex, 1);
+  EXPECT_EQ(out.results[4].visibleTextOffset, 4u);
+  EXPECT_EQ(out.chapterTitles[out.results[4].chapterTitleIndex], "Chapter 1");
 
-  EXPECT_EQ(out.results[5].spineIndex, 1);
-  EXPECT_EQ(out.results[5].visibleTextOffset, 7u);
-  EXPECT_EQ(out.chapterTitles[out.results[5].chapterTitleIndex], "Chapter 2");
-  // Deduplicated chapter titles: "Chapter 2", "Section 3", "Chapter 1"
-  EXPECT_EQ(out.chapterTitles.size(), 3u);
+  EXPECT_EQ(out.results[5].spineIndex, 4);
+  EXPECT_EQ(out.results[5].visibleTextOffset, 4u);
+  EXPECT_EQ(out.chapterTitles[out.results[5].chapterTitleIndex], "Section 5");
+
+  EXPECT_EQ(out.results[6].spineIndex, 0);
+  EXPECT_EQ(out.results[6].visibleTextOffset, 4u);
+  EXPECT_EQ(out.chapterTitles[out.results[6].chapterTitleIndex], "Chapter 0");
+
+  // Deduplicated chapter titles: "Chapter 2", "Chapter 3", "Chapter 1", "Section 5", "Chapter 0"
+  EXPECT_EQ(out.chapterTitles.size(), 5u);
 }
 
 TEST(InBookSearchTest, HighOccurrenceWordPrioritizesCurrentChapterAndReportsTruncation) {
@@ -172,24 +182,26 @@ TEST(InBookSearchTest, HighOccurrenceWordPrioritizesCurrentChapterAndReportsTrun
   const Epub epub(
       {
           ch0,
+          "<p>prev word.</p>",
           "<p>early word. target word here.</p>",
           "<p>next chapter word.</p>",
       },
-      {"Prologue", "Chapter 20", "Chapter 21"});
+      {"Prologue", "Chapter 19", "Chapter 20", "Chapter 21"});
 
-  // Even when Prologue has 40 occurrences and maxResults is 5, searching from Chapter 20
-  // at offset 12 surfaces Chapter 20 + Chapter 21 first before wrapping into Prologue.
+  // Even when Prologue has 40 occurrences and maxResults is 4, searching from Chapter 20
+  // at offset 12 surfaces Chapter 20 (forward, then earlier), Chapter 21 (+1), and Chapter 19 (-1)
+  // before ever reaching Prologue.
   EpubSearchOutput out;
-  ASSERT_TRUE(EpubSearch::search(epub, "word", out, /*startSpineIndex=*/1, /*startVisibleTextOffset=*/12,
-                                 /*maxResults=*/5));
+  ASSERT_TRUE(EpubSearch::search(epub, "word", out, /*startSpineIndex=*/2, /*startVisibleTextOffset=*/12,
+                                 /*maxResults=*/4));
   EXPECT_TRUE(out.truncated);
-  ASSERT_EQ(out.results.size(), 5u);
-  EXPECT_EQ(out.results[0].spineIndex, 1);
+  ASSERT_EQ(out.results.size(), 4u);
+  EXPECT_EQ(out.results[0].spineIndex, 2);
   EXPECT_EQ(out.results[0].visibleTextOffset, 19u);
   EXPECT_EQ(out.results[1].spineIndex, 2);
-  EXPECT_EQ(out.results[2].spineIndex, 0);
-  EXPECT_EQ(out.results[3].spineIndex, 0);
-  EXPECT_EQ(out.results[4].spineIndex, 0);
+  EXPECT_EQ(out.results[1].visibleTextOffset, 6u);
+  EXPECT_EQ(out.results[2].spineIndex, 3);
+  EXPECT_EQ(out.results[3].spineIndex, 1);
 
   // When a single chapter contains fewer matches than maxResults (or exact matches at EOF),
   // truncated is false; when a single chapter stops mid-stream after hitting maxResults, truncated is true.
@@ -211,4 +223,39 @@ TEST(InBookSearchTest, HighOccurrenceWordPrioritizesCurrentChapterAndReportsTrun
   ASSERT_TRUE(EpubSearch::search(exactBoundaryOverflowEpub, "cat", boundaryOut, 0, 0, /*maxResults=*/2));
   ASSERT_EQ(boundaryOut.results.size(), 2u);
   EXPECT_TRUE(boundaryOut.truncated);
+}
+
+TEST(InBookSearchTest, NormalizesNonBreakingSpaceAndPreservesOtherC2Utf8) {
+  // Entities &nbsp; and &#160; plus raw UTF-8 \xC2\xA0 match ASCII spaces while keeping offset parity.
+  // Guillemets \xC2\xAB / \xC2\xBB (other 0xC2-lead characters) must remain intact.
+  const std::string html = "<p>&laquo;&nbsp;Mr.&#160;Nemo\xC2\xA0here&nbsp;&raquo;</p>";
+  std::vector<EpubSearchResult> matches;
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "mr. nemo here", 0, matches));
+  ASSERT_EQ(matches.size(), 1u);
+  // "«" (1) + " " (1) = 2 codepoints before "Mr."
+  EXPECT_EQ(matches[0].visibleTextOffset, 2u);
+  EXPECT_EQ(matches[0].preContext, "« ");
+  EXPECT_EQ(matches[0].match, "Mr. Nemo here");
+  EXPECT_EQ(matches[0].postContext, " »");
+  EXPECT_TRUE(isValidUtf8(matches[0].preContext));
+  EXPECT_TRUE(isValidUtf8(matches[0].postContext));
+
+  // Query containing NBSP matches normal ASCII spaces symmetrically.
+  std::vector<EpubSearchResult> nbspQueryMatches;
+  ASSERT_TRUE(EpubSearch::searchHtml("<p>hello world</p>", "hello\xC2\xA0world", 0, nbspQueryMatches));
+  ASSERT_EQ(nbspQueryMatches.size(), 1u);
+  EXPECT_EQ(nbspQueryMatches[0].visibleTextOffset, 0u);
+  EXPECT_EQ(nbspQueryMatches[0].match, "hello world");
+
+  // Search directly for guillemets preserved after 0xC2 buffering.
+  std::vector<EpubSearchResult> guillemetMatches;
+  ASSERT_TRUE(EpubSearch::searchHtml(html, "« mr.", 0, guillemetMatches));
+  ASSERT_EQ(guillemetMatches.size(), 1u);
+  EXPECT_EQ(guillemetMatches[0].visibleTextOffset, 0u);
+
+  // Malformed consecutive 0xC2 bytes followed by 0xA0 still re-arm NBSP normalization.
+  std::vector<EpubSearchResult> doubleC2Matches;
+  ASSERT_TRUE(EpubSearch::searchHtml("<p>\xC2\xC2\xA0word</p>", " word", 0, doubleC2Matches));
+  ASSERT_EQ(doubleC2Matches.size(), 1u);
+  EXPECT_EQ(doubleC2Matches[0].visibleTextOffset, 1u);
 }

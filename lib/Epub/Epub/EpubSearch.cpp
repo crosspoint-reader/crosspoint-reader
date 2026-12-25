@@ -109,6 +109,7 @@ class EpubSearchStreamer final : public Print {
     inEntity = false;
     entityLen = 0;
     prevCR = false;
+    pendingC2 = false;
 
     visibleTextOffset = 0;
     matchIndex = 0;
@@ -175,17 +176,20 @@ class EpubSearchStreamer final : public Print {
 
     if (c == '<') {
       prevCR = false;
+      flushPendingC2();
       beginTag();
       return 1;
     }
 
     if ((sawDocumentRoot && !insideBody) || nonVisibleDepth > 0) {
       prevCR = false;
+      pendingC2 = false;
       return 1;
     }
 
     if (c == '&') {
       prevCR = false;
+      flushPendingC2();
       inEntity = true;
       entityBuffer[0] = '&';
       entityLen = 1;
@@ -233,6 +237,7 @@ class EpubSearchStreamer final : public Print {
       inEntity = false;
       entityLen = 0;
     }
+    flushPendingC2();
     if (collectingTrailing) {
       finalizePendingMatch();
     }
@@ -387,7 +392,34 @@ class EpubSearchStreamer final : public Print {
 
   char recentCharAt(const size_t idx) const { return recentChars[(recentCharsStart + idx) % MAX_CONTEXT_CHARS]; }
 
+  void flushPendingC2() {
+    if (!pendingC2) return;
+    pendingC2 = false;
+    emitVisibleByte(0xC2);
+  }
+
   void processVisibleByte(const uint8_t b) {
+    if (finished || pastUpperBound) return;
+
+    if (pendingC2) {
+      pendingC2 = false;
+      if (b == 0xA0) {
+        // Normalize UTF-8 U+00A0 (NBSP) to ASCII space; offset advances by 1 codepoint.
+        emitVisibleByte(' ');
+        return;
+      }
+      emitVisibleByte(0xC2);
+      if (finished || pastUpperBound) return;
+    }
+    if (b == 0xC2) {
+      pendingC2 = true;
+      return;
+    }
+
+    emitVisibleByte(b);
+  }
+
+  void emitVisibleByte(const uint8_t b) {
     if (finished || pastUpperBound) return;
 
     if ((b & 0xC0) != 0x80) {
@@ -551,6 +583,7 @@ class EpubSearchStreamer final : public Print {
   char entityBuffer[16] = {0};
   size_t entityLen = 0;
   bool prevCR = false;
+  bool pendingC2 = false;
 
   uint32_t visibleTextOffset = 0;
   size_t matchIndex = 0;
@@ -584,8 +617,10 @@ uint16_t resolveChapterTitleIndex(const Epub& epub, const int spineIndex, std::v
     snprintf(sectionBuf, sizeof(sectionBuf), "%s%d", tr(STR_SECTION_PREFIX), spineIndex + 1);
     title = sectionBuf;
   }
-  if (!chapterTitles.empty() && chapterTitles.back() == title) {
-    return static_cast<uint16_t>(chapterTitles.size() - 1);
+  for (size_t k = 0; k < chapterTitles.size(); ++k) {
+    if (chapterTitles[k] == title) {
+      return static_cast<uint16_t>(k);
+    }
   }
   chapterTitles.push_back(std::move(title));
   return static_cast<uint16_t>(chapterTitles.size() - 1);
@@ -622,15 +657,31 @@ void scanSpineRange(const Epub& epub, EpubSearchStreamer& streamer, const int sp
   (void)maxResults;
 }
 
+std::string normalizeLowerQuery(const std::string_view query) {
+  const std::string_view clipped = query.substr(0, std::min<size_t>(query.size(), 64));
+  std::string out;
+  out.reserve(clipped.size());
+  for (size_t i = 0; i < clipped.size(); ++i) {
+    const uint8_t b = static_cast<uint8_t>(clipped[i]);
+    if (b == 0xC2 && i + 1 < clipped.size() && static_cast<uint8_t>(clipped[i + 1]) == 0xA0) {
+      out.push_back(' ');
+      ++i;
+    } else if (b == '\r' || b == '\n' || b == '\t') {
+      out.push_back(' ');
+    } else {
+      out.push_back(static_cast<char>(std::tolower(b)));
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 bool EpubSearch::searchHtml(const std::string_view html, const std::string_view query, const int spineIndex,
                             std::vector<EpubSearchResult>& results, const size_t maxResults) {
   if (query.empty() || maxResults == 0) return false;
 
-  std::string lowerQuery(query.substr(0, std::min<size_t>(query.size(), 64)));
-  std::transform(lowerQuery.begin(), lowerQuery.end(), lowerQuery.begin(),
-                 [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const std::string lowerQuery = normalizeLowerQuery(query);
   const uint32_t queryCodepoints = static_cast<uint32_t>(countUtf8Codepoints(lowerQuery));
 
   auto streamer = makeUniqueNoThrow<EpubSearchStreamer>(lowerQuery, queryCodepoints, results, maxResults);
@@ -656,9 +707,7 @@ bool EpubSearch::search(const Epub& epub, const std::string& query, EpubSearchOu
   const int spineCount = epub.getSpineItemsCount();
   if (spineCount <= 0) return false;
 
-  std::string lowerQuery(query.substr(0, std::min<size_t>(query.size(), 64)));
-  std::transform(lowerQuery.begin(), lowerQuery.end(), lowerQuery.begin(),
-                 [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const std::string lowerQuery = normalizeLowerQuery(query);
   const uint32_t queryCodepoints = static_cast<uint32_t>(countUtf8Codepoints(lowerQuery));
 
   const int clampedStart = std::clamp(startSpineIndex, 0, spineCount - 1);
@@ -678,28 +727,42 @@ bool EpubSearch::search(const Epub& epub, const std::string& query, EpubSearchOu
   bool hasStartChapterTitle = false;
   uint16_t startChapterTitleIdx = 0;
 
-  for (int step = 0; step < spineCount; ++step) {
+  // Scan the current chapter first (from current page forward, then earlier in the same chapter),
+  // then expand outward alternating next/previous chapters (nearest-first).
+  scanSpineRange(epub, *streamer, clampedStart, startVisibleTextOffset, UINT32_MAX, output, maxResults, nullptr,
+                 &hasStartChapterTitle, &startChapterTitleIdx);
+#ifdef ARDUINO
+  delay(1);
+#endif
+
+  if (startVisibleTextOffset > 0) {
     if (output.results.size() >= maxResults) {
       output.truncated = true;
-      break;
-    }
-
-    const int i = (clampedStart + step) % spineCount;
-    const bool isStartWithOffset = (step == 0 && startVisibleTextOffset > 0);
-    scanSpineRange(epub, *streamer, i, isStartWithOffset ? startVisibleTextOffset : 0, UINT32_MAX, output, maxResults,
-                   nullptr, isStartWithOffset ? &hasStartChapterTitle : nullptr,
-                   isStartWithOffset ? &startChapterTitleIdx : nullptr);
-
+    } else {
+      scanSpineRange(epub, *streamer, clampedStart, 0, startVisibleTextOffset, output, maxResults,
+                     hasStartChapterTitle ? &startChapterTitleIdx : nullptr, nullptr, nullptr);
 #ifdef ARDUINO
-    // Yield tick to avoid starving watchdogs on long books
-    delay(1);
+      delay(1);
 #endif
+    }
   }
 
-  // Only re-scan the earlier part of the starting chapter when room remains.
-  if (startVisibleTextOffset > 0 && output.results.size() < maxResults) {
-    scanSpineRange(epub, *streamer, clampedStart, 0, startVisibleTextOffset, output, maxResults,
-                   hasStartChapterTitle ? &startChapterTitleIdx : nullptr, nullptr, nullptr);
+  for (int dist = 1;; ++dist) {
+    const int fwd = clampedStart + dist;
+    const int back = clampedStart - dist;
+    if (fwd >= spineCount && back < 0) break;
+
+    for (const int idx : {fwd, back}) {
+      if (idx < 0 || idx >= spineCount) continue;
+      if (output.results.size() >= maxResults) {
+        output.truncated = true;
+        break;
+      }
+      scanSpineRange(epub, *streamer, idx, 0, UINT32_MAX, output, maxResults, nullptr, nullptr, nullptr);
+#ifdef ARDUINO
+      delay(1);
+#endif
+    }
   }
 
 #ifdef ARDUINO
