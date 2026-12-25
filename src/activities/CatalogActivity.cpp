@@ -197,9 +197,11 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
         url, *postBody, postContentType ? postContentType : "application/octet-stream", dest,
         [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload);
   }
-  const auto result = HttpDownloader::downloadToFile(
-      url, dest, [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload,
-      user, password, headers);
+  // Resumable so a cancelled or dropped transfer continues from its ".part"
+  // on the next attempt instead of starting over.
+  const auto result = HttpDownloader::downloadToFileResumable(
+      url, dest, {}, [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); },
+      &cancelDownload, user, password, headers);
   // lastStatus() is only fresh when this request reached the server.
   if (result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED) {
     lastDownloadStatus = HttpDownloader::lastStatus();

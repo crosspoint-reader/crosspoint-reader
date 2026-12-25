@@ -42,6 +42,7 @@
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "FontInstaller.h"
+#include "HttpResume.h"
 #include "OpdsServerStore.h"
 #include "ProtectedPaths.h"
 #include "SdCardFontSystem.h"
@@ -2497,8 +2498,14 @@ void CrossPointWebServer::handleFetch() {
 
   freeink::FetchOptions options;
   options.startOffset = requestedOffset;
+  // fetchResumable resends Range across redirects; a body that arrives only
+  // after a redirect may be a different resource than the held prefix, so
+  // refuse its first chunk (the fetch then fails and drops the .part).
+  http_resume::PrefixTracker prefixTracker;
+  prefixTracker.prefixHeld = requestedOffset > 0;
   freeink::FetchSink sink;
   sink.write = [&](const uint8_t* data, size_t len) {
+    if (!http_resume::acceptChunk(prefixTracker)) return false;
     resetTaskWatchdogIfSubscribed();
     const size_t writeLen = segmentLimit > 0 ? std::min(len, requestedOffset + segmentLimit - written) : len;
     if (file.write(data, writeLen) != writeLen) {
@@ -2522,6 +2529,7 @@ void CrossPointWebServer::handleFetch() {
     return true;
   };
   sink.rewind = [&] {
+    http_resume::noteRewind(prefixTracker);
     // Range ignored: the body restarts from byte 0, so rewrite the .part from
     // this one response. A later segment would restart again, so finish the
     // whole body in this request.
@@ -2558,6 +2566,7 @@ void CrossPointWebServer::handleFetch() {
     result = freeink::fetchResumable(
         url, options,
         [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
+          http_resume::noteRequest(prefixTracker);
           configureClient(http);
           // The plugin's headers (typically its Authorization) stay with the
           // starting origin; a redirect to another server gets none of them.
