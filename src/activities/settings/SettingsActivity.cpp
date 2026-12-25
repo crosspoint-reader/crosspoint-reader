@@ -202,9 +202,9 @@ void SettingsActivity::rebuildSettings() {
     }
   }
 
-#if FREEINK_DEVICE_EEGO_A4
-  if (BoardConfig::isEegoA4()) {
-    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+#if FREEINK_CAP_VCOM_CALIBRATION
+  if (display.supportsVcomCalibration()) {
+    addAction(SettingsSection::Display, StrId::STR_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
   }
 #endif
 
@@ -528,29 +528,29 @@ void SettingsActivity::toggleSelectedSetting() {
                                  rebuildSettings();
                                });
         break;
-#if FREEINK_DEVICE_EEGO_A4
+#if FREEINK_CAP_VCOM_CALIBRATION
       case SettingAction::CalibrateDisplay: {
         const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
-        optionPopup.showMessage(
-            tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
-            [this](int selection) {
-              if (selection != 1) return;
-              // Keep other renders off the panel until the measurement finishes.
-              RenderLock lock;
-              renderer.clearScreen();
-              GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
-              const auto median = display.calibrateVcom();
-              if (median) {
-                LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
-              } else {
-                LOG_ERR("SET",
-                        "Display calibration failed; previous setting kept. On early failure, check panel response.");
-              }
-              const char* const done[] = {tr(STR_OK_BUTTON)};
-              optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
-                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
-              redrawPopupBackground = true;
-            });
+        char prompt[192];
+        snprintf(prompt, sizeof(prompt), tr(STR_CALIBRATE_DISPLAY_PROMPT), display.vcomCalibrationSeconds());
+        optionPopup.showMessage(tr(STR_CALIBRATE_DISPLAY), prompt, options, 2, 0, [this](int selection) {
+          if (selection != 1) return;
+          // Keep other renders off the panel until the measurement finishes.
+          RenderLock lock;
+          renderer.clearScreen();
+          GUI.drawPopup(renderer, tr(STR_CALIBRATING_DISPLAY));
+          const int vcom = display.calibrateVcom();
+          if (vcom) {
+            LOG_INF("SET", "Display calibration saved: VCOM %d", vcom);
+          } else {
+            LOG_ERR("SET",
+                    "Display calibration failed; previous setting kept. On early failure, check panel response.");
+          }
+          const char* const done[] = {tr(STR_OK_BUTTON)};
+          optionPopup.showMessage(tr(STR_CALIBRATE_DISPLAY), vcom ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done,
+                                  1, 0, nullptr);
+          redrawPopupBackground = true;
+        });
         break;
       }
 #endif
