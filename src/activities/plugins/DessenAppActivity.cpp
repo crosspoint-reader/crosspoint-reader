@@ -103,6 +103,17 @@ void DessenAppActivity::onEnter() {
   leaveApp();
 }
 
+// Also when the screen is replaced without leaving through leaveApp(), as an
+// event-launched app replaces a home launcher: its stored frame goes with it.
+// The caller holds the RenderLock.
+void DessenAppActivity::onExit() {
+  if (frameStored) {
+    renderer.discardStoredBwBuffer();
+    frameStored = false;
+  }
+  Activity::onExit();
+}
+
 void DessenAppActivity::leaveApp(const bool home) {
   {
     RenderLock lock;  // render() also stores/restores this frame

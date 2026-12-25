@@ -827,6 +827,9 @@ bool CrosspointServices::serviceAsyncWork() {
         break;
       }
       WiFi.persistent(false);
+      // Only a radio the app turned on goes off with it: one already on (a
+      // screen behind keeps it, between networks) stays on.
+      const bool radioWasOff = WiFi.getMode() == WIFI_MODE_NULL;
       LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
               static_cast<unsigned>(ESP.getMaxAllocHeap()));
       if (!WiFi.mode(WIFI_STA)) {
@@ -835,7 +838,7 @@ bool CrosspointServices::serviceAsyncWork() {
       }
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
       wifiStart_ = millis();
-      wifiOurs_ = true;
+      wifiOurs_ = wifiOurs_ || radioWasOff;
       pending_ = Op::WifiConnecting;
       return false;
     }
