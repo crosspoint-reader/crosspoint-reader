@@ -31,6 +31,9 @@ class TtfEpdFont;
 namespace glyphBitmap {
 struct Frame;
 }
+namespace inkplane {
+struct Rank;
+}
 
 // GfxRenderer::drawMask() exists (lets adapters test for it). Only on the
 // gray-UI board, the one it has been checked on; every other board keeps the
@@ -145,6 +148,7 @@ class GfxRenderer {
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
   mutable uint8_t* _stripBuf = nullptr;
+  mutable inkplane::Rank* _rank = nullptr;
 #ifdef BOARD_HAS_PSRAM
   mutable uint8_t* _grayPairMsb = nullptr;
 #endif
@@ -179,6 +183,7 @@ class GfxRenderer {
   // a ring from `innerRadius`, 0 = disc) just drawn in `ink` around (cx, cy).
   void grayArcEdge(int radius, int innerRadius, int cx, int cy, int xDir, int yDir, int ink) const;
 #endif
+  bool rejectRank() const;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -361,6 +366,9 @@ class GfxRenderer {
   // after the orientation rotate, so it is orientation-agnostic. Used to render
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
+  // Packs the grays of a text page instead of drawing a plane (InkRank.h). Use GRAYSCALE_LSB.
+  // rank.valid is false afterwards if the page had anything but plain glyphs and black lines.
+  void beginRankTarget(inkplane::Rank& rank) const;
 #ifdef BOARD_HAS_PSRAM
   // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
   void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;

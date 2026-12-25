@@ -118,6 +118,10 @@
 {0x06EE, 0x06EF, AL},   /* dal/reh with inverted V */
 {0x06F0, 0x06F9, EN},   /* extended Arabic-Indic digits ۰-۹ (Farsi/Urdu) — EN per UCD */
 {0x06FA, 0x06FF, AL},
+{0x0750, 0x077F, AL},   /* Arabic Supplement */
+{0x0780, 0x07A5, AL},
+{0x07A6, 0x07B0, NSM},
+{0x07B1, 0x07B1, AL},
 
 /* ── Latin Extended Additional (L) ─────────────────────────────────── */
 /* Covers accented chars for Vietnamese, Welsh, Romanian, etc.

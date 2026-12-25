@@ -1,0 +1,56 @@
+#pragma once
+
+#include <EpdFontFamily.h>
+#include <noto/Config.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+class FontScratch;
+
+// The built-in Sans and Serif. One copy of each outline draws every size, so nothing is loaded or
+// decompressed up front. Drawn glyphs stay in a small cache for the page being rendered.
+//
+// Rendering happens on one task at a time, under the render lock. The cache relies on that.
+namespace builtinFonts {
+
+inline constexpr uint8_t MIN_POINT_SIZE = 8, MAX_POINT_SIZE = 22;
+
+// Whether this firmware has the Serif fonts. Without them `serif` below is ignored.
+inline constexpr bool HAS_SERIF = FREEINK_NOTO_SERIF;
+
+// Reader sizes MIN_POINT_SIZE to MAX_POINT_SIZE.
+EpdFontFamily readerFamily(bool serif, uint8_t pointSize);
+// Menu text: 8, 10 or 12 points. 8 has no bold.
+EpdFontFamily uiFamily(bool serif, uint8_t pointSize);
+// Menu text in grays for a board that draws its menus at 1.5 times the size: 12, 15 or 18 points.
+EpdFontFamily scaledUiFamily(bool serif, uint8_t pointSize);
+
+inline bool isBuiltin(const EpdFontData* data) { return data && data->metricsHandler; }
+
+// Working memory shared with the prewarm scan. Without it glyphs draw slowly and are not cached.
+void setScratch(FontScratch* scratch);
+
+// Free memory the cache must leave over. A menu may be drawn while a TLS connection starts.
+inline constexpr size_t READER_RESERVE = 24 * 1024;
+inline constexpr size_t MENU_RESERVE = 40 * 1024;
+
+// The cache is allocated by the first glyph that needs it after beginPage() and freed by endPage().
+// Without room for it, glyphs are drawn again each time.
+void beginPage(size_t reserve = READER_RESERVE);
+void endPage();
+
+// Around a reader page. Entries survive to the next page while memory allows, which saves drawing
+// most Han and Hangul again.
+void enterPage();
+void leavePage();
+
+// Empties the cache now if the characters of `text` do not fit, instead of halfway through a page.
+void reservePage(const EpdFontData* data, const char* text);
+
+// Some Han characters are drawn differently in Chinese and Japanese books.
+// Set a BCP 47 tag while a book is open and "" after.
+void setLanguage(std::string_view language);
+
+}  // namespace builtinFonts

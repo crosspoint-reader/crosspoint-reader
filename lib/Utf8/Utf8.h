@@ -161,8 +161,10 @@ inline bool isArabicVowelMark(const uint32_t cp) {
 
 // Returns true for Unicode combining diacritical marks that should not advance the cursor.
 inline bool utf8IsCombiningMark(const uint32_t cp) {
-  return (cp >= 0x0300 && cp <= 0x036F)      // Combining Diacritical Marks
-         || (cp >= 0x1DC0 && cp <= 0x1DFF)   // Combining Diacritical Marks Supplement
-         || (cp >= 0x20D0 && cp <= 0x20FF)   // Combining Diacritical Marks for Symbols
-         || (cp >= 0xFE20 && cp <= 0xFE2F);  // Combining Half Marks
+  return (cp >= 0x0300 && cp <= 0x036F)                     // Combining Diacritical Marks
+         || (cp >= 0x135D && cp <= 0x135F)                  // Ethiopic combining marks
+         || (cp >= 0x1DC0 && cp <= 0x1DFF)                  // Combining Diacritical Marks Supplement
+         || (cp >= 0x20D0 && cp <= 0x20FF)                  // Combining Diacritical Marks for Symbols
+         || (cp >= 0x2DE0 && cp <= 0x2DFF) || cp == 0xA67D  // Cyrillic marks
+         || (cp >= 0xFE20 && cp <= 0xFE2F);                 // Combining Half Marks
 }

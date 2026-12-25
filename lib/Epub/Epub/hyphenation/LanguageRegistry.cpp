@@ -6,32 +6,22 @@
 #include <array>
 
 #include "HyphenationCommon.h"
-#include "generated/hyph-de.trie.h"
-#include "generated/hyph-en.trie.h"
-#include "generated/hyph-es.trie.h"
-#include "generated/hyph-fi.trie.h"
-#include "generated/hyph-fr.trie.h"
-#include "generated/hyph-it.trie.h"
-#include "generated/hyph-pl.trie.h"
-#include "generated/hyph-pt.trie.h"
-#include "generated/hyph-ru.trie.h"
-#include "generated/hyph-sv.trie.h"
-#include "generated/hyph-uk.trie.h"
+#include "generated/shared-patterns.h"
 
 namespace {
 
 // English hyphenation patterns (3/3 minimum prefix/suffix length)
-LanguageHyphenator englishHyphenator(en_patterns, isLatinLetter, 3, 3);
-LanguageHyphenator frenchHyphenator(fr_patterns, isLatinLetter);
-LanguageHyphenator germanHyphenator(de_patterns, isLatinLetter);
-LanguageHyphenator russianHyphenator(ru_patterns, isCyrillicLetter);
-LanguageHyphenator spanishHyphenator(es_patterns, isLatinLetter);
-LanguageHyphenator italianHyphenator(it_patterns, isLatinLetter);
-LanguageHyphenator swedishHyphenator(sv_patterns, isLatinLetter);
-LanguageHyphenator ukrainianHyphenator(uk_patterns, isCyrillicLetter);
-LanguageHyphenator polishHyphenator(pl_patterns, isLatinLetter);
-LanguageHyphenator finnishHyphenator(fi_patterns, isLatinLetter);
-LanguageHyphenator portugueseHyphenator(pt_patterns, isLatinLetter);
+LanguageHyphenator englishHyphenator(hyphenation::en_patterns, isLatinLetter, 3, 3);
+LanguageHyphenator frenchHyphenator(hyphenation::fr_patterns, isLatinLetter);
+LanguageHyphenator germanHyphenator(hyphenation::de_patterns, isLatinLetter);
+LanguageHyphenator russianHyphenator(hyphenation::ru_patterns, isCyrillicLetter);
+LanguageHyphenator spanishHyphenator(hyphenation::es_patterns, isLatinLetter);
+LanguageHyphenator italianHyphenator(hyphenation::it_patterns, isLatinLetter);
+LanguageHyphenator swedishHyphenator(hyphenation::sv_patterns, isLatinLetter);
+LanguageHyphenator ukrainianHyphenator(hyphenation::uk_patterns, isCyrillicLetter);
+LanguageHyphenator polishHyphenator(hyphenation::pl_patterns, isLatinLetter);
+LanguageHyphenator finnishHyphenator(hyphenation::fi_patterns, isLatinLetter);
+LanguageHyphenator portugueseHyphenator(hyphenation::pt_patterns, isLatinLetter);
 
 using EntryArray = std::array<LanguageEntry, 11>;
 

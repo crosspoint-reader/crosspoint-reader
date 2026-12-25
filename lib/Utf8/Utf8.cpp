@@ -6,6 +6,19 @@
 
 namespace {
 // Look up canonical composition, including algorithmic Hangul LV / LVT pairs.
+// Kana with a voiced or semi-voiced sound mark. The composed letters follow their base.
+static uint32_t composeKana(const uint32_t base, const bool semiVoiced) {
+  const bool katakana = base >= 0x30A1 && base <= 0x30FE;
+  const uint32_t kana = katakana ? base - 0x60 : base;  // As hiragana
+  const bool haRow = kana >= 0x306F && kana <= 0x307B && (kana - 0x306F) % 3 == 0;
+  if (semiVoiced) return haRow ? base + 2 : 0;
+  if (kana == 0x3046) return base + 0x4E;                             // Vu
+  if (katakana && base >= 0x30EF && base <= 0x30F2) return base + 8;  // Va, vi, ve, vo
+  const bool kaToDi = kana >= 0x304B && kana <= 0x3061 && kana % 2 == 1;
+  const bool other = kana == 0x3064 || kana == 0x3066 || kana == 0x3068 || kana == 0x309D;
+  return haRow || kaToDi || other ? base + 1 : 0;
+}
+
 uint32_t utf8ComposePair(const uint32_t base, const uint32_t mark) {
   if (base >= 0x1100 && base <= 0x1112 && mark >= 0x1161 && mark <= 0x1175) {
     return 0xAC00 + (base - 0x1100) * 588 + (mark - 0x1161) * 28;
@@ -13,6 +26,7 @@ uint32_t utf8ComposePair(const uint32_t base, const uint32_t mark) {
   if (base >= 0xAC00 && base <= 0xD7A3 && (base - 0xAC00) % 28 == 0 && mark >= 0x11A8 && mark <= 0x11C2) {
     return base + mark - 0x11A7;
   }
+  if (mark == 0x3099 || mark == 0x309A) return composeKana(base, mark == 0x309A);
   if (!utf8IsCombiningMark(mark) || base > 0xFFFF || mark > 0xFFFF) return 0;
   int lo = 0;
   int hi = kUtf8ComposeTableSize - 1;
@@ -48,8 +62,11 @@ std::string utf8ComposeNfc(const std::string& in, bool (*onAbsorbed)(uint32_t, v
   // 0xE1 that is actually a non-composing codepoint (e.g. Georgian, Cherokee)
   // just falls through to the full pass below.
   bool maybeHasMarks = false;
-  for (const unsigned char c : in) {
-    if (c == 0xCC || c == 0xCD || c == 0xE1) {
+  for (size_t i = 0; i < in.size(); ++i) {
+    const uint8_t c = in[i];
+    if (c == 0xCC || c == 0xCD || c == 0xE1 ||
+        (c == 0xE3 && i + 2 < in.size() && uint8_t(in[i + 1]) == 0x82 &&
+         (uint8_t(in[i + 2]) == 0x99 || uint8_t(in[i + 2]) == 0x9A))) {
       maybeHasMarks = true;
       break;
     }

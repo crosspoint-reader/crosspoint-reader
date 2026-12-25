@@ -3,7 +3,10 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
+
+#include "generated/shared-patterns.h"
 
 /*
  * Liang hyphenation pipeline overview (Typst-style binary trie variant)
@@ -19,19 +22,15 @@
  *       of the algorithm stay byte-oriented (matching the serialized automaton)
  *       while still emitting hyphen positions in codepoint space.
  *
- * 2.  Automaton decoding
- *     - SerializedHyphenationPatterns stores a contiguous blob generated from
- *       Typst's binary tries. The first 4 bytes contain the root offset. Each
- *       node packs transitions, variable-stride relative offsets to child
- *       nodes, and an optional pointer into a shared "levels" list. We parse
- *       that layout lazily via decodeState/transition, keeping everything in
- *       flash memory; no heap allocations besides the stack-local AutomatonState
- *       structs. getAutomaton caches parseAutomaton results per blob pointer so
- *       multiple words hitting the same language only pay the cost once.
+ * 2.  Shared pattern table
+ *     - The patterns of all languages are one automaton in flash, with equal
+ *       parts stored once. scripts/share_hyphenation.py generates it from
+ *       Typst's binary tries and describes the format. The first two bytes of
+ *       a match use direct lookup tables, later bytes walk the nodes in place.
  *
  * 3.  Pattern application
  *     - We walk the augmented bytes left-to-right. For each starting byte we
- *       stream transitions through the trie, terminating when a transition
+ *       stream transitions through the table, terminating when a transition
  *       fails. Whenever a node exposes level data we expand the packed
  *       "dist+level" bytes: `dist` is the delta (in UTF-8 bytes) from the
  *       starting cursor and `level` is the Liang priority digit. Using the
@@ -48,7 +47,7 @@
  *
  * Keeping the entire algorithm small and deterministic is critical on the
  * ESP32-C3: we avoid recursion, dynamic allocations per node, or copying the
- * trie. All lookups stay within the generated blob, which lives in flash, and
+ * patterns. All lookups stay within the generated table, which lives in flash, and
  * the working buffers (augmented bytes/scores) scale with the word length rather
  * than the pattern corpus.
  *
@@ -69,8 +68,6 @@
  */
 
 namespace {
-
-using EmbeddedAutomaton = SerializedHyphenationPatterns;
 
 // Upper bounds for the fixed word buffers. Sized for German (longest known word
 // ≈63 codepoints × 2 UTF-8 bytes + 2 sentinel dots = 128 bytes). Words that
@@ -180,130 +177,49 @@ bool buildAugmentedWord(AugmentedWord& word, const std::vector<CodepointInfo>& c
   return true;
 }
 
-// Decoded view of a single trie node pulled straight out of the serialized blob.
-// - transitions: contiguous list of next-byte values
-// - targets: packed relative offsets (1/2/3 bytes) for each transition
-// - levels: optional pointer into the global levels list with packed dist/level pairs
-struct AutomatonState {
-  const uint8_t* data = nullptr;
-  size_t size = 0;
-  size_t addr = 0;
-  uint8_t stride = 1;
-  size_t childCount = 0;
-  const uint8_t* transitions = nullptr;
-  const uint8_t* targets = nullptr;
-  const uint8_t* levels = nullptr;
-  size_t levelsLen = 0;
+struct Node {
+  const uint8_t* data;
 
-  bool valid() const { return data != nullptr; }
+  bool single() const { return *data >= 192; }
+  size_t levelCount() const { return single() ? 0 : *data >> 5; }
+  const uint8_t* levels() const { return data + 1; }
 };
 
-// Interpret the node located at `addr`, returning transition metadata.
-AutomatonState decodeState(const EmbeddedAutomaton& automaton, size_t addr) {
-  AutomatonState state;
-  if (addr >= automaton.size) {
-    return state;
-  }
+constexpr unsigned targetBytes(const uint8_t tag) { return 1 + (tag >= 192) + (tag >= 252); }
 
-  const uint8_t* base = automaton.data + addr;
-  size_t remaining = automaton.size - addr;
-  size_t pos = 0;
-
-  const uint8_t header = base[pos++];
-  // Header layout (bits):
-  //   7        - hasLevels flag
-  //   6..5     - stride selector (0 -> 1 byte, otherwise 1|2|3)
-  //   4..0     - child count (5 bits), 31 == overflow -> extra byte
-  const bool hasLevels = (header >> 7) != 0;
-  uint8_t stride = static_cast<uint8_t>((header >> 5) & 0x03u);
-  if (stride == 0) {
-    stride = 1;
-  }
-  size_t childCount = static_cast<size_t>(header & 0x1Fu);
-  if (childCount == 31u) {
-    if (pos >= remaining) {
-      return AutomatonState{};
-    }
-    childCount = base[pos++];
-  }
-
-  const uint8_t* levelsPtr = nullptr;
-  size_t levelsLen = 0;
-  if (hasLevels) {
-    if (pos + 1 >= remaining) {
-      return AutomatonState{};
-    }
-    const uint8_t offsetHi = base[pos++];
-    const uint8_t offsetLoLen = base[pos++];
-    // The 12-bit offset (hi<<4 | top nibble) points into the blob-level levels list.
-    // The bottom nibble stores how many packed entries belong to this node.
-    const size_t offset = (static_cast<size_t>(offsetHi) << 4) | (offsetLoLen >> 4);
-    levelsLen = offsetLoLen & 0x0Fu;
-    if (offset + levelsLen > automaton.size) {
-      return AutomatonState{};
-    }
-    levelsPtr = automaton.data + offset - 4u;
-  }
-
-  if (pos + childCount > remaining) {
-    return AutomatonState{};
-  }
-  const uint8_t* transitions = base + pos;
-  pos += childCount;
-
-  const size_t targetsBytes = childCount * stride;
-  if (pos + targetsBytes > remaining) {
-    return AutomatonState{};
-  }
-  const uint8_t* targets = base + pos;
-
-  state.data = automaton.data;
-  state.size = automaton.size;
-  state.addr = addr;
-  state.stride = stride;
-  state.childCount = childCount;
-  state.transitions = transitions;
-  state.targets = targets;
-  state.levels = levelsPtr;
-  state.levelsLen = levelsLen;
-  return state;
+// `p` points at a target.
+Node readTarget(const uint8_t* p) {
+  const uint8_t tag = *p++;
+  if (tag < 128) return {hyphenation::nodes + hyphenation::commonNodes[tag]};
+  if (tag < 192) return {p + (tag - 128)};
+  if (tag < 252) return {p + 1 + (tag - 192) * 256u + p[0]};
+  return {p + 2 + (tag - 252) * 65536u + p[0] * 256u + p[1]};
 }
 
-// Convert the packed stride-sized delta back into a signed offset.
-int32_t decodeDelta(const uint8_t* buf, uint8_t stride) {
-  if (stride == 1) {
-    return static_cast<int8_t>(buf[0]);
+// Follows one byte. Returns false if no pattern continues with it.
+bool advance(Node& node, const uint8_t byte) {
+  if (node.single()) {
+    if (hyphenation::singleChildBytes[*node.data - 192] != byte) return false;
+    ++node.data;
+    return true;
   }
-  if (stride == 2) {
-    return static_cast<int16_t>((static_cast<uint16_t>(buf[0]) << 8) | static_cast<uint16_t>(buf[1]));
+  const uint8_t* p = node.levels() + node.levelCount();
+  const unsigned children = *node.data & 31;
+  if (children >= 4) {
+    const auto* match = static_cast<const uint8_t*>(memchr(p, byte, children));
+    if (!match) return false;
+    const unsigned index = match - p;
+    p += children;
+    for (unsigned i = 0; i < index; ++i) p += targetBytes(*p);
+    node = readTarget(p);
+    return true;
   }
-  const int32_t unsignedVal =
-      (static_cast<int32_t>(buf[0]) << 16) | (static_cast<int32_t>(buf[1]) << 8) | static_cast<int32_t>(buf[2]);
-  return unsignedVal - (1 << 23);
-}
-
-// Follow a single byte transition from `state`, decoding the child node on success.
-bool transition(const EmbeddedAutomaton& automaton, const AutomatonState& state, uint8_t letter, AutomatonState& out) {
-  if (!state.valid()) {
-    return false;
-  }
-
-  // Children remain sorted by letter in the serialized blob, but the lists are
-  // short enough that a linear scan keeps code size down compared to binary search.
-  for (size_t idx = 0; idx < state.childCount; ++idx) {
-    if (state.transitions[idx] != letter) {
-      continue;
+  for (unsigned i = 0; i < children && *p <= byte; ++i) {
+    if (*p++ == byte) {
+      node = readTarget(p);
+      return true;
     }
-    const uint8_t* deltaPtr = state.targets + idx * state.stride;
-    const int32_t delta = decodeDelta(deltaPtr, state.stride);
-    // Deltas are relative to the current node's address, allowing us to keep all
-    // targets within 24 bits while still referencing further nodes in the blob.
-    const int64_t nextAddr = static_cast<int64_t>(state.addr) + delta;
-    if (nextAddr < 0 || static_cast<size_t>(nextAddr) >= automaton.size) {
-      return false;
-    }
-    out = decodeState(automaton, static_cast<size_t>(nextAddr));
-    return out.valid();
+    p += targetBytes(*p);
   }
   return false;
 }
@@ -345,19 +261,12 @@ std::vector<size_t> collectBreakIndexes(const std::vector<CodepointInfo>& cps, c
 }  // namespace
 
 // Entry point that runs the full Liang pipeline for a single word.
-std::vector<size_t> liangBreakIndexes(const std::vector<CodepointInfo>& cps,
-                                      const SerializedHyphenationPatterns& patterns, const LiangWordConfig& config) {
+std::vector<size_t> liangBreakIndexes(const std::vector<CodepointInfo>& cps, const SharedHyphenationPatterns& patterns,
+                                      const LiangWordConfig& config) {
   // AugmentedWord uses fixed-size C arrays (no heap allocation) to avoid
   // fragmenting the heap across hundreds of words during page layout.
   AugmentedWord augmented;
   if (!buildAugmentedWord(augmented, cps, config)) {
-    return {};
-  }
-
-  const EmbeddedAutomaton& automaton = patterns;
-
-  const AutomatonState root = decodeState(automaton, automaton.rootOffset);
-  if (!root.valid()) {
     return {};
   }
 
@@ -368,48 +277,40 @@ std::vector<size_t> liangBreakIndexes(const std::vector<CodepointInfo>& cps,
     scores[i] = 0;
   }
 
-  // Walk every starting character position and stream bytes through the trie.
+  // Each packed byte stores the byte-distance delta and the Liang level digit.
+  const auto apply = [&](const Node node, const size_t byteStart) {
+    size_t splitByte = byteStart;
+    const uint8_t* levels = node.levels();
+    for (size_t i = 0; i < node.levelCount(); ++i) {
+      splitByte += levels[i] / 10;
+      const uint8_t level = levels[i] % 10;
+      if (splitByte >= augmented.byteLen) break;
+
+      const int32_t boundary = augmented.byteToCharIndex[splitByte];
+      // Skip mid-codepoint bytes and splits that land in the leading/trailing sentinels.
+      if (boundary < 2 || boundary + 2 > static_cast<int32_t>(augmented.charCount_)) continue;
+      scores[boundary] = std::max(scores[boundary], level);
+    }
+  };
+
+  // Walk every starting character position and stream bytes through the table.
+  const uint32_t* firstNodes = hyphenation::firstNodes + patterns.row;
+  const uint8_t* secondIndex = hyphenation::secondIndex + patterns.row;
   for (size_t charStart = 0; charStart < augmented.charCount_; ++charStart) {
     const size_t byteStart = augmented.charByteOffsets[charStart];
-    AutomatonState state = root;
+    const uint32_t first = firstNodes[hyphenation::byteIndex[augmented.bytes[byteStart]]];
+    if (first == hyphenation::NONE) continue;
+    apply({hyphenation::nodes + (first & ((1u << hyphenation::NODE_BITS) - 1))}, byteStart);
 
-    for (size_t cursor = byteStart; cursor < augmented.byteLen; ++cursor) {
-      AutomatonState next;
-      if (!transition(automaton, state, augmented.bytes[cursor], next)) {
-        break;  // No more matches for this prefix.
-      }
-      state = next;
-
-      if (state.levels && state.levelsLen > 0) {
-        size_t offset = 0;
-        // Each packed byte stores the byte-distance delta and the Liang level digit.
-        for (size_t i = 0; i < state.levelsLen; ++i) {
-          const uint8_t packed = state.levels[i];
-          const size_t dist = static_cast<size_t>(packed / 10);
-          const uint8_t level = static_cast<uint8_t>(packed % 10);
-
-          offset += dist;
-          const size_t splitByte = byteStart + offset;
-          if (splitByte >= augmented.byteLen) {
-            continue;
-          }
-
-          const int32_t boundary = augmented.byteToCharIndex[splitByte];
-          if (boundary < 0) {
-            continue;  // Mid-codepoint byte, wait for the next one.
-          }
-          if (boundary < 2 || boundary + 2 > static_cast<int32_t>(augmented.charCount_)) {
-            continue;  // Skip splits that land in the leading/trailing sentinels.
-          }
-
-          const size_t idx = static_cast<size_t>(boundary);
-          if (idx >= augmented.charCount_) {
-            continue;
-          }
-          scores[idx] = std::max(scores[idx], level);
-        }
-      }
-    }
+    size_t cursor = byteStart + 1;
+    if (cursor >= augmented.byteLen) continue;
+    const uint32_t second = hyphenation::secondNodes[(first >> hyphenation::NODE_BITS) +
+                                                     secondIndex[hyphenation::byteIndex[augmented.bytes[cursor]]]];
+    if (second == hyphenation::NONE) continue;
+    Node node{hyphenation::nodes + second};
+    do {
+      apply(node, byteStart);
+    } while (++cursor < augmented.byteLen && advance(node, augmented.bytes[cursor]));
   }
 
   return collectBreakIndexes(cps, scores, augmented.charCount_, config.minPrefix, config.minSuffix);

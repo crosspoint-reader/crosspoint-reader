@@ -326,31 +326,34 @@ TEST_F(ChapterHtmlSlimParserTest, UnequalTableCellsAndRubySurvivePageBreaks) {
 }
 
 TEST(ReaderFontSizes, BuiltinVariantsStayInFamilyAndRespectSizeBounds) {
-  for (const auto& family : {
-           std::array{NOTOSANS_12_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_16_FONT_ID, NOTOSANS_18_FONT_ID},
-       }) {
-    EXPECT_EQ(builtinReaderFontVariant(family[1], 1.0f), family[1]);
-    EXPECT_EQ(builtinReaderFontVariant(family[1], 2.0f), family[3]);
-    EXPECT_EQ(builtinReaderFontVariant(family[1], 1.17f), family[2]);
-    EXPECT_EQ(builtinReaderFontVariant(family[1], 0.83f), family[0]);
-    EXPECT_EQ(builtinReaderFontVariant(family[3], 0.9f), family[2]);
-    EXPECT_EQ(builtinReaderFontVariant(family[0], 0.5f), family[0]);
-    EXPECT_EQ(builtinReaderFontVariant(family[3], 3.0f), family[3]);
-    EXPECT_EQ(builtinReaderFontVariant(family[0], 1.25f), family[1]);  // ties keep the smaller size
+  for (const bool serif : {false, true}) {
+    const auto scaled = [serif](const uint8_t points, const float scale) {
+      return builtinReaderFontVariant(readerFontId(serif, points), scale) - readerFontId(serif, 0);
+    };
+    EXPECT_EQ(scaled(14, 1.0f), 14);
+    EXPECT_EQ(scaled(14, 1.17f), 16);
+    EXPECT_EQ(scaled(14, 1.2f), 17);
+    EXPECT_EQ(scaled(14, 0.83f), 11);  // shrinking rounds down
+    EXPECT_EQ(scaled(18, 0.5f), 9);
+    EXPECT_EQ(scaled(12, 0.5f), 8);
+    EXPECT_EQ(scaled(14, 2.0f), 22);
+    EXPECT_EQ(scaled(22, 3.0f), 22);
+    EXPECT_EQ(scaled(10, 1.25f), 12);  // ties keep the smaller size
   }
   EXPECT_EQ(builtinReaderFontVariant(12345, 2.0f), 0);
+  EXPECT_EQ(builtinReaderFontVariant(readerFontId(false, 23), 1.0f), 0);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, BlockFontScaleUsesProviderAndFallsBackToBodyFont) {
   installBuiltinVariants(renderer);
-  for (const int id : {NOTOSANS_12_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_16_FONT_ID, NOTOSANS_18_FONT_ID}) {
-    renderer.fontMap.emplace(id, EpdFontFamily(12, nullptr));
+  for (const uint8_t points : BUILTIN_READER_POINT_SIZES) {
+    renderer.fontMap.emplace(readerFontId(false, points), EpdFontFamily(12, nullptr));
   }
   parser.fontId = NOTOSANS_14_FONT_ID;
   EXPECT_EQ(parser.fontIdForScale(1.0f), NOTOSANS_14_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(2.0f), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(2.0f), readerFontId(false, 22));
   EXPECT_EQ(parser.fontIdForScale(1.17f), NOTOSANS_16_FONT_ID);
-  EXPECT_EQ(parser.fontIdForScale(0.83f), NOTOSANS_12_FONT_ID);
+  EXPECT_EQ(parser.fontIdForScale(0.83f), readerFontId(false, 11));
   EXPECT_EQ(parser.fontIdForScale(0.96f), NOTOSANS_14_FONT_ID);
   EXPECT_EQ(parser.fontIdForScale(1.04f), NOTOSANS_14_FONT_ID);
   parser.fontId = 54321;  // family not registered with the renderer
@@ -1702,8 +1705,8 @@ class ChapterInlineSizeTest : public ChapterBlockDecorationTest {
   void SetUp() override {
     ChapterBlockDecorationTest::SetUp();
     installBuiltinVariants(renderer);
-    for (const int id : {NOTOSANS_12_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_16_FONT_ID, NOTOSANS_18_FONT_ID}) {
-      renderer.fontMap.emplace(id, EpdFontFamily(12, nullptr));
+    for (const uint8_t points : BUILTIN_READER_POINT_SIZES) {
+      renderer.fontMap.emplace(readerFontId(false, points), EpdFontFamily(12, nullptr));
     }
     parser.fontId = NOTOSANS_14_FONT_ID;
   }
@@ -1720,7 +1723,7 @@ TEST_F(ChapterInlineSizeTest, SpanHoldingWholeBlockSizesIt) {
   close("span");
   text(" ");
   close("p");
-  EXPECT_EQ(firstLineFontId(), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(firstLineFontId(), readerFontId(false, 22));
 }
 
 TEST_F(ChapterInlineSizeTest, ShortSizedHeadingSpanFallsBackToStyledText) {
@@ -1739,7 +1742,7 @@ TEST_F(ChapterInlineSizeTest, ShortSizedHeadingSpanFallsBackToStyledText) {
   const auto& heading = *static_cast<const PageLine*>(lines[0])->getBlock();
   ASSERT_EQ(heading.wordCount(), 1u);
   EXPECT_STREQ(heading.wordText(0), "II");
-  EXPECT_EQ(heading.getBlockStyle().fontId, NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(heading.getBlockStyle().fontId, readerFontId(false, 22));
   EXPECT_EQ(heading.wordStyle(0), EpdFontFamily::BOLD | EpdFontFamily::ITALIC);
   const auto& following = *static_cast<const PageLine*>(lines[1])->getBlock();
   ASSERT_EQ(following.wordCount(), 1u);
@@ -1756,7 +1759,7 @@ TEST_F(ChapterInlineSizeTest, NestedSpansCompoundTheirSizes) {
   close("span");
   close("span");
   close("p");
-  EXPECT_EQ(firstLineFontId(), NOTOSANS_12_FONT_ID);
+  EXPECT_EQ(firstLineFontId(), readerFontId(false, 11));
 }
 
 TEST_F(ChapterInlineSizeTest, TextAfterTheSpanKeepsBodySize) {
@@ -1769,7 +1772,7 @@ TEST_F(ChapterInlineSizeTest, TextAfterTheSpanKeepsBodySize) {
   EXPECT_EQ(firstLineFontId(), 0);
   // The lead words keep their own size inline.
   const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
-  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), readerFontId(false, 22));
   EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
 }
 
@@ -1789,8 +1792,8 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
   ASSERT_EQ(block.wordCount(), 4);
   EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
-  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_12_FONT_ID);
-  EXPECT_EQ(block.wordFontId(3, NOTOSANS_14_FONT_ID), NOTOSANS_16_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), readerFontId(false, 11));
+  EXPECT_EQ(block.wordFontId(3, NOTOSANS_14_FONT_ID), readerFontId(false, 17));
 
   const ScopedTempDir tempDir;
   const auto path = tempDir.path() / "word-fonts.bin";
@@ -2358,9 +2361,9 @@ TEST_F(ChapterInlineSizeTest, NestedRemResetKeepsItsFontInsideSizedParagraph) {
   ASSERT_EQ(lines.size(), 1u);
   const auto& block = *static_cast<const PageLine*>(lines[0])->getBlock();
   ASSERT_EQ(block.wordCount(), 3u);
-  EXPECT_EQ(block.wordFontId(0, parser.fontId), NOTOSANS_12_FONT_ID);
+  EXPECT_EQ(block.wordFontId(0, parser.fontId), readerFontId(false, 11));
   EXPECT_EQ(block.wordFontId(1, parser.fontId), NOTOSANS_14_FONT_ID);
-  EXPECT_EQ(block.wordFontId(2, parser.fontId), NOTOSANS_12_FONT_ID);
+  EXPECT_EQ(block.wordFontId(2, parser.fontId), readerFontId(false, 11));
 }
 
 TEST_F(ChapterInlineSizeTest, DescendantFontSizeResolvesAfterAncestorSize) {
@@ -2377,7 +2380,7 @@ TEST_F(ChapterInlineSizeTest, DescendantFontSizeResolvesAfterAncestorSize) {
   close("body");
   const auto lines = elementsWithTag(TAG_PageLine);
   ASSERT_EQ(lines.size(), 3u);
-  const int expected[] = {NOTOSANS_16_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_12_FONT_ID};
+  const int expected[] = {readerFontId(false, 17), NOTOSANS_14_FONT_ID, readerFontId(false, 11)};
   for (size_t i = 0; i < lines.size(); ++i) {
     const auto& block = *static_cast<const PageLine*>(lines[i])->getBlock();
     EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), expected[i]);
@@ -2398,14 +2401,14 @@ TEST_F(ChapterInlineSizeTest, SpecializedInlineTagsKeepTheirFontSize) {
     const auto lines = elementsWithTag(TAG_PageLine);
     const auto& block = *static_cast<const PageLine*>(lines.back())->getBlock();
     ASSERT_EQ(block.wordCount(), 3u);
-    EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_12_FONT_ID);
+    EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), readerFontId(false, 11));
     EXPECT_EQ(block.wordFontId(2, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
   }
 }
 
 TEST_F(ChapterInlineSizeTest, EnlargedGridCellsReserveTheirHeightAcrossPages) {
-  renderer.fontLineHeights[NOTOSANS_16_FONT_ID] = 32;
-  renderer.fontAscenders[NOTOSANS_16_FONT_ID] = 24;
+  renderer.fontLineHeights[readerFontId(false, 17)] = 32;
+  renderer.fontAscenders[readerFontId(false, 17)] = 24;
   parser.viewportHeight = 80;
   open("table", nullptr);
   for (const bool inlineSize : {false, true}) {
@@ -2440,7 +2443,7 @@ TEST_F(ChapterInlineSizeTest, EnlargedGridCellsReserveTheirHeightAcrossPages) {
       bottomByColumn[line.xPos] = line.yPos + height;
       if (line.xPos < parser.viewportWidth / 2) {
         ++enlargedLines;
-        EXPECT_EQ(block.wordFontId(0, parser.fontId), NOTOSANS_16_FONT_ID);
+        EXPECT_EQ(block.wordFontId(0, parser.fontId), readerFontId(false, 17));
       }
     }
   }
@@ -2464,8 +2467,8 @@ TEST_F(ChapterInlineSizeTest, GridCellsResolveBlockAndWordFonts) {
   ASSERT_EQ(lines.size(), 2u);
   const auto& large = *static_cast<const PageLine*>(lines[0])->getBlock();
   const auto& small = *static_cast<const PageLine*>(lines[1])->getBlock();
-  EXPECT_EQ(large.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_16_FONT_ID);
-  EXPECT_EQ(small.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_12_FONT_ID);
+  EXPECT_EQ(large.wordFontId(0, NOTOSANS_14_FONT_ID), readerFontId(false, 17));
+  EXPECT_EQ(small.wordFontId(0, NOTOSANS_14_FONT_ID), readerFontId(false, 11));
 }
 
 TEST_F(ChapterBlockDecorationTest, BorderScopeExcludesPrecedingParentText) {

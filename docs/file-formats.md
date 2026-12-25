@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 85
+
+Binary layout unchanged. Built-in fonts are drawn from outlines: new font ids, more sizes for
+headings and small caps, and new widths for kerning and for scripts the old fonts lacked.
+The ids also depend on which fonts are built in, so firmware with other fonts lays books out again.
+
 ### Version 84
 
 Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
@@ -467,7 +473,7 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
+ImHex pattern for completed Sections. This pattern accepts version 85 only and
 rejects partial Sections marked `0xC7`.
 
 ```c++
@@ -475,7 +481,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 85
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

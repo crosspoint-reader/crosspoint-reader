@@ -33,6 +33,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Fnv1a
+  ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkNoto/include
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -47,7 +48,7 @@ add_subdirectory(streaming_json_parser)
 add_subdirectory(release_json_parser)
 add_subdirectory(differential_rounding)
 add_subdirectory(scaled_glyph)
-add_subdirectory(font_decompressor)
+add_subdirectory(builtin_fonts)
 add_subdirectory(hyphenation_eval)
 add_subdirectory(utf8_compose)
 add_subdirectory(indic_text)

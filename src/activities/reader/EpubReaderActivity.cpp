@@ -1,6 +1,7 @@
 #include "EpubReaderActivity.h"
 
 #include <BlePageTurner.h>
+#include <BuiltinFonts.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
@@ -13,6 +14,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <InkRank.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
@@ -244,6 +246,7 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
 }  // namespace
 
 EpubReaderActivity::~EpubReaderActivity() {
+  builtinFonts::setLanguage({});
   ImageBlock::setExtractor(nullptr, nullptr);
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -297,6 +300,7 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
   epub = std::move(loadedEpub);
+  builtinFonts::setLanguage(epub->getLanguage());
   vocabularyMetadata.reset();
 #if CROSSPOINT_VECTOR_FONTS
   bookFontSystem.open(epub, renderer);
@@ -2427,6 +2431,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool combinedGrayscaleBase = tiledGrayscale && (!pageHasImages || BoardConfig::isEegoA4()) &&
                                      grayscale.base == HalDisplay::GrayscaleBase::Combined;
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
+  const bool packText = tiledGrayscale && !pageHasImages && !SETTINGS.screenInverted && !absoluteImageGrayscale &&
+                        !combinedGrayscaleBase && needsTextGrayscale;
   auto renderGrayscalePass = [&]() {
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
@@ -2528,9 +2534,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+    const auto planeBufFits = [](const size_t bytes) {
+      return ESP.getFreeHeap() >= bytes + PLANE_BUF_HEADROOM &&
+             ESP.getMaxAllocHeap() >= bytes + PLANE_BUF_MAX_ALLOC_RESERVE;
     };
     uint8_t* lsbPlaneBuf = nullptr;
     uint8_t* msbPlaneBuf = nullptr;
@@ -2540,9 +2546,34 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       msbPlaneBuf = grayPlanes.get() + planeBytes;
     }
 #endif
-    auto internalLsb =
-        (!lsbPlaneBuf && overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    auto internalMsb = (internalLsb && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    // Without room for both gray planes, pack a text page's grays and unpack them in bands later.
+    constexpr int packedRows = 46;  // Two planes of half this height, or the packing directory
+    const size_t bandBytes = static_cast<size_t>(gwBytes) * packedRows;
+    const uint8_t* base = renderer.getFrameBuffer();
+    const size_t inkCount = packText && !lsbPlaneBuf ? inkplane::countInk(base, planeBytes) : 0;
+    const size_t inkBytes = inkplane::packedBytes(inkCount);
+    bool compact = inkBytes > 0 && inkBytes + bandBytes < planeBytes;
+    const size_t internalBytes = compact ? inkBytes + bandBytes : planeBytes;
+    auto internalLsb = !lsbPlaneBuf && (compact || overlapRefresh) && planeBufFits(internalBytes)
+                           ? makeUniqueNoThrow<uint8_t[]>(internalBytes)
+                           : nullptr;
+    auto internalMsb =
+        !compact && internalLsb && planeBufFits(planeBytes) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    if (compact && internalLsb) {
+      inkplane::Rank rank{base, internalLsb.get(), internalLsb.get() + bandBytes, planeBytes, inkBytes};
+      if (rank.init(bandBytes, inkCount)) {
+        renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+        renderer.beginRankTarget(rank);
+        renderGrayscalePass();
+        renderer.endStripTarget();
+      }
+      if (!rank.valid) {
+        internalLsb.reset();
+        compact = false;
+        if (overlapRefresh && planeBufFits(planeBytes)) internalLsb = makeUniqueNoThrow<uint8_t[]>(planeBytes);
+      }
+    }
+    compact = compact && internalLsb;
     if (internalLsb) {
       lsbPlaneBuf = internalLsb.get();
       msbPlaneBuf = internalMsb.get();
@@ -2566,7 +2597,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
           renderer.endStripTarget();
         }
       }
-    } else if (lsbPlaneBuf) {
+    } else if (lsbPlaneBuf && !compact) {
 #ifdef BOARD_HAS_PSRAM
       // Images and EEGO A4 clipping highlights need separate plane passes.
       if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
@@ -2588,12 +2619,24 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.waitRefreshComplete();
       const auto tWait = millis();
 
-      renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, 0, gh);
-      if (msbPlaneBuf) {
-        renderer.writeGrayscalePlaneStrip(false, msbPlaneBuf, 0, gh);
+      if (compact) {
+        constexpr int rows = packedRows / 2;
+        uint8_t* const upper = lsbPlaneBuf + static_cast<size_t>(gwBytes) * rows;
+        inkplane::ShadeReader shades{lsbPlaneBuf + bandBytes, inkBytes};
+        for (int y = 0; y < gh; y += rows) {
+          const int count = std::min(rows, gh - y);
+          shades.unpack(base + y * gwBytes, lsbPlaneBuf, upper, static_cast<size_t>(count) * gwBytes);
+          renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, y, count);
+          renderer.writeGrayscalePlaneStrip(false, upper, y, count);
+        }
       } else {
-        renderPlaneToBuffer(false, lsbPlaneBuf);
-        renderer.writeGrayscalePlaneStrip(false, lsbPlaneBuf, 0, gh);
+        renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, 0, gh);
+        if (msbPlaneBuf) {
+          renderer.writeGrayscalePlaneStrip(false, msbPlaneBuf, 0, gh);
+        } else {
+          renderPlaneToBuffer(false, lsbPlaneBuf);
+          renderer.writeGrayscalePlaneStrip(false, lsbPlaneBuf, 0, gh);
+        }
       }
       const auto tGrayWrite = millis();
 
@@ -2997,11 +3040,10 @@ std::string EpubReaderActivity::textRowName(int row) const {
 }
 
 std::string EpubReaderActivity::textRowValue(int row) const {
-  static constexpr StrId kFamily[] = {StrId::STR_NOTO_SANS};
   switch (row) {
     case 0:
       if (SETTINGS.sdFontFamilyName[0] != '\0') return SETTINGS.sdFontFamilyName;
-      return I18N.get(kFamily[SETTINGS.fontFamily % CrossPointSettings::FONT_FAMILY_COUNT]);
+      return CrossPointSettings::builtinFontName(SETTINGS.fontFamily);
     case 1:
       return std::to_string(SETTINGS.fontPointSize) + " pt";
     case 2:

@@ -1,9 +1,9 @@
 #include <Arduino.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
-#include <FontDecompressor.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
@@ -22,13 +22,6 @@
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <XteinkDetect.h>
-#ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
-#include <BuiltinFontsShared.generated.h>
-#else
-// Builds and runs, but without the shared tables and compact glyph records.
-#warning "share_builtin_tables.py did not run; built-in fonts are unpacked and use more flash"
-#include <builtinFonts/all.h>
-#endif
 #include <esp_heap_caps.h>
 #include <esp_wifi.h>
 #include <time.h>
@@ -83,7 +76,6 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024)
 GfxRenderer renderer(display);
 MappedInputManager mappedInputManager(gpio, renderer);
 ActivityManager activityManager(renderer, mappedInputManager);
-FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
@@ -98,65 +90,6 @@ static unsigned long debugWifiStartedAt = 0;
 // hook gives up so the device can return to its normal sleep behavior.
 static constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
 static std::unique_ptr<CrossPointWebServer> debugWebServer;
-
-// Fonts
-EpdFont notosans14RegularFont(&notosans_14_regular);
-EpdFont notosans14BoldFont(&notosans_14_bold);
-EpdFont notosans14ItalicFont(&notosans_14_italic);
-EpdFont notosans14BoldItalicFont(&notosans_14_bolditalic);
-EpdFontFamily notosans14FontFamily(14, &notosans14RegularFont, &notosans14BoldFont, &notosans14ItalicFont,
-                                   &notosans14BoldItalicFont);
-#ifndef OMIT_FONTS
-EpdFont notosans12RegularFont(&notosans_12_regular);
-EpdFont notosans12BoldFont(&notosans_12_bold);
-EpdFont notosans12ItalicFont(&notosans_12_italic);
-EpdFont notosans12BoldItalicFont(&notosans_12_bolditalic);
-EpdFontFamily notosans12FontFamily(12, &notosans12RegularFont, &notosans12BoldFont, &notosans12ItalicFont,
-                                   &notosans12BoldItalicFont);
-EpdFont notosans16RegularFont(&notosans_16_regular);
-EpdFont notosans16BoldFont(&notosans_16_bold);
-EpdFont notosans16ItalicFont(&notosans_16_italic);
-EpdFont notosans16BoldItalicFont(&notosans_16_bolditalic);
-EpdFontFamily notosans16FontFamily(16, &notosans16RegularFont, &notosans16BoldFont, &notosans16ItalicFont,
-                                   &notosans16BoldItalicFont);
-EpdFont notosans18RegularFont(&notosans_18_regular);
-EpdFont notosans18BoldFont(&notosans_18_bold);
-EpdFont notosans18ItalicFont(&notosans_18_italic);
-EpdFont notosans18BoldItalicFont(&notosans_18_bolditalic);
-EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFont, &notosans18ItalicFont,
-                                   &notosans18BoldItalicFont);
-
-#endif  // OMIT_FONTS
-
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-#include <builtinFonts/ubuntu_12_regular_2bit.h>
-#include <builtinFonts/ubuntu_15_bold_2bit.h>
-#include <builtinFonts/ubuntu_15_regular_2bit.h>
-#include <builtinFonts/ubuntu_18_bold_2bit.h>
-#include <builtinFonts/ubuntu_18_regular_2bit.h>
-
-EpdFont smallFont(&ubuntu_12_regular_2bit);
-EpdFontFamily smallFontFamily(12, &smallFont);
-
-EpdFont ui10RegularFont(&ubuntu_15_regular_2bit);
-EpdFont ui10BoldFont(&ubuntu_15_bold_2bit);
-EpdFontFamily ui10FontFamily(15, &ui10RegularFont, &ui10BoldFont);
-
-EpdFont ui12RegularFont(&ubuntu_18_regular_2bit);
-EpdFont ui12BoldFont(&ubuntu_18_bold_2bit);
-EpdFontFamily ui12FontFamily(18, &ui12RegularFont, &ui12BoldFont);
-#else
-EpdFont smallFont(&ubuntu_8_regular);
-EpdFontFamily smallFontFamily(8, &smallFont);
-
-EpdFont ui10RegularFont(&ubuntu_10_regular);
-EpdFont ui10BoldFont(&ubuntu_10_bold);
-EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
-
-EpdFont ui12RegularFont(&ubuntu_12_regular);
-EpdFont ui12BoldFont(&ubuntu_12_bold);
-EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
-#endif
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -750,26 +683,19 @@ void setupDisplayAndFonts(bool seamless = false) {
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
 
-  // Initialize font decompressor for compressed reader fonts
-  if (!fontDecompressor.init()) {
-    LOG_ERR("MAIN", "Font decompressor init failed");
-  }
-  fontCacheManager.setFontDecompressor(&fontDecompressor);
+  builtinFonts::setScratch(fontCacheManager.scratch());
   renderer.setFontCacheManager(&fontCacheManager);
-  renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
-#ifndef OMIT_FONTS
-  renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
-  renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
-  renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
-#endif  // OMIT_FONTS
+  for (const bool serif : {false, true}) {
+    if (serif && !builtinFonts::HAS_SERIF) break;
+    for (uint8_t points = builtinFonts::MIN_POINT_SIZE; points <= builtinFonts::MAX_POINT_SIZE; ++points) {
+      renderer.insertFont(readerFontId(serif, points), builtinFonts::readerFamily(serif, points));
+    }
+  }
 #if CROSSPOINT_HIRES_UI_ICONS
   renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
 #endif
-  renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
-  renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
-  renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
 
-  sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
+  sdFontSystem.begin(renderer);  // Also adds the menu fonts
 
   LOG_DBG("MAIN", "Fonts setup");
 }

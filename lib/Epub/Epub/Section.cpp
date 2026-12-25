@@ -96,7 +96,8 @@ namespace {
 // v81: Support final shaping of Arabic ae (U+06D5)
 // v83: Lines store whether they are a heading and, in tables, their cell's right edge, for reading guidelines.
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
-constexpr uint8_t SECTION_FILE_VERSION = 84;
+// v85: Built-in fonts are drawn from outlines. Sizes, headings, kerning and more scripts have new widths.
+constexpr uint8_t SECTION_FILE_VERSION = 85;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -528,7 +529,14 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   // would otherwise turn one "small" chunk into a blocking rebuild of the whole watermark.
   const int startCount = builtPageCount_;
   for (;;) {
+    ComplexShaper::takeGroupFailure();
     const auto status = build_->parser->parseStep();
+    if (ComplexShaper::takeGroupFailure()) {
+      LOG_ERR("SCT", "Discarding layout after shaping failure");
+      build_->parser->abortParse();
+      suspendBuild(false);
+      return false;
+    }
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
       LOG_ERR("SCT", "Parse error during incremental build");
       abandonBuild();
@@ -782,7 +790,14 @@ bool Section::finalizeBuild() {
   // Flush the trailing page (emits the last page via the completePageFn into the LUT).
   // A false return means layout dropped content (OOM); committing would persist a
   // section cache with holes in the text, so abandon the build instead.
-  if (!build_->parser->finishParse()) {
+  ComplexShaper::takeGroupFailure();
+  const bool finished = build_->parser->finishParse();
+  if (ComplexShaper::takeGroupFailure()) {
+    LOG_ERR("SCT", "Discarding layout after shaping failure");
+    suspendBuild(false);
+    return false;
+  }
+  if (!finished) {
     LOG_ERR("SCT", "Parse finalize failed; abandoning section build");
     abandonBuild();
     return false;
@@ -819,12 +834,12 @@ bool Section::finalizeBuild() {
   return true;
 }
 
-void Section::suspendBuild() {
+void Section::suspendBuild(bool keepPages) {
   if (!build_) return;
 
   // Only worth persisting if this build produced pages a pre-existing partial doesn't
   // already cover; otherwise keep the older (bigger) partial and just drop the tmp.
-  const bool worthKeeping = builtPageCount_ > 0 && (!partial_ || builtPageCount_ > partialPageCount_);
+  const bool worthKeeping = keepPages && builtPageCount_ > 0 && (!partial_ || builtPageCount_ > partialPageCount_);
 
   bool committed = false;
   if (worthKeeping) {

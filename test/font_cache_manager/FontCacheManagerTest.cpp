@@ -4,8 +4,8 @@
 #include <map>
 #include <new>
 
+#include "BuiltinFonts.h"
 #include "FontCacheManager.h"
-#include "FontDecompressor.h"
 #include "SdCardFont.h"
 
 namespace {
@@ -81,31 +81,6 @@ TEST(FontCacheManagerTest, PrewarmScopeMergesStylesThatResolveToTheSameSdFontDat
   EXPECT_EQ(0x01, font.prewarmCalls[0].styleMask);
 }
 
-TEST(FontCacheManagerTest, PrewarmScopeMergesBuiltInStylesThatShareFontData) {
-  EpdFontData regularData{reinterpret_cast<const void*>(1)};
-  EpdFontData boldData{reinterpret_cast<const void*>(1)};
-  const EpdFontFamily family(&regularData, &boldData, &regularData, nullptr);
-  const std::map<int, EpdFontFamily> builtinFonts{{5, family}};
-  const std::map<int, SdCardFont*> noSdFonts;
-  FontDecompressor decompressor;
-  FontCacheManager manager(builtinFonts, noSdFonts, kNoTtfFonts);
-  manager.setFontDecompressor(&decompressor);
-
-  auto scope = manager.createPrewarmScope();
-  manager.recordText("A", 5, EpdFontFamily::REGULAR);
-  manager.recordText("B", 5, EpdFontFamily::BOLD);
-  manager.recordText("C", 5, EpdFontFamily::ITALIC);
-  scope.endScanAndPrewarm();
-
-  ASSERT_EQ(2, decompressor.prewarmCallCount);
-  const auto& first = decompressor.prewarmCalls[0];
-  const auto& second = decompressor.prewarmCalls[1];
-  const auto* regularCall = first.fontData == &regularData ? &first : &second;
-  const auto* boldCall = first.fontData == &boldData ? &first : &second;
-  EXPECT_STREQ("AC", regularCall->text);
-  EXPECT_STREQ("B", boldCall->text);
-}
-
 TEST(FontCacheManagerTest, PrewarmScopePreservesUniqueMultibyteCodepoints) {
   SdCardFont font;
   const std::map<int, EpdFontFamily> noBuiltinFonts;
@@ -164,4 +139,27 @@ TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   FontCacheManager manager(noBuiltinFonts, noSdFonts, kNoTtfFonts);
 
   EXPECT_EQ(1, manager.getIdleLookaheadPages(7));
+}
+
+TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
+  const EpdFontData data;
+  builtinFonts::builtin = &data;
+  const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
+  {
+    auto scope = manager.createPrewarmScope();
+    EXPECT_EQ(1, builtinFonts::pagesEntered);
+    manager.recordText("Page", 5, EpdFontFamily::REGULAR);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+    EXPECT_EQ(1, builtinFonts::pagesBegun);
+    EXPECT_EQ(1, builtinFonts::pagesReserved);
+    EXPECT_EQ(0, builtinFonts::pagesLeft);
+  }
+  EXPECT_EQ(1, builtinFonts::pagesLeft);
+  EXPECT_EQ(0, builtinFonts::cachesFreed);  // The next page starts with this one's glyphs
+
+  manager.releaseSdFontCaches();
+  EXPECT_EQ(1, builtinFonts::cachesFreed);
+  builtinFonts::builtin = nullptr;
 }

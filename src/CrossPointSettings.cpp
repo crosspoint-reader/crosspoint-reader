@@ -103,7 +103,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["frontButtonRight"] = frontButtonRight;
   // Font family and size — both use dynamic getter/setters in SettingsList (the
   // option lists depend on the SD font registry), so the generic loop skips them.
-  doc["fontFamily"] = STORED_NOTOSANS;
+  doc["fontFamily"] = fontFamily == FREEINK_SERIF ? STORED_FREEINK_SERIF : STORED_NOTOSANS;
   doc["fontSize"] = fontPointSize;
   doc["paragraphIndentSpaces"] = paragraphIndentSpaces;
   // SD card font family name — not in SettingsList, save manually
@@ -326,7 +326,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
 
   // Font family — uses dynamic getter/setter in SettingsList so the generic loop skips it.
   const uint8_t storedFontFamily = doc["fontFamily"] | STORED_NOTOSANS;
-  fontFamily = NOTOSANS;
+  fontFamily = builtinFonts::HAS_SERIF && storedFontFamily == STORED_FREEINK_SERIF ? FREEINK_SERIF : NOTOSANS;
   // These controls use board-specific display-index mappings and are skipped by
   // the generic settings loop. Persisted action IDs remain stable across boards.
   longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
@@ -369,7 +369,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         break;
     }
   }
-  if (storedFontFamily != STORED_NOTOSANS) needsResave = true;
+  if (storedFontFamily != STORED_NOTOSANS && storedFontFamily != STORED_FREEINK_SERIF) needsResave = true;
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, load manually
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));
   // Language -- stored as code string for stability across enum reorders.
@@ -511,15 +511,5 @@ int CrossPointSettings::getReaderFontId(const uint8_t pointSize) const {
   // in the page render loop) so rendering is correct even before it has run.
   const uint8_t pt =
       snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), pointSize);
-  switch (pt) {
-    case 12:
-      return NOTOSANS_12_FONT_ID;
-    case 16:
-      return NOTOSANS_16_FONT_ID;
-    case 18:
-      return NOTOSANS_18_FONT_ID;
-    case 14:
-    default:
-      return NOTOSANS_14_FONT_ID;
-  }
+  return readerFontId(fontFamily == FREEINK_SERIF, pt);
 }

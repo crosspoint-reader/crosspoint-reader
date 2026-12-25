@@ -133,7 +133,8 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
   if (utf8IsCjkBreakable(leftCp) || utf8IsCjkBreakable(rightCp)) {
     return 0;
   }
-  if (data->kernHandler) {
+  // The class tables hold 16-bit codepoints, so fonts that have them use the handler only for Sunuwar.
+  if (data->kernHandler && (!data->kernRowOffsets || leftCp - 0x11BC0u < 58)) {
     return data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
   }
   if (!data->kernMatrix && !data->kernRowOffsets) {
@@ -163,7 +164,10 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     const auto target = static_cast<uint8_t>(rc - 1);
     const uint8_t* cols = data->kernSparseCols;
     for (uint16_t i = begin; i < end; i++) {
-      if (cols[i] == target) return data->kernSparseValues[i];
+      if (cols[i] == target) {
+        const int8_t value = data->kernSparseValues[i];
+        return data->kernMatrix ? data->kernMatrix[static_cast<uint8_t>(value)] : value;
+      }
       if (cols[i] > target) break;  // sorted ascending, so past the target means absent
     }
     return 0;
@@ -238,6 +242,17 @@ const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallb
   return fallback->hasCodepoint(REPLACEMENT_GLYPH) ? fallback : this;
 }
 
+// First interval that starts after cp. Shaped text is mostly glyph tokens, which in the built-in
+// fonts are the third interval from the end.
+static const EpdUnicodeInterval* findInterval(const EpdFontData* data, const EpdUnicodeInterval* intervals,
+                                              const EpdUnicodeInterval* end, const uint32_t cp) {
+  if (cp >= 0xF0000u && data->metricsHandler && end - intervals >= 3 && cp >= end[-3].first && cp <= end[-3].last) {
+    return end - 2;
+  }
+  return std::upper_bound(intervals, end, cp,
+                          [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+}
+
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
@@ -249,8 +264,7 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
     // upper_bound: range lookup. Finds the first interval with first > cp, so the
     // interval just before it is the last one with first <= cp. That's the only
     // candidate that could contain cp. Then we verify cp <= candidate.last.
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+    const auto it = findInterval(data, intervals, end, cp);
 
     if (it != intervals) {
       const auto& interval = *(it - 1);
@@ -285,9 +299,10 @@ bool EpdFont::hasCodepoint(const uint32_t cp) const {
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;
     const auto* end = intervals + count;
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
-    if (it != intervals && cp <= (it - 1)->last) return true;
+    const auto it = findInterval(data, intervals, end, cp);
+    if (it != intervals && cp <= (it - 1)->last) {
+      return !data->drawnHandler || data->drawnHandler((it - 1)->offset + cp - (it - 1)->first);
+    }
   }
 
   // Interval table miss. SD card fonts only keep the current page's glyphs in

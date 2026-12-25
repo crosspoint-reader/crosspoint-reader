@@ -110,10 +110,9 @@ For non-PSRAM dictionary memory and `.dict.dz`, consult [dictionary.md](../../do
 ### Global Font Loading
 
 Built-ins are registered in `src/main.cpp`; inspect
-`lib/EpdFont/builtinFonts/all.h` and `src/fontIds.h` for the current set.
-Built-in glyph data uses static flash storage; rendering caches consume DRAM.
-SD/vector fonts have separate runtime ownership. Check `OMIT_FONTS` when changing
-registration or build footprint.
+`lib/BuiltinFonts/include/BuiltinFonts.h` and `src/fontIds.h` for the current set.
+Their outlines are static flash data from the SDK's FreeInkNoto; drawn glyphs are cached in DRAM
+for one page. SD/vector fonts have separate runtime ownership.
 
 ### Runtime fonts and cache ownership
 

@@ -28,13 +28,13 @@
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
 // are appended after the built-in fonts. Otherwise only built-in fonts are listed.
 inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
-  // The render code checks enumStringValues first, then enumValues, so with SD
-  // fonts present every option (built-in first) is listed as a string.
   std::vector<std::string> allStringValues;
-  if (registry && registry->getFamilyCount() > 0) {
+  allStringValues.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + (registry ? registry->getFamilyCount() : 0));
+  for (uint8_t i = 0; i < CrossPointSettings::BUILTIN_FONT_COUNT; ++i) {
+    allStringValues.emplace_back(CrossPointSettings::builtinFontName(i));
+  }
+  if (registry) {
     const auto& families = registry->getFamilies();
-    allStringValues.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + families.size());
-    allStringValues.push_back(I18N.get(StrId::STR_NOTO_SANS));
     std::transform(families.begin(), families.end(), std::back_inserter(allStringValues),
                    [](const SdCardFontFamilyInfo& f) { return f.name; });
   }
@@ -42,7 +42,6 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   SettingInfo s;
   s.nameId = StrId::STR_FONT_FAMILY;
   s.type = SettingType::ENUM;
-  s.enumValues = {StrId::STR_NOTO_SANS};
   s.enumStringValues = std::move(allStringValues);
   s.key = "fontFamily";
   s.category = StrId::STR_CAT_READER;
@@ -367,7 +366,7 @@ inline SettingInfo buildParagraphIndentSetting() {
 }
 
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
-  if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
+  if (s.nameId == StrId::STR_FONT_FAMILY) {
     s = buildFontFamilySetting(registry);
   } else if (s.nameId == StrId::STR_FONT_SIZE) {
     // Unconditional: even with no SD fonts installed the sizes come from the
