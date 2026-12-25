@@ -14,6 +14,7 @@
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
+#include "EpubReaderUtils.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
@@ -796,7 +797,7 @@ bool ClipSelectionActivity::renderIncremental() {
     page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
     scope.endScanAndPrewarm();
     renderer.fillRect(left, top, right - left, bottom - top, false);
-    page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+    EpubReaderUtils::renderPage(renderer, page, fontId, marginLeft + offsetX, marginTop + offset);
     drawSelection();
     renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
   }
@@ -856,7 +857,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
   auto scope = fcm->createPrewarmScope();
   pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
   scope.endScanAndPrewarm();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  EpubReaderUtils::renderPage(renderer, pageAt(currentPageOffset), fontId, marginLeft + offsetX, marginTop + offset);
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 

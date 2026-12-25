@@ -5,38 +5,7 @@
 #include <cstdint>
 
 #include "BitmapHelpers.h"
-
-#pragma pack(push, 1)
-struct BmpHeader {
-  struct {
-    uint16_t bfType;
-    uint32_t bfSize;
-    uint16_t bfReserved1;
-    uint16_t bfReserved2;
-    uint32_t bfOffBits;
-  } fileHeader;
-  struct {
-    uint32_t biSize;
-    int32_t biWidth;
-    int32_t biHeight;
-    uint16_t biPlanes;
-    uint16_t biBitCount;
-    uint32_t biCompression;
-    uint32_t biSizeImage;
-    int32_t biXPelsPerMeter;
-    int32_t biYPelsPerMeter;
-    uint32_t biClrUsed;
-    uint32_t biClrImportant;
-  } infoHeader;
-  struct RgbQuad {
-    uint8_t rgbBlue;
-    uint8_t rgbGreen;
-    uint8_t rgbRed;
-    uint8_t rgbReserved;
-  };
-  RgbQuad colors[2];
-};
-#pragma pack(pop)
+#include "RowWindow.h"
 
 enum class BmpReaderError : uint8_t {
   Ok = 0,
@@ -106,4 +75,15 @@ class Bitmap {
 
   mutable AtkinsonDitherer* atkinsonDitherer = nullptr;
   mutable FloydSteinbergDitherer* fsDitherer = nullptr;
+
+  // Read-ahead window over the raw pixel rows (see RowWindow.h): one file
+  // read serves many rows, so a per-row read's ~0.1ms FS-call overhead
+  // stops dominating cover-tile draws. Rule: any code that moves the file
+  // must drop the window first — parseHeaders(), rewindToData() and
+  // readRowGray() invalidate at entry. The window grows when a reused bitmap
+  // parses wider rows. rowWindowFailed latches until the next parseHeaders()
+  // after an allocation failure and falls back to per-row reads (exact
+  // pre-window behavior).
+  mutable RowWindow rowWindow_;
+  mutable bool rowWindowFailed = false;
 };

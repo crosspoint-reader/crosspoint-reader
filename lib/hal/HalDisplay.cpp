@@ -62,6 +62,18 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
   einkDisplay.displayBuffer(convertRefreshMode(mode), turnOffScreen);
 }
 
+void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen) {
+  // X4 UC8279 limits the scan. UC8179 Pro/Classic and A4 hold unchanged pixels.
+  const auto controller = getController();
+  if ((controller == Controller::UC8279 && !gpio.deviceIsX3()) ||
+      (controller == Controller::UC8179 && (BoardConfig::isX4Pro() || BoardConfig::isX4Classic())) ||
+      BoardConfig::isEegoA4()) {
+    einkDisplay.displayWindow(x, y, w, h, turnOffScreen);
+    return;
+  }
+  displayBuffer(FAST_REFRESH, turnOffScreen);
+}
+
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);
@@ -125,6 +137,24 @@ void HalDisplay::copyGrayscaleMsbBuffers(const uint8_t* msbBuffer) { einkDisplay
 void HalDisplay::cleanupGrayscaleBuffers(const uint8_t* bwBuffer) { einkDisplay.cleanupGrayscaleBuffers(bwBuffer); }
 
 void HalDisplay::displayGrayBuffer(bool turnOffScreen) { einkDisplay.displayGrayBuffer(turnOffScreen); }
+
+void HalDisplay::displayGrayBuffer(bool turnOffScreen, void (*idleWork)(void* ctx), void* ctx) {
+  struct IdleWork {
+    void (*run)(void* ctx);
+    void* ctx;
+    bool ran;
+  } work{idleWork, ctx, false};
+  // The hook lasts for the one display call below.
+  einkDisplay.setRefreshIdleHook(
+      [](void* p) {
+        auto* w = static_cast<IdleWork*>(p);
+        w->ran = true;
+        w->run(w->ctx);
+      },
+      &work);
+  einkDisplay.displayGrayBuffer(turnOffScreen);
+  if (!work.ran && einkDisplay.isRefreshPending()) idleWork(ctx);
+}
 
 void HalDisplay::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* rows, uint16_t yStart, uint16_t numRows) {
   einkDisplay.writeGrayscalePlaneStrip(lsbPlane ? EInkDisplay::GRAY_PLANE_LSB : EInkDisplay::GRAY_PLANE_MSB, rows,

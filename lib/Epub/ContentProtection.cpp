@@ -82,7 +82,20 @@ class ProtectedBookDecryptor : public ContentDecryptor {
     // reconstructing and reopening it per encrypted entry.
     if (!source_.ensureOpen()) return false;
     reclaimContentCaches();
-    if (!book_->decryptEntryToSink(source_, crypto(), itemPath, sink, context)) {
+    // A sink that refuses data ends the read early. The caller knows whether that is an error, so only
+    // source failures are logged here.
+    struct SinkState {
+      ContentChunkSink sink;
+      void* context;
+      bool refused;
+    } state{sink, context, false};
+    auto forward = [](void* ctx, const uint8_t* data, size_t size) {
+      auto* target = static_cast<SinkState*>(ctx);
+      target->refused = !target->sink(target->context, data, size);
+      return !target->refused;
+    };
+    if (!book_->decryptEntryToSink(source_, crypto(), itemPath, forward, &state)) {
+      if (state.refused) return false;
       LOG_ERR("CPRO", "Decrypt failed: %s (%s), free=%u max_block=%u", itemPath.c_str(), book_->lastError().c_str(),
               static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
       return false;

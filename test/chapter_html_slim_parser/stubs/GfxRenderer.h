@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -40,6 +41,15 @@ class GfxRenderer {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
   }
   bool isFontCacheScanning() const { return false; }
+  // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it
+  // matches everything, as the real renderer does outside strip mode.
+  struct StripBand {
+    int x0, y0, x1, y1;
+  };
+  std::optional<StripBand> strip;
+  bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
+    return !strip || !(x1 < strip->x0 || x0 >= strip->x1 || y1 < strip->y0 || y0 >= strip->y1);
+  }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
   void drawLine(int, int y, int, int, int, bool) const {
@@ -47,7 +57,15 @@ class GfxRenderer {
     ++drawnLineCount;
   }
   mutable std::string boxPaints;
-  void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
+  struct RectFill {
+    int x, y, width, height;
+    bool operator==(const RectFill&) const = default;
+  };
+  mutable std::vector<RectFill> rectFills;
+  void fillRect(int x, int y, int width, int height, bool = true) const {
+    boxPaints += 'b';
+    rectFills.push_back({x, y, width, height});
+  }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
@@ -99,6 +117,11 @@ class GfxRenderer {
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   void setFontVariantProvider(const FontVariantProvider& provider) { fontVariantProvider_ = provider; }
   int resolveFontVariant(int fontId, float scale) const { return fontVariantProvider_.resolveFont(fontId, scale); }
+  // Fixture small caps companion font (0 = none): small caps lowercase letters measure
+  // smallCapsAdvance px from it, so layout widths change when it is used.
+  int smallCapsCompanion = 0;
+  int smallCapsAdvance = 8;
+  int smallCapsFontId(int) const { return smallCapsCompanion; }
   bool ensureFontLoaded(int fontId) const {
     if (fontMap.count(fontId) != 0 || fontId == 0) return true;
     return fontVariantProvider_.load && fontVariantProvider_.load(fontVariantProvider_.ctx, fontId) &&
@@ -130,8 +153,13 @@ class GfxRenderer {
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       if (utf8IsCombiningMark(cp)) continue;
       const uint32_t measured = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
-      if (sdFont && !preparedAdvances.count({fontId, static_cast<uint8_t>(style) & 3, measured})) ++coldMeasurements;
-      width += ((style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8) + trackingBetween(previous, cp, tracking);
+      const bool fromCompanion = measured != cp && smallCapsCompanion != 0;
+      const int measuredFont = fromCompanion ? smallCapsCompanion : fontId;
+      if (sdFont && !preparedAdvances.count({measuredFont, static_cast<uint8_t>(style) & 3, measured})) {
+        ++coldMeasurements;
+      }
+      const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
+      width += advance + trackingBetween(previous, cp, tracking);
       previous = cp;
     }
     return width;
