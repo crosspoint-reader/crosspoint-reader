@@ -3,10 +3,12 @@
 #include <BoardConfig.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
+#include <Epub/Page.h>
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
 #include <HalMemory.h>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -65,6 +67,31 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+  // Heap-gated cache of deserialized neighbor pages (prev, current, next) to
+  // eliminate SD reads on ordinary back/forward page flips without starving
+  // grayscale buffers on PSRAM-less ESP32-C3 hardware. Accessed exclusively
+  // under RenderLock (or in ~EpubReaderActivity / prepareForSleep where
+  // ActivityManager already holds RenderLock).
+  struct CachedNeighborPage {
+    int spineIndex = -1;
+    int pageNumber = -1;
+    uint32_t layoutSig = 0;
+    uint32_t sectionGen = 0;
+    const Section* sectionPtr = nullptr;
+    std::unique_ptr<Page> page;
+    uint32_t lastUsedSeq = 0;
+  };
+  static constexpr size_t MAX_CACHED_NEIGHBOR_PAGES = 3;
+  std::array<CachedNeighborPage, MAX_CACHED_NEIGHBOR_PAGES> cachedNeighborPages{};
+  uint32_t cachedNeighborPageSeq = 0;
+  uint32_t cachedNeighborSectionGen = 1;
+  uint32_t currentSectionLayoutSig = 0;
+  void clearNeighborPages();
+  void pruneNeighborPages(int spineIndex, int currentPage, uint32_t layoutSig);
+  bool evictNeighborPagesForRender(int spineIndex, int currentPage, uint32_t layoutSig, bool clearAll);
+  const Page* findCachedNeighborPage(int spineIndex, int pageNumber) const;
+  std::unique_ptr<Page> takeCachedNeighborPage(int spineIndex, int pageNumber);
+  void storeCachedNeighborPage(int spineIndex, int pageNumber, std::unique_ptr<Page> page);
 
   // The page a turn is most likely to land on, rendered into PSRAM
   // while the panel runs the current turn's waveform. Trusted only by the
@@ -271,8 +298,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();
 
-  void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
-                      int orientedMarginBottom, int orientedMarginLeft);
+  void renderContents(std::unique_ptr<Page>& page, int orientedMarginTop, int orientedMarginRight,
+                      int orientedMarginBottom, int orientedMarginLeft, bool canCachePage);
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft,
                               int pageIndex = -1) const;
   void renderStatusBar() const;
