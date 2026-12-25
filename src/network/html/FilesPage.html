@@ -3355,7 +3355,15 @@ function getWsUrl() {
 // Upload file via WebSocket (faster, binary protocol)
 function uploadFileWebSocket(file, onProgress, onComplete, onError) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(getWsUrl());
+    let ws;
+    try {
+      ws = new WebSocket(getWsUrl());
+    } catch (err) {
+      // A browser refuses ws:// from an HTTPS page; the caller then uploads over HTTP.
+      console.error('[WS] Could not open:', err);
+      reject(new Error('WebSocket connection failed'));
+      return;
+    }
     currentUploadWs = ws;
     let uploadStarted = false;
     let sendingChunks = false;
@@ -3766,11 +3774,6 @@ async function uploadFile() {
     } catch (error) {
       if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
       console.error('Upload error:', error);
-      // Log upload error if conversion succeeded but upload failed
-      if (conversionSucceeded) {
-        logError(`Upload failed: ${error.message}`);
-      }
-
       if (useWebSocket && error.message === 'WebSocket connection failed') {
         // Fall back to HTTP for all subsequent uploads
         console.log('WebSocket failed, falling back to HTTP');
@@ -3780,9 +3783,18 @@ async function uploadFile() {
           await uploadFileHTTP(file, onProgress, null, null);
           onComplete();
         } catch (httpError) {
+          if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
+          // Log upload error if conversion succeeded but upload failed
+          if (conversionSucceeded) {
+            logError(`Upload failed: ${httpError.message}`);
+          }
           onError(httpError.message);
         }
       } else {
+        // Log upload error if conversion succeeded but upload failed
+        if (conversionSucceeded) {
+          logError(`Upload failed: ${error.message}`);
+        }
         onError(error.message);
       }
     }
