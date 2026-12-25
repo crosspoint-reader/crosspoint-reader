@@ -467,7 +467,7 @@ superscript, and subscript. The format also includes:
   payload with a single allocation and a single SD read
 
 ImHex pattern for completed Sections. This pattern accepts version 84 only and
-rejects partial Sections marked `0xC7`.
+rejects partial Sections marked `0xC6`.
 
 ```c++
 import std.mem;
