@@ -50,7 +50,8 @@ struct Preferences {
 constexpr int SNTP_SYNC_STATUS_COMPLETED = 1;
 inline bool esp_sntp_enabled() { return enabled; }
 inline int sntp_get_sync_status() { return completed ? SNTP_SYNC_STATUS_COMPLETED : 0; }
-inline void sntp_set_time_sync_notification_cb(void (*)(timeval*)) {}
+inline void (*syncCallback)(timeval*) = nullptr;
+inline void sntp_set_time_sync_notification_cb(void (*cb)(timeval*)) { syncCallback = cb; }
 ''',
 }
 
@@ -58,6 +59,7 @@ CHECK = r'''
 #include <TrustedTime.h>
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_sntp.h>
 #include <cassert>
 #include <cstring>
 int main() {
@@ -69,6 +71,8 @@ int main() {
   // the host clock, which would decide these adopts instead of the epoch under
   // test.
   storedFloor = 0;
+  // Nothing has synced yet: a restored floor is not today's date.
+  assert(!trustedtime::syncedThisBoot());
   // A device with no RTC contributes no epoch, and an unset chip answers
   // 2000-01-01; neither may install a clock.
   trustedtime::adopt(0);
@@ -130,6 +134,11 @@ int main() {
   assert(configurations == 1 && strcmp(getenv("TZ"), zone) == 0);
   trustedtime::startSync();
   assert(configurations == 1);
+  // startSync() does not wait: the clock counts as set once SNTP answers.
+  assert(!trustedtime::syncedThisBoot() && syncCallback);
+  timeval answer{};
+  syncCallback(&answer);
+  assert(trustedtime::syncedThisBoot());
   assert(trustedtime::syncNow(200));
   assert(configurations == 2 && strcmp(getenv("TZ"), zone) == 0);
   completed = false;

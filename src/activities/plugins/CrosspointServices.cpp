@@ -220,7 +220,13 @@ uint32_t CrosspointServices::timeNow() {
 // applies the user's timezone. 8 bytes LE: u16 year, u8 month,day,hour,min,sec,wday.
 int CrosspointServices::clock(uint8_t* out) {
   struct tm t;
-  if (!halClock.localTime(t)) return DSN_ERR_UNAVAILABLE;  // clock unset
+  if (!halClock.localTime(t)) {
+    // No clock chip, or one never set: the system clock, once Wi-Fi has set it
+    // this boot. Before that it holds a time restored from before a power-off.
+    if (!trustedtime::syncedThisBoot()) return DSN_ERR_UNAVAILABLE;
+    const time_t now = time(nullptr);
+    localtime_r(&now, &t);
+  }
   const uint16_t year = static_cast<uint16_t>(t.tm_year + 1900);
   out[0] = static_cast<uint8_t>(year & 0xff);
   out[1] = static_cast<uint8_t>(year >> 8);
