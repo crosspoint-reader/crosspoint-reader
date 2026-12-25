@@ -72,14 +72,32 @@ class PatchSdFatTest(unittest.TestCase):
             self.assertIn(f"--- a/{relative}\n", text)
             self.assertIn(f"+++ b/{relative}\n", text)
 
-        # Ensure patch 4 preserves patch 3's FAT-before-data sync order and keeps
-        # advisory FSINFO updates non-fatal to syncDevice().
+        # Ensure patch 4 preserves patch 3's FAT-before-data sync order and invokes
+        # advisory syncFsInfo() before syncDevice() in both cacheSync() branches.
         p4 = PATCH.lf_bytes(
             patch_dir / "0004-fat32-fsinfo-and-recent-free-cache-header.patch"
         ).decode("utf-8")
-        self.assertIn("if (!m_fatCache.sync() || !m_cache.sync()) {", p4)
-        self.assertIn("syncFsInfo();", p4)
-        self.assertIn("return syncDevice();", p4)
+        separate_branch = (
+            "+    if (!m_fatCache.sync() || !m_cache.sync()) {\n"
+            "+      return false;\n"
+            "+    }\n"
+            "+    syncFsInfo();\n"
+            "+    return syncDevice();\n"
+        )
+        shared_branch = (
+            "+  bool cacheSync() {\n"
+            "+    if (!m_cache.sync()) {\n"
+            "+      return false;\n"
+            "+    }\n"
+            "+    syncFsInfo();\n"
+            "+    return syncDevice();\n"
+            "+  }\n"
+        )
+        else_marker = "#else   // USE_SEPARATE_FAT_CACHE"
+        self.assertIn(separate_branch, p4)
+        self.assertIn(shared_branch, p4)
+        self.assertLess(p4.index(separate_branch), p4.index(else_marker))
+        self.assertGreater(p4.index(shared_branch), p4.index(else_marker))
 
     def test_multi_patch_chain_idempotence_and_progressive_upgrade(self):
         dep, patches, data = self._build_synthetic_fixture()
