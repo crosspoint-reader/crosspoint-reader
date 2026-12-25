@@ -72,11 +72,14 @@ class PatchSdFatTest(unittest.TestCase):
             self.assertIn(f"--- a/{relative}\n", text)
             self.assertIn(f"+++ b/{relative}\n", text)
 
-        # Ensure patch 4 preserves patch 3's FAT-before-data sync order.
+        # Ensure patch 4 preserves patch 3's FAT-before-data sync order and keeps
+        # advisory FSINFO updates non-fatal to syncDevice().
         p4 = PATCH.lf_bytes(
             patch_dir / "0004-fat32-fsinfo-and-recent-free-cache-header.patch"
         ).decode("utf-8")
-        self.assertIn("return m_fatCache.sync() && m_cache.sync() && syncFsInfo() &&", p4)
+        self.assertIn("if (!m_fatCache.sync() || !m_cache.sync()) {", p4)
+        self.assertIn("syncFsInfo();", p4)
+        self.assertIn("return syncDevice();", p4)
 
     def test_multi_patch_chain_idempotence_and_progressive_upgrade(self):
         dep, patches, data = self._build_synthetic_fixture()

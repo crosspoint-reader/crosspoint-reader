@@ -1,13 +1,14 @@
 Subject: [PATCH 4/5] FatPartition.h: track FAT32 FSINFO hint and recent-free clusters
 
 Add an 8-entry recently-freed cluster stack, FAT32 FSINFO sector tracking,
-and a syncFsInfo() hook in cacheSync() so FatPartition can seed and persist
-its FAT32 allocation search hint without scanning from cluster 2 after boot
-or small file replacements.
+and a best-effort syncFsInfo() hook in cacheSync() so FatPartition can seed
+and persist its FAT32 allocation search hint without scanning from cluster 2
+after boot or small file replacements.
 
 Preserves the FAT-before-data sync order from patch 3/5: the FAT cache and
 data/directory cache are flushed before syncFsInfo() optionally updates the
-advisory FSINFO sector.
+advisory FSINFO sector, and advisory FSINFO failures never prevent
+syncDevice().
 
 ---
 --- a/src/FatLib/FatPartition.h
@@ -36,32 +37,39 @@ advisory FSINFO sector.
    uint32_t m_sectorsPerFat;          // FAT size in sectors
    Sector_t m_dataStartSector;        // First data sector number.
    Sector_t m_fatStartSector;         // Start sector for first FAT.
-@@ -205,7 +215,8 @@ class FatPartition {
+@@ -205,7 +215,11 @@ class FatPartition {
    bool cacheSync() {
      // FAT first: an interrupted allocation only leaks clusters, but an
      // interrupted free (remove, truncate, O_TRUNC) can leave a dangling entry.
 -    return m_fatCache.sync() && m_cache.sync() && syncDevice();
-+    return m_fatCache.sync() && m_cache.sync() && syncFsInfo() &&
-+           m_cache.sync() && syncDevice();
++    if (!m_fatCache.sync() || !m_cache.sync()) {
++      return false;
++    }
++    syncFsInfo();
++    return syncDevice();
    }
  #else   // USE_SEPARATE_FAT_CACHE
    uint8_t* fatCachePrepare(Sector_t sector, uint8_t options) {
-@@ -214,7 +225,9 @@ class FatPartition {
+@@ -214,7 +228,13 @@ class FatPartition {
      }
      return dataCachePrepare(sector, options);
    }
 -  bool cacheSync() { return m_cache.sync() && syncDevice(); }
 +  bool cacheSync() {
-+    return m_cache.sync() && syncFsInfo() && m_cache.sync() && syncDevice();
++    if (!m_cache.sync()) {
++      return false;
++    }
++    syncFsInfo();
++    return syncDevice();
 +  }
  #endif  // USE_SEPARATE_FAT_CACHE
    uint8_t* dataCachePrepare(Sector_t sector, uint8_t options) {
      return m_cache.prepare(sector, options);
-@@ -226,6 +239,7 @@ class FatPartition {
+@@ -226,6 +246,7 @@ class FatPartition {
    //----------------------------------------------------------------------------
    bool allocateCluster(Cluster_t current, Cluster_t* next);
    bool allocContiguous(uint32_t count, Cluster_t* firstCluster);
-+  bool syncFsInfo();
++  void syncFsInfo();
    uint8_t sectorOfCluster(uint32_t position) const {
      return (position >> 9) & m_clusterSectorMask;
    }
