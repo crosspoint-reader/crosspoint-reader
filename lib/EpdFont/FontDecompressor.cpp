@@ -217,8 +217,16 @@ int32_t FontDecompressor::findGlyphIndex(const EpdFontData* fontData, uint32_t c
 
   if (count == 0) return -1;
 
-  // Binary search
-  int left = 0;
+  // Fast path: intervals[0] holds Basic Latin / ASCII in virtually every font.
+  if (codepoint <= intervals[0].last) {
+    if (codepoint >= intervals[0].first) {
+      return static_cast<int32_t>(intervals[0].offset + (codepoint - intervals[0].first));
+    }
+    return -1;
+  }
+
+  // Binary search remaining intervals (intervals[0] already checked above).
+  int left = 1;
   int right = count - 1;
 
   while (left <= right) {
