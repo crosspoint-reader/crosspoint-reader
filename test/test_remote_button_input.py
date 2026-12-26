@@ -143,7 +143,7 @@ int main() {
   const auto doubleAction = SETTINGS.doublePwrBtn;
   SETTINGS.doublePwrBtn = SETTINGS.IGNORE;
   gpio.button = HalGPIO::BTN_POWER;
-  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU}) {
+  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU, SETTINGS.PWR_NIGHT_MODE}) {
     SETTINGS.shortPwrBtn = action;
     for (bool restartHold : {false, true}) {
       input.beginPowerInput(false, restartHold);
@@ -399,6 +399,26 @@ void checkPowerClicks() {
   assert(input.powerSleepRequested() && input.wasPowerReleaseConsumed());
   assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
   checkSleepDispatch(input, gpio);
+
+  // Night Mode is dispatched from both a classified single and double click.
+  const auto previousDouble = SETTINGS.doublePwrBtn;
+  SETTINGS.shortPwrBtn = CrossPointSettings::PWR_NIGHT_MODE;
+  SETTINGS.doublePwrBtn = CrossPointSettings::PAGE_TURN;
+  input.beginPowerInput(false, false);
+  frame(11000, true, true, false, 0);
+  frame(11020, false, false, true, 20);
+  frame(11521, false, false, false, 20);
+  assert(input.homeButtonAction() == HomeButtonAction::ToggleNightMode);
+  SETTINGS.shortPwrBtn = CrossPointSettings::PAGE_TURN;
+  SETTINGS.doublePwrBtn = CrossPointSettings::PWR_NIGHT_MODE;
+  frame(11600, true, true, false, 0);
+  frame(11620, false, false, true, 20);
+  frame(11700, true, true, false, 0);
+  frame(11720, false, false, true, 20);
+  assert(input.homeButtonAction() == HomeButtonAction::ToggleNightMode);
+  frame(12300, false, false, false, 20);
+  assert(input.homeButtonAction() == HomeButtonAction::Ignore);
+  SETTINGS.doublePwrBtn = previousDouble;
 }
 
 int main() {

@@ -227,6 +227,11 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
     options.push_back({StrId::STR_KOSYNC, CrossPointSettings::PWR_SYNC});
     options.push_back({StrId::STR_READER_MENU, CrossPointSettings::PWR_READER_MENU});
   }
+  // Where Power is also Confirm, a short press reaches the firmware as Power
+  // only when bound to Sleep, so Night Mode could never run there.
+  if (BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold) {
+    options.push_back({StrId::STR_NIGHT_MODE, CrossPointSettings::PWR_NIGHT_MODE});
+  }
   return options;
 }
 
