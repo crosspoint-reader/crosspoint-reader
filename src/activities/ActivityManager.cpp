@@ -372,6 +372,9 @@ bool ActivityManager::noteBackgroundAppEnd(const ActivityResult& result) {
   if (!ended) return false;
   constexpr uint8_t MAX_TRIES = 3;
   const auto ran = std::exchange(runningApp, {});
+  // The reader's own run, which it retries itself. runningApp, if set, is a run of
+  // ours that never came back here (it opened a book): not this one to retry.
+  if (!stackActivities.empty() && stackActivities.back()->isReaderActivity()) return true;
   if (ended->end == BackgroundAppResult::End::Interrupted && backgroundApp.app.empty() && ran.tries < MAX_TRIES) {
     backgroundApp = ran;
   }
