@@ -356,6 +356,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
   - "Page Turn" - A short press in reading mode turns to the next page; a long press turns the device off
   - "Links and Footnotes" - A short press in reading mode opens link selection. If the page has only one link, it opens directly. After following a link, a short press returns to the previous location.
   - "Refresh" - A short press triggers a manual full-screen refresh, useful for clearing ghosting
+- **Always Long Press to Wake**: Shown on the device when **Short click** is set to "Sleep" (the web settings page always lists it), where a single click otherwise wakes the device. When on, waking needs a long press of the power button, as it does with every other **Short click** choice. This keeps a bump in a bag from waking it. On the BOOX Picco a short press still wakes the device while USB is connected. Off by default. Not shown on devices whose power button cannot be read as held at power-on (Paper Mono, Metalio E-Ink 4, Metalio E-Ink4-Plus, M5Paper v1.1, PaperS3).
 
 #### 3.6.4 System
 

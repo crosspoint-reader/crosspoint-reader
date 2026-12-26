@@ -63,6 +63,11 @@ bool showOnDevice(const SettingInfo& setting) {
       SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
     return false;
   }
+  // Every other short click already needs a long press to wake.
+  if (setting.valuePtr == &CrossPointSettings::longPressWake &&
+      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP) {
+    return false;
+  }
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
   return true;
@@ -93,7 +98,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power;
+      return power || field == &CrossPointSettings::longPressWake;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;

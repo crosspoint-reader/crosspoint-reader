@@ -1,5 +1,7 @@
 #include "SettingsList.h"
 
+#include <HalGPIO.h>
+
 #include <array>
 #include <string_view>
 
@@ -20,6 +22,7 @@ enum Flag : uint8_t {
   BUTTONS_ONLY = 1 << 4,
   HOME_KEY_ONLY = 1 << 5,
   DOUBLE_CLICK_ONLY = 1 << 6,
+  WAKE_HOLD_ONLY = 1 << 7,
 };
 
 // One row of SETTINGS_TABLE: plain data that stays in flash until expand().
@@ -260,6 +263,11 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     built(buildLongPressMenuSetting),
     built(buildDoublePowerButtonSetting, DOUBLE_CLICK_ONLY),
     built(buildShortPowerButtonSetting),
+// These boards cannot verify a hold.
+#if !FREEINK_DEVICE_PAPERMONO && !FREEINK_DEVICE_METALIO_EINK4 && !FREEINK_DEVICE_METALIO_EINK4_PLUS && \
+    !FREEINK_DEVICE_M5PAPER && !FREEINK_DEVICE_PAPERS3
+    toggle(StrId::STR_LONG_PRESS_WAKE, &S::longPressWake, "longPressWake", StrId::STR_CAT_CONTROLS, WAKE_HOLD_ONLY),
+#endif
     // Always persisted; isHiddenOnDevice() hides it when the IMU probe fails.
     choice(StrId::STR_TILT_PAGE_TURN, &S::tiltPageTurn,
            LABELS<StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED>, "tiltPageTurn",
@@ -431,6 +439,7 @@ bool isOnBoard(const SettingDef& d) {
   if ((d.flags & TOUCH_ONLY) && !BoardConfig::hasTouch()) return false;
   if ((d.flags & BUTTONS_ONLY) && BoardConfig::hasTouch()) return false;
   if ((d.flags & HOME_KEY_ONLY) && !BoardConfig::hasHomeKey()) return false;
+  if ((d.flags & WAKE_HOLD_ONLY) && !HalGPIO::canVerifyPowerButtonWakeup()) return false;
   return !(d.flags & DOUBLE_CLICK_ONLY) || CrossPointSettings::hasPowerDoubleClick();
 }
 
