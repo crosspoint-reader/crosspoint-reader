@@ -341,7 +341,9 @@ bool ActivityManager::runBackgroundApp() {
   const bool home = currentActivity->isHomeScreen() && stackActivities.empty();
   // Home is built again after the app, so not once something was selected on it.
   if (home ? visitTouched : currentActivity->name != "FileBrowser" && currentActivity->name != "Library") return false;
-  if (!DessenAppActivity::backgroundRunAllowed() || !Storage.exists(backgroundApp.app.c_str())) {
+  // The plugin may have been updated while the launch waited: its manifest as it is now decides.
+  if (!DessenAppActivity::backgroundRunAllowed() || !backgroundApp.granted() ||
+      !Storage.exists(backgroundApp.app.c_str())) {
     backgroundApp = {};
     return false;
   }

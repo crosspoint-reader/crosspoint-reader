@@ -376,10 +376,10 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
     // the app with no event to read.
     if (!appended || target.empty()) continue;
     if (inBackground) {
-      backgroundLaunch = {std::move(target), path, line, 0};
+      backgroundLaunch = {std::move(target), path, line, 0, e};
       continue;
     }
-    if (callerRunsApp(e)) callerLaunch = {target, path, line, 0};
+    if (callerRunsApp(e)) callerLaunch = {target, path, line, 0, e};
     launchPath = std::move(target);
     // An EOB replacement really took the handoff (replacesEob is a plugin-wide
     // flag, so also require this to be the reader.end event).
@@ -409,6 +409,18 @@ bool BackgroundLaunch::requeue() const {
   const bool appended = file.write(reinterpret_cast<const uint8_t*>(again.data()), again.size()) == again.size();
   file.close();
   return appended;
+}
+
+bool BackgroundLaunch::granted() const {
+  if (app.empty() || event == Event::COUNT) return false;
+  const uint16_t bit = eventBit(event);
+  for (const auto& sub : subscribers) {
+    if (sub.name[0] == '\0' || !(sub.launchMask & bit)) continue;
+    // One that runs behind the screen has to still be a background handler.
+    if (!callerRunsApp(event) && !(sub.backgroundMask & bit)) continue;
+    if (launchTarget(sub) == app) return true;
+  }
+  return false;
 }
 
 std::string takeSleepApp() {

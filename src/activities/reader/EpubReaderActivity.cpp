@@ -1692,7 +1692,7 @@ bool EpubReaderActivity::syncWhileReading() {
   if (retry) {
     // The same event again, with its id, for an app that may have read it once.
     launch = std::move(behindPageRetryLaunch);
-    if (!launch.requeue()) return false;
+    if (!launch.granted() || !launch.requeue()) return false;
   } else if (opening) {
     launch = pluginevents::appForOpening(bookPath.c_str());
   } else {

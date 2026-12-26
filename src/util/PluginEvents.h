@@ -147,12 +147,16 @@ std::string takePendingLaunch();
 // is on the screen once the reader has been left alone for a moment. The newest
 // event wins. requeue() puts its event in the app's queue again, dated now, for a
 // run that starts late or was interrupted.
+// granted() asks the subscriptions as they are now: a launch that waited across
+// a plugin update runs only while the manifest still has that event open the app.
 struct BackgroundLaunch {
   std::string app;  // "" = none
   std::string outbox;
   std::string line;
   uint8_t tries = 0;
+  Event event = Event::COUNT;
   bool requeue() const;
+  bool granted() const;
 };
 BackgroundLaunch takeBackgroundLaunch();
 
