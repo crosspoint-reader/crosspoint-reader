@@ -157,8 +157,13 @@ void KeyboardEntryActivity::onEnter() {
   savedCursorPos = 0;
   rightStartCursorPos = 0;
   touchRouter.reset();
-  touchRouter.holdMs = TOUCH_LONG_PRESS_MS;
-  touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  touchRouter.holdMs = TOUCH_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
+  touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
+#else
+  touchRouter.holdMs = 350;
+  touchRouter.overrideHoldMs = 900;
+#endif
   interactionsReady = false;
   requestUpdate();
 }
@@ -549,6 +554,14 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
 }
 
 void KeyboardEntryActivity::loop() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (flashArmed && millis() - flashArmedAt > FLASH_HOLD_MS) {
+    interactions.clearFlash();
+    flashArmed = false;
+    requestUpdate();
+  }
+
+#endif
   int tx = 0;
   int ty = 0;
 
@@ -585,6 +598,18 @@ void KeyboardEntryActivity::loop() {
       syncSelectionToValue(result.event.value);
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        // Arm the buffer's tap flash so the full repaint showing the typed
+        // character also flashes the key it came from. A frame countdown
+        // would clear it before a fast second tap's repaint ever paints (see
+        // the header note); the hold is on a wall clock, cleared in loop().
+        syncSelectionToValue(result.event.value);
+        // Shift may have released, which gives the same key its lowercase value.
+        const fui::KeyboardKey* key = selectedKey();
+        interactions.setFlash(result.event.action, key ? key->value : result.event.value);
+        flashArmed = true;
+        flashArmedAt = millis();
+#endif
         requestUpdate();
       }
       return;
@@ -1013,12 +1038,17 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
   props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
   if (urlPanel) props.uniformKeyWidth = false;  // Shortcut rows stretch independently.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Solid black and white let DU clear the flashed key completely.
+  props.background = fui::Paint::none();
+#else
   if (!mappedInput.hasTouch()) props.background = fui::Paint::none();
   frame.target().fill(kbRect, props.background);
+#endif
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
-  fui::keyboard(frame, keysRect, props);
+  fui::keyboard(frame, keysRect, props, std::integral_constant<bool, FREEINK_DEVICE_METALIO_EINK4_PLUS>{});
   interactions.publish();
   interactionsReady = true;
 
@@ -1027,7 +1057,11 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  renderer.displayBufferAsync();
+#else
   renderer.displayBuffer();
+#endif
 }
 
 void KeyboardEntryActivity::onComplete(std::string text) {

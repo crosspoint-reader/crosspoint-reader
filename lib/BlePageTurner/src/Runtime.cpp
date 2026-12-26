@@ -592,6 +592,9 @@ BuildRelease beforeChapterBuild() {
     return BuildRelease::NotHeld;
   settleStart();
   if (attemptInFlight.load(std::memory_order_acquire)) return BuildRelease::NotHeld;
+  // Where the build fits next to the stack (S31), the radio stays up and the remote stays linked
+  // through the chapter change.
+  if (port::running() && buildFitsBesideRadio(host->heap(), activeProfile())) return BuildRelease::NotHeld;
   heldForBuild.store(true, std::memory_order_relaxed);
   readerStartDeferred.store(false, std::memory_order_relaxed);
   const Heap heap = host->heap();
@@ -617,8 +620,10 @@ void afterPaint() {
 
 bool holdsHeap() {
   // An enabled preference alone is configuration: only a radio that owns or is acquiring its
-  // memory, or a book start refused for memory, keeps the book's background work parked.
-  return config->enabled && (busy() || readerStartDeferred.load(std::memory_order_relaxed));
+  // memory, or a book start refused for memory, keeps the book's background work parked. A
+  // running radio that a chapter build fits beside (S31) does not.
+  return config->enabled && ((busy() && !(activeProfile().buildsBesideStack && status().buildFitsBeside)) ||
+                             readerStartDeferred.load(std::memory_order_relaxed));
 }
 
 Status status() {
@@ -632,6 +637,8 @@ Status status() {
   st.connecting = port::connecting();
   st.idleStopped = radioIdleStopped.load(std::memory_order_relaxed);
   st.readerDeferred = readerStartDeferred.load(std::memory_order_relaxed);
+  st.buildFitsBeside =
+      st.running && !st.stopping && !st.starting && buildFitsBesideRadio(host->heap(), activeProfile());
   return st;
 }
 

@@ -154,6 +154,7 @@ profile. CrossPoint's CI and release workflows currently cover:
 | Xteink X4 Classic | `x4c` | ESP32-S3 |
 | M5Stack Paper Mono | `papermono` | ESP32-S3 |
 | Metalio E-Ink 4 | `metalio_eink4` | ESP32-S3 |
+| Metalio E-Ink4-Plus | `metalio_eink4_plus` | ESP32-S31 |
 | Onyx BOOX Picco | `picco` | ESP32-S3 |
 | Waveshare ESP32-S3-ePaper-3.97 | `ws397` | ESP32-S3 |
 | M5Paper v1.1 | `m5paper_v11` | ESP32 |
