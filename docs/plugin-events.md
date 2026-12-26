@@ -251,6 +251,10 @@ to the KOReader server and nothing is queued. The app has the screen, as if open
 
 - A chapter counts from its second page, since the first is often only passed
   on the way to another. Going back, and catching up again, does not count.
+- Each handler keeps its own pace, counted from where the book opened: when two
+  plugins take a book, one each chapter and one every 10 points, each is told
+  only at its own marks. When both are due on the same page, both get the event
+  and the first plugin's app runs.
 - It waits until a page has been up for 2 seconds, and is passed over while
   pages turn by themselves, in a footnote, while a Bluetooth page turner is
   connected, and on the end-of-book screen.

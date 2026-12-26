@@ -19,6 +19,7 @@
 #include "PluginDrainBudget.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
+#include "ReadingMark.h"
 #include "components/UITheme.h"
 #include "network/ProtectedPaths.h"
 
@@ -63,6 +64,12 @@ struct Subscriber {
   // Hash of each handler's "require_meta" key, 0 = unfiltered. A hash keeps
   // emit() free of manifest reads; a collision only queues an extra event.
   uint32_t metaKeyHash[static_cast<size_t>(pluginevents::Event::COUNT)] = {};
+  // reader.progress in the open book (progressInterval()): whether the book is one
+  // of this handler's, where it last fired, and whether its own "every" was just
+  // reached (progressDue()). Each handler keeps its own pace.
+  bool progressBook = false;
+  bool progressDue = false;
+  ReadingMark progressMark;
 };
 Subscriber subscribers[MAX_EVENT_PLUGINS];
 
@@ -88,6 +95,13 @@ uint16_t eventBit(const pluginevents::Event e) { return static_cast<uint16_t>(1u
 bool callerRunsApp(const pluginevents::Event e) {
   return e == pluginevents::Event::ReaderOpening || e == pluginevents::Event::ReaderSync ||
          e == pluginevents::Event::ReaderProgress;
+}
+
+// Whether emit() hands the event to this subscriber, its book's require_meta aside:
+// "reader.progress" goes only to the handlers whose own "every" was just reached.
+bool handsEvent(const Subscriber& sub, const pluginevents::Event e) {
+  if (sub.name[0] == '\0' || !(sub.mask & eventBit(e))) return false;
+  return e != pluginevents::Event::ReaderProgress || sub.progressDue;
 }
 
 int eventFromName(const char* name) {
@@ -324,7 +338,7 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
   bool metaLoaded = false;
   bool armedReplacer = false;  // a "replaces: end of book" handler actually fired and launched
   for (const auto& sub : subscribers) {
-    if (sub.name[0] == '\0' || !(sub.mask & eventBit(e))) continue;
+    if (!handsEvent(sub, e)) continue;
     const uint32_t wanted = sub.metaKeyHash[static_cast<size_t>(e)];
     // Filtered at queue time, so other books' events take no outbox space
     // and never make the sleep path bring WiFi up.
@@ -453,7 +467,7 @@ std::string callerApp(const Event e, const char* book) {
   bool metaLoaded = false;
   // emit()'s choice: the first launch handler for the book whose binary is there.
   for (const auto& sub : subscribers) {
-    if (sub.name[0] == '\0' || !(sub.mask & bit) || !(sub.launchMask & bit)) continue;
+    if (!handsEvent(sub, e) || !(sub.launchMask & bit)) continue;
     if (!bookHasMeta(book, sub.metaKeyHash[static_cast<size_t>(e)], meta, metaLoaded)) continue;
     std::string target = launchTarget(sub);
     if (Storage.exists(target.c_str())) return target;
@@ -475,19 +489,35 @@ int progressInterval(const char* book) {
   int interval = -1;
   pluginhttp::Headers meta;
   bool metaLoaded = false;
-  for (const auto& sub : subscribers) {
+  for (auto& sub : subscribers) {
+    // The book was opened: every handler counts from here.
+    sub.progressBook = false;
+    sub.progressDue = false;
+    sub.progressMark = ReadingMark{};
     if (sub.name[0] == '\0' || !(sub.launchMask & eventBit(Event::ReaderProgress))) continue;
     // Only the handlers that take this book's events set its pace.
     if (!bookHasMeta(book, sub.metaKeyHash[static_cast<size_t>(Event::ReaderProgress)], meta, metaLoaded)) continue;
+    sub.progressBook = true;
     // Each chapter wins over percentage points: 0 is the smallest.
     if (interval < 0 || sub.every < interval) interval = sub.every;
   }
   return interval;
 }
 
+bool progressDue(const int spine, const int page, const int progressBp) {
+  bool due = false;
+  for (auto& sub : subscribers) {
+    sub.progressDue = sub.progressBook && sub.progressMark.due(sub.every, spine, page, progressBp);
+    due = due || sub.progressDue;
+  }
+  return due;
+}
+
 BackgroundLaunch appForProgress(const char* book, const char* percent, const char* endPercent) {
   const Var vars[] = {{"book", book}, {"percent", percent}, {"end_percent", endPercent}};
-  return appFor(Event::ReaderProgress, vars, 3);
+  BackgroundLaunch launch = appFor(Event::ReaderProgress, vars, 3);
+  for (auto& sub : subscribers) sub.progressDue = false;  // told once
+  return launch;
 }
 
 namespace {

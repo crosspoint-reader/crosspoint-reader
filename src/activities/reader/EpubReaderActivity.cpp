@@ -1704,7 +1704,8 @@ bool EpubReaderActivity::syncWhileReading() {
       if (currentSpineIndex == progressCheckedSpine && section->currentPage == progressCheckedPage) return false;
       progressCheckedSpine = currentSpineIndex;
       progressCheckedPage = section->currentPage;
-      if (!readingMark.due(every, currentSpineIndex, section->currentPage, getProgressBasisPoints())) return false;
+      // Each handler by its own "every".
+      if (!pluginevents::progressDue(currentSpineIndex, section->currentPage, getProgressBasisPoints())) return false;
     }
     const ScreenshotInfo info = getScreenshotInfo();
     percent = info.progressPercent;

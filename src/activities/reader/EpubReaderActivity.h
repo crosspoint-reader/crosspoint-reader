@@ -22,7 +22,6 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 #include "util/PluginEvents.h"
-#include "util/ReadingMark.h"
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -292,7 +291,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // turn pressed meanwhile (one the app gave back) waits for it.
   bool reopenedForApp = false;
   uint8_t behindPageTries = 0;
-  ReadingMark readingMark;
   int progressCheckedSpine = -1;
   int progressCheckedPage = -1;
 #endif

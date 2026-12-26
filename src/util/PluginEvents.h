@@ -180,11 +180,18 @@ std::string appForSync(const char* book);
 
 // The smallest "every" a "reader.progress" handler for this book asks for
 // (ReadingMark), or -1 without one. Handlers whose "require_meta" the book does
-// not have are left out, so this reads the book's sidecar: ask once per book.
+// not have are left out, so this reads the book's sidecar: ask once per book,
+// as it opens. It also notes those handlers for progressDue(), each counting
+// from here.
 int progressInterval(const char* book);
 
-// Emits "reader.progress". Returns the app to run behind the page with its event,
-// as appForOpening() does.
+// True when the reading reached the next mark of at least one of the book's
+// handlers, each by its own "every" (ReadingMark); ask on each new page. Those
+// handlers, and only they, get the next appForProgress() and callerApp(ReaderProgress).
+bool progressDue(int spine, int page, int progressBp);
+
+// Emits "reader.progress" to the handlers progressDue() found due. Returns the app
+// to run behind the page with its event, as appForOpening() does.
 BackgroundLaunch appForProgress(const char* book, const char* percent, const char* endPercent);
 
 }  // namespace pluginevents
