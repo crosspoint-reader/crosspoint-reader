@@ -12,6 +12,7 @@ options depend on the device.
   Long Press), which offers the same actions as Home button gestures. By default,
   Press is Confirm and the other two are Ignore.
 - **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
+- **Hold on text** contains **Look Up**, **Clip** and **Bookmark**, the buttons shown after pressing and holding a word (Look Up only when the selected dictionary is installed).
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
