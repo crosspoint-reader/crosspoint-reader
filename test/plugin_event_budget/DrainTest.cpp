@@ -394,6 +394,29 @@ TEST(PluginEventSync, MissingAppLeavesNothingQueued) {
   EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
 }
 
+TEST(PluginEventSync, AskingWhichAppQueuesNothing) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {});
+  Storage.files["/plugins/b/app.bin"] = "bin";
+  // The app the emit would pick, a's binary being gone.
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderSync, "/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/b/app.bin");
+  // Only events whose caller runs the app.
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderExit, "/books/b.epub"), "");
+  Storage.files.erase("/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderSync, "/books/b.epub"), "");
+}
+
+TEST(PluginEventProgress, AskingWhichAppFollowsTheBooksHandlers) {
+  setupProgress();
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/other.epub"), "");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderOpening, "/books/b.epub"), "");
+  EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_TRUE(Storage.files["/plugins/b/app-events.jsonl"].empty());
+}
+
 TEST(PluginEventGrant, WaitingLaunchNeedsTheManifestAsItIsNow) {
   setupApps({"a"}, R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"}}})", {"app.bin"});
   pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);

@@ -81,7 +81,29 @@ class BackgroundRunTests(unittest.TestCase):
         # Checked as it would start: a plugin update while it waited can take the grant away.
         run = body(MANAGER, "bool ActivityManager::runBackgroundApp() {", "\n}\n")
         self.assertLess(run.index("!backgroundApp.granted()"), run.index("makeUniqueNoThrow<DessenAppActivity>"))
-        self.assertIn("if (!launch.granted() || !launch.requeue()) return false;", READER)
+        self.assertIn("if (!event.retry.granted()) return false;", READER)
+
+    def test_an_app_event_is_queued_once_the_run_can_start(self):
+        # Picked first, queued only after the app is allocated and the place saved.
+        behind = body(READER, "bool EpubReaderActivity::runBehindPage(", "startActivityForResult(")
+        ready = behind.index("if (!section || !savePlaceForApp()) {")
+        self.assertLess(behind.index("makeUniqueNoThrow<DessenAppActivity>"), ready)
+        for queue in ("event.retry.requeue()", "pluginevents::appForOpening(", "pluginevents::appForProgress("):
+            self.assertLess(ready, behind.index(queue), queue)
+        self.assertLess(behind.index("pluginevents::appForProgress("), behind.index("if (launch.app != app) {"))
+        self.assertLess(behind.index("if (launch.app != app) {"), behind.index("closeBookForApp();"))
+        sync = body(READER, "bool EpubReaderActivity::runSyncApp(", "\n}\n")
+        self.assertLess(sync.index("makeUniqueNoThrow<DessenAppActivity>"), sync.index("if (!savePlaceForApp()) {"))
+        self.assertLess(sync.index("if (!savePlaceForApp()) {"), sync.index("pluginevents::appForSync("))
+        self.assertLess(sync.index("pluginevents::appForSync("), sync.index("leavingForApp = true;"))
+        # The callers only ask which app; KOReader keeps Sync Progress when none.
+        reading = body(READER, "bool EpubReaderActivity::syncWhileReading() {", "\n}\n")
+        launch = body(READER, "bool EpubReaderActivity::launchKOReaderSync() {", "\n}\n")
+        for caller in (reading, launch):
+            self.assertIn("pluginevents::callerApp(", caller)
+            self.assertNotIn("pluginevents::appFor", caller)
+            self.assertNotIn(".requeue()", caller)
+        self.assertIn("if (!app.empty()) return runSyncApp(app);", launch)
 
     def test_an_opening_survives_the_loan_time_reboot(self):
         # The first load failed, so "reader.opening" never ran: the reboot carries it.
