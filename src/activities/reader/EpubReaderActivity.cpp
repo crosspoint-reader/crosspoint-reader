@@ -2314,6 +2314,9 @@ void EpubReaderActivity::renderBook() {
   }
 
   applyDeferredReposition();
+  // Back from an app, the panel shows the saved page (nextPageNumber). A text
+  // offset or a clamp that lands on another page has to reach the panel.
+  if (pageOnPanel && section->currentPage != nextPageNumber) pageOnPanel = false;
 
   renderer.clearScreen();
 
