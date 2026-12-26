@@ -1305,6 +1305,7 @@ void PluginCatalogActivity::downloadItem(const int itemIndex) {
   }
   requestUpdateAndWait();
   downloadFailure.clear();
+  std::string().swap(downloadedBook);  // free it too: the transfer's TLS session needs the heap
   const auto result = manifest.isBundle() && !item.files.empty() ? downloadBundle(item) : downloadBook(item);
   session.reset();
   const std::string selectedId = std::move(item.id);
@@ -1504,7 +1505,10 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
     return result;
   }
   clearBookCache(dest);
-  if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
+  if (library::isLibraryBookFile(dest)) {
+    library::markLibraryIndexDirty();
+    downloadedBook = dest;
+  }
 
   // Optional per-book sidecar (e.g. a service book id keyed by the file's
   // path hash) so a later sync stage can associate the file with the service.
@@ -1587,8 +1591,12 @@ bool PluginCatalogActivity::handleCustomInput() {
   if (state == State::DONE) {
     int tx = 0;
     int ty = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(tx, ty)) {
+    const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
+    const bool confirm =
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(tx, ty);
+    if (confirm && !back && !downloadedBook.empty()) {
+      openBook(downloadedBook);
+    } else if (back || confirm) {
       // The just-finished download may have installed/updated a plugin; refresh
       // the install badges so the row no longer reads "Update".
       computeInstallStatus();
@@ -1902,7 +1910,10 @@ void PluginCatalogActivity::drawFooter() {
     case State::DOWNLOADING:
       labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
       break;
-    default:  // CHECK_WIFI / LOADING / AUTH / DONE (and child-activity handoffs)
+    case State::DONE:
+      labels = mappedInput.mapLabels(tr(STR_BACK), downloadedBook.empty() ? "" : tr(STR_OPEN), "", "");
+      break;
+    default:  // CHECK_WIFI / LOADING / AUTH (and child-activity handoffs)
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
@@ -1930,6 +1941,13 @@ void PluginCatalogActivity::buildScreen(UiScreen& screen) {
       buildAuthScreen(screen);
       return;
     case State::DONE:
+#if FREEINK_CAP_TOUCH
+      if (!downloadedBook.empty() && mappedInput.hasTouch()) {
+        catalogCenteredBlock(screen,
+                             {{tr(STR_DOWNLOAD_COMPLETE), true}, {statusMessage.c_str()}, {tr(STR_TAP_TO_READ)}});
+        return;
+      }
+#endif
       catalogCenteredBlock(screen, {{tr(STR_DOWNLOAD_COMPLETE), true}, {statusMessage.c_str()}});
       return;
     case State::NO_TOKEN:

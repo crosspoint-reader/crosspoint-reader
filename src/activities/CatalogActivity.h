@@ -67,6 +67,9 @@ class CatalogActivity : public UiListActivity {
   void launchWifiSelection();
   void launchSearch();
   void beginDownload(const std::string& title);
+  // Opens a downloaded book. Leaving the catalog still reboots to reclaim the
+  // Wi-Fi heap, but into this book instead of Home.
+  void openBook(const std::string& path);
   // `detail` (e.g. "HTTP 404") follows the failure message when not empty.
   void finishDownload(HttpDownloader::DownloadError result, const std::string& detail = {});
   // postBody non-null turns the transfer into a POST of that body (e.g. an
@@ -86,6 +89,7 @@ class CatalogActivity : public UiListActivity {
   void onDownloadProgress(size_t downloaded, size_t total);
   // Download input consumes home gestures before ActivityManager sees them.
   bool goHomeAfterCancel = false;
+  std::string bookAfterExit;   // set by openBook(); the reboot target on exit
   bool searchPending = false;  // NavPrevious pressed on a searchable top row
   uint32_t downloadVisit = 0;
   int lastRenderedPercent = -1;
