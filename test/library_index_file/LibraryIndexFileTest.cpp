@@ -49,8 +49,12 @@ TEST(LibraryIndexFile, ReadsEveryStoredOrderInBothDirections) {
   std::memcpy(bytes.data(), &header, sizeof(header));
   const uint16_t authorOrder[] = {2, 0, 1};
   const uint16_t arrivalOrder[] = {1, 2, 0};
+  const uint16_t seriesOrder[] = {0, 2, 1};
+  const uint16_t seriesDescOrder[] = {2, 0, 1};
   std::memcpy(bytes.data() + library::authorOrderOffset(header, 0), authorOrder, sizeof(authorOrder));
   std::memcpy(bytes.data() + library::arrivalOrderOffset(header, 0), arrivalOrder, sizeof(arrivalOrder));
+  std::memcpy(bytes.data() + library::seriesOrderOffset(header, 0), seriesOrder, sizeof(seriesOrder));
+  std::memcpy(bytes.data() + library::seriesDescOrderOffset(header, 0), seriesDescOrder, sizeof(seriesDescOrder));
   Storage.setFile("/library.clx", std::move(bytes));
 
   library::LibraryIndexFile index;
@@ -68,6 +72,8 @@ TEST(LibraryIndexFile, ReadsEveryStoredOrderInBothDirections) {
   expectOrder(library::SortOrder::TitleDesc, 2, 1, 0);
   expectOrder(library::SortOrder::AuthorAsc, 2, 0, 1);
   expectOrder(library::SortOrder::AuthorDesc, 1, 0, 2);
+  expectOrder(library::SortOrder::SeriesAsc, 0, 2, 1);
+  expectOrder(library::SortOrder::SeriesDesc, 2, 0, 1);
 }
 
 TEST(LibraryIndexFile, ResolvesRecentRowsByIdentity) {
@@ -111,6 +117,81 @@ TEST(LibraryIndexFile, ResolvesRecentRowsByIdentity) {
   EXPECT_EQ(rows[2], 0xFFFF);
   EXPECT_EQ(rows[3], 0xFFFF);
   EXPECT_EQ(rows[4], 0);
+}
+
+TEST(LibraryIndexFile, ReadsSeriesAndPreservesTheSeriesReadStatus) {
+  library::ClixHeader header{};
+  std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
+  header.formatVersion = library::CLIX_FORMAT_VERSION;
+  header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.bookCount = 1;
+  constexpr uint64_t PATH_HASH = 7;
+  const auto blob = makeBlob(PATH_HASH, {'x', 1,   'a', 1,   't', 8,   'O', 'r', 'i', 'g', 'i', 'n', 'a', 'l', 11,
+                                         'T', 'h', 'e', ' ', 'E', 'x', 'p', 'a', 'n', 's', 'e', 3,   '2', '.', '5'});
+  library::layoutSections(header, 0, blob.size());
+  std::vector<uint8_t> bytes(header.selfSize, 0);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(bytes.data() + header.nameStart, blob.data(), blob.size());
+  library::ClixRecord record{};
+  record.nameLen = 1;
+  record.metadataStatus = library::CLIX_METADATA_EXTRACTED | library::CLIX_METADATA_SERIES_READ;
+  std::memcpy(bytes.data() + library::recordOffset(header, 0), &record, sizeof(record));
+  Storage.setFile("/library.clx", std::move(bytes));
+
+  library::LibraryIndexFile index;
+  ASSERT_TRUE(index.open("/library.clx"));
+  library::ClixRecord read{};
+  ASSERT_TRUE(index.readRecord(0, read));
+  EXPECT_EQ(read.metadataStatus, library::CLIX_METADATA_EXTRACTED | library::CLIX_METADATA_SERIES_READ);
+
+  std::string name;
+  std::string indexText;
+  ASSERT_TRUE(index.readSeries(read, name, indexText));
+  EXPECT_EQ(name, "The Expanse");
+  EXPECT_EQ(indexText, "2.5");
+  name.clear();
+  ASSERT_TRUE(index.readSeriesName(read, name));
+  EXPECT_EQ(name, "The Expanse");
+  index.close();
+
+  // Empty series fields are valid values, not a read failure.
+  const auto emptyBlob = makeBlob(PATH_HASH, {'x', 0, 0, 0, 0, 0});
+  library::ClixHeader emptyHeader = header;
+  library::layoutSections(emptyHeader, 0, emptyBlob.size());
+  std::vector<uint8_t> emptyBytes(emptyHeader.selfSize, 0);
+  std::memcpy(emptyBytes.data(), &emptyHeader, sizeof(emptyHeader));
+  std::memcpy(emptyBytes.data() + emptyHeader.nameStart, emptyBlob.data(), emptyBlob.size());
+  std::memcpy(emptyBytes.data() + library::recordOffset(emptyHeader, 0), &record, sizeof(record));
+  Storage.setFile("/library.clx", std::move(emptyBytes));
+  ASSERT_TRUE(index.open("/library.clx"));
+  ASSERT_TRUE(index.readRecord(0, read));
+  name = "stale";
+  indexText = "stale";
+  ASSERT_TRUE(index.readSeries(read, name, indexText));
+  EXPECT_TRUE(name.empty());
+  EXPECT_TRUE(indexText.empty());
+}
+
+TEST(LibraryIndexFile, RejectsUnknownMetadataStatusBits) {
+  library::ClixHeader header{};
+  std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
+  header.formatVersion = library::CLIX_FORMAT_VERSION;
+  header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.bookCount = 1;
+  library::layoutSections(header, 0, 0);
+  std::vector<uint8_t> bytes(header.selfSize, 0);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  library::ClixRecord record{};
+  // A valid base status plus an unknown bit must be rejected, while the defined
+  // SERIES_READ bit is accepted (covered above).
+  record.metadataStatus = library::CLIX_METADATA_EXTRACTED | library::CLIX_METADATA_SERIES_READ | (1 << 3);
+  std::memcpy(bytes.data() + library::recordOffset(header, 0), &record, sizeof(record));
+  Storage.setFile("/library.clx", std::move(bytes));
+
+  library::LibraryIndexFile index;
+  ASSERT_TRUE(index.open("/library.clx"));
+  library::ClixRecord read{};
+  EXPECT_FALSE(index.readRecord(0, read));
 }
 
 TEST(LibraryIndexFile, RejectsInvalidPermutationOrdinal) {

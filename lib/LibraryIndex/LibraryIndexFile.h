@@ -25,6 +25,11 @@ enum class SortOrder : uint8_t {
   TitleDesc,
   AuthorAsc,
   AuthorDesc,
+  // Series name, then volume number; books without a series come last in
+  // ascending order and first in descending. A series without a number follows
+  // its numbered volumes in both directions.
+  SeriesAsc,
+  SeriesDesc,
 };
 
 // One book to locate in the index: the complete-path hash (clixPathHash) is
@@ -55,6 +60,9 @@ class LibraryIndexFile {
   const ClixHeader& header() const { return head; }
   uint16_t bookCount() const { return opened ? head.bookCount : 0; }
   bool ranksDegraded() const { return opened && (head.flags & CLIX_FLAG_RANKS_DEGRADED) != 0; }
+  // Both series permutations are in record order; hide the Series tab instead
+  // of showing groups that are not contiguous.
+  bool seriesDegraded() const { return opened && (head.flags & CLIX_FLAG_SERIES_DEGRADED) != 0; }
   bool dedupDegraded() const { return opened && (head.flags & CLIX_FLAG_DEDUP_DEGRADED) != 0; }
 
   // Record ordinal of the row at display position `row` in `order`. Returns
@@ -85,6 +93,11 @@ class LibraryIndexFile {
   // Cleaned author spelling before the library-wide spelling vote. Empty is a
   // valid value, so success is independent of `out.empty()`.
   bool readSourceAuthor(const ClixRecord& record, std::string& out);
+  // Series display name and canonical volume number text, both possibly empty.
+  // Empty is a valid value, so success is independent of either string.
+  bool readSeries(const ClixRecord& record, std::string& name, std::string& indexText);
+  // Name-only form for search, which does not need the number field.
+  bool readSeriesName(const ClixRecord& record, std::string& name);
 
   // Absolute path of the book, rebuilt from its folder record.
   bool readPath(const ClixRecord& record, std::string& out);

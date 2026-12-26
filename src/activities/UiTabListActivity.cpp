@@ -21,15 +21,15 @@ UiTabListActivity::UiTabListActivity(const char* name, GfxRenderer& renderer, Ma
 void UiTabListActivity::onEnter() {
   // Size the per-tab state before the base resets activeNav() (which indexes
   // into it).
-  tabNavs.assign(static_cast<size_t>(tabCount()), fui::ListNav{});
+  tabNavs.assign(static_cast<size_t>(tabNavCount()), fui::ListNav{});
   UiListActivity::onEnter();
   app.on(ACTION_TAB, &UiTabListActivity::tabActionTrampoline, this);
 }
 
 fui::ListNav& UiTabListActivity::activeNav() {
   if (tabNavs.empty()) return nav;  // pre-onEnter fallback
-  // Invariant: subclasses keep activeTab() inside [0, tabCount()), and
-  // tabCount() does not change after onEnter() sized tabNavs.
+  // Invariant: subclasses keep activeTab() inside [0, tabNavCount()), and
+  // tabNavCount() does not change after onEnter() sized tabNavs.
   assert(activeTab() >= 0 && static_cast<size_t>(activeTab()) < tabNavs.size());
   return tabNavs[static_cast<size_t>(activeTab())];
 }
@@ -42,6 +42,12 @@ int UiTabListActivity::ringPos() const {
 
 void UiTabListActivity::tabActionTrampoline(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<UiTabListActivity*>(user);
+  // tabCount() is the sentinel for the optional trailing action. Ordinary tab
+  // activities never draw that hit and reject the value here.
+  if (event.value == self->tabCount()) {
+    self->onTabBarTrailingAction();
+    return;
+  }
   if (event.value < 0 || event.value >= self->tabCount()) return;
   self->onTabAction(event.value);
 }
@@ -108,7 +114,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   for (int i = 0; i < count; i++) {
     tabs[i].label = tabLabel(i);
     tabs[i].value = static_cast<int16_t>(i);
-    tabs[i].selected = activeTab() == i;
+    tabs[i].selected = tabIdAt(i) == activeTab();
     tabs[i].indicator = tabIndicator(i);
   }
   fui::TabBarProps tabProps;
@@ -123,7 +129,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   // body-size labels; zero horizontal contentInset disables the tabBar's
   // label-width shrink.
   const bool tabsFocused = ringPos() == 0;
-  if (metrics.tabPillFullSlot) {
+  if (metrics.tabPillFullSlot && !tabBarCompactText()) {
     tabProps.text = screen.theme().bodyText;
     tabProps.tabInset = fui::Insets{4, 4, 7, 4};
     tabProps.contentInset = fui::Insets{2, 0, 2, 0};
@@ -141,7 +147,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
       mappedInput.hasTouch() ? TOUCH_TAB_BAR_HEIGHT : static_cast<int16_t>(metrics.tabBarHeight);
   const int16_t tabBand = preferredTabHeight > tabLineHeight + 10 ? preferredTabHeight : tabLineHeight + 10;
 
-  if (tabPillMaxPad > 0) {
+  if (tabPillMaxPad > 0 && !tabBarCompactText()) {
     // Cap each pill at its label plus this padding: the equal-width slots (and
     // so the tab positions) stay exactly where they were, only the pill stops
     // stretching across the whole slot. The SDK shrinks the pill to content
@@ -179,6 +185,9 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   tabStyles.focused = tabStyles.selected;
   tabStyles.active = tabStyles.selected;
   tabProps.tabStyles = tabStyles;
+  const fui::BitmapRef trailingIcon = tabBarTrailingIcon();
+  const bool hasTrailing = static_cast<bool>(trailingIcon);
+  constexpr int16_t TRAILING_SLOT = 44;
   const fui::Rect contentTabRect = screen.takeTop(tabBand);
   const fui::Rect frameRect = screen.frame().screen();
   const fui::Rect safeRect = screen.frame().safeRect();
@@ -196,10 +205,20 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   const auto divider = static_cast<int16_t>(std::max(1, metrics.headerUnderlineSize));
   const auto side = static_cast<int16_t>(metrics.contentSidePadding);
   const fui::Rect slotsRect{static_cast<int16_t>(contentTabRect.x + side), tabRect.y,
-                            static_cast<int16_t>(contentTabRect.width - 2 * side),
+                            static_cast<int16_t>(contentTabRect.width - 2 * side - (hasTrailing ? TRAILING_SLOT : 0)),
                             static_cast<int16_t>(tabRect.height - divider)};
   tabProps.divider = false;
   fui::tabBar(screen.frame(), slotsRect, tabProps);
+  if (hasTrailing) {
+    const fui::Rect gearSlot{static_cast<int16_t>(slotsRect.right()), slotsRect.y, TRAILING_SLOT, slotsRect.height};
+    if (tabBarTrailingFocused()) screen.target().stroke(gearSlot, fui::Paint::solid(fui::Color::Black), 2);
+    const int16_t iconX = static_cast<int16_t>(gearSlot.x + (gearSlot.width - trailingIcon.width) / 2);
+    const int16_t iconY = static_cast<int16_t>(gearSlot.y + (gearSlot.height - trailingIcon.height) / 2);
+    screen.target().bitmap(
+        fui::Rect{iconX, iconY, static_cast<int16_t>(trailingIcon.width), static_cast<int16_t>(trailingIcon.height)},
+        trailingIcon, fui::BitmapMode::Center, fui::Paint::solid(fui::Color::Black));
+    screen.frame().hit(gearSlot, ACTION_TAB, static_cast<int16_t>(tabCount()), fui::InputTouch);
+  }
   screen.target().fill(fui::Rect{tabRect.x, static_cast<int16_t>(tabRect.bottom() - divider), tabRect.width, divider},
                        fui::Paint::solid(fui::Color::Black));
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
