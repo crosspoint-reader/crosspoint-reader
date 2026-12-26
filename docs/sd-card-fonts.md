@@ -283,7 +283,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 |--------|----------|
 | `ascii` | U+0020–U+007E (Basic Latin) |
 | `latin1` | U+0080–U+00FF (Latin-1 Supplement) |
-| `latin-ext` | European languages (Latin + Extended-A/B + combining diacritical marks + punctuation + currency + letterlike symbols such as ™ and № + minus sign + ligatures) |
+| `latin-ext` | European languages (Latin + Extended-A/B + combining diacritical marks + punctuation + superscripts and subscripts such as ᵉ and ₂ + currency + letterlike symbols such as ™ and № + arrows + math operators + ligatures) |
 | `greek` | Greek + Extended Greek |
 | `cyrillic` | Cyrillic + Supplement |
 | `hebrew` | Hebrew + Alphabetic Presentation Forms |
@@ -306,7 +306,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 Combine presets with commas: `--intervals latin-ext,greek,cyrillic`
 
 You can also specify arbitrary Unicode ranges directly:
-`--intervals 'latin-ext,(0x2190-0x21FF)'`
+`--intervals 'latin-ext,(0x2500-0x257F)'`
 
 To list all presets with codepoint counts:
 
