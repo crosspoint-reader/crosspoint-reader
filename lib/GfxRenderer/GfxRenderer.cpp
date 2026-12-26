@@ -2638,8 +2638,7 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
         const int fx = (sx >> 8) & 0xFF;
         const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
         const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
-        // Interpolated coverage 0..3 in 16.16, rounded to a 2bpp level.
-        const int level = ((upper * (256 - fy) + lower * fy) + (1 << 15)) >> 16;
+        const int level = scaledGlyph::upscaledLevel(upper * (256 - fy) + lower * fy, scale256);
         if (level == 0) continue;
         run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
         anyInk = true;
@@ -2818,6 +2817,11 @@ void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuff
 
 void GfxRenderer::displayGrayBuffer() const {
   display.displayGrayBuffer(fadingFix);
+  absoluteGrayPlanes = false;
+}
+
+void GfxRenderer::displayGrayBuffer(void (*idleWork)(void* ctx), void* ctx) const {
+  display.displayGrayBuffer(fadingFix, idleWork, ctx);
   absoluteGrayPlanes = false;
 }
 
