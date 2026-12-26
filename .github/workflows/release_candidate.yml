@@ -35,6 +35,12 @@ jobs:
             device: onepage
           - pio_env: ws397-gh_release_rc
             device: ws397
+          - pio_env: m5paper_v11-gh_release_rc
+            device: m5paper
+          - pio_env: lilygo_t5s3-gh_release_rc
+            device: lilygo
+          - pio_env: papers3-gh_release_rc
+            device: papers3
     steps:
       - name: Set artifact name
         id: artifact

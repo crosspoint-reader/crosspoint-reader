@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "CjkBreaks.h"
+#include "ReaderRenderSpec.h"
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
@@ -756,11 +757,6 @@ void ParsedText::setRubyGroupAt(size_t startIndex, size_t count, const std::stri
   }
 }
 
-void ParsedText::ensureRubyCapacity() {
-  // No-op: rubyTexts is a std::deque (chunked growth, no capacity to pre-reserve
-  // and no large contiguous reallocation to avoid). Kept for call-site stability.
-}
-
 int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer& renderer, const int fontId) const {
   if (firstLineConsumed || !isFirstLine || !isNaturalAlign) {
     return 0;
@@ -771,6 +767,9 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
     const int inset = blockStyle.isRtl ? blockStyle.rightInset() : blockStyle.leftInset();
     const int removed = blockStyle.isRtl ? blockStyle.cappedRight : blockStyle.cappedLeft;
     return std::max<int>(blockStyle.textIndent, std::min({0, -inset, blockStyle.textIndent + removed}));
+  }
+  if (paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) {
+    return blockStyle.textIndentDefined ? blockStyle.textIndent : 0;
   }
   if (paragraphIndentSpaces == 0) return 0;
   return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;

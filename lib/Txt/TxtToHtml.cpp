@@ -4,9 +4,6 @@
 #include <Logging.h>
 #include <Memory.h>
 
-#include <algorithm>
-#include <cstring>
-
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
   return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
 }
@@ -170,23 +167,4 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
     return false;
   }
   return true;
-}
-
-bool TxtToHtml::stream(std::string_view filename, std::string_view content, Print& out) {
-  struct ViewReader {
-    std::string_view s;
-    size_t pos = 0;
-  } reader{content, 0};
-
-  return stream(
-      filename, &reader,
-      [](void* ctx, uint8_t* buf, size_t size) -> int {
-        auto* r = static_cast<ViewReader*>(ctx);
-        if (r->pos >= r->s.size()) return 0;
-        const size_t n = std::min(size, r->s.size() - r->pos);
-        memcpy(buf, r->s.data() + r->pos, n);
-        r->pos += n;
-        return static_cast<int>(n);
-      },
-      out);
 }

@@ -56,11 +56,12 @@ class OptionPopup {
     headline = headlineStr ? headlineStr : "";
   }
 
-  // Message dialog: a wrapped body under the (optional) title, like the
-  // Wi-Fi forget-network prompt. Pass an empty title for a message-only look.
+  // Message dialog: a wrapped body under the (optional) title and subject line,
+  // like the Wi-Fi forget-network prompt. Pass an empty title for a
+  // message-only look.
   void showMessage(const char* titleStr, const char* messageStr, const char* const* options, int optionCount,
-                   int currentIndex, std::function<void(int)> onSelect) {
-    show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
+                   int currentIndex, std::function<void(int)> onSelect, const char* headlineStr = nullptr) {
+    show(titleStr, headlineStr, options, optionCount, currentIndex, std::move(onSelect));
     message = messageStr ? messageStr : "";
   }
 
@@ -241,8 +242,8 @@ class OptionPopup {
     props.buttonHeight =
         fui::clampI16(target.lineHeight(fui::GfxRendererTarget::FONT_BODY) + metrics.optionPopupSelectionVPadding * 2);
 
-    // Fixed fraction of the screen, clamped by the theme's side margins; the
-    // old max-text-width sizing is gone, long labels wrap inside the buttons.
+    // Fixed fraction of the screen, clamped by the theme's side margins. A
+    // button label has one line and is cut off when it is too wide.
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
                            fui::clampI16(safe.height)};
@@ -266,6 +267,19 @@ class OptionPopup {
       options[row].action = ACTION_OPTION;
       options[row].value = index;
       options[row].state = index == selected ? fui::StateFocused : fui::StateNormal;
+    }
+    if (!message.empty()) {
+      // A prompt's answers must stay readable: use the small font when a
+      // translation is too wide for the button.
+      const fui::Insets buttonPadding = fui::ButtonProps{}.padding;
+      const int labelWidth = width - innerPadding * 2 - buttonPadding.left - buttonPadding.right;
+      for (int row = 0; row < visibleCount; ++row) {
+        if (target.measureText(fui::GfxRendererTarget::FONT_BODY, options[row].label, props.buttonText).width >
+            labelWidth) {
+          props.buttonText.font = fui::GfxRendererTarget::FONT_SMALL;
+          break;
+        }
+      }
     }
     props.optionCount = static_cast<uint8_t>(visibleCount);
     const int16_t height = fui::optionDialogHeight(target, props, width);

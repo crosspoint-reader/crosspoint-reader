@@ -178,7 +178,7 @@ void ButtonRemapActivity::buildScreen(UiScreen& screen) {
     rowItems[i].value = assignedButton == kUnassigned ? tr(STR_UNASSIGNED) : getHardwareName(assignedButton);
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems;
   props.count = kRoleCount;
   props.selectedIndex = currentStep < kRoleCount ? currentStep : -1;
