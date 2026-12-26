@@ -344,6 +344,7 @@ bool EpubReaderActivity::loadBook() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
+  if (!progressLoaded) fallbackSpineIndex = currentSpineIndex;
 
   // A finished book reopens on its last page.
   if (isAtEndOfBook()) onReturnFromEndOfBook();
@@ -2301,13 +2302,23 @@ void EpubReaderActivity::clearDeferredReposition() {
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
+  // The fallback position may only mean that the saved one could not be read. Keep that file until the reader
+  // moves, and report success: a sync started here can still restore the position.
+  if (spineIndex == fallbackSpineIndex && currentPage == 0 &&
+      Storage.exists((epub->getCachePath() + "/progress.bin").c_str())) {
+    LOG_ERR("ERS", "Saved position could not be read; keeping it");
+    return true;
+  }
   // The book's confirmed last page saves the end-of-book position, which Home shows as 100%.
   const bool atEnd =
       spineIndex >= epub->getSpineItemsCount() ||
       (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && onLastPageOfBook());
   if (atEnd) {
     const bool saved = EpubReaderUtils::saveProgress(*epub, epub->getSpineItemsCount(), 0, 0, std::nullopt);
-    if (saved) lastSavedAtEnd = true;
+    if (saved) {
+      lastSavedAtEnd = true;
+      fallbackSpineIndex = -1;
+    }
     return saved;
   }
   std::optional<uint32_t> offset;
@@ -2317,7 +2328,10 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
   const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
-  if (saved) lastSavedAtEnd = false;
+  if (saved) {
+    lastSavedAtEnd = false;
+    fallbackSpineIndex = -1;
+  }
   return saved;
 }
 

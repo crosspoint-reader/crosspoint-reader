@@ -19,6 +19,7 @@ class HalPowerManager {
 
   mutable int _batteryCachedPercent = 0;         // Last read battery percentage (0-100)
   mutable unsigned long _batteryLastPollMs = 0;  // Timestamp of last battery read in milliseconds
+  mutable bool _batteryWasCharging = false;      // Charge state the smoothed ADC percentage was built under
 
   enum LockMode { None, NormalSpeed };
   LockMode currentLockMode = None;
