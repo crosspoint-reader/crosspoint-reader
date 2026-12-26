@@ -112,6 +112,9 @@ class BookMetadataCache {
                                 uint32_t& total, uint32_t& first, uint16_t* spineCount = nullptr);
   SpineEntry getSpineEntry(int index);
   TocEntry getTocEntry(int index);
+  // Calls visit(ctx, index, level) for every TOC entry in one forward pass that
+  // skips the strings. False when the cache is not loaded or a read fails.
+  bool forEachTocLevel(void (*visit)(void* ctx, int index, uint8_t level), void* ctx) const;
   // Cumulative byte size up to and including the given spine item (0 if out of range
   // or not loaded).
   uint32_t getCumulativeSize(int index) const;
