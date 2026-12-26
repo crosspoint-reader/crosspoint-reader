@@ -304,4 +304,54 @@ TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
   EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
 }
 
+// One plugin's manifest, its app binaries, and nothing armed from an earlier test.
+void setupApps(const std::vector<std::string>& names, const std::string& deviceJson,
+               const std::vector<std::string>& bins) {
+  setup(names, deviceJson, "");
+  for (const auto& name : names) {
+    Storage.files.erase("/plugins/" + name + "/events.jsonl");
+    for (const auto& bin : bins) Storage.files["/plugins/" + name + "/" + bin] = "bin";
+  }
+  pluginevents::refreshSubscriptions();
+  pluginevents::takePendingLaunch();
+  pluginevents::takeBackgroundLaunch();
+  pluginevents::takeSleepApp();
+}
+
+const pluginevents::Var bookVars[] = {{"book", "/books/b.epub"}, {"percent", "40"}, {"end_percent", "41"}};
+
+TEST(PluginEventEndOfBook, ReplacementKeepsItsBinaryWhateverComesFirst) {
+  // A handler for another binary, listed before the replacement.
+  setupApps({"a"},
+            R"({"events":{"reader.exit":{"app":"sync.bin","mode":"background"},)"
+            R"("reader.end":{"app":"end.bin","replaces":"end of book"}}})",
+            {"sync.bin", "end.bin"});
+  EXPECT_TRUE(pluginevents::anyEndOfBookReplacer());
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/end.bin");
+  // The other binary gives way: its event is queued for the app, and opens nothing.
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_TRUE(pluginevents::takeBackgroundLaunch().app.empty());
+  EXPECT_NE(Storage.files["/plugins/a/app-events.jsonl"].find("reader.exit"), std::string::npos);
+  // Listed after it, the same.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.end":{"app":"end.bin","replaces":"end of book"},)"
+                                            R"("reader.exit":{"app":"sync.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/end.bin");
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_TRUE(pluginevents::takeBackgroundLaunch().app.empty());
+}
+
+TEST(PluginEventEndOfBook, SameBinaryStillLaunchesBoth) {
+  setupApps({"a"},
+            R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"},)"
+            R"("reader.end":{"app":"app.bin","replaces":"end of book"}}})",
+            {"app.bin"});
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/app.bin");
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_EQ(pluginevents::takeBackgroundLaunch().app, "/plugins/a/app.bin");
+}
+
 }  // namespace
