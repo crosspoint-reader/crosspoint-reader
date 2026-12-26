@@ -6,6 +6,7 @@
 #include <ComplexShaper.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
+#include <HalMemory.h>
 #include <ImageOpsConfig.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
@@ -18,10 +19,12 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <vector>
 
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "RotateCoordinates.h"
 #include "ScaledGlyph.h"
 
 #if CROSSPOINT_ACCELERATED_IMAGES
@@ -417,40 +420,6 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
 }
 
-// Translate logical (x,y) coordinates to physical panel coordinates based on current orientation
-// This should always be inlined for better performance
-static inline void rotateCoordinates(const GfxRenderer::Orientation orientation, const int x, const int y, int* phyX,
-                                     int* phyY, const uint16_t panelWidth, const uint16_t panelHeight) {
-  switch (orientation) {
-    case GfxRenderer::Portrait: {
-      // Logical portrait (480x800) → panel (800x480)
-      // Rotation: 90 degrees clockwise
-      *phyX = y;
-      *phyY = panelHeight - 1 - x;
-      break;
-    }
-    case GfxRenderer::LandscapeClockwise: {
-      // Logical landscape (800x480) rotated 180 degrees (swap top/bottom and left/right)
-      *phyX = panelWidth - 1 - x;
-      *phyY = panelHeight - 1 - y;
-      break;
-    }
-    case GfxRenderer::PortraitInverted: {
-      // Logical portrait (480x800) → panel (800x480)
-      // Rotation: 90 degrees counter-clockwise
-      *phyX = panelWidth - 1 - y;
-      *phyY = x;
-      break;
-    }
-    case GfxRenderer::LandscapeCounterClockwise: {
-      // Logical landscape (800x480) aligned with panel orientation
-      *phyX = x;
-      *phyY = y;
-      break;
-    }
-  }
-}
-
 // Output of screenRectToAlignedMemRect: a rectangle in panel-memory
 // coordinates whose x and width are guaranteed to be multiples of 8 (the
 // SDK's EInkDisplay::displayWindow alignment requirement). `valid == false`
@@ -670,11 +639,21 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   }
 #endif
   glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && mode == BW && !_stripActive) {
+    recordGlyphInk(bitmap, width, height, physical, twoBit, state, clip.left, clip.top, clip.right, clip.bottom);
+  }
+#endif
 }
 
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and
 // efficient as possible.
 void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    fillRect(sp(x), sp(y), sp(x + 1) - sp(x), sp(y + 1) - sp(y), state);
+    return;
+  }
   if (x < clipLeft_ || y < clipTop_ || x >= clipRight_ || y >= clipBottom_) return;
   int phyX = 0;
   int phyY = 0;
@@ -700,6 +679,10 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
     rowY = static_cast<uint32_t>(phyY - _stripY0);
   }
 
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && !_stripActive) grayInk_[phyY * panelWidth + phyX] = GRAY_FOLLOWS_FB;
+#endif
+
 #ifdef BOARD_HAS_PSRAM
   if (_grayPairMsb) {
     const uint32_t byteIndex = rowY * panelWidthBytes + phyX / 8;
@@ -723,6 +706,10 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
 
 int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontFamily::Style style,
                               const BidiUtils::BidiBaseDir baseDir) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getTextWidth(fontId, text, style, baseDir));
+  }
   if (text == nullptr || *text == '\0') {
     return 0;
   }
@@ -760,6 +747,11 @@ void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* te
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
+    return;
+  }
   // cannot draw a NULL / empty string
   if (text == nullptr || *text == '\0') {
     return;
@@ -777,6 +769,11 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const LaidOutText& text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawText(fontId, sp(x), sp(y), text, black, style, baseDir, tracking);
+    return;
+  }
   if (text.text == nullptr || *text.text == '\0') {
     return;
   }
@@ -993,6 +990,11 @@ VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string&
 }  // namespace
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawLine(sp(x1), sp(y1), sp(x2), sp(y2), spw(1), state);
+    return;
+  }
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return;
   if (x1 == x2) {
     if (y2 < y1) {
@@ -1035,12 +1037,23 @@ void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) con
 }
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const int lineWidth, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawLine(sp(x1), sp(y1), sp(x2), sp(y2), spw(lineWidth), state);
+    return;
+  }
   for (int i = 0; i < lineWidth; i++) {
     drawLine(x1, y1 + i, x2, y2 + i, state);
   }
 }
 
-void GfxRenderer::drawRect(const int x, const int y, const int width, const int height, const bool state) const {
+void GfxRenderer::drawRect(int x, int y, int width, int height, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    drawRect(x, y, width, height, spw(1), state);
+    return;
+  }
   drawLine(x, y, x + width - 1, y, state);
   drawLine(x + width - 1, y, x + width - 1, y + height - 1, state);
   drawLine(x + width - 1, y + height - 1, x, y + height - 1, state);
@@ -1048,8 +1061,13 @@ void GfxRenderer::drawRect(const int x, const int y, const int width, const int 
 }
 
 // Border is inside the rectangle
-void GfxRenderer::drawRect(const int x, const int y, const int width, const int height, const int lineWidth,
-                           const bool state) const {
+void GfxRenderer::drawRect(int x, int y, int width, int height, const int lineWidth, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    drawRect(x, y, width, height, spw(lineWidth), state);
+    return;
+  }
   // Keep the border inside [x, x+width) like the thin overload: the previous
   // right/bottom edges at x+width / y+height sat one pixel outside the rect,
   // so stroked boxes looked shifted against fills computed from the rect.
@@ -1063,6 +1081,11 @@ void GfxRenderer::drawRect(const int x, const int y, const int width, const int 
 
 void GfxRenderer::drawArc(const int maxRadius, const int cx, const int cy, const int xDir, const int yDir,
                           const int lineWidth, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawArc(sp(maxRadius), sp(cx), sp(cy), xDir, yDir, spw(lineWidth), state);
+    return;
+  }
   const int stroke = std::min(lineWidth, maxRadius);
   const int innerRadius = std::max(maxRadius - stroke, 0);
   const int outerRadius = maxRadius;
@@ -1099,6 +1122,9 @@ void GfxRenderer::drawArc(const int maxRadius, const int cx, const int cy, const
 
     fillRect(left, py, width, 1, state);
   }
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_) grayArcEdge(outerRadius, innerRadius, cx, cy, xDir, yDir, state ? 15 : 0);
+#endif
 };
 
 // Border is inside the rectangle, rounded corners
@@ -1108,9 +1134,16 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
 }
 
 // Border is inside the rectangle, rounded corners
-void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, const int height, const int lineWidth,
-                                  const int cornerRadius, bool roundTopLeft, bool roundTopRight, bool roundBottomLeft,
-                                  bool roundBottomRight, bool state) const {
+void GfxRenderer::drawRoundedRect(int x, int y, int width, int height, const int lineWidth, const int cornerRadius,
+                                  bool roundTopLeft, bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
+                                  bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    drawRoundedRect(x, y, width, height, spw(lineWidth), sp(cornerRadius), roundTopLeft, roundTopRight, roundBottomLeft,
+                    roundBottomRight, state);
+    return;
+  }
   if (lineWidth <= 0 || width <= 0 || height <= 0) {
     return;
   }
@@ -1159,7 +1192,13 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
   }
 }
 
-void GfxRenderer::fillRect(const int x, const int y, const int width, const int height, const bool state) const {
+void GfxRenderer::fillRect(int x, int y, int width, int height, const bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    fillRect(x, y, width, height, state);
+    return;
+  }
   if (state) {
     fillRectImpl<Color::Black>(x, y, width, height);
   } else {
@@ -1179,8 +1218,13 @@ void GfxRenderer::drawPixelDither<Color::DarkGray>(const int x, const int y) con
   drawPixel(x, y, (x + y) % 2 == 0);  // TODO: maybe find a better pattern?
 }
 
-void GfxRenderer::fillRectDither(const int x, const int y, const int width, const int height, Color color,
-                                 const DitherMode mode) const {
+void GfxRenderer::fillRectDither(int x, int y, int width, int height, Color color, const DitherMode mode) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    fillRectDither(x, y, width, height, color, mode);
+    return;
+  }
   if (mode == DitherMode::PreserveInk && color == Color::White) return;
   switch (color) {
     case Color::Clear:
@@ -1251,6 +1295,14 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
 
   // Bit/byte layout: MSB-first within a byte, so phyX → bit (7 - (phyX & 7)).
   // Head and tail masks cover only the in-rect bits of the first/last byte.
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && !_stripActive) {
+    // Every fill, dithered ones included, follows the framebuffer. A dither
+    // added over existing ink leaves that ink's levels alone.
+    if (mode != DitherMode::PreserveInk) clearGrayRect(phyX0, phyY0, phyX1, phyY1);
+  }
+#endif
+
   const int byteStart = phyX0 >> 3;
   const int byteEnd = phyX1 >> 3;  // inclusive
   const uint8_t headMask = static_cast<uint8_t>(0xFFu >> (phyX0 & 7));
@@ -1394,8 +1446,14 @@ template void GfxRenderer::fillRectImpl<Color::White>(int, int, int, int, Dither
 template void GfxRenderer::fillRectImpl<Color::LightGray>(int, int, int, int, DitherMode) const;
 template void GfxRenderer::fillRectImpl<Color::DarkGray>(int, int, int, int, DitherMode) const;
 
-void GfxRenderer::maskRoundedRectOutsideCorners(const int x, const int y, const int width, const int height,
-                                                const int radius, const Color color) const {
+void GfxRenderer::maskRoundedRectOutsideCorners(int x, int y, int width, int height, const int radius,
+                                                const Color color) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    maskRoundedRectOutsideCorners(x, y, width, height, sp(radius), color);
+    return;
+  }
   if (radius <= 0 || color == Color::Clear) {
     return;
   }
@@ -1425,6 +1483,19 @@ void GfxRenderer::maskRoundedRectOutsideCorners(const int x, const int y, const 
           drawPixelDither<Color::DarkGray>(x + width - 1 - dx, y + height - 1 - dy);  // bottom-right
         }
       }
+#if CROSSPOINT_GRAY_UI
+      else if (grayFrameActive_ && (color == Color::Black || color == Color::White)) {
+        // Kept pixels within half a pixel of the cut take part of the mask color.
+        const int coverage = static_cast<int>((sqrtf(static_cast<float>(tx * tx + ty * ty)) - rr + 0.5f) * 256);
+        if (coverage > 0) {
+          const int ink = color == Color::Black ? 15 : 0;
+          grayBlend(x + dx, y + dy, ink, coverage);
+          grayBlend(x + width - 1 - dx, y + dy, ink, coverage);
+          grayBlend(x + dx, y + height - 1 - dy, ink, coverage);
+          grayBlend(x + width - 1 - dx, y + height - 1 - dy, ink, coverage);
+        }
+      }
+#endif
     }
   }
 }
@@ -1466,6 +1537,13 @@ void GfxRenderer::fillArc(const int maxRadius, const int cx, const int cy, const
       fillRectDither(x0, py, width, 1, color);
     }
   }
+#if CROSSPOINT_GRAY_UI
+  // Without full tone the dither colors stay a dither, edge included.
+  if (grayFrameActive_ && (color == Color::Black || color == Color::White)) {
+    const int ink = color == Color::Black ? 15 : 0;
+    grayArcEdge(maxRadius, 0, cx, cy, xDir, yDir, ink);
+  }
+#endif
 }
 
 void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, const int height, const int cornerRadius,
@@ -1473,9 +1551,16 @@ void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, con
   fillRoundedRect(x, y, width, height, cornerRadius, true, true, true, true, color);
 }
 
-void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, const int height, const int cornerRadius,
-                                  bool roundTopLeft, bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
+void GfxRenderer::fillRoundedRect(int x, int y, int width, int height, const int cornerRadius, bool roundTopLeft,
+                                  bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
                                   const Color color) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+    fillRoundedRect(x, y, width, height, sp(cornerRadius), roundTopLeft, roundTopRight, roundBottomLeft,
+                    roundBottomRight, color);
+    return;
+  }
   if (width <= 0 || height <= 0) {
     return;
   }
@@ -1542,6 +1627,11 @@ void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, con
 }
 
 void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, const int width, const int height) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawImageScaled(bitmap, sp(x), sp(y), width, height, sp(x + width) - sp(x), sp(y + height) - sp(y));
+    return;
+  }
   int rotatedX = 0;
   int rotatedY = 0;
   rotateCoordinates(orientation, x, y, &rotatedX, &rotatedY, panelWidth, panelHeight);
@@ -1565,7 +1655,31 @@ void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, co
   display.drawImage(bitmap, rotatedX, rotatedY, width, height);
 }
 
+#if CROSSPOINT_HIRES_UI_ICONS
+const GfxRenderer::HiResIcon* GfxRenderer::hiResIcon(const uint8_t* bits, const int size) const {
+  // Icon arrays are static in their headers, so each caller has its own copy:
+  // match by content, not by address.
+  const size_t bytes = static_cast<size_t>((size + 7) / 8) * size;
+  for (size_t i = 0; i < hiResIconCount_; ++i) {
+    const HiResIcon& icon = hiResIcons_[i];
+    if (icon.sourceSize == size && (icon.source == bits || memcmp(icon.source, bits, bytes) == 0)) return &icon;
+  }
+  return nullptr;
+}
+#endif
+
 void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, const int size) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+#if CROSSPOINT_HIRES_UI_ICONS
+    if (const HiResIcon* icon = hiResIcon(bitmap, size)) {
+      drawIconScaled(icon->hiRes, sp(x), sp(y), icon->hiResSize, sp(x + size) - sp(x));
+      return;
+    }
+#endif
+    drawIconScaled(bitmap, sp(x), sp(y), size, sp(x + size) - sp(x));
+    return;
+  }
   // Plot the icon pixel-by-pixel through drawPixel (which applies the orientation
   // transform) instead of the byte-aligned framebuffer blit. The blit snaps the
   // icon's position to 8px (one byte) along the rotated axis, which prevents it
@@ -1573,16 +1687,178 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
   // Icons are square and 1bpp (MSB-first, bit==0 = ink). The (size-1-row, col)
   // mapping reproduces the Portrait orientation the blit produced; drawIcon is
   // only called by the UI themes, which all render in forced Portrait.
+  drawIconScaled(bitmap, x, y, size, size);
+}
+
+// Ink of output pixel (dstX, dstY) when a srcW x srcH 1-bit mask is scaled to
+// dstW x dstH: bilinear coverage of the four nearest source pixels, inked from
+// half coverage, so curves and diagonals step evenly instead of in blocks.
+template <typename InkAt>
+static bool smoothInk(const InkAt& inkAt, const int srcW, const int srcH, const int dstX, const int dstY,
+                      const int dstW, const int dstH) {
+  // Source position of the output pixel centre, 8.8 fixed point.
+  const int sx = ((2 * dstX + 1) * srcW * 128) / dstW - 128;
+  const int sy = ((2 * dstY + 1) * srcH * 128) / dstH - 128;
+  const int x0 = sx >> 8, y0 = sy >> 8, fx = sx & 0xFF, fy = sy & 0xFF;
+  const auto at = [&](const int x, const int y) {
+    return x >= 0 && y >= 0 && x < srcW && y < srcH && inkAt(x, y) ? 1 : 0;
+  };
+  const int upper = at(x0, y0) * (256 - fx) + at(x0 + 1, y0) * fx;
+  const int lower = at(x0, y0 + 1) * (256 - fx) + at(x0 + 1, y0 + 1) * fx;
+  return (upper * (256 - fy) + lower * fy) * 2 >= 256 * 256;
+}
+
+#if CROSSPOINT_GRAY_UI
+// The same bilinear coverage as smoothInk, 0..256 instead of thresholded.
+template <typename InkAt>
+static int smoothCoverage(const InkAt& inkAt, const int srcW, const int srcH, const int dstX, const int dstY,
+                          const int dstW, const int dstH) {
+  const int sx = ((2 * dstX + 1) * srcW * 128) / dstW - 128;
+  const int sy = ((2 * dstY + 1) * srcH * 128) / dstH - 128;
+  const int x0 = sx >> 8, y0 = sy >> 8, fx = sx & 0xFF, fy = sy & 0xFF;
+  const auto at = [&](const int x, const int y) {
+    return x >= 0 && y >= 0 && x < srcW && y < srcH && inkAt(x, y) ? 1 : 0;
+  };
+  const int upper = at(x0, y0) * (256 - fx) + at(x0 + 1, y0) * fx;
+  const int lower = at(x0, y0 + 1) * (256 - fx) + at(x0 + 1, y0 + 1) * fx;
+  return (upper * (256 - fy) + lower * fy) >> 8;
+}
+
+void GfxRenderer::plotCoverage(const int x, const int y, const bool black, const int coverage) const {
+  if (grayFrameActive_ && !_stripActive && coverage > 0 && coverage < 256) {
+    const int target = black ? 15 : 0;
+    if (coverage * 2 < 256) {
+      grayBlend(x, y, target, coverage);  // too light for the framebuffer: gray only
+      return;
+    }
+    // drawPixel() makes the pixel follow the framebuffer, so take what is
+    // under it first and record the blend afterwards.
+    int phyX, phyY;
+    rotateCoordinates(orientation, x, y, &phyX, &phyY, panelWidth, panelHeight);
+    const bool visible = phyX >= 0 && phyX < panelWidth && phyY >= 0 && phyY < panelHeight && x >= clipLeft_ &&
+                         y >= clipTop_ && x < clipRight_ && y < clipBottom_;
+    if (!visible) return;
+    const int under = grayUnder(phyX, phyY);
+    drawPixel(x, y, black);
+    grayInk_[phyY * panelWidth + phyX] = static_cast<uint8_t>(under + ((target - under) * coverage) / 256);
+    return;
+  }
+  if (coverage * 2 >= 256) drawPixel(x, y, black);
+}
+
+void GfxRenderer::drawMask(const uint8_t* bits, const int srcWidth, const int srcHeight, const bool inkIsZero, int x,
+                           int y, int width, int height, const bool black) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, width, height);
+#if CROSSPOINT_HIRES_UI_ICONS
+    if (const HiResIcon* icon = srcWidth == srcHeight && inkIsZero ? hiResIcon(bits, srcWidth) : nullptr) {
+      drawMask(icon->hiRes, icon->hiResSize, icon->hiResSize, inkIsZero, x, y, width, height, black);
+      return;
+    }
+#endif
+    drawMask(bits, srcWidth, srcHeight, inkIsZero, x, y, width, height, black);
+    return;
+  }
+  if (!bits || srcWidth <= 0 || srcHeight <= 0 || width <= 0 || height <= 0) return;
+  const int rowBytes = (srcWidth + 7) / 8;
+  const auto inkAt = [&](const int col, const int row) {
+    return (((bits[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) == inkIsZero;
+  };
+  const bool exact = width == srcWidth && height == srcHeight;
+  if (exact) {
+    // At native size every ink pixel is full coverage, which draws as solid —
+    // exactly what fillRect writes. One fillRect per ink run keeps identical
+    // pixels (same framebuffer bits, same GRAY_FOLLOWS_FB level records) with
+    // far fewer calls.
+    for (int row = 0; row < height; ++row) {
+      int col = 0;
+      while (col < width) {
+        if (!inkAt(col, row)) {
+          ++col;
+          continue;
+        }
+        int runEnd = col;
+        while (runEnd + 1 < width && inkAt(runEnd + 1, row)) ++runEnd;
+        fillRect(x + col, y + row, runEnd - col + 1, 1, black);
+        col = runEnd + 1;
+      }
+    }
+    return;
+  }
+  for (int row = 0; row < height; ++row) {
+    for (int col = 0; col < width; ++col) {
+      const int coverage = smoothCoverage(inkAt, srcWidth, srcHeight, col, row, width, height);
+      if (coverage > 0) plotCoverage(x + col, y + row, black, coverage);
+    }
+  }
+}
+#endif  // CROSSPOINT_GRAY_UI
+
+// drawIcon at outSize x outSize physical pixels, smoothly scaled from the
+// size x size source.
+void GfxRenderer::drawIconScaled(const uint8_t bitmap[], const int x, const int y, const int size,
+                                 const int outSize) const {
   const int rowBytes = (size + 7) / 8;
-  for (int row = 0; row < size; row++) {
-    for (int col = 0; col < size; col++) {
-      const uint8_t byte = bitmap[row * rowBytes + (col >> 3)];
-      const bool ink = ((byte >> (7 - (col & 7))) & 1) == 0;
+  const auto inkAt = [&](const int col, const int row) {
+    return ((bitmap[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0;
+  };
+  for (int row = 0; row < outSize; row++) {
+    for (int col = 0; col < outSize; col++) {
+#if CROSSPOINT_GRAY_UI
+      const int coverage =
+          size == outSize ? (inkAt(col, row) ? 256 : 0) : smoothCoverage(inkAt, size, size, col, row, outSize, outSize);
+      if (coverage > 0) plotCoverage(x + (outSize - 1 - row), y + col, true, coverage);
+#else
+#if CROSSPOINT_UI_SCALE
+      const bool ink = size == outSize ? inkAt(col, row) : smoothInk(inkAt, size, size, col, row, outSize, outSize);
+#else
+      const bool ink = inkAt(col, row);  // outSize is always size
+#endif
       if (ink) {
-        drawPixel(x + (size - 1 - row), y + col, true);
+        drawPixel(x + (outSize - 1 - row), y + col, true);
+      }
+#endif
+    }
+  }
+}
+
+// drawImage of a width x height panel-native bitmap at outWidth x outHeight,
+// smoothly scaled through a temporary enlarged copy.
+void GfxRenderer::drawImageScaled(const uint8_t bitmap[], const int x, const int y, const int width, const int height,
+                                  const int outWidth, const int outHeight) const {
+  if (outWidth == width && outHeight == height) {
+    drawImage(bitmap, x, y, width, height);
+    return;
+  }
+  const int srcRowBytes = (width + 7) / 8;
+  const int outW = (outWidth + 7) & ~7;
+  const int outRowBytes = outW / 8;
+  // Scratch kept between calls and only ever grown.
+  static HalMemory::PsramBuffer scratch;
+  static size_t scratchBytes = 0;
+  const size_t bytes = static_cast<size_t>(outRowBytes) * outHeight;
+  if (bytes > scratchBytes) {
+    scratch = HalMemory::allocatePsram(bytes);
+    scratchBytes = scratch ? bytes : 0;
+  }
+  if (!scratch) {
+    LOG_ERR("GFX", "No PSRAM to scale an image (%u bytes)", static_cast<unsigned>(bytes));
+    return;
+  }
+  uint8_t* const scaled = scratch.get();
+  memset(scaled, 0xFF, bytes);
+  const auto inkAt = [&](const int col, const int row) {
+    return !(bitmap[row * srcRowBytes + (col >> 3)] & (0x80 >> (col & 7)));
+  };
+  for (int row = 0; row < outHeight; ++row) {
+    for (int col = 0; col < outWidth; ++col) {
+      if (smoothInk(inkAt, width, height, col, row, outWidth, outHeight)) {
+        scaled[row * outRowBytes + (col >> 3)] &= static_cast<uint8_t>(~(0x80 >> (col & 7)));
       }
     }
   }
+  drawImage(scaled, x, y, outW, outHeight);
 }
 
 #if CROSSPOINT_ACCELERATED_IMAGES
@@ -1629,8 +1905,17 @@ imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width
 }  // namespace
 #endif
 
-bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
-                             const float cropX, const float cropY, const bool whiteAsTransparent) const {
+bool GfxRenderer::drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, const float cropX,
+                             const float cropY, const bool whiteAsTransparent) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, maxWidth, maxHeight);
+    // A box sized from bitmapWidth()/bitmapHeight() rounds back to within a
+    // pixel of the bitmap; draw that 1:1 instead of resampling it.
+    if (std::abs(maxWidth - bitmap.getWidth()) <= 1) maxWidth = bitmap.getWidth();
+    if (std::abs(maxHeight - bitmap.getHeight()) <= 1) maxHeight = bitmap.getHeight();
+    return drawBitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY, whiteAsTransparent);
+  }
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return false;
   // For 1-bit bitmaps, use optimized 1-bit rendering path (no crop support for 1-bit)
   if (bitmap.is1Bit() && cropX == 0.0f && cropY == 0.0f) {
@@ -1682,6 +1967,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
 
 #if CROSSPOINT_ACCELERATED_IMAGES
   bool canPack = !isScaled;
+#if CROSSPOINT_GRAY_UI
+  canPack = canPack && !grayFrameActive_;
+#endif
 #ifdef BOARD_HAS_PSRAM
   canPack = canPack && !_grayPairMsb;
 #endif
@@ -1758,8 +2046,12 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   return true;
 }
 
-bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y, const int maxWidth,
-                                 const int maxHeight) const {
+bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, maxWidth, maxHeight);
+    return drawBitmap1Bit(bitmap, x, y, maxWidth, maxHeight);
+  }
   float scale = 1.0f;
   bool isScaled = false;
   if (maxWidth > 0 && bitmap.getWidth() > maxWidth) {
@@ -1786,6 +2078,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
 
 #if CROSSPOINT_ACCELERATED_IMAGES
   bool canPack = !isScaled;
+#if CROSSPOINT_GRAY_UI
+  canPack = canPack && !grayFrameActive_;
+#endif
 #ifdef BOARD_HAS_PSRAM
   canPack = canPack && !_grayPairMsb;
 #endif
@@ -1884,6 +2179,23 @@ void GfxRenderer::preserveImagePolarity(const int x, const int y, const int widt
 }
 
 void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoints, bool state) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    if (numPoints < 3) return;
+    auto points = makeUniqueNoThrow<int[]>(static_cast<size_t>(numPoints) * 2);
+    if (!points) {
+      LOG_ERR("GFX", "!! Failed to allocate scaled polygon points");
+      return;
+    }
+    int* const px = points.get();
+    int* const py = px + numPoints;
+    for (int i = 0; i < numPoints; ++i) {
+      px[i] = sp(xPoints[i]);
+      py[i] = sp(yPoints[i]);
+    }
+    fillPolygon(px, py, numPoints, state);
+    return;
+  }
   if (numPoints < 3) return;
 
   // Find bounding box
@@ -1954,6 +2266,10 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
 #endif
     return;
   }
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_) memset(grayInk_.get(), GRAY_FOLLOWS_FB, static_cast<size_t>(panelWidth) * panelHeight);
+  grayInkCurrent_ = grayFrameActive_;
+#endif
   display.clearScreen(color);
 }
 
@@ -2017,6 +2333,10 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   auto elapsed = millis() - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && displayGrayFrame(refreshMode)) return;
+  grayInkCurrent_ = grayFrameActive_;
+#endif
   display.displayBuffer(refreshMode, fadingFix);
 }
 
@@ -2025,12 +2345,20 @@ void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
     displayBuffer();
     return;
   }
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && displayGrayFrame(HalDisplay::FAST_REFRESH)) return;
+  grayInkCurrent_ = grayFrameActive_;
+#endif
   const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
   if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_ && displayGrayFrame(refreshMode, /*asyncOk=*/true)) return;
+  grayInkCurrent_ = grayFrameActive_;
+#endif
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
   if (fadingFix) {
@@ -2051,6 +2379,11 @@ HalDisplay::GrayscaleCapabilities GfxRenderer::grayscaleCapabilities(HalDisplay:
 }
 
 size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* dst, size_t dstCapacity) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, w, h);
+    return readFramebufferRegion(x, y, w, h, dst, dstCapacity);
+  }
   if (dst == nullptr || w <= 0 || h <= 0) return 0;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
@@ -2069,12 +2402,21 @@ size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* d
 }
 
 void GfxRenderer::writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src) {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, w, h);
+    writeFramebufferRegion(x, y, w, h, src);
+    return;
+  }
   if (src == nullptr || w <= 0 || h <= 0) return;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
   if (!mem.valid) return;
 
   const size_t rowBytes = mem.w / 8;  // exact: mem.w is a multiple of 8
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_) clearGrayRect(mem.x, mem.y, mem.x + mem.w - 1, mem.y + mem.h - 1);
+#endif
 
   for (uint16_t row = 0; row < mem.h; ++row) {
     const uint8_t* srcRow = src + (static_cast<size_t>(row) * rowBytes);
@@ -2198,6 +2540,10 @@ std::vector<std::string> GfxRenderer::wrappedText(const int fontId, const char* 
 
 // Note: Internal driver treats screen in command orientation; this library exposes a logical orientation
 int GfxRenderer::getScreenWidth() const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getScreenWidth());
+  }
   switch (orientation) {
     case Portrait:
     case PortraitInverted:
@@ -2212,6 +2558,10 @@ int GfxRenderer::getScreenWidth() const {
 }
 
 int GfxRenderer::getScreenHeight() const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getScreenHeight());
+  }
   switch (orientation) {
     case Portrait:
     case PortraitInverted:
@@ -2252,6 +2602,9 @@ void GfxRenderer::tapToLogical(float nx, float ny, int& outX, int& outY) const {
       outY = phyY;
       break;
   }
+  // Input runs beside rendering; PhysicalScope must not change its logical coordinate space.
+  outX = lp(outX);
+  outY = lp(outY);
 }
 
 // Translate a logical rect through rotateCoordinates and take the bounding
@@ -2288,6 +2641,11 @@ static bool logicalRectToPhysicalBounds(GfxRenderer::Orientation orientation, in
 }
 
 size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(lx, ly, lw, lh);
+    return getRegionByteSize(lx, ly, lw, lh);
+  }
   int x0, y0, x1, y1;
   if (!logicalRectToPhysicalBounds(orientation, lx, ly, lw, lh, panelWidth, panelHeight, &x0, &y0, &x1, &y1)) {
     return 0;
@@ -2298,10 +2656,21 @@ size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
   const int byteX1 = x1 / 8;
   const int bytesPerRow = byteX1 - byteX0 + 1;
   const int rowCount = y1 - y0 + 1;
-  return static_cast<size_t>(bytesPerRow) * static_cast<size_t>(rowCount);
+  const size_t fbBytes = static_cast<size_t>(bytesPerRow) * static_cast<size_t>(rowCount);
+#if CROSSPOINT_GRAY_UI
+  // A snapshot taken during a gray frame also keeps each pixel's level: a
+  // flag byte, then one byte per pixel of the same byte-aligned rectangle.
+  if (display.supportsGray16Image()) return fbBytes + 1 + fbBytes * 8;
+#endif
+  return fbBytes;
 }
 
 bool GfxRenderer::copyRegionToBuffer(int lx, int ly, int lw, int lh, uint8_t* buf, size_t bufSize) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(lx, ly, lw, lh);
+    return copyRegionToBuffer(lx, ly, lw, lh, buf, bufSize);
+  }
   int x0, y0, x1, y1;
   if (!logicalRectToPhysicalBounds(orientation, lx, ly, lw, lh, panelWidth, panelHeight, &x0, &y0, &x1, &y1)) {
     return false;
@@ -2316,10 +2685,27 @@ bool GfxRenderer::copyRegionToBuffer(int lx, int ly, int lw, int lh, uint8_t* bu
     const uint8_t* src = frameBuffer + (y0 + row) * panelWidthBytes + byteX0;
     memcpy(buf + row * bytesPerRow, src, bytesPerRow);
   }
+#if CROSSPOINT_GRAY_UI
+  if (bufSize >= needed + 1 + needed * 8) {
+    uint8_t* levels = buf + needed;
+    *levels++ = grayFrameActive_ ? 1 : 0;
+    if (grayFrameActive_) {
+      for (int row = 0; row < rowCount; row++) {
+        memcpy(levels + static_cast<size_t>(row) * bytesPerRow * 8,
+               grayInk_.get() + (y0 + row) * panelWidth + byteX0 * 8, static_cast<size_t>(bytesPerRow) * 8);
+      }
+    }
+  }
+#endif
   return true;
 }
 
 bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8_t* buf, size_t bufSize) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(lx, ly, lw, lh);
+    return copyBufferToRegion(lx, ly, lw, lh, buf, bufSize);
+  }
   int x0, y0, x1, y1;
   if (!logicalRectToPhysicalBounds(orientation, lx, ly, lw, lh, panelWidth, panelHeight, &x0, &y0, &x1, &y1)) {
     return false;
@@ -2330,6 +2716,17 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
   const int rowCount = y1 - y0 + 1;
   const size_t needed = static_cast<size_t>(bytesPerRow) * static_cast<size_t>(rowCount);
   if (bufSize < needed || !frameBuffer || !buf) return false;
+#if CROSSPOINT_GRAY_UI
+  if (grayFrameActive_) {
+    // A snapshot without levels cannot serve a gray frame: the caller redraws.
+    if (bufSize < needed + 1 + needed * 8 || buf[needed] != 1) return false;
+    const uint8_t* levels = buf + needed + 1;
+    for (int row = 0; row < rowCount; row++) {
+      memcpy(grayInk_.get() + (y0 + row) * panelWidth + byteX0 * 8, levels + static_cast<size_t>(row) * bytesPerRow * 8,
+             static_cast<size_t>(bytesPerRow) * 8);
+    }
+  }
+#endif
   for (int row = 0; row < rowCount; row++) {
     uint8_t* dst = frameBuffer + (y0 + row) * panelWidthBytes + byteX0;
     memcpy(dst, buf + row * bytesPerRow, bytesPerRow);
@@ -2338,6 +2735,10 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
 }
 
 int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style style) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getSpaceWidth(fontId, style));
+  }
   // Advance table fast-path for SD card fonts during layout
   auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
@@ -2356,6 +2757,10 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
 
 int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                                  const EpdFontFamily::Style style) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getSpaceAdvance(fontId, leftCp, rightCp, style));
+  }
   // Advance table fast-path for SD card fonts during layout.
   // Kern data is not loaded during layout (consistent with previous metadataOnly behavior),
   // so we return just the space advance without kerning.
@@ -2378,6 +2783,10 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 
 int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                             const EpdFontFamily::Style style, const int8_t tracking) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getKerning(fontId, leftCp, rightCp, style, tracking));
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
   const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
@@ -2386,6 +2795,10 @@ int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint3
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style style, const int8_t tracking,
                                  const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
+  }
   // Match the font drawText would use for non-Latin strings (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
   // Measure the exact codepoint stream drawText renders: bidi-reordered and
@@ -2402,6 +2815,10 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
 int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, const EpdFontFamily::Style style,
                                  const int8_t tracking, const BidiUtils::BidiBaseDir baseDir,
                                  const TextMeasureMode mode) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
+  }
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
@@ -2571,6 +2988,13 @@ GfxRenderer::ShapingMemoScope::~ShapingMemoScope() {
 
 bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
                                       int32_t& advanceFP, int& top) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    const bool ok = getCodepointMetrics(fontId, cp, style, advanceFP, top);
+    advanceFP = static_cast<int32_t>(lroundf(advanceFP / uiScale_));
+    top = lp(top);
+    return ok;
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return false;
   const auto glyph = fontIt->second.getGlyph(cp, style);
@@ -2582,6 +3006,10 @@ bool GfxRenderer::getCodepointMetrics(const int fontId, const uint32_t cp, const
 
 int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style, const int x,
                                      const int baselineY, const int scale256) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(drawScaledCodepoint(fontId, cp, style, sp(x), sp(baselineY), scale256));
+  }
   if (scale256 <= 0) return 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     char utf8[5] = {};
@@ -2652,6 +3080,10 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
 }
 
 int GfxRenderer::getFontAscenderSize(const int fontId) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getFontAscenderSize(fontId));
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -2662,6 +3094,10 @@ int GfxRenderer::getFontAscenderSize(const int fontId) const {
 }
 
 int GfxRenderer::getLineHeight(const int fontId) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getLineHeight(fontId));
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -2672,6 +3108,10 @@ int GfxRenderer::getLineHeight(const int fontId) const {
 }
 
 int GfxRenderer::getLineHeight(const int fontId, const float compression) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getLineHeight(fontId, compression));
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -2681,6 +3121,10 @@ int GfxRenderer::getLineHeight(const int fontId, const float compression) const 
 }
 
 int GfxRenderer::getTextHeight(const int fontId) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    return lp(getTextHeight(fontId));
+  }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -2691,6 +3135,11 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
                                       const EpdFontFamily::Style style) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    drawTextRotated90CW(fontId, sp(x), sp(y), text, black, style);
+    return;
+  }
   // Cannot draw a NULL / empty string
   if (text == nullptr || *text == '\0') {
     return;
@@ -2907,6 +3356,9 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
     const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
     memcpy(frameBuffer + offset, bwBufferChunks[i], chunkSize);
   }
+#if CROSSPOINT_GRAY_UI
+  grayInkCurrent_ = false;
+#endif
 
   if (resyncPanelBaseline) {
     display.cleanupGrayscaleBuffers(frameBuffer);
@@ -2927,6 +3379,14 @@ void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
 }
 
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    getOrientedViewableTRBL(outTop, outRight, outBottom, outLeft);
+    for (int* v : {outTop, outRight, outBottom, outLeft}) {
+      if (v) *v = lp(*v);
+    }
+    return;
+  }
   // Board truth: the bezel insets live in the active profile (panel-native
   // portrait frame); this only rotates them into the current orientation.
   const BoardConfig::ViewableInsets& vi = BoardConfig::ACTIVE.viewableInsets;

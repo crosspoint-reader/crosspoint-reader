@@ -109,12 +109,12 @@ uint8_t quantize1bit(int gray, int x, int y) {
 }
 
 bool writeBmpHeader(Print& out, const int width, const int height, const int bitsPerPixel, const BmpRowOrder rowOrder) {
-  if (bitsPerPixel != 1 && bitsPerPixel != 2) return false;
+  if (bitsPerPixel != 1 && bitsPerPixel != 2 && bitsPerPixel != 8) return false;
   const uint32_t colors = 1u << bitsPerPixel;
   const uint32_t headerSize = 54 + colors * 4;
   const uint32_t imageSize = (static_cast<uint32_t>(width) * bitsPerPixel + 31) / 32 * 4 * height;
 
-  uint8_t header[70] = {'B', 'M'};
+  uint8_t header[54] = {'B', 'M'};
   const auto put32 = [&header](const size_t offset, const uint32_t value) { memcpy(header + offset, &value, 4); };
   put32(2, headerSize + imageSize);
   put32(10, headerSize);
@@ -128,7 +128,12 @@ bool writeBmpHeader(Print& out, const int width, const int height, const int bit
   put32(42, 2835);
   put32(46, colors);
   put32(50, colors);
-  for (uint32_t i = 0; i < colors; ++i) memset(header + 54 + i * 4, i * 255 / (colors - 1), 3);
+  if (out.write(header, sizeof(header)) != sizeof(header)) return false;
 
-  return out.write(header, headerSize) == headerSize;
+  for (uint32_t i = 0; i < colors; ++i) {
+    const auto gray = static_cast<uint8_t>(i * 255 / (colors - 1));
+    const uint8_t entry[4] = {gray, gray, gray, 0};
+    if (out.write(entry, sizeof(entry)) != sizeof(entry)) return false;
+  }
+  return true;
 }

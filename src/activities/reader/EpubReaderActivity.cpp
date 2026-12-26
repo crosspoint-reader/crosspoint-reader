@@ -67,6 +67,7 @@
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 
 namespace {
@@ -343,6 +344,7 @@ bool EpubReaderActivity::loadBook() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
+  if (!progressLoaded) fallbackSpineIndex = currentSpineIndex;
 
   // A finished book reopens on its last page.
   if (isAtEndOfBook()) onReturnFromEndOfBook();
@@ -830,7 +832,7 @@ void EpubReaderActivity::loop() {
 
   {
     RenderLock lock(RenderLock::Mode::Try);
-    // Never next to the radio: once the reader reaches the watermark, the build starts in
+    // Never while the radio holds the heap: once the reader reaches the watermark, the build starts in
     // renderBook(), which stops the radio first.
     if (lock.ownsLock() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
         !partialRebuildStartFailed && !bleturner::holdsHeap() &&
@@ -849,16 +851,24 @@ void EpubReaderActivity::loop() {
   const bool atEndOfBook = currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount();
   clearEndOfBookOptionsIfNeeded();
 
+  // A plugin-replaced end-of-book finish latches `bookFinished`: the handoff
+  // stepped back off the end, so without the latch the finished-book handling
+  // below would skip (or undo) on the very next pass. Leaving the last chapter
+  // (or paging back or a percent jump, see pageTurn/skipPages/jumpToPercent)
+  // resumes reading and drops it.
+  if (bookFinished && currentSpineIndex < epub->getSpineItemsCount() - 1) bookFinished = false;
+  const bool finished = atEndOfBook || bookFinished;
+
   if (SETTINGS.removeReadBooksFromRecents) {
-    if (atEndOfBook && !recentsEntryRemoved) {
+    if (finished && !recentsEntryRemoved) {
       recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
-    } else if (!atEndOfBook && recentsEntryRemoved) {
+    } else if (!finished && recentsEntryRemoved) {
       RECENT_BOOKS.addBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), epub->getThumbBmpPath());
       recentsEntryRemoved = false;
     }
   }
 
-  if (atEndOfBook) {
+  if (finished) {
     pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
   } else {
     pendingReadFolderMove = false;
@@ -988,6 +998,10 @@ void EpubReaderActivity::loop() {
   // -- a hold there must not drop a bookmark onto the suggestion screen or paint the
   // dictionary word picker over it. Anything the menu does not handle (long-press Back to
   // the file browser, say) still falls through to the regular handlers.
+  // reader.end fires here (and a replacer app takes over the end-of-book screen).
+  if (handleEndOfBookReached()) {
+    return;
+  }
   if (handleEndOfBookMenu()) {
     return;
   }
@@ -1053,6 +1067,17 @@ void EpubReaderActivity::loop() {
         break;
     }
   }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Two-finger pinch steps the font size: spread apart = larger, pinch in = smaller.
+  // Metalio E-Ink4-Plus only until the other multi-touch boards are tested.
+  float pinchScale = 1.0f;
+  if (!atEndOfBook && SETTINGS.touchReaderControls && BoardConfig::isMetalioEInk4Plus() &&
+      mappedInput.wasPinch(pinchScale)) {
+    stepFontSize(pinchScale > 1.0f ? 1 : -1);
+    return;
+  }
+#endif
 
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
@@ -1239,6 +1264,7 @@ void EpubReaderActivity::jumpToPercent(int percent) {
   {
     RenderLock lock;
     clearDeferredReposition();
+    bookFinished = false;  // an explicit jump resumes reading, even inside the last chapter
     currentSpineIndex = targetSpineIndex;
     nextPageNumber = 0;
     pendingPercentJump = true;
@@ -1673,9 +1699,16 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
     } else {
       currentSpineIndex = epub->getSpineItemsCount();
       lastPageTurnTime = millis();
+      // A plugin replaces the end-of-book screen: hand over now, before the
+      // firmware menu is drawn; the last page stays on screen under the app.
+      if (pluginevents::anyEndOfBookReplacer()) {
+        handleEndOfBookReached();
+        return false;
+      }
       return true;
     }
   } else {
+    bookFinished = false;  // paging back resumes reading
     if (section->currentPage > 0) {
       section->currentPage--;
       pendingTurnDirection = -1;
@@ -1704,6 +1737,7 @@ bool EpubReaderActivity::skipPages(int amount) {
     section.reset();
     return true;
   } else {
+    bookFinished = false;  // skipping back resumes reading
     if (section->currentPage > 0) {
       section->currentPage = 0;
       return true;
@@ -1813,6 +1847,20 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
     nextPageNumber = 0;
     pendingPageJump = std::numeric_limits<uint16_t>::max();
   }
+}
+
+void EpubReaderActivity::onEndOfBookReplaced() {
+  // The plugin takes over the end screen and onReturnFromEndOfBook() steps back
+  // off the end, so the atEndOfBook-driven finished handling (see update loop)
+  // would otherwise never run. Latch "finished" and commit the handling now, in
+  // case the reader is suspended/destroyed behind the app before the loop runs;
+  // the latch then keeps the loop from undoing it.
+  bookFinished = true;
+  if (!epub) return;
+  if (SETTINGS.removeReadBooksFromRecents && !recentsEntryRemoved) {
+    recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
+  }
+  pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
 }
 
 // A started build runs to the end of the chapter, one bounded step per idle loop frame, so the
@@ -2276,13 +2324,23 @@ void EpubReaderActivity::clearDeferredReposition() {
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
+  // The fallback position may only mean that the saved one could not be read. Keep that file until the reader
+  // moves, and report success: a sync started here can still restore the position.
+  if (spineIndex == fallbackSpineIndex && currentPage == 0 &&
+      Storage.exists((epub->getCachePath() + "/progress.bin").c_str())) {
+    LOG_ERR("ERS", "Saved position could not be read; keeping it");
+    return true;
+  }
   // The book's confirmed last page saves the end-of-book position, which Home shows as 100%.
   const bool atEnd =
       spineIndex >= epub->getSpineItemsCount() ||
       (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && onLastPageOfBook());
   if (atEnd) {
     const bool saved = EpubReaderUtils::saveProgress(*epub, epub->getSpineItemsCount(), 0, 0, std::nullopt);
-    if (saved) lastSavedAtEnd = true;
+    if (saved) {
+      lastSavedAtEnd = true;
+      fallbackSpineIndex = -1;
+    }
     return saved;
   }
   std::optional<uint32_t> offset;
@@ -2292,7 +2350,10 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
   const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
-  if (saved) lastSavedAtEnd = false;
+  if (saved) {
+    lastSavedAtEnd = false;
+    fallbackSpineIndex = -1;
+  }
   return saved;
 }
 
@@ -2367,6 +2428,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   const auto grayscale = renderer.grayscaleCapabilities(absoluteImageGrayscale ? HalDisplay::GrayscaleMode::Absolute
                                                                                : HalDisplay::GrayscaleMode::Overlay);
+  pageShownWithGrays = needsAnyGrayscale && grayscale.supported();
   const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
   // Paper Mono only (no other panel combines): defer the B/W base activation so
   // the gray planes join it in a single waveform. Displaying the base
@@ -2970,6 +3032,21 @@ void EpubReaderActivity::applyTextSettingLive() {
   requestUpdate();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+// One step through the point sizes the active family ships, clamped at both ends.
+void EpubReaderActivity::stepFontSize(const int direction) {
+  const auto sizes = readerFontPointSizes(&sdFontSystem.registry(), SETTINGS.sdFontFamilyName);
+  if (sizes.empty()) return;
+  const uint8_t cur = snapToNearestPointSize(sizes, SETTINGS.fontPointSize);
+  const int idx = static_cast<int>(std::find(sizes.begin(), sizes.end(), cur) - sizes.begin());
+  const int next = std::clamp(idx + direction, 0, static_cast<int>(sizes.size()) - 1);
+  if (next == idx && sizes[next] == SETTINGS.fontPointSize) return;
+  SETTINGS.fontPointSize = sizes[next];
+  haptic_feedback::touchAction();
+  applyTextSettingLive();
+}
+#endif
+
 // Settings-style option pickers for the Text panel's enum rows. Every
 // selection applies immediately to the page under the sheet.
 void EpubReaderActivity::showTextRowPopup(const int row) {
@@ -2982,10 +3059,7 @@ void EpubReaderActivity::showTextRowPopup(const int row) {
       labels.reserve(sizes.size());
       for (const uint8_t size : sizes) labels.push_back(std::to_string(size) + " pt");
       const uint8_t cur = snapToNearestPointSize(sizes, SETTINGS.fontPointSize);
-      int curIdx = 0;
-      for (size_t i = 0; i < sizes.size(); ++i) {
-        if (sizes[i] == cur) curIdx = static_cast<int>(i);
-      }
+      const int curIdx = static_cast<int>(std::find(sizes.begin(), sizes.end(), cur) - sizes.begin());
       overlayPopup.show(StrId::STR_FONT_SIZE, labels, curIdx, [this, sizes](int idx) {
         if (idx < 0 || idx >= static_cast<int>(sizes.size())) return;
         SETTINGS.fontPointSize = sizes[idx];
@@ -3024,12 +3098,25 @@ void EpubReaderActivity::discardOverlayPage() {
 // the chrome answers taps and buttons the moment it is visible instead of only
 // after a blocking displayBuffer() returns. Caller must hold the RenderLock.
 void EpubReaderActivity::pushOverlayRefresh() {
+  if (overlayGrayFrame) {
+    // A gray frame is shown in one blocking call; nothing is left pending.
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    endOverlayGrayFrame();
+    return;
+  }
   if (renderer.supportsAsyncRefresh()) {
     renderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
     overlayRefreshPending = true;
   } else {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
+}
+
+void EpubReaderActivity::endOverlayGrayFrame() {
+#if CROSSPOINT_GRAY_UI
+  if (overlayGrayFrame) renderer.endGrayFrame();
+#endif
+  overlayGrayFrame = false;
 }
 
 // Wait out a pending deferred overlay refresh and reseed the panel's
@@ -3125,29 +3212,39 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   }
 }
 
-// Grayscale panels re-render to restore AA; other boards restore the B/W snapshot.
+// Xteink-class panels, and any page shown with grays, re-render to restore
+// them; otherwise the B/W snapshot is restored.
 void EpubReaderActivity::closeOverlayToPage() {
   mappedInput.resetHomeButtonInput();
   overlay = Overlay::None;
   overlayPopup.dismiss();  // an option picker cannot outlive its panel
   toolbarUi.reset();       // ~1 KB of interaction table + props, only needed while open
   if (BoardConfig::isEegoA4()) pagesUntilFullRefresh = 1;
-  if (!xteinkClassPanel() && overlayPageStored) {
-    RenderLock lock;  // the render task shares the framebuffer
-    settleOverlayRefresh();
-    // No baseline resync: the glass shows the chrome, and erasing it needs
-    // the differential to keep diffing against the last pushed frame.
-    renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
-    overlayPageStored = false;
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-    return;
+  {
+    RenderLock lock;  // the render task shares the framebuffer and the snapshot
+    // The snapshot is black and white only, so a page shown with grays (images,
+    // anti-aliased text) is re-rendered to get them back.
+    if (!xteinkClassPanel() && overlayPageStored && !pageShownWithGrays) {
+      settleOverlayRefresh();
+      // No baseline resync: the glass shows the chrome, and erasing it needs
+      // the differential to keep diffing against the last pushed frame.
+      renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
+      overlayPageStored = false;
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      return;
+    }
+    discardOverlayPage();
   }
-  discardOverlayPage();
   requestUpdate();  // redraw the clean page
 }
 
 void EpubReaderActivity::renderOverlay() {
   if (!epub || !section || !toolbarUi) return;
+#if CROSSPOINT_GRAY_UI
+  // The page under the chrome stays as the framebuffer has it; only what is
+  // drawn from here on has its levels recorded.
+  if (!overlayGrayFrame) overlayGrayFrame = renderer.beginGrayFrame();
+#endif
 
   ReaderToolbarUi::Model model;
   // The toolbar's tool pill is the button-navigation cursor: tap-first (same
@@ -3504,6 +3601,9 @@ void EpubReaderActivity::handleOverlayInput() {
 void EpubReaderActivity::paintOverlayPopup() {
   RenderLock lock;
   settleOverlayRefresh();
+#if CROSSPOINT_GRAY_UI
+  overlayGrayFrame = renderer.beginGrayFrame();
+#endif
   overlayPopup.render(renderer);
   pushOverlayRefresh();
 }
@@ -3618,6 +3718,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
         RenderLock lock;  // the render task shares the framebuffer
         renderOverlay();
         renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+        endOverlayGrayFrame();
       }
       return;
     }
