@@ -638,6 +638,7 @@ STR_SPACING_PLUS_60_PERCENT: "+60%"
 STR_SPACING_PLUS_75_PERCENT: "+75%"
 
 STR_CLIP: "Clip"
+STR_QR: "QR"
 
 STR_CLIPPING_TOO_LONG: "Selection Too Long — Select Less Text"
 STR_CLIPPING_EXPORT_FAILED: "Clipping Saved — Text Export Failed"
