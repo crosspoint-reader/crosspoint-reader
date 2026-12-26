@@ -14,14 +14,9 @@
 
 namespace fui = freeink::ui;
 
-fui::Insets catalogContentMargin() {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  return {static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
-          static_cast<int16_t>(metrics.buttonHintsHeight), 0};
-}
-
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
-                         const fui::BitmapRef& trailingIcon, const fui::ActionId trailingAction) {
+                         const CatalogHeaderButton& trailing, const CatalogHeaderButton& adjacent,
+                         const fui::ActionId backAction) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
   fui::HeaderProps header;
@@ -35,25 +30,28 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
-  // Back button on touch boards, as on every GUI.drawHeader screen: the rect
-  // goes to HeaderBackTapTarget, which MappedInputManager folds into
-  // Button::Back, so each page's own Back handling applies (leaving a list,
-  // cancelling a download). The action id only makes the header paint the
-  // button; no screen registers it.
   if (gpio.hasTouch()) {
-    static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
-    header.leadingAction = PAINT_ONLY_BACK;
-    // Every state identical, like the trailing icon: no filled active box,
-    // and a tap flash (never cleared, since no handler owns this action)
-    // renders the same as the resting state instead of sticking.
+    header.leadingAction = backAction;
+    // Without its own action, the rect goes to HeaderBackTapTarget, which
+    // MappedInputManager folds into Button::Back, so each page's own Back
+    // handling applies (leaving a list, cancelling a download). The action id
+    // only makes the header paint the button; no screen registers it.
+    if (backAction == fui::NO_ACTION) {
+      static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
+      header.leadingAction = PAINT_ONLY_BACK;
+      HeaderBackTapTarget::set(band.x + 4, band.y + 4 + header.actionOffsetY, header.leadingSize, header.leadingSize);
+    }
+    // Every state identical, like the trailing icons: no filled active box,
+    // and a tap flash on the paint-only button (never cleared, since no
+    // handler owns its action) renders the same as the resting state.
     header.leadingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-    HeaderBackTapTarget::set(band.x + 4, band.y + 4 + header.actionOffsetY, header.leadingSize, header.leadingSize);
   }
-  if (trailingIcon && trailingAction != fui::NO_ACTION) {
-    header.trailingIcon = trailingIcon;
-    header.trailingAction = trailingAction;
-  }
+  // fui::header skips a button that has no icon or no action.
+  header.trailingIcon = trailing.icon;
+  header.trailingAction = trailing.action;
+  header.trailingAdjacentIcon = adjacent.icon;
+  header.trailingAdjacentAction = adjacent.action;
   header.titleText = theme.titleText;
   header.titleText.align = theme.headerTitleAlign;
   header.styles = theme.popup;
@@ -65,7 +63,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   header.sidePadding = theme.headerSidePadding;
   header.minTouchSize = theme.minTouchSize;
   fui::header(screen.frame(), band, header);
-  screen.setContentMarginFromScreen(catalogContentMargin());
+  screen.setContentMarginFromScreen(UiAppHost::fullWidthContentMargin());
 }
 
 void catalogCenteredBlock(UiAppHost::UiScreen& screen, const std::initializer_list<CatalogLine> lines) {

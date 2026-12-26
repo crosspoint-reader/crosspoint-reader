@@ -62,6 +62,16 @@ TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   EXPECT_EQ(restored->displayForm(1), nullptr);
 }
 
+TEST(TextBlockDisplay, RoundTripsTheHeadingFlag) {
+  for (const bool heading : {false, true}) {
+    BlockStyle style;
+    style.isHeading = heading;
+    const auto restored = roundTrip(TextBlock({"Title"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, style), "heading.bin");
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->getBlockStyle().isHeading, heading);
+  }
+}
+
 TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   const std::vector<std::string> words = {"\xE0\xA6\x95", "\xE0\xA6\x96"};
   TextBlock block(words, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {}, {}, {},

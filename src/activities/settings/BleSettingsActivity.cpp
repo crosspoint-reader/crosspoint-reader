@@ -10,7 +10,6 @@
 #include "CrossPointSettings.h"
 #include "I18nKeys.h"
 #include "MappedInputManager.h"
-#include "components/UITheme.h"
 
 namespace fui = freeink::ui;
 
@@ -357,12 +356,9 @@ void BleSettingsActivity::clearMapping(const int index) {
 }
 
 void BleSettingsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.rowProvider = [](void* ctx, const uint16_t index, fui::ListItem& item) {
     item = static_cast<BleSettingsActivity*>(ctx)->rows[index];
     // UiListActivity dispatches row indices; keep Bluetooth action codes in rows.

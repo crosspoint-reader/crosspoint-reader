@@ -40,12 +40,6 @@ class Xtc {
   bool load();
 
   /**
-   * Clear cached data
-   * @return true on success
-   */
-  bool clearCache() const;
-
-  /**
    * Setup cache directory
    */
   void setupCacheDir() const;

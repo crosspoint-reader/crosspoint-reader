@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 #include "components/UiAppHost.h"
 #include "util/ButtonNavigator.h"
 
@@ -94,9 +95,8 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Saved SSIDs already attempted during the current auto-connect session.
   std::vector<std::string> autoAttemptedSsids;
 
-  // Save/forget prompt selection (0 = Yes, 1 = No)
-  int savePromptSelection = 0;
-  int forgetPromptSelection = 0;
+  // Shown in the SAVE_PROMPT and FORGET_PROMPT states.
+  OptionPopup prompt;
 
   // Connection timeout
   static constexpr unsigned long CONNECTION_TIMEOUT_MS = 15000;
@@ -110,9 +110,9 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   uint8_t scanRetriesLeft = 0;
   unsigned long scanRequestedAt = 0;
 
-  // The UiAppHost app hosts the network list and the save/forget prompts
-  // (themed rows and dialogs, touch routing); every other state keeps its
-  // legacy centered-text rendering.
+  // The UiAppHost app hosts the network list (themed rows, touch routing);
+  // the prompts use OptionPopup and every other state keeps its legacy
+  // centered-text rendering.
   // Viewport memory (top/visibleRows) for the network list; `selected` is
   // mirrored from selectedNetworkIndex at build/move time.
   freeink::ui::ListNav listNav;
@@ -120,12 +120,11 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   static void listScreen(UiScreen& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onScanEvent(const freeink::ui::ActionEvent& event, void* user);
-  static void onPromptEvent(const freeink::ui::ActionEvent& event, void* user);
   void buildListScreen(UiScreen& screen);
-  void buildPromptDialog(UiScreen& screen);
+  void showSavePrompt();
+  void showForgetPrompt();
 
   void renderNetworkList(const Rect* screen, const ThemeMetrics* metrics);
-  void renderPasswordEntry(const Rect* screen, const ThemeMetrics* metrics) const;
   void renderConnecting(const Rect* screen, const ThemeMetrics* metrics) const;
   void renderConnected(const Rect* screen, const ThemeMetrics* metrics) const;
   void renderConnectionFailed(const Rect* screen, const ThemeMetrics* metrics) const;
