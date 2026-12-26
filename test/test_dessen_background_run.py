@@ -53,12 +53,28 @@ class BackgroundRunTests(unittest.TestCase):
         reopen = body(READER, "pageOnPanel = true;  // until a popup", "requestUpdate();\n      });")
         self.assertLess(reopen.index("loaded = loadBook();"), reopen.index("closedForApp = false;"))
         self.assertLess(reopen.index("if (!loaded) {"), reopen.index("closedForApp = false;"))
+        # A failed reopen keeps closedForApp: exit progress is the place saved on the way out.
+        failure = reopen[reopen.index("if (!loaded) {"):]
+        failure = failure[:failure.index("\n        }\n")]
+        self.assertNotIn("closedForApp = ", failure)
         self.assertIn("const bool covered = !pageOnPanel || (ended && ended->pageCovered);", reopen)
         # Every popup that can go up while the book reopens or a chapter is rebuilt.
         # (The one inside a full build's callback follows one that cleared it already.)
         drawn = len(re.findall(r"\n\s*GUI\.drawPopup\(renderer, tr\(STR_INDEXING\)\);", READER))
         cleared = re.findall(r"GUI\.drawPopup\(renderer, tr\(STR_INDEXING\)\);\n(?:.*\n){0,2}?\s*pageOnPanel = false;", READER)
         self.assertEqual(len(cleared), drawn)
+
+    def test_reopen_on_another_page_reaches_the_panel(self):
+        # The saved page is what the panel shows; a text offset, a deferred
+        # reposition or a clamp that moves off it clears pageOnPanel before the page draws.
+        reset = "if (pageOnPanel && section->currentPage != nextPageNumber) pageOnPanel = false;"
+        at = READER.index(reset)
+        moves = [READER.index("section->currentPage = *offsetPage;"),
+                 READER.index("section->currentPage = section->pageCount - 1;"),
+                 READER.index("  applyDeferredReposition();\n")]
+        for move in moves:
+            self.assertLess(move, at)
+        self.assertLess(at, READER.index("renderContents(std::move(p)", at))
 
     def test_file_browser_follows_the_restored_entry(self):
         after = body(BROWSER, "void FileBrowserActivity::afterBackgroundApp() {", "\n}\n")
