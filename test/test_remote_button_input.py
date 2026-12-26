@@ -150,7 +150,7 @@ int main() {
   const auto doubleAction = SETTINGS.doublePwrBtn;
   SETTINGS.doublePwrBtn = SETTINGS.IGNORE;
   gpio.button = HalGPIO::BTN_POWER;
-  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU}) {
+  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU, SETTINGS.PWR_DICTIONARY}) {
     SETTINGS.shortPwrBtn = action;
     for (bool restartHold : {false, true}) {
       input.beginPowerInput(false, restartHold);
@@ -417,6 +417,13 @@ void checkPowerClicks() {
   frame(9020, false, false, true, 20);
   frame(9521, false, false, false, 20);
   assert(input.homeButtonAction() == HomeButtonAction::Sync);
+
+  SETTINGS.doublePwrBtn = CrossPointSettings::PWR_DICTIONARY;
+  frame(9600, true, true, false, 0);
+  frame(9620, false, false, true, 20);
+  frame(9700, true, true, false, 0);
+  frame(9720, false, false, true, 20);
+  assert(input.homeButtonAction() == HomeButtonAction::Dictionary);
 
   SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
   frame(10000, true, true, false, 0);
