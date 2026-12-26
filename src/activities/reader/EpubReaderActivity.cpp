@@ -1967,9 +1967,10 @@ void EpubReaderActivity::beginLoanTimeSync() {
     }
     APP_STATE.openEpubPath = bookPath;
     APP_STATE.saveToFile();
-    // Reboot straight back into this book with a clean heap (no-op on touch
-    // boards, which fall through to the in-place relaunch below).
-    silentRestartToReader();
+    // Reboot straight back into this book with a clean heap. The first page
+    // never came up, so a book just opened is opened again, not come back to.
+    // Returns only when sleep supersedes the reboot.
+    silentRestartToReader(openingPending);
     activityManager.returnToReader(bookPath);
   });
 }
