@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "clippings/SelectionGeometry.h"
 #include "components/OptionPopup.h"
 #include "components/themes/BaseTheme.h"
 #include "util/WordSelectionInput.h"
@@ -83,6 +84,9 @@ class ClipSelectionActivity final : public Activity {
   void loopButtons();
   bool handleButtons(uint8_t buttons);
   Rect handleRect(int index, bool start) const;
+  selectionGeometry::HandleHit handleHit(int downX, int downY, int x, int y) const;
+  void tryGrabHandle(int x, int y);
+  void beginTouchDrag(int x, int y);
   Rect actionRect() const;
   int selectionTop() const;
   int selectionBottom() const;
@@ -116,11 +120,13 @@ class ClipSelectionActivity final : public Activity {
   int rangeStart = -1;
   uint8_t currentPageOffset = 0;
   uint16_t rowCount = 0;
-  bool touchDragSelecting = false;
+  enum class TouchDrag : uint8_t { Idle, Seeking, Selecting };
+  TouchDrag touchDrag = TouchDrag::Idle;
   bool ignoreInitialTouch = false;
   int dragOffsetX = 0;
   int dragOffsetY = 0;
   bool touchDragHasMoved = false;
+  // Touch-down while seeking; reset to the grab position on capture.
   int touchDragStartX = 0;
   int touchDragStartY = 0;
   int touchDragPageEndIndex = -1;
