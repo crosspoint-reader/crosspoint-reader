@@ -715,6 +715,7 @@ void FileBrowserActivity::afterBackgroundApp() {
       nav.selected >= 0 && nav.selected < static_cast<int>(files.size()) ? files[nav.selected] : std::string();
   loadFiles();
   nav.selected = static_cast<int>(findEntry(entry));
+  nav.follow(listCount());  // a file sorted in above it can push it off the page
   lock.unlock();
   requestUpdate();
 }
