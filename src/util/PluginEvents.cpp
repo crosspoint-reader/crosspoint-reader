@@ -406,7 +406,13 @@ bool BackgroundLaunch::requeue() const {
   again += '\n';
   HalFile file = Storage.open(outbox.c_str(), O_WRONLY | O_CREAT | O_APPEND);
   if (!file || !file.isOpen()) return false;
+  const uint64_t before = file.fileSize64();
   const bool appended = file.write(reinterpret_cast<const uint8_t*>(again.data()), again.size()) == again.size();
+  if (!appended) {
+    // As in emit(): a torn line would glue the next event onto it.
+    LOG_ERR("PEVT", "short app queue append; retry dropped");
+    file.truncate(before);
+  }
   file.close();
   return appended;
 }
