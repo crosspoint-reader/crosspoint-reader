@@ -375,4 +375,41 @@ TEST(PluginEventSync, MissingAppLeavesNothingQueued) {
   EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
 }
 
+TEST(PluginEventGrant, WaitingLaunchNeedsTheManifestAsItIsNow) {
+  setupApps({"a"}, R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"}}})", {"app.bin"});
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  const pluginevents::BackgroundLaunch launch = pluginevents::takeBackgroundLaunch();
+  ASSERT_EQ(launch.app, "/plugins/a/app.bin");
+  EXPECT_TRUE(launch.granted());
+  // Updated in place: the handler is gone, the binary stays.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.open":{"request":{"url":"https://x.test/"}}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  // Still there, but no longer behind the screen.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"read"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"launch"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  // Now another binary.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"new.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_TRUE(launch.granted());
+  EXPECT_FALSE(pluginevents::BackgroundLaunch{}.granted());
+}
+
+TEST(PluginEventGrant, ReadersRetryNeedsTheManifestToo) {
+  setupProgress();
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  ASSERT_EQ(launch.app, "/plugins/b/app.bin");
+  EXPECT_TRUE(launch.granted());
+  Storage.files["/plugins/b/device.json"] = R"({"events":{}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+}
+
 }  // namespace

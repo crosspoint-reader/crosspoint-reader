@@ -76,6 +76,12 @@ class BackgroundRunTests(unittest.TestCase):
             self.assertLess(move, at)
         self.assertLess(at, READER.index("renderContents(std::move(p)", at))
 
+    def test_a_waiting_launch_runs_only_while_the_manifest_grants_it(self):
+        # Checked as it would start: a plugin update while it waited can take the grant away.
+        run = body(MANAGER, "bool ActivityManager::runBackgroundApp() {", "\n}\n")
+        self.assertLess(run.index("!backgroundApp.granted()"), run.index("makeUniqueNoThrow<DessenAppActivity>"))
+        self.assertIn("if (!launch.granted() || !launch.requeue()) return false;", READER)
+
     def test_file_browser_follows_the_restored_entry(self):
         after = body(BROWSER, "void FileBrowserActivity::afterBackgroundApp() {", "\n}\n")
         self.assertLess(after.index("nav.selected = static_cast<int>(findEntry(entry));"),
