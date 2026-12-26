@@ -76,5 +76,6 @@ class FileBrowserActivity final : public UiListActivity {
                                Mode mode = Mode::Books);
   void onEnter() override;
   void onExit() override;
+  void afterBackgroundApp() override;
   void render(RenderLock&& lock) override;
 };

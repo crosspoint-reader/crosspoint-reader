@@ -53,7 +53,16 @@ class Activity {
   // Returns true when the activity schedules its own forced refresh.
   virtual bool handleForcedRefresh() { return false; }
   virtual bool isHomeActivity() const { return false; }
+  // True for Home and for a plugin app in its place.
+  virtual bool isHomeScreen() const { return isHomeActivity(); }
   virtual bool handleHomeGesture() { return false; }
+  // True when a book opens as this activity ends; nothing is stacked over it.
+  virtual bool opensBookNext() const { return false; }
+  // Another screen opened over this one, which stays on the stack.
+  virtual void onCovered() {}
+  // A plugin app ran over this screen without showing itself, and may have
+  // changed files (a download): a screen listing them reads them again.
+  virtual void afterBackgroundApp() {}
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 
   // Start a new activity without destroying the current one

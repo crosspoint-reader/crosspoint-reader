@@ -35,6 +35,7 @@ class LibraryListActivity final : public UiTabListActivity {
 
   void onEnter() override;
   void onExit() override;
+  void afterBackgroundApp() override;
 
  protected:
   // --- UiListActivity / UiTabListActivity contract ---------------------------

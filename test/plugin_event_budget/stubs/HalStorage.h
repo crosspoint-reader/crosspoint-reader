@@ -2,15 +2,20 @@
 #include <WString.h>
 #include <fcntl.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+// Bytes the next writes may land before the card "fills"; SIZE_MAX = no limit.
+inline size_t stubWriteRoom = SIZE_MAX;
 struct HalFile {
   std::string* data = nullptr;
   bool isOpen() const { return data != nullptr; }
   explicit operator bool() const { return isOpen(); }
   size_t write(const char* p, size_t n) {
     if (!data) return 0;
+    if (n > stubWriteRoom) n = stubWriteRoom;
+    if (stubWriteRoom != SIZE_MAX) stubWriteRoom -= n;
     data->append(p, n);
     return n;
   }

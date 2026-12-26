@@ -38,6 +38,7 @@ const std::string download =
 
 void setup(const std::vector<std::string>& names, const std::string& deviceJson, const std::string& outbox) {
   Storage.files.clear();
+  stubWriteRoom = SIZE_MAX;
   PluginLocations::entries.clear();
   freeink::fakeNow = 0;
   SecureHttpClient::sends = 0;
@@ -259,6 +260,238 @@ TEST(PluginHttpAbort, CancelBeforeSendStartsNoTransport) {
             -1);
   EXPECT_EQ(SecureHttpClient::sends, 0u);
   EXPECT_FALSE(Storage.exists("/new.part"));
+}
+
+// reader.progress: plugin a wants each chapter of its books, plugin b every 10
+// points of its own. Only b's book is open.
+void setupProgress() {
+  setup({"a", "b"}, R"({"events":{"reader.progress":{"app":"app.bin","mode":"launch","require_meta":"a"}}})", "");
+  Storage.files["/plugins/b/device.json"] =
+      R"({"events":{"reader.progress":{"app":"app.bin","mode":"launch","every":10,"require_meta":"b"}}})";
+  Storage.files["/plugins/a/app.bin"] = "a";
+  Storage.files["/plugins/b/app.bin"] = "b";
+  Storage.files["/books/b.epub.meta.json"] = R"({"b":"7"})";
+  pluginevents::refreshSubscriptions();
+}
+
+// The book opens at its start and is read on to `progressBp`, past b's 10-point mark.
+void readOn(const char* book, const int progressBp = 2000) {
+  pluginevents::progressInterval(book);
+  pluginevents::progressDue(0, 0, 0);
+  ASSERT_TRUE(pluginevents::progressDue(0, 5, progressBp));
+}
+
+TEST(PluginEventProgress, PaceComesFromTheBooksOwnHandlers) {
+  setupProgress();
+  EXPECT_EQ(pluginevents::progressInterval("/books/b.epub"), 10);
+  // A book both take: each chapter wins.
+  Storage.files["/books/ab.epub.meta.json"] = R"({"a":"1","b":"2"})";
+  EXPECT_EQ(pluginevents::progressInterval("/books/ab.epub"), 0);
+  // Neither plugin's book.
+  EXPECT_EQ(pluginevents::progressInterval("/books/other.epub"), -1);
+}
+
+TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
+  setupProgress();
+  readOn("/books/b.epub");
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  EXPECT_EQ(launch.app, "/plugins/b/app.bin");
+  const std::string first = Storage.files[launch.outbox];
+  ASSERT_FALSE(first.empty());
+  EXPECT_EQ(first, launch.line);
+  const auto id = [](const std::string& line) {
+    const size_t at = line.find("\"id\":\"") + 6;
+    return line.substr(at, line.find('"', at) - at);
+  };
+  ASSERT_TRUE(launch.requeue());
+  const std::string both = Storage.files[launch.outbox];
+  ASSERT_EQ(both.size() > first.size(), true);
+  const std::string again = both.substr(first.size());
+  EXPECT_EQ(id(again), id(first));  // the app tells a retry by its id
+  EXPECT_NE(again.find("\"percent\":\"20\""), std::string::npos);
+  // a's queue got nothing: the book is not one of its.
+  EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+}
+
+TEST(PluginEventProgress, ShortRetryAppendLeavesNoTornLine) {
+  setupProgress();
+  readOn("/books/b.epub");
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  ASSERT_EQ(launch.app, "/plugins/b/app.bin");
+  const std::string first = Storage.files[launch.outbox];
+  // The card fills part way through the retry's line.
+  stubWriteRoom = 10;
+  EXPECT_FALSE(launch.requeue());
+  EXPECT_EQ(Storage.files[launch.outbox], first);
+  // Room again: the next line starts on a line of its own.
+  stubWriteRoom = SIZE_MAX;
+  ASSERT_TRUE(launch.requeue());
+  const std::string both = Storage.files[launch.outbox];
+  ASSERT_GT(both.size(), first.size());
+  EXPECT_EQ(both.compare(0, first.size(), first), 0);
+  EXPECT_EQ(both.substr(first.size()).find('\n'), both.size() - first.size() - 1);
+}
+
+TEST(PluginEventProgress, EachHandlerKeepsItsOwnPace) {
+  setupProgress();
+  Storage.files["/books/ab.epub.meta.json"] = R"({"a":"1","b":"2"})";
+  EXPECT_EQ(pluginevents::progressInterval("/books/ab.epub"), 0);
+  EXPECT_FALSE(pluginevents::progressDue(0, 0, 0));  // where it opened
+  // A new chapter, 5 points on: only a, which wants chapters, is told.
+  ASSERT_TRUE(pluginevents::progressDue(1, 1, 500));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/a/app.bin");
+  EXPECT_EQ(pluginevents::appForProgress("/books/ab.epub", "5", "6").app, "/plugins/a/app.bin");
+  EXPECT_FALSE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_TRUE(Storage.files["/plugins/b/app-events.jsonl"].empty());
+  // Past 10 points in the same chapter: only b.
+  const std::string aQueue = Storage.files["/plugins/a/app-events.jsonl"];
+  ASSERT_TRUE(pluginevents::progressDue(1, 5, 1100));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::appForProgress("/books/ab.epub", "11", "12").app, "/plugins/b/app.bin");
+  EXPECT_EQ(Storage.files["/plugins/a/app-events.jsonl"], aQueue);
+  EXPECT_NE(Storage.files["/plugins/b/app-events.jsonl"].find("\"percent\":\"11\""), std::string::npos);
+  // Neither is due: nothing is handed out.
+  EXPECT_FALSE(pluginevents::progressDue(1, 6, 1200));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "");
+  EXPECT_TRUE(pluginevents::appForProgress("/books/ab.epub", "12", "13").app.empty());
+  // Opened again, at an earlier chapter: each counts from the new place.
+  pluginevents::progressInterval("/books/ab.epub");
+  EXPECT_FALSE(pluginevents::progressDue(0, 3, 300));
+  EXPECT_TRUE(pluginevents::progressDue(1, 1, 900));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/a/app.bin");
+}
+
+// One plugin's manifest, its app binaries, and nothing armed from an earlier test.
+void setupApps(const std::vector<std::string>& names, const std::string& deviceJson,
+               const std::vector<std::string>& bins) {
+  setup(names, deviceJson, "");
+  for (const auto& name : names) {
+    Storage.files.erase("/plugins/" + name + "/events.jsonl");
+    for (const auto& bin : bins) Storage.files["/plugins/" + name + "/" + bin] = "bin";
+  }
+  pluginevents::refreshSubscriptions();
+  pluginevents::takePendingLaunch();
+  pluginevents::takeBackgroundLaunch();
+  pluginevents::takeSleepApp();
+}
+
+const pluginevents::Var bookVars[] = {{"book", "/books/b.epub"}, {"percent", "40"}, {"end_percent", "41"}};
+
+TEST(PluginEventEndOfBook, ReplacementKeepsItsBinaryWhateverComesFirst) {
+  // A handler for another binary, listed before the replacement.
+  setupApps({"a"},
+            R"({"events":{"reader.exit":{"app":"sync.bin","mode":"background"},)"
+            R"("reader.end":{"app":"end.bin","replaces":"end of book"}}})",
+            {"sync.bin", "end.bin"});
+  EXPECT_TRUE(pluginevents::anyEndOfBookReplacer());
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/end.bin");
+  // The other binary gives way: its event is queued for the app, and opens nothing.
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_TRUE(pluginevents::takeBackgroundLaunch().app.empty());
+  EXPECT_NE(Storage.files["/plugins/a/app-events.jsonl"].find("reader.exit"), std::string::npos);
+  // Listed after it, the same.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.end":{"app":"end.bin","replaces":"end of book"},)"
+                                            R"("reader.exit":{"app":"sync.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/end.bin");
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_TRUE(pluginevents::takeBackgroundLaunch().app.empty());
+}
+
+TEST(PluginEventEndOfBook, SameBinaryStillLaunchesBoth) {
+  setupApps({"a"},
+            R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"},)"
+            R"("reader.end":{"app":"app.bin","replaces":"end of book"}}})",
+            {"app.bin"});
+  EXPECT_TRUE(pluginevents::emit(pluginevents::Event::ReaderEnd, bookVars, 3));
+  EXPECT_EQ(pluginevents::takePendingLaunch(), "/plugins/a/app.bin");
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  EXPECT_EQ(pluginevents::takeBackgroundLaunch().app, "/plugins/a/app.bin");
+}
+
+TEST(PluginEventSync, OnlyTheAppThatSyncsIsTold) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {"app.bin"});
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/a/app.bin");
+  EXPECT_FALSE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+}
+
+TEST(PluginEventSync, MissingAppLeavesNothingQueued) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {});
+  Storage.files["/plugins/b/app.bin"] = "bin";
+  // a's binary is gone: b syncs, and a's queue gets nothing.
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  Storage.files.erase("/plugins/b/app.bin");
+  Storage.files.erase("/plugins/b/app-events.jsonl");
+  // Neither: KOReader syncs, and no app finds the request later.
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+}
+
+TEST(PluginEventSync, AskingWhichAppQueuesNothing) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {});
+  Storage.files["/plugins/b/app.bin"] = "bin";
+  // The app the emit would pick, a's binary being gone.
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderSync, "/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/b/app.bin");
+  // Only events whose caller runs the app.
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderExit, "/books/b.epub"), "");
+  Storage.files.erase("/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderSync, "/books/b.epub"), "");
+}
+
+TEST(PluginEventProgress, AskingWhichAppFollowsTheBooksHandlers) {
+  setupProgress();
+  readOn("/books/b.epub");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/other.epub"), "");
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderOpening, "/books/b.epub"), "");
+  EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_TRUE(Storage.files["/plugins/b/app-events.jsonl"].empty());
+}
+
+TEST(PluginEventGrant, WaitingLaunchNeedsTheManifestAsItIsNow) {
+  setupApps({"a"}, R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"}}})", {"app.bin"});
+  pluginevents::emit(pluginevents::Event::ReaderExit, bookVars, 3);
+  const pluginevents::BackgroundLaunch launch = pluginevents::takeBackgroundLaunch();
+  ASSERT_EQ(launch.app, "/plugins/a/app.bin");
+  EXPECT_TRUE(launch.granted());
+  // Updated in place: the handler is gone, the binary stays.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.open":{"request":{"url":"https://x.test/"}}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  // Still there, but no longer behind the screen.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"read"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"launch"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  // Now another binary.
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"new.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
+  Storage.files["/plugins/a/device.json"] = R"({"events":{"reader.exit":{"app":"app.bin","mode":"background"}}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_TRUE(launch.granted());
+  EXPECT_FALSE(pluginevents::BackgroundLaunch{}.granted());
+}
+
+TEST(PluginEventGrant, ReadersRetryNeedsTheManifestToo) {
+  setupProgress();
+  readOn("/books/b.epub");
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  ASSERT_EQ(launch.app, "/plugins/b/app.bin");
+  EXPECT_TRUE(launch.granted());
+  Storage.files["/plugins/b/device.json"] = R"({"events":{}})";
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(launch.granted());
 }
 
 }  // namespace

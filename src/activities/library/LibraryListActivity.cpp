@@ -346,6 +346,11 @@ void LibraryListActivity::swipeDelete(const int entry) {
 }
 #endif
 
+// A background app downloaded a book: the index is built again, as on entering.
+void LibraryListActivity::afterBackgroundApp() {
+  if (library::isLibraryIndexDirty()) promptRebuildIndex();
+}
+
 // Manual index refresh, same card discipline as the onEnter rebuild: the walk
 // wants the card to itself, and the render task must not read the index (or
 // the filter) around it.

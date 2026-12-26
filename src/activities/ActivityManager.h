@@ -15,8 +15,12 @@
 #include "settings/SettingsSection.h"
 #include "util/EdgeLightSlide.h"
 #include "util/ScreenshotInfo.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "util/PluginEvents.h"
+#endif
 
-class Activity;    // forward declaration
+class Activity;  // forward declaration
+struct ActivityResult;
 class RenderLock;  // forward declaration
 
 enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
@@ -73,6 +77,19 @@ class ActivityManager {
 
   // Counts screen changes, so the Bluetooth page turner can tell one visit of a book from the next.
   // Written by the main loop under RenderLock; the render task captures it under that lock.
+#if CROSSPOINT_DESSEN_APPS
+  // A plugin app waiting to run behind the screen, the one that does, and since when
+  // nothing was pressed or opened.
+  pluginevents::BackgroundLaunch backgroundApp;
+  pluginevents::BackgroundLaunch runningApp;
+  bool visitTouched = false;  // something was pressed on this screen
+  unsigned long backgroundSince = 0;
+  unsigned long quietSince = 0;
+  uint32_t quietVisit = 0;
+  // True when it was started.
+  bool runBackgroundApp();
+  bool noteBackgroundAppEnd(const ActivityResult& result);  // true: a background app ended
+#endif
   uint32_t screenVisit = 0;
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
@@ -98,6 +115,9 @@ class ActivityManager {
   void goToBrowser();
   void goToPlugins();
   bool goToReader(std::string path, bool allowFastInitialRefresh = false);
+  // Opens a book the reader was only away from (a sync, a restart for heap), so it
+  // does not count as opened ("reader.opening").
+  bool returnToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
   void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);

@@ -35,6 +35,9 @@ class CrosspointServices : public dessen::Services {
   // `appName` scopes device_id and the key store; `appDir` is the plugin folder.
   CrosspointServices(std::string appName, std::string appDir);
   ~CrosspointServices() override;
+  // Sleep takes the radio the app brought up: Sync On Sleep uses the connection,
+  // and enterDeepSleep() turns it off after that.
+  void handWifiToSleep() { wifiOurs_ = false; }
 
   // ---- core ----
   uint32_t timeNow() override;
@@ -91,6 +94,10 @@ class CrosspointServices : public dessen::Services {
   }
   // Run work on the loop task. True when render can resume the VM.
   bool serviceAsyncWork();
+  // An app had WiFi on since boot: what WiFi keeps for good is already gone from the free heap.
+  static bool wifiStartedBefore();
+  // The app's last WiFi join found no network (no saved one, the radio, or a timeout).
+  bool wifiFailed() const { return wifiFailed_; }
   // The keyboard prompt the app asked for.
   const std::string& keyboardPrompt() const { return prompt_; }
   // DessenAppActivity delivers the keyboard result (or cancellation) here.
@@ -110,6 +117,32 @@ class CrosspointServices : public dessen::Services {
     return back;
   }
   bool backPending() const { return backPending_; }
+
+  // ---- a run nobody watches ----  behind a screen, or on the way into sleep.
+  // A request still going at `requestDeadline` (millis) is given up, so a server
+  // that never finishes cannot hold the device. With pressesStop (behind a
+  // screen) a press stops a request too, and is kept for that screen.
+  void setUnattended(const unsigned long requestDeadline, const bool pressesStop) {
+    unattended_ = true;
+    deadline_ = requestDeadline;
+    pressesStop_ = pressesStop;
+  }
+  // The app took the screen: its requests are the user's again.
+  void endUnattended() { unattended_ = pressesStop_ = false; }
+  // The buttons that stopped a request (a bit per HalGPIO::BTN_*), once.
+  uint8_t takePresses() {
+    const uint8_t presses = presses_;
+    presses_ = 0;
+    return presses;
+  }
+  // A touch stopped a request: true once.
+  bool takeTouched() {
+    const bool touched = touched_;
+    touched_ = false;
+    return touched;
+  }
+  // Something read during a request is still to be taken.
+  bool inputPending() const { return presses_ || touched_ || home_ || backPending_; }
 
   // ---- button hints ----  the active theme's own, over the keys as the user
   // mapped them. Without a renderer (or on a touch board, or turned) none.
@@ -133,6 +166,8 @@ class CrosspointServices : public dessen::Services {
   enum class Op : uint8_t { None, Net, Fetch, Keygen, TextInput, WifiStart, WifiConnecting };
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
+  // Asked while a request waits or reads: true stops it. backStops: Back does (a download).
+  bool requestStop(bool backStops);
 
   std::string appName_, appDir_;
   GfxRenderer* hintRenderer_ = nullptr;
@@ -148,6 +183,11 @@ class CrosspointServices : public dessen::Services {
   bool done_ = false;
   bool home_ = false;
   bool backPending_ = false;  // Back stopped a download; the app has not had it yet
+  bool unattended_ = false;
+  bool pressesStop_ = false;
+  bool touched_ = false;
+  uint8_t presses_ = 0;
+  unsigned long deadline_ = 0;
   int result_ = 0;
   std::string head_, dest_, prompt_;
   const uint8_t* body_ = nullptr;
@@ -158,6 +198,9 @@ class CrosspointServices : public dessen::Services {
   uint32_t privCap_ = 0;
   uint32_t bits_ = 0;
   unsigned long wifiStart_ = 0;
+  bool wifiFailed_ = false;
+  inline static bool wifiStartedBefore_ = false;
+  bool wifiOurs_ = false;  // the app brought WiFi up, so it goes down with the app
 };
 
 #endif  // CROSSPOINT_DESSEN_APPS
