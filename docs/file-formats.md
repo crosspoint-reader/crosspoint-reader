@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 84
+
+Binary layout unchanged from Version 83. Invalidates cached line positions where a negative `text-indent` relied on a margin that the 2em inset cap trimmed. The first line now starts no further left than the book's own layout puts it: at the text area edge for a typical hanging indent.
+
 ### Version 83
 
 Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`

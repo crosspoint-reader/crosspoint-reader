@@ -28,6 +28,9 @@ struct BlockStyle {
   int16_t paddingBottom = 0;  // treated same as margin for rendering
   int16_t paddingLeft = 0;    // treated same as margin for rendering
   int16_t paddingRight = 0;   // treated same as margin for rendering
+  // Pixels the inset cap removed, summed over nesting. Layout-time only.
+  int16_t cappedLeft = 0;
+  int16_t cappedRight = 0;
   int16_t textIndent = 0;
   bool textIndentDefined = false;  // true if text-indent was explicitly set in CSS
   bool textAlignDefined = false;   // true if text-align was explicitly set in CSS
@@ -46,6 +49,11 @@ struct BlockStyle {
   bool pageBreakAfter = false;
   // Text of an HTML h1-h6: its last lines stay on the page with whatever follows, and it gets no reading guidelines.
   bool isHeading = false;
+
+  // Adds to cappedLeft/Right, saturating instead of wrapping so absurd insets still clamp the indent.
+  static int16_t addCapped(const int16_t total, const int extra) {
+    return static_cast<int16_t>(std::min<int>(total + extra, INT16_MAX));
+  }
 
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
@@ -94,6 +102,8 @@ struct BlockStyle {
       result.marginRight = static_cast<int16_t>(child.marginRight + marginRight);
       result.paddingLeft = static_cast<int16_t>(child.paddingLeft + paddingLeft);
       result.paddingRight = static_cast<int16_t>(child.paddingRight + paddingRight);
+      result.cappedLeft = addCapped(child.cappedLeft, cappedLeft);
+      result.cappedRight = addCapped(child.cappedRight, cappedRight);
       result.isHeading = child.isHeading || isHeading;
       if (!child.textIndentDefined && textIndentDefined) {
         result.textIndent = textIndent;
@@ -136,13 +146,19 @@ struct BlockStyle {
     // Resolve all CssLength values to pixels using the current font's em size and viewport width
     blockStyle.marginTop = cssStyle.marginTop.toPixelsInt16(emSize, vw);
     blockStyle.marginBottom = cssStyle.marginBottom.toPixelsInt16(emSize, vw);
-    blockStyle.marginLeft = std::min(cssStyle.marginLeft.toPixelsInt16(emSize, vw), maxHorizontalInsetPx);
-    blockStyle.marginRight = std::min(cssStyle.marginRight.toPixelsInt16(emSize, vw), maxHorizontalInsetPx);
+    const auto capped = [&](const CssLength& length, int16_t& removed) {
+      const int16_t px = length.toPixelsInt16(emSize, vw);
+      if (px <= maxHorizontalInsetPx) return px;
+      removed = addCapped(removed, px - maxHorizontalInsetPx);
+      return maxHorizontalInsetPx;
+    };
+    blockStyle.marginLeft = capped(cssStyle.marginLeft, blockStyle.cappedLeft);
+    blockStyle.marginRight = capped(cssStyle.marginRight, blockStyle.cappedRight);
 
     blockStyle.paddingTop = cssStyle.paddingTop.toPixelsInt16(emSize, vw);
     blockStyle.paddingBottom = cssStyle.paddingBottom.toPixelsInt16(emSize, vw);
-    blockStyle.paddingLeft = std::min(cssStyle.paddingLeft.toPixelsInt16(emSize, vw), maxHorizontalInsetPx);
-    blockStyle.paddingRight = std::min(cssStyle.paddingRight.toPixelsInt16(emSize, vw), maxHorizontalInsetPx);
+    blockStyle.paddingLeft = capped(cssStyle.paddingLeft, blockStyle.cappedLeft);
+    blockStyle.paddingRight = capped(cssStyle.paddingRight, blockStyle.cappedRight);
 
     // For textIndent: if it's a percentage we can't resolve (no viewport width),
     // leave textIndentDefined=false so the space-width fallback in resolveFirstLineIndent() is used
