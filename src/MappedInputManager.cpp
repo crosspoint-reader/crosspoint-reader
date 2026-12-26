@@ -544,6 +544,39 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
   return true;
 }
 
+void MappedInputManager::consumeHeldButtons() const {
+  // Back, Confirm and Power keep their role, so their latches stay as they are.
+  // The other latches name buttons by their role before the change.
+  constexpr uint16_t fixedRoles = (1u << static_cast<uint8_t>(Button::Back)) |
+                                  (1u << static_cast<uint8_t>(Button::Confirm)) |
+                                  (1u << static_cast<uint8_t>(Button::Power));
+  longPressFiredButtons &= fixedRoles;
+  suppressedReleaseButtons &= fixedRoles;
+  for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
+    const uint16_t bit = 1u << value;
+    if ((fixedRoles & bit) != 0 || !isPressed(static_cast<Button>(value))) continue;
+    longPressFiredButtons |= bit;
+    // Only the physical roles: a role that follows the orientation or covers two
+    // buttons could match another button's release later.
+    if (value <= static_cast<uint8_t>(Button::Down)) suppressedReleaseButtons |= bit;
+  }
+}
+
+bool MappedInputManager::isHeldPageButtonSwapped() const {
+  // A long press can first be seen on the release, when the button is already up.
+  const auto active = [this](const Button button) {
+    return isPressed(button) || mapButton(button, &HalGPIO::wasReleased);
+  };
+  if (active(Button::Left) || active(Button::Right)) return isNavDirectionSwapped();
+  if (active(Button::Up) || active(Button::Down)) {
+    // With both side buttons on one role there is nothing to swap.
+    const auto layout = SETTINGS.sideButtonLayout;
+    return (layout == CrossPointSettings::PREV_NEXT || layout == CrossPointSettings::NEXT_PREV) &&
+           areSidePageButtonsSwapped();
+  }
+  return false;
+}
+
 void MappedInputManager::suppressNextRelease(const Button button) const {
   suppressedReleaseButtons |= 1u << static_cast<uint8_t>(button);
 }

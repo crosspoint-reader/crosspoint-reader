@@ -1163,9 +1163,14 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
-  prevTriggered = prevTriggered || touch.prev;
-  nextTriggered = nextTriggered || touch.next;
+  auto [prevTriggered, nextTriggered, noHold] = ReaderUtils::detectPageTurn(mappedInput);
+  const bool touchTurn = touch.prev || touch.next;
+  if (touchTurn) {
+    // A touch has its own direction and held time, whatever else happens in this frame.
+    prevTriggered = touch.prev;
+    nextTriggered = touch.next;
+    noHold = false;
+  }
   if (!prevTriggered && !nextTriggered) {
     // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
     if (!backgroundBuildTick()) {
@@ -1183,22 +1188,28 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool longPress = !fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+  const unsigned long heldMs = touchTurn ? touch.heldMs : mappedInput.getHeldTime();
+  const bool longPress = !noHold && heldMs >= ReaderUtils::SKIP_HOLD_MS;
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP) {
     const bool succeeded = skipPages(nextTriggered ? 1 : -1);
     notePageTurn(false, succeeded);
-    if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction(true);
+    if (succeeded && touchTurn) haptic_feedback::touchAction(true);
     requestUpdate();
     return;
   }
 
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE) {
+    // A button keeps its turning direction in every orientation, so holding it
+    // again goes on to the next one and does not undo the last rotation. A touch
+    // has no button role, so its own direction counts.
+    const bool stepBack = touchTurn ? touch.next : nextTriggered != mappedInput.isHeldPageButtonSwapped();
     const uint8_t newOrientation =
-        nextTriggered ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
-                      : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
+        stepBack ? (SETTINGS.orientation - 1 + SETTINGS.ORIENTATION_COUNT) % SETTINGS.ORIENTATION_COUNT
+                 : (SETTINGS.orientation + 1) % SETTINGS.ORIENTATION_COUNT;
     applyOrientation(newOrientation);
-    if (touch.prev || touch.next) haptic_feedback::touchAction(true);
+    // The held button can have a new role now; it must not rotate again.
+    mappedInput.consumeHeldButtons();
+    if (touchTurn) haptic_feedback::touchAction(true);
     requestUpdate();
     return;
   }
@@ -1207,7 +1218,7 @@ void EpubReaderActivity::loop() {
   // While a chapter loads, presses can adjust turns carried over from the previous chapter.
   if (sectionLoaded ? turnGuardActive : pendingManualTurn != 0) {
     pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
-    pendingManualTurnTouch = touch.prev || touch.next;
+    pendingManualTurnTouch = touchTurn;
     return;
   }
   if (!sectionLoaded) {
@@ -1217,7 +1228,7 @@ void EpubReaderActivity::loop() {
 
   const bool succeeded = pageTurn(!prevTriggered);
   notePageTurn(!prevTriggered, succeeded);
-  if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction();
+  if (succeeded && touchTurn) haptic_feedback::touchAction();
   requestUpdate();
 }
 
