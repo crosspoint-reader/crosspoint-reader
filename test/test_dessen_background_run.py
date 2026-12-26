@@ -1,0 +1,70 @@
+"""Background dessen runs: presses go to the screen behind, requests end, the reader repaints."""
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "src/activities"
+MANAGER = (ROOT / "ActivityManager.cpp").read_text(encoding="utf-8")
+APP = (ROOT / "plugins/DessenAppActivity.cpp").read_text(encoding="utf-8")
+SERVICES = (ROOT / "plugins/CrosspointServices.cpp").read_text(encoding="utf-8")
+READER = (ROOT / "reader/EpubReaderActivity.cpp").read_text(encoding="utf-8")
+BROWSER = (ROOT / "home/FileBrowserActivity.cpp").read_text(encoding="utf-8")
+
+
+def body(source, start, end):
+    return source.split(start, 1)[1].split(end, 1)[0]
+
+
+class BackgroundRunTests(unittest.TestCase):
+    def test_a_press_read_by_a_request_ends_the_run(self):
+        loop = body(APP, "void DessenAppActivity::loopInBackground() {", "\n}\n")
+        check = loop.index("endBackground(End::Interrupted);")
+        for take in ("services->takePresses()", "services->takeHome()", "services->takeBack()",
+                     "services->takeTouched()"):
+            self.assertLess(loop.index(take), check, take)
+        self.assertIn("leaveApp(home);", loop)
+
+    def test_a_press_during_the_last_request_is_not_dropped(self):
+        # Checked after the work and before any way out of the run: timeout, done or Waiting.
+        loop = body(APP, "void DessenAppActivity::loopInBackground() {", "\n}\n")
+        pending = loop.index("if (keys.pending() || services->inputPending()) return;")
+        self.assertLess(loop.index("services->serviceAsyncWork()"), pending)
+        self.assertLess(pending, loop.index("if (state == dessen::State::Waiting) {"))
+        self.assertLess(pending, loop.index("const bool late ="))
+
+    def test_requests_nobody_watches_have_a_deadline(self):
+        self.assertIn("services->setUnattended(start + limitMs + REQUEST_GRACE_MS, /*pressesStop=*/false);", APP)
+        self.assertIn("services->setUnattended(backgroundStart + LIMIT_MS + REQUEST_GRACE_MS, /*pressesStop=*/true);",
+                      APP)
+        stop = body(SERVICES, "bool CrosspointServices::requestStop(const bool backStops) {", "\n}\n")
+        self.assertRegex(stop, r"if \(unattended_ && static_cast<long>\(millis\(\) - deadline_\) >= 0\) \{")
+        # Both kinds of request ask it.
+        self.assertIn("[this] { return requestStop(false); });", SERVICES)
+        self.assertIn("return cancel = cancel || requestStop(true);", SERVICES)
+
+    def test_the_reader_s_own_run_is_not_retried_here(self):
+        note = body(MANAGER, "bool ActivityManager::noteBackgroundAppEnd(", "\n}\n")
+        own = note.index("stackActivities.back()->isReaderActivity()) return true;")
+        self.assertLess(note.index("std::exchange(runningApp, {})"), own)
+        self.assertLess(own, note.index("backgroundApp = ran;"))
+
+    def test_reader_reopen_keeps_exit_progress_and_repaints_after_a_popup(self):
+        reopen = body(READER, "pageOnPanel = true;  // until a popup", "requestUpdate();\n      });")
+        self.assertLess(reopen.index("loaded = loadBook();"), reopen.index("closedForApp = false;"))
+        self.assertLess(reopen.index("if (!loaded) {"), reopen.index("closedForApp = false;"))
+        self.assertIn("const bool covered = !pageOnPanel || (ended && ended->pageCovered);", reopen)
+        # Every popup that can go up while the book reopens or a chapter is rebuilt.
+        # (The one inside a full build's callback follows one that cleared it already.)
+        drawn = len(re.findall(r"\n\s*GUI\.drawPopup\(renderer, tr\(STR_INDEXING\)\);", READER))
+        cleared = re.findall(r"GUI\.drawPopup\(renderer, tr\(STR_INDEXING\)\);\n(?:.*\n){0,2}?\s*pageOnPanel = false;", READER)
+        self.assertEqual(len(cleared), drawn)
+
+    def test_file_browser_follows_the_restored_entry(self):
+        after = body(BROWSER, "void FileBrowserActivity::afterBackgroundApp() {", "\n}\n")
+        self.assertLess(after.index("nav.selected = static_cast<int>(findEntry(entry));"),
+                        after.index("nav.follow(listCount());"))
+
+
+if __name__ == "__main__":
+    unittest.main()
