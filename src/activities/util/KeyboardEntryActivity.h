@@ -82,6 +82,10 @@ class KeyboardEntryActivity : public Activity {
   bool rightLongHandled = false;
   size_t savedCursorPos = 0;
   size_t rightStartCursorPos = 0;
+  // Password fields show the code point just typed for PASSWORD_REVEAL_MS while
+  // the cursor stays right after it. revealEnd is its end offset; 0 = none.
+  size_t revealEnd = 0;
+  unsigned long revealStartMs = 0;
 
   // Tap/hold routing (threshold long-press, release swallow, slide re-arm)
   // lives in the SDK; loop() feeds it the level-triggered touch state.
@@ -108,6 +112,7 @@ class KeyboardEntryActivity : public Activity {
   void onCancel();
   bool cursorPositionFromPoint(int x, int y, size_t& position) const;
   std::string displayTextForCurrentState() const;
+  bool revealShown() const;
   // Advance of s[start, end) measured in place by temporarily null-terminating
   // at `end` — avoids a substr temporary per measurement.
   int measureRange(std::string& s, int start, int end) const;
@@ -142,6 +147,7 @@ class KeyboardEntryActivity : public Activity {
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
   static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
   static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 900;
+  static constexpr unsigned long PASSWORD_REVEAL_MS = 1500;
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;
