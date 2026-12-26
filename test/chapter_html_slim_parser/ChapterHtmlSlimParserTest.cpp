@@ -3000,9 +3000,9 @@ using RectFills = std::vector<GfxRenderer::RectFill>;
 
 // Guides of every line, drawn as if the lines were one page with the body at (0, 0).
 RectFills guidelinesOf(const GfxRenderer& renderer, const std::vector<std::unique_ptr<Page>>& pages, const int width) {
-  renderer.rectFills.clear();
+  renderer.lines.clear();
   for (const auto& page : pages) page->renderGuidelines(renderer, 0, 0, 0, width);
-  return renderer.rectFills;
+  return renderer.lines;
 }
 }  // namespace
 
@@ -3028,7 +3028,21 @@ TEST(ReadingGuidelines, SitAQuarterEmBelowTheBaselineWhateverTheLetters) {
 
   page.renderGuidelines(renderer, 0, 10, 100, 200);
   // Fixture font: ascender 12, em 16.
-  EXPECT_EQ(renderer.rectFills, (RectFills{{10, 136, 200, 1}, {10, 176, 200, 1}, {30, 196, 150, 1}}));
+  EXPECT_EQ(renderer.lines, (RectFills{{10, 136, 200, 1}, {10, 176, 200, 1}, {30, 196, 150, 1}}));
+}
+
+TEST(ReadingGuidelines, StopAtTheScreenEdge) {
+  GfxRenderer renderer;
+  Page page;
+  BlockStyle wide;
+  wide.marginRight = -50;
+  auto block = std::make_unique<TextBlock>(std::vector<std::string>{"aaa"}, std::vector<int16_t>(1),
+                                           std::vector<EpdFontFamily::Style>(1), std::vector<uint8_t>{},
+                                           std::vector<uint16_t>{}, wide);
+  page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, 0));
+  page.renderGuidelines(renderer, 0, 10, 0, renderer.getScreenWidth() - 20);
+  ASSERT_EQ(renderer.lines.size(), 1u);
+  EXPECT_EQ(renderer.lines[0].x + renderer.lines[0].width, renderer.getScreenWidth());
 }
 
 TEST(ReadingGuidelines, FollowTheBaselineOfRubyAndLargerWords) {

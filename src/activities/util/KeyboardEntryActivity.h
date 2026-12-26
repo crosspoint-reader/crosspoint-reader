@@ -62,7 +62,16 @@ class KeyboardEntryActivity : public Activity {
   // the headroom. Two generations of 16-byte entries: 256 bytes for the eight
   // extra slots, no heap.
   freeink::ui::InteractionBuffer<56> interactions;
-
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Tap flash on a wall clock (not FreeInkApp's frame countdown: a second
+  // fast tap would arm after the countdown cleared, so its key never paints;
+  // and a burst re-arms before the clear frame runs, leaving the previous
+  // key flashed). loop() arms it on key activation and clears it when the
+  // hold expires; every repaint in between paints the armed key in its
+  // flash style.
+  bool flashArmed = false;
+  unsigned long flashArmedAt = 0;
+#endif
   // GPIO selection over the current layout grid (row/col in layout terms;
   // the bottom action row is just the last row).
   int selRow = 0;
@@ -140,8 +149,12 @@ class KeyboardEntryActivity : public Activity {
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
-  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
-  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 900;
+  // Contact time; the router counts from the touch-down report, which arrives
+  // MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS into the contact.
+  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 440;
+  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 990;
+  // How long a tap's key flash stays armed (wall clock, not frames).
+  static constexpr uint16_t FLASH_HOLD_MS = 400;
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;

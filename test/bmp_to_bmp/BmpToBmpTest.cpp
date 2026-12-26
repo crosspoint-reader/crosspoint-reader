@@ -67,18 +67,20 @@ class BmpToBmpTest : public ::testing::Test {
   ScopedTempDir tempDir;
   const std::filesystem::path path = tempDir.path() / "input.bmp";
   HalFile file;
-  Output convert(const std::vector<uint8_t>& bmp, bool crop) {
+  Output convert(const std::vector<uint8_t>& bmp, bool crop, bool gray8 = false) {
     {
       std::ofstream out(path, std::ios::binary);
       out.write(reinterpret_cast<const char*>(bmp.data()), bmp.size());
     }
     EXPECT_TRUE(file.open(path.c_str(), "rb"));
     Output out;
-    EXPECT_TRUE(BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, false));
+    EXPECT_TRUE(gray8 ? BmpToBmpConverter::bmpFileToGray8BmpStream(file, out, crop)
+                      : BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, false));
     file.close();
     return out;
   }
-  // Display stub is 64x40, so portrait output is at most 40x64. Returns level of pixel (x, y).
+  // Display stub is 64x40, so portrait output is at most 40x64. Returns level of pixel (x, y);
+  // for an 8-bit output, its gray value.
   static int level(const Output& out, int x, int y) {
     const unsigned bits = out.bytes[28];
     const uint32_t width = le32(out.bytes, 18);
@@ -86,6 +88,7 @@ class BmpToBmpTest : public ::testing::Test {
     if (rawHeight > 0) y = rawHeight - 1 - y;
     const size_t row = le32(out.bytes, 10) + y * ((width * bits + 31) / 32 * 4);
     const uint8_t byte = out.bytes[row + x * bits / 8];
+    if (bits == 8) return byte;
     return bits == 1 ? (byte >> (7 - x % 8)) & 1 : (byte >> (6 - (x % 4) * 2)) & 3;
   }
 };
@@ -239,6 +242,82 @@ TEST_F(BmpToBmpTest, NonNativeFourBitStillDithersWithLegacyThresholds) {
   std::fill(bmp.begin() + offset, bmp.end(), 0x55);  // every pixel = palette index 5 (lum 85)
   const Output out = convert(bmp, false);
   EXPECT_EQ(level(out, 0, 0), 2);
+}
+
+// 24bpp BMP with a left-to-right gray ramp: pixel x has gray value gradientGray(x, width).
+int gradientGray(int x, int width) { return x * 255 / (width - 1); }
+
+std::vector<uint8_t> gradientBmp(int width, int height, bool topDown) {
+  const int rowBytes = (width * 24 + 31) / 32 * 4;
+  std::vector<uint8_t> b = {'B', 'M'};
+  put32(b, 54 + rowBytes * height);
+  put32(b, 0);
+  put32(b, 54);
+  put32(b, 40);
+  put32(b, width);
+  put32(b, topDown ? static_cast<uint32_t>(-height) : height);
+  b.insert(b.end(), {1, 0, 24, 0});
+  for (int i = 0; i < 6; ++i) put32(b, 0);
+  for (int y = 0; y < height; ++y) {
+    std::vector<uint8_t> row(rowBytes, 0);
+    for (int x = 0; x < width; ++x) std::fill_n(row.begin() + x * 3, 3, static_cast<uint8_t>(gradientGray(x, width)));
+    b.insert(b.end(), row.begin(), row.end());
+  }
+  return b;
+}
+
+TEST_F(BmpToBmpTest, Gray8KeepsEveryGrayValue) {
+  for (const bool topDown : {false, true}) {
+    // 40x64 is the portrait display stub size, so no pixel is scaled.
+    const Output out = convert(gradientBmp(40, 64, topDown), false, true);
+    EXPECT_EQ(out.bytes[28], 8);
+    EXPECT_EQ(le32(out.bytes, 46), 256u);
+    EXPECT_EQ(le32(out.bytes, 54 + 128 * 4), 0x808080u);  // palette entry i is gray i
+    EXPECT_EQ(out.bytes.size(), le32(out.bytes, 2));
+    EXPECT_EQ(le32(out.bytes, 18), 40u);
+    EXPECT_EQ(le32(out.bytes, 22), topDown ? static_cast<uint32_t>(-64) : 64u);
+    for (int x = 0; x < 40; ++x) EXPECT_EQ(level(out, x, 31), gradientGray(x, 40)) << "x=" << x;
+  }
+}
+
+TEST_F(BmpToBmpTest, Gray8IsScaledLikeTheTwoBitImage) {
+  const auto bmp = splitBmp(160, 128, false, false);
+  const Output twoBit = convert(bmp, false);
+  const Output gray = convert(bmp, false, true);
+  EXPECT_EQ(le32(gray.bytes, 18), le32(twoBit.bytes, 18));
+  EXPECT_EQ(le32(gray.bytes, 22), le32(twoBit.bytes, 22));
+  EXPECT_EQ(level(gray, 5, 1), 0);
+  EXPECT_EQ(level(gray, 5, 30), 255);
+}
+
+TEST_F(BmpToBmpTest, Gray8TurnsAOneBitSourceIntoEightBits) {
+  const Output out = convert(splitBmp(20, 32, false, true), true, true);
+  EXPECT_EQ(out.bytes[28], 8);
+  EXPECT_EQ(level(out, 3, 2), 0);
+  EXPECT_EQ(level(out, 3, 61), 255);
+}
+
+// The sleep screen cache on gray panels: the 16-level draw reads the gray rows of this bitmap.
+TEST_F(BmpToBmpTest, Gray8OutputReadsBackAsGrayRows) {
+  const Output out = convert(gradientBmp(40, 64, false), false, true);
+  const std::filesystem::path cachePath = tempDir.path() / "cache.bmp";
+  {
+    std::ofstream cache(cachePath, std::ios::binary);
+    cache.write(reinterpret_cast<const char*>(out.bytes.data()), out.bytes.size());
+  }
+  HalFile cache;
+  ASSERT_TRUE(cache.open(cachePath.c_str(), "rb"));
+  Bitmap bitmap(cache);
+  ASSERT_EQ(bitmap.parseHeaders(), BmpReaderError::Ok);
+  EXPECT_EQ(bitmap.getBpp(), 8);
+  EXPECT_EQ(bitmap.getWidth(), 40);
+  EXPECT_EQ(bitmap.getHeight(), 64);
+  EXPECT_EQ(bitmap.dataEnd(), out.bytes.size());
+  std::vector<uint8_t> gray(bitmap.getWidth());
+  std::vector<uint8_t> raw(bitmap.getRowBytes());
+  ASSERT_EQ(bitmap.readRowGray(10, gray.data(), raw.data()), BmpReaderError::Ok);
+  for (int x = 0; x < 40; ++x) EXPECT_EQ(gray[x], gradientGray(x, 40)) << "x=" << x;
+  cache.close();
 }
 
 TEST_F(BmpToBmpTest, ScaledNativeFourBitStillScalesToTargetSize) {

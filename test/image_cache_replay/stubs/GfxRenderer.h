@@ -7,6 +7,10 @@
 // Only target metadata is simulated; production DirectPixelWriter performs writes.
 class GfxRenderer {
  public:
+  void physicalRect(int&, int&, int&, int&) const {}
+  struct PhysicalScope {
+    explicit PhysicalScope(const GfxRenderer&) {}
+  };
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
   enum Orientation { Portrait, LandscapeClockwise, PortraitInverted, LandscapeCounterClockwise };
   uint8_t* target = nullptr;
