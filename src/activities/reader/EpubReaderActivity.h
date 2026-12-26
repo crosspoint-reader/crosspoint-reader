@@ -268,10 +268,17 @@ class EpubReaderActivity final : public ReaderActivity {
 #if CROSSPOINT_DESSEN_APPS
   bool savePlaceForApp();  // under RenderLock
   // Closes the book for a plugin app that syncs it, and opens it again after.
-  bool runSyncApp(std::string app);
+  bool runSyncApp(const std::string& app);
   // Runs a plugin app while the page stays on the panel: the book is closed for its memory, and
   // open again before the next key is acted on.
-  bool runBehindPage(pluginevents::BackgroundLaunch launch, bool opening);
+  // Its event is queued once the run is sure to start, so a run that cannot start leaves none behind.
+  struct BehindPageEvent {
+    bool opening = false;                  // "reader.opening", else "reader.progress"
+    pluginevents::BackgroundLaunch retry;  // the same event again; app "" = a new one
+    int percent = 0;
+    int endPercent = 0;
+  };
+  bool runBehindPage(const std::string& app, BehindPageEvent event);
   void closeBookForApp();  // under RenderLock
   // Runs the "reader.opening" app once the first page is up, and the "reader.progress" one once
   // the book was read on far enough.

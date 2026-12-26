@@ -1553,8 +1553,8 @@ bool EpubReaderActivity::savePlaceForApp() {
                       section ? section->estimatedTotalPages() : cachedChapterTotalPageCount);
 }
 
-bool EpubReaderActivity::runSyncApp(std::string app) {
-  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(app), false, epub->getPath());
+bool EpubReaderActivity::runSyncApp(const std::string& app) {
+  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, app, false, epub->getPath());
   if (!activity) {
     LOG_ERR("ERS", "OOM: sync app");
     return false;
@@ -1567,6 +1567,12 @@ bool EpubReaderActivity::runSyncApp(std::string app) {
       pendingSyncSaveError = true;
       requestUpdate();
       return true;
+    }
+    // Queued only now the app is sure to run: Sync Progress picked again would
+    // otherwise leave a second request behind.
+    if (pluginevents::appForSync(bookPath.c_str()) != app) {
+      LOG_ERR("ERS", "Sync app not run: its event was not queued");
+      return false;
     }
     leavingForApp = true;
   }
@@ -1587,19 +1593,38 @@ void EpubReaderActivity::closeBookForApp() {
   epub.reset();
 }
 
-bool EpubReaderActivity::runBehindPage(pluginevents::BackgroundLaunch launch, const bool opening) {
-  auto activity = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, launch.app, false, std::string(),
-                                                       /*background=*/true);
+bool EpubReaderActivity::runBehindPage(const std::string& app, BehindPageEvent event) {
+  auto activity =
+      makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, app, false, std::string(), /*background=*/true);
   if (!activity) {
     LOG_ERR("ERS", "OOM: background sync app");
     return false;
   }
+  const bool opening = event.opening;
+  pluginevents::BackgroundLaunch launch;
   int spine = 0;
   int page = 0;
   {
     RenderLock lock;
     if (!section || !savePlaceForApp()) {
       LOG_ERR("ERS", "Background sync not run: the place could not be saved");
+      return false;
+    }
+    // The event goes in the app's queue only now the run is sure to start.
+    if (!event.retry.app.empty()) {
+      // The same event again, with its id, for an app that may have read it once.
+      if (event.retry.requeue()) launch = std::move(event.retry);
+    } else if (opening) {
+      launch = pluginevents::appForOpening(bookPath.c_str());
+    } else {
+      char at[8];
+      char end[8];
+      snprintf(at, sizeof(at), "%d", event.percent);
+      snprintf(end, sizeof(end), "%d", event.endPercent);
+      launch = pluginevents::appForProgress(bookPath.c_str(), at, end);
+    }
+    if (launch.app != app) {
+      LOG_ERR("ERS", "Background sync not run: its event was not queued");
       return false;
     }
     spine = currentSpineIndex;
@@ -1688,22 +1713,22 @@ bool EpubReaderActivity::syncWhileReading() {
   openingPending = false;
   behindPageRetry = false;
   if (!DessenAppActivity::backgroundRunAllowed()) return false;
-  pluginevents::BackgroundLaunch launch;
+  BehindPageEvent event;
+  event.opening = opening;
+  event.percent = percent;
+  event.endPercent = endPercent;
+  std::string app;
   if (retry) {
-    // The same event again, with its id, for an app that may have read it once.
-    launch = std::move(behindPageRetryLaunch);
-    if (!launch.granted() || !launch.requeue()) return false;
-  } else if (opening) {
-    launch = pluginevents::appForOpening(bookPath.c_str());
+    event.retry = std::move(behindPageRetryLaunch);
+    if (!event.retry.granted()) return false;
+    app = event.retry.app;
   } else {
-    char at[8];
-    char end[8];
-    snprintf(at, sizeof(at), "%d", percent);
-    snprintf(end, sizeof(end), "%d", endPercent);
-    flushReaderSession();  // the app sends the reading time up to here
-    launch = pluginevents::appForProgress(bookPath.c_str(), at, end);
+    app = pluginevents::callerApp(opening ? pluginevents::Event::ReaderOpening : pluginevents::Event::ReaderProgress,
+                                  bookPath.c_str());
+    if (app.empty()) return false;
+    if (!opening) flushReaderSession();  // the app sends the reading time up to here
   }
-  return !launch.app.empty() && runBehindPage(std::move(launch), opening);
+  return runBehindPage(app, std::move(event));
 }
 #endif
 
@@ -1713,8 +1738,8 @@ bool EpubReaderActivity::launchKOReaderSync() {
 #if CROSSPOINT_DESSEN_APPS
   // A plugin app that syncs this book goes before the KOReader server.
   if (SETTINGS.pluginsEnabled) {
-    std::string app = pluginevents::appForSync(bookPath.c_str());
-    if (!app.empty()) return runSyncApp(std::move(app));
+    const std::string app = pluginevents::callerApp(pluginevents::Event::ReaderSync, bookPath.c_str());
+    if (!app.empty()) return runSyncApp(app);
   }
 #endif
 

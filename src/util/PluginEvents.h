@@ -164,6 +164,11 @@ BackgroundLaunch takeBackgroundLaunch();
 // sleep path takes it once the sleep screen is up and runs it without a screen.
 std::string takeSleepApp();
 
+// The app appForOpening(), appForSync() or appForProgress() would hand back for
+// this book now (`e` is their event), without queueing anything: the caller
+// checks that the run can start, then emits. "" = none (any other event too).
+std::string callerApp(Event e, const char* book);
+
 // Emits "reader.opening" once a book's first page is up. Returns the app to run
 // behind it with its event, for a retry (an empty app: none). It never arms
 // takePendingLaunch().

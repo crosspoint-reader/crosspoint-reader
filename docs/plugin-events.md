@@ -236,7 +236,9 @@ take nothing but a dessen app, in EPUB books:
 For either, the reader saves the place, closes the book to make room, runs the
 app, and opens the book again at the place then on the card, so the app can
 move it. `reader.exit` does not fire, and neither does `reader.opening` when the
-book comes back.
+book comes back. The event goes in the app's queue only once the app is sure to
+run: when it cannot start (short of memory, or the place could not be saved),
+nothing is queued, for these and for `reader.opening`.
 
 **`reader.sync`** takes over **Sync Progress** in the reader menu (and a button
 set to it) for the books it matches; any other book goes to the KOReader server

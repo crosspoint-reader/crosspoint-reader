@@ -446,6 +446,21 @@ BackgroundLaunch appFor(const Event e, const Var* vars, const size_t varCount) {
 }
 }  // namespace
 
+std::string callerApp(const Event e, const char* book) {
+  if (!callerRunsApp(e)) return {};
+  const uint16_t bit = eventBit(e);
+  pluginhttp::Headers meta;
+  bool metaLoaded = false;
+  // emit()'s choice: the first launch handler for the book whose binary is there.
+  for (const auto& sub : subscribers) {
+    if (sub.name[0] == '\0' || !(sub.mask & bit) || !(sub.launchMask & bit)) continue;
+    if (!bookHasMeta(book, sub.metaKeyHash[static_cast<size_t>(e)], meta, metaLoaded)) continue;
+    std::string target = launchTarget(sub);
+    if (Storage.exists(target.c_str())) return target;
+  }
+  return {};
+}
+
 BackgroundLaunch appForOpening(const char* book) {
   const Var vars[] = {{"book", book}};
   return appFor(Event::ReaderOpening, vars, 1);
