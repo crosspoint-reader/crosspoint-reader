@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "../../lib/hal/UpperButtonInput.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -153,4 +154,27 @@ TEST(HomeButtonInput, PowerDurationAndConsumedGesturesHaveOneMeaning) {
   EXPECT_FALSE(afterRestart.shouldSleep());
   EXPECT_TRUE(afterRestart.wasReleaseConsumed());
   EXPECT_FALSE(afterRestart.wasShortReleased());
+}
+
+TEST(HomeButtonInput, UpperButtonOnlyDispatchesOneAction) {
+  using A = UpperButtonInput::Action;
+  UpperButtonInput key;
+  key.update(0, false, true, false);
+  key.update(1000, false, false, true);
+  EXPECT_EQ(key.action, A::None);
+  key.update(1100, true, true, false);
+  EXPECT_EQ(key.action, A::None);
+  key.update(1899, false, false, true);
+  EXPECT_EQ(key.action, A::Tap);
+  key.update(2000, true, true, false);
+  key.update(2800, false, true, false);
+  EXPECT_EQ(key.action, A::Sleep);
+  key.update(2850, false, true, false);
+  key.update(2900, false, false, true);
+  EXPECT_TRUE(key.takeSleepRequest());
+  EXPECT_FALSE(key.takeSleepRequest());
+  EXPECT_EQ(key.action, A::None);
+  key.update(3000, true, true, false);
+  key.update(3900, false, false, true);
+  EXPECT_EQ(key.action, A::Sleep);
 }

@@ -34,6 +34,9 @@ class HalPowerManager {
   static constexpr unsigned long IDLE_POWER_SAVING_MS = 3000;  // ms
   static constexpr unsigned long BATTERY_POLL_MS = 1500;       // ms
 
+#if FREEINK_DEVICE_EEGO_A4
+  static void preloadPowerLatch();
+#endif
   void begin();
 
   // Control CPU frequency for power saving

@@ -751,6 +751,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 }
 
 void setup() {
+#if FREEINK_DEVICE_EEGO_A4
+  HalPowerManager::preloadPowerLatch();
+#endif
   BoardConfig::holdPowerRails();
 
 #ifdef ENABLE_SERIAL_LOG
@@ -804,13 +807,25 @@ void setup() {
   const bool wakeHoldVerified =
       wakeupReason != HalGPIO::WakeupReason::PowerButton || gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
 
+#if FREEINK_DEVICE_EEGO_A4
+  // A short upper tap never wakes, even if Power is configured for click-to-wake.
+  if (gpio.wokeFromUpperButton() && !wakeHoldVerified) {
+    // EXT0 was armed by the enabled shortcut. Re-arm it before SD settings load.
+    gpio.setUpperShortcut(true);
+    powerManager.startDeepSleep(gpio);
+  }
+#endif
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
   // The Picco has no second app slot to flash into (partitions_picco.csv).
-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
+  const bool recoveryFirmwareMode =
+#if FREEINK_DEVICE_EEGO_A4
+      !gpio.wokeFromUpperButton() &&
+#endif
+      wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() && !BoardConfig::isPicco() &&
+      mappedInputManager.isPressed(recoveryButton);
 
   halTiltSensor.begin();
   halClock.begin();
@@ -849,6 +864,9 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+#if FREEINK_DEVICE_EEGO_A4
+  gpio.setUpperShortcut(SETTINGS.upperButtonPower);
+#endif
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -1084,6 +1102,9 @@ void loop() {
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
 
+#if FREEINK_DEVICE_EEGO_A4
+  gpio.setUpperShortcut(SETTINGS.upperButtonPower);
+#endif
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
   mappedInputManager.update();
 
@@ -1103,6 +1124,9 @@ void loop() {
   bool remoteActed = bleturner::tick(scene);
 
   if (activityManager.requiresExclusiveStorageLoop()) {
+#if FREEINK_DEVICE_EEGO_A4
+    gpio.takeUpperSleepRequest();
+#endif
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
     // sleep, shortcuts, or normal navigation while its filesystem is detached.
     activityManager.loop();
@@ -1292,6 +1316,12 @@ void loop() {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (millis() >= allowSleepAt && gpio.takeUpperSleepRequest()) {
+    enterDeepSleep();
+    return;
+  }
+#endif
   static bool screenshotButtonsReleased = true;
   static bool screenshotComboActive = false;
   if (gpio.isPressed(HalGPIO::BTN_POWER) && gpio.isPressed(HalGPIO::BTN_DOWN)) {

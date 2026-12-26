@@ -2,6 +2,9 @@
 
 #include <Arduino.h>
 #include <InputManager.h>
+#if FREEINK_DEVICE_EEGO_A4
+#include "UpperButtonInput.h"
+#endif
 
 // Display SPI pins (custom pins for XteinkX4, not hardware SPI defaults)
 #define EPD_SCLK 8   // SPI Clock
@@ -43,6 +46,10 @@ class HalGPIO {
   InputManager inputMgr;
 #endif
 
+#if FREEINK_DEVICE_EEGO_A4
+  UpperButtonInput upperButton;
+  bool upperShortcutEnabled = false;
+#endif
   bool lastUsbConnected = false;
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
@@ -83,6 +90,15 @@ class HalGPIO {
 
   // Button input methods
   void update();
+#if FREEINK_DEVICE_EEGO_A4
+  bool wokeFromUpperButton() const;
+  void setUpperShortcut(bool enabled) {
+    if (upperShortcutEnabled != enabled) upperButton = {};
+    upperShortcutEnabled = enabled;
+  }
+  bool upperShortcutActive() const { return upperShortcutEnabled; }
+  bool takeUpperSleepRequest() { return upperButton.takeSleepRequest(); }
+#endif
   bool isPressed(uint8_t buttonIndex) const;
   bool isPowerButtonPhysicallyPressed() const {
 #if CROSSPOINT_EMULATED == 0
