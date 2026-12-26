@@ -2961,8 +2961,8 @@ TEST(TextDecorationPosition, StrikeUsesGlyphBodyAndFollowsScriptScaling) {
       renderer.drawnLineCount = 0;
       line->render(renderer, 0, 0, top);
       ASSERT_EQ(renderer.drawnLineCount, 1);
-      // Fixture baseline is top + 12; glyph body is 10 pixels, halved for scripts.
-      const int expected = script == EpdFontFamily::SUP ? 26 : script == EpdFontFamily::SUB ? 33 : 27;
+      // Fixture baseline is top + 12; script glyph bodies use the smaller font scale.
+      const int expected = script == EpdFontFamily::SUP ? 24 : script == EpdFontFamily::SUB ? 31 : 27;
       EXPECT_EQ(renderer.lastLineY, expected);
     });
   }
