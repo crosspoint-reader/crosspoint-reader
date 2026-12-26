@@ -5,20 +5,24 @@
 
 class GfxRenderer;
 
-// Shared FreeInkUI screen builders for the network catalog activities (the
-// OPDS book browser and the SD-plugin catalogs). Both are UiAppHost state
-// machines whose states share the same themed chrome: a header band over the
-// button hints, centered status/message blocks, a download-progress screen,
-// and centered status messages.
+// Shared FreeInkUI screen builders for UiAppHost screens. The header is used by
+// the network catalogs (the OPDS book browser and the SD-plugin catalogs), the
+// library and the details screen; the centered message blocks and the
+// download-progress screen are for the catalogs.
 
-freeink::ui::Insets catalogContentMargin();
+// An icon button at the right edge of the header; not drawn without an action.
+struct CatalogHeaderButton {
+  freeink::ui::BitmapRef icon{};
+  freeink::ui::ActionId action = freeink::ui::NO_ACTION;
+};
 
 // Draw the unified themed header (status band, title, rule, and a back button
-// on touch boards) and reserve the button-hint band below the content. A
-// trailing icon (e.g. search) becomes a header button.
+// on touch boards) and reserve the button-hint band below the content.
+// `adjacent` sits to the left of `trailing` and needs it. The back button acts
+// as Button::Back unless backAction names an action the screen handles itself.
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
-                         const freeink::ui::BitmapRef& trailingIcon = {},
-                         freeink::ui::ActionId trailingAction = freeink::ui::NO_ACTION);
+                         const CatalogHeaderButton& trailing = {}, const CatalogHeaderButton& adjacent = {},
+                         freeink::ui::ActionId backAction = freeink::ui::NO_ACTION);
 
 // One line of a centered message block; bold marks a heading line.
 struct CatalogLine {

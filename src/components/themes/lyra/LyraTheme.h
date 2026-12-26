@@ -18,7 +18,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .previewHeightPercent = 30,
                                  .contentSidePadding = 20,
                                  .listRowHeight = 40,
-                                 .listWithSubtitleRowHeight = 60,
                                  .listRowGap = 0,
                                  .listRowRadius = 6,
                                  .listInset = 20,
@@ -30,8 +29,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 3,
                                  .headerTitleAlign = 0,  // left
-                                 .headerBatterySide = 0,
-                                 .headerClockCentered = false,
                                  .menuRowHeight = 64,
                                  .menuSpacing = 8,
                                  .tabSpacing = 8,
@@ -55,7 +52,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = -7,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.165f,
                                  .popupMarginX = 16,
                                  .popupMarginY = 12,
@@ -85,7 +81,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
 class LyraTheme : public BaseTheme {
  public:
   // Component drawing methods
-  void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const override;
   void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                      const char* rightLabel = nullptr) const override;
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,

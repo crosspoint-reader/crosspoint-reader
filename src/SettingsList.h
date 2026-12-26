@@ -22,6 +22,7 @@
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -279,13 +280,6 @@ inline SettingInfo buildDoublePowerButtonSetting() {
       "doublePwrBtn", StrId::STR_CAT_CONTROLS);
 }
 
-inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                     StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
-  return {VALUES, VALUES + count};
-}
-
 using SettingVisitor = void (*)(void* context, SettingInfo& info);
 
 // Visits synchronously in list order. Borrowed references are valid only during
@@ -318,6 +312,9 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
       return !Frontlight.present();
     case StrId::STR_WARMTH:
       return !Frontlight.present() || !Frontlight.hasColorTemperature();
+    // Persisted on every button board, but only the X3/X4 renderer uses it.
+    case StrId::STR_SUNLIGHT_FADING_FIX:
+      return !CrossPointSettings::fadingFixSupported();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
 #if FREEINK_CAP_TOUCH
@@ -345,8 +342,30 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   }
 }
 
-// Replaces the font family and size entries with options built from the fonts
-// present; other entries are left unchanged.
+// Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
+inline std::vector<std::string> paragraphIndentOptionLabels() {
+  std::vector<std::string> options;
+  options.reserve(7);
+  options.push_back(I18N.get(StrId::STR_BOOK_S_STYLE));
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
+    options.push_back(std::to_string(spaces));
+  }
+  return options;
+}
+
+inline SettingInfo buildParagraphIndentSetting() {
+  SettingInfo s;
+  s.nameId = StrId::STR_PARAGRAPH_INDENTATION;
+  s.type = SettingType::ENUM;
+  s.enumStringValues = paragraphIndentOptionLabels();
+  s.key = "paragraphIndentSpaces";
+  s.category = StrId::STR_CAT_READER;
+  s.inTextSettings = true;
+  s.valueGetter = []() -> uint8_t { return paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces); };
+  s.valueSetter = [](uint8_t idx) { SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx); };
+  return s;
+}
+
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
   if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
     s = buildFontFamilySetting(registry);
@@ -354,6 +373,8 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
     // Unconditional: even with no SD fonts installed the sizes come from the
     // built-in family rather than a fixed Small/Medium/Large/XL enum.
     s = buildFontSizeSetting(registry);
+  } else if (s.nameId == StrId::STR_PARAGRAPH_INDENTATION) {
+    s = buildParagraphIndentSetting();
   }
 }
 

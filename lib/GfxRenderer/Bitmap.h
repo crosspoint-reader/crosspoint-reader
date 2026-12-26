@@ -3,41 +3,10 @@
 #include <HalStorage.h>
 
 #include <cstdint>
+#include <string>
 
 #include "BitmapHelpers.h"
 #include "RowWindow.h"
-
-#pragma pack(push, 1)
-struct BmpHeader {
-  struct {
-    uint16_t bfType;
-    uint32_t bfSize;
-    uint16_t bfReserved1;
-    uint16_t bfReserved2;
-    uint32_t bfOffBits;
-  } fileHeader;
-  struct {
-    uint32_t biSize;
-    int32_t biWidth;
-    int32_t biHeight;
-    uint16_t biPlanes;
-    uint16_t biBitCount;
-    uint32_t biCompression;
-    uint32_t biSizeImage;
-    int32_t biXPelsPerMeter;
-    int32_t biYPelsPerMeter;
-    uint32_t biClrUsed;
-    uint32_t biClrImportant;
-  } infoHeader;
-  struct RgbQuad {
-    uint8_t rgbBlue;
-    uint8_t rgbGreen;
-    uint8_t rgbRed;
-    uint8_t rgbReserved;
-  };
-  RgbQuad colors[2];
-};
-#pragma pack(pop)
 
 enum class BmpReaderError : uint8_t {
   Ok = 0,
@@ -66,8 +35,10 @@ class Bitmap {
  public:
   static const char* errorToString(BmpReaderError err);
 
-  explicit Bitmap(HalFile& file, bool dithering = false, bool originalThresholds = false)
-      : file(file), dithering(dithering), originalThresholds(originalThresholds) {}
+  // baseOffset: where the bitmap starts in the file (a second bitmap stored
+  // after the first one's pixel data starts at that one's dataEnd()).
+  explicit Bitmap(HalFile& file, bool dithering = false, bool originalThresholds = false, uint32_t baseOffset = 0)
+      : file(file), dithering(dithering), originalThresholds(originalThresholds), baseOffset(baseOffset) {}
   ~Bitmap();
   BmpReaderError parseHeaders();
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
@@ -81,6 +52,13 @@ class Bitmap {
   int getRowBytes() const { return rowBytes; }
   bool is1Bit() const { return bpp == 1; }
   uint16_t getBpp() const { return bpp; }
+  HalFile& source() const { return file; }
+  // File offset just past the pixel data.
+  uint32_t dataEnd() const { return bfOffBits + static_cast<uint32_t>(rowBytes) * static_cast<uint32_t>(height); }
+  // True when the bitmap at `path` is damaged, or when it is a 1- or 2-bit one
+  // with no complete 8-bit gray copy of the same size after its pixel data and
+  // no "<path>.nogray" marker beside it.
+  static bool lacksGrayCopy(const std::string& path);
   bool hasNativePalette() const { return nativePalette; }
 
  private:
@@ -90,6 +68,7 @@ class Bitmap {
   HalFile& file;
   bool dithering = false;
   bool originalThresholds = false;
+  uint32_t baseOffset = 0;
   int width = 0;
   int height = 0;
   bool topDown = false;

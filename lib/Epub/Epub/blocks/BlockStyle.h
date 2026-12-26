@@ -44,8 +44,8 @@ struct BlockStyle {
   // Forced page breaks from CSS. Layout-time only; never inherited by children.
   bool pageBreakBefore = false;
   bool pageBreakAfter = false;
-  // Headings: keep the block's last lines on the page with whatever follows. Layout-time only.
-  bool keepWithNext = false;
+  // Text of an HTML h1-h6: its last lines stay on the page with whatever follows, and it gets no reading guidelines.
+  bool isHeading = false;
 
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
@@ -94,6 +94,7 @@ struct BlockStyle {
       result.marginRight = static_cast<int16_t>(child.marginRight + marginRight);
       result.paddingLeft = static_cast<int16_t>(child.paddingLeft + paddingLeft);
       result.paddingRight = static_cast<int16_t>(child.paddingRight + paddingRight);
+      result.isHeading = child.isHeading || isHeading;
       if (!child.textIndentDefined && textIndentDefined) {
         result.textIndent = textIndent;
         result.textIndentDefined = true;
