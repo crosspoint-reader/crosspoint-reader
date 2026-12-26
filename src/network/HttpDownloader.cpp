@@ -103,6 +103,8 @@ bool HttpDownloader::lastAnswerRedirected() { return g_lastRedirected; }
 
 const std::string& HttpDownloader::lastContentDisposition() { return g_lastContentDisposition; }
 
+void HttpDownloader::releaseLastContentDisposition() { std::string().swap(g_lastContentDisposition); }
+
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username,
                               const std::string& password, const std::vector<Header>& headers) {
   LOG_DBG("HTTP", "Fetching: %s", url.c_str());
