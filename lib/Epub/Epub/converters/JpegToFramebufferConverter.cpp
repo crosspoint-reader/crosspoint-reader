@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 
@@ -200,6 +201,9 @@ constexpr int FP_SHIFT = 16;
 constexpr int32_t FP_ONE = 1 << FP_SHIFT;
 constexpr int32_t FP_MASK = FP_ONE - 1;
 
+// One multiply gives the same rounded result as the weighted sum of two 8-bit samples.
+inline int interpolate(int a, int b, int fraction) { return a + (((b - a) * fraction) >> FP_SHIFT); }
+
 int jpegDrawCallback(JPEGDRAW* pDraw) {
   JpegContext* ctx = reinterpret_cast<JpegContext*>(pDraw->pUser);
   if (!ctx || !ctx->config || !ctx->renderer) return 0;
@@ -280,19 +284,17 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       const int outY = cfgY + dstY;
       pw.beginRow(outY);
       if (caching) cw.beginRow(outY, cacheOriginY);
-#if CROSSPOINT_ACCELERATED_IMAGES
-      uint8_t* grayRow = batch.beginRow(outY);
-#endif
       const uint8_t* row = &pixels[(dstY - blockY) * stride];
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (auto* grayRow = batch.beginRow(outY)) {
+        memcpy(grayRow, row + (dstXStart - blockX), dstXEnd - dstXStart);
+        batch.endRow(outY);
+        continue;
+      }
+#endif
       for (int dstX = dstXStart; dstX < dstXEnd; dstX++) {
         const int outX = cfgX + dstX;
         uint8_t gray = row[dstX - blockX];
-#if CROSSPOINT_ACCELERATED_IMAGES
-        if (grayRow) {
-          grayRow[dstX - dstXStart] = gray;
-          continue;
-        }
-#endif
         uint8_t dithered;
         if (useDithering) {
           dithered = applyBayerDither4Level(gray, outX, outY);
@@ -303,9 +305,6 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         pw.writePixel(outX, dithered);
         if (caching) cw.writePixel(outX, dithered);
       }
-#if CROSSPOINT_ACCELERATED_IMAGES
-      batch.endRow(outY);
-#endif
     }
     return 1;
   }
@@ -331,7 +330,6 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 #endif
       const int32_t srcFyFP = dstY * invScaleFPY;
       const int32_t fy = srcFyFP & FP_MASK;
-      const int32_t fyInv = FP_ONE - fy;
       int ly0 = (srcFyFP >> FP_SHIFT) - blockY;
       int ly1 = ly0 + 1;
       if (ly0 < 0) ly0 = 0;
@@ -340,14 +338,14 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
       if (ly1 >= blockH) ly1 = blockH - 1;
 
       const uint8_t* row0 = &pixels[ly0 * stride];
-      const uint8_t* row1 = &pixels[ly1 * stride];
+      // Skip vertical interpolation when both rows coincide or the second has zero weight.
+      const uint8_t* row1 = ly0 == ly1 || fy == 0 ? nullptr : &pixels[ly1 * stride];
 
       // Left edge (with X boundary clamping)
       for (int dstX = dstXStart; dstX < safeXStart; dstX++) {
         const int outX = cfgX + dstX;
         const int32_t srcFxFP = dstX * invScaleFPX;
         const int32_t fx = srcFxFP & FP_MASK;
-        const int32_t fxInv = FP_ONE - fx;
         int lx0 = (srcFxFP >> FP_SHIFT) - blockX;
         int lx1 = lx0 + 1;
         if (lx0 < 0) lx0 = 0;
@@ -355,9 +353,8 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         if (lx0 >= validW) lx0 = validW - 1;
         if (lx1 >= validW) lx1 = validW - 1;
 
-        int top = ((int)row0[lx0] * fxInv + (int)row0[lx1] * fx) >> FP_SHIFT;
-        int bot = ((int)row1[lx0] * fxInv + (int)row1[lx1] * fx) >> FP_SHIFT;
-        uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
+        const int top = interpolate(row0[lx0], row0[lx1], fx);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
@@ -381,12 +378,10 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         const int outX = cfgX + dstX;
         const int32_t srcFxFP = dstX * invScaleFPX;
         const int32_t fx = srcFxFP & FP_MASK;
-        const int32_t fxInv = FP_ONE - fx;
         const int lx0 = (srcFxFP >> FP_SHIFT) - blockX;
 
-        int top = ((int)row0[lx0] * fxInv + (int)row0[lx0 + 1] * fx) >> FP_SHIFT;
-        int bot = ((int)row1[lx0] * fxInv + (int)row1[lx0 + 1] * fx) >> FP_SHIFT;
-        uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
+        const int top = interpolate(row0[lx0], row0[lx0 + 1], fx);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx0 + 1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
@@ -410,15 +405,13 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
         const int outX = cfgX + dstX;
         const int32_t srcFxFP = dstX * invScaleFPX;
         const int32_t fx = srcFxFP & FP_MASK;
-        const int32_t fxInv = FP_ONE - fx;
         int lx0 = (srcFxFP >> FP_SHIFT) - blockX;
         int lx1 = lx0 + 1;
         if (lx0 >= validW) lx0 = validW - 1;
         if (lx1 >= validW) lx1 = validW - 1;
 
-        int top = ((int)row0[lx0] * fxInv + (int)row0[lx1] * fx) >> FP_SHIFT;
-        int bot = ((int)row1[lx0] * fxInv + (int)row1[lx1] * fx) >> FP_SHIFT;
-        uint8_t gray = (uint8_t)((top * fyInv + bot * fy) >> FP_SHIFT);
+        const int top = interpolate(row0[lx0], row0[lx1], fx);
+        const uint8_t gray = row1 ? interpolate(top, interpolate(row1[lx0], row1[lx1], fx), fy) : top;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
         if (grayRow) {
