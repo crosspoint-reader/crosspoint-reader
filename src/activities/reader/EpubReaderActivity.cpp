@@ -282,6 +282,7 @@ bool EpubReaderActivity::loadBook() {
   if (uncached) {
     disableFastInitialRefresh();
     GUI.drawPopup(renderer, tr(STR_INDEXING));
+    pageOnPanel = false;
   }
 
   bool loaded;
@@ -456,6 +457,7 @@ void EpubReaderActivity::showBuildPopup(GfxRenderer& renderer, int& pagesUntilFu
   GUI.drawPopup(renderer, tr(STR_INDEXING));
   pagesUntilFullRefresh = 1;
   buildPopupPending = false;
+  pageOnPanel = false;
 }
 
 // Debounced state of every button. Covers the frame between a raw release and its debounced
@@ -1613,7 +1615,7 @@ bool EpubReaderActivity::runBehindPage(pluginevents::BackgroundLaunch launch, co
       std::move(activity), [this, launch = std::move(launch), opening, spine, page](const ActivityResult& result) {
         const auto* ended = std::get_if<BackgroundAppResult>(&result.data);
         const auto end = ended ? ended->end : BackgroundAppResult::End::Shown;
-        closedForApp = false;
+        pageOnPanel = true;  // until a popup goes up on the way (an index built again)
         // Its place is read from the card again: the app may have moved it.
         bool loaded = false;
         {
@@ -1622,11 +1624,14 @@ bool EpubReaderActivity::runBehindPage(pluginevents::BackgroundLaunch launch, co
           loaded = loadBook();
         }
         if (!loaded) {
+          pageOnPanel = false;
+          // closedForApp stays: the exit event reports the place saved on the way out.
           if (!handleLoadFailure()) finish();
           return;
         }
+        closedForApp = false;
         reopenedForApp = true;
-        const bool covered = ended && ended->pageCovered;
+        const bool covered = !pageOnPanel || (ended && ended->pageCovered);
         pageOnPanel =
             end != BackgroundAppResult::End::Shown && !covered && currentSpineIndex == spine && nextPageNumber == page;
         if (!pageOnPanel) pagesUntilFullRefresh = 1;
@@ -2125,6 +2130,7 @@ void EpubReaderActivity::renderBook() {
       if (needsFullBuild) {
         GUI.drawPopup(renderer, tr(STR_INDEXING));
         pagesUntilFullRefresh = 1;
+        pageOnPanel = false;
         const auto popupFn = [this]() {
           if (renderer.hasFrameBuffer()) GUI.drawPopup(renderer, tr(STR_INDEXING));
         };
@@ -2166,6 +2172,7 @@ void EpubReaderActivity::renderBook() {
           if (showPopup) {
             GUI.drawPopup(renderer, tr(STR_INDEXING));
             pagesUntilFullRefresh = 1;
+            pageOnPanel = false;
           }
           buildPopupPending = !showPopup;
           // Section (re)builds are the heap-hungriest path (per-word
@@ -2272,6 +2279,7 @@ void EpubReaderActivity::renderBook() {
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
     GUI.drawPopup(renderer, tr(STR_INDEXING));
     pagesUntilFullRefresh = 1;
+    pageOnPanel = false;
   }
   while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
     if (!section->isBuilding() && !section->startBuild(renderSpec)) {
