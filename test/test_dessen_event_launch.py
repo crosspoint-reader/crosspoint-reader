@@ -8,6 +8,10 @@ ROOT = Path(__file__).resolve().parents[1] / "src/activities"
 MANAGER = (ROOT / "ActivityManager.cpp").read_text(encoding="utf-8")
 APP = (ROOT / "plugins/DessenAppActivity.cpp").read_text(encoding="utf-8")
 SERVICES = (ROOT / "plugins/CrosspointServices.cpp").read_text(encoding="utf-8")
+SERVICES_H = (ROOT / "plugins/CrosspointServices.h").read_text(encoding="utf-8")
+APP_H = (ROOT / "plugins/DessenAppActivity.h").read_text(encoding="utf-8")
+ACTIVITY_H = (ROOT / "Activity.h").read_text(encoding="utf-8")
+MAIN = (ROOT.parent / "main.cpp").read_text(encoding="utf-8")
 
 
 def body(source, start, end):
@@ -22,6 +26,34 @@ class EventLaunchTests(unittest.TestCase):
             r"if \(currentActivity && currentActivity->isHomeScreen\(\) && stackActivities\.empty\(\)\)\s*"
             r"replaceActivity\(std::move\(app\)\);\s*else\s*pushActivity\(std::move\(app\)\);",
         )
+
+    def test_only_a_home_launcher_is_the_home_screen(self):
+        # Home is the home screen; any other screen only when it says so.
+        self.assertIn("virtual bool isHomeScreen() const { return isHomeActivity(); }", ACTIVITY_H)
+        self.assertIn("virtual bool isHomeActivity() const { return false; }", ACTIVITY_H)
+        # A dessen app is the home screen only as a home launcher.
+        self.assertIn("bool isHomeScreen() const override { return homeLauncher; }", APP_H)
+        self.assertIn("bool homeLauncher = false", APP_H)
+
+    def test_sleep_keeps_the_apps_wifi_for_sync_on_sleep(self):
+        # prepareForSleep() hands the radio to sleep, so the app's teardown under the
+        # sleep screen leaves the connection to Sync On Sleep.
+        self.assertIn("void prepareForSleep() override;", APP_H)
+        prepare = body(APP, "void DessenAppActivity::prepareForSleep() {", "\n}\n")
+        self.assertIn("if (services) services->handWifiToSleep();", prepare)
+        self.assertIn("void handWifiToSleep() { wifiOurs_ = false; }", SERVICES_H)
+        # Order in enterDeepSleep(): hand over, sleep screen, sync, then the radio goes off.
+        sleep = body(MAIN, "void enterDeepSleep(bool fromTimeout", "\n}\n")
+        deliver = body(MAIN, "static void deliverSleepPluginEvents(", "\n}\n")
+        self.assertIn("activityManager.prepareForSleep();", deliver)
+        steps = [
+            "deliverSleepPluginEvents(",
+            "activityManager.goToSleep(",
+            "syncBookOnSleep(",
+            "WiFi.mode(WIFI_OFF);",
+        ]
+        at = [sleep.index(step) for step in steps]
+        self.assertEqual(at, sorted(at))
 
     def test_replaced_launcher_frees_its_frame(self):
         # A launcher replaced by an event launch never runs leaveApp(): onExit()
