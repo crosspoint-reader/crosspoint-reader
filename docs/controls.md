@@ -10,6 +10,9 @@ options depend on the device.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
 
+On devices with Home gestures, select **Home button gestures → Long Press →
+Take screenshot** to capture the current screen.
+
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
 and, where the light has a warmth control, along the right edge set the warmth.
