@@ -97,6 +97,7 @@ class ActivityManager {
   bool goToLibrary();
   void goToBrowser();
   void goToPlugins();
+  // False when the reader or image viewer could not be created; the current screen stays.
   bool goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
@@ -120,6 +121,13 @@ class ActivityManager {
   bool isForegroundReader() const;
   bool isRemoteReaderContext() const;
   bool remoteClick(RemoteButton button);
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // The same click from the USB serial console (SerialConsole), on any screen. False while a screen
+  // change or frame is pending, a frame is drawing, or any physical button is held.
+  bool consoleClick(RemoteButton button);
+  // Name of the screen in front, for the serial console's STATE reply. Empty before the first one.
+  const char* foregroundName() const;
+#endif
   // Home is in front and has painted a frame of its own (not one left from the screen before).
   bool isForegroundHomeShown() const;
   uint32_t visit() const { return screenVisit; }
