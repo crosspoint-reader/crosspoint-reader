@@ -1,0 +1,11 @@
+# Metalio E-Ink4-Plus, 16 MB flash. The two OTA slots share the space that a
+# 512 KB spiffs (the Picco's size) leaves free. Nothing on this board reads
+# spiffs: FlashBlobCache is built only for boards without PSRAM. OTA writes only
+# the app, so a device moves to this table with one USB flash.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x7B0000,
+app1,     app,  ota_1,   0x7C0000, 0x7B0000,
+spiffs,   data, spiffs,  0xF70000, 0x80000,
+coredump, data, coredump,0xFF0000, 0x10000,

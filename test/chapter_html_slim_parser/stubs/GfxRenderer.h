@@ -52,15 +52,17 @@ class GfxRenderer {
   }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
-  void drawLine(int, int y, int, int, int, bool) const {
-    lastLineY = y;
-    ++drawnLineCount;
-  }
-  mutable std::string boxPaints;
   struct RectFill {
     int x, y, width, height;
     bool operator==(const RectFill&) const = default;
   };
+  mutable std::vector<RectFill> lines;
+  void drawLine(int x1, int y, int x2, int, int lineWidth, bool) const {
+    lastLineY = y;
+    ++drawnLineCount;
+    lines.push_back({x1, y, x2 - x1 + 1, lineWidth});
+  }
+  mutable std::string boxPaints;
   mutable std::vector<RectFill> rectFills;
   void fillRect(int x, int y, int width, int height, bool = true) const {
     boxPaints += 'b';

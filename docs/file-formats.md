@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 84
+
+Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
+so inline, block-boundary, and carried-line anchors rebuild with exact rendered page numbers.
+
 ### Version 83
 
 Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`

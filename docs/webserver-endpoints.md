@@ -50,7 +50,9 @@ Response:
   "freeHeap": 123456,
   "uptime": 3600,
   "embeddedFonts": false,
-  "device": "X4"
+  "device": "X4",
+  "screenWidth": 480,
+  "screenHeight": 800
 }
 ```
 
@@ -67,7 +69,9 @@ Response:
 | `uptime` | number | Seconds since boot |
 | `embeddedFonts` | boolean | `true` when the firmware can render TrueType/OpenType fonts embedded in EPUBs (PSRAM boards); the EPUB optimizer then keeps the embedded fonts the device can load |
 | `deviceId` | string | With `?plugin=<name>`: 64 hex chars, stable per device and plugin (SHA-256 of an on-device NVS secret and the name); omitted if NVS is unavailable |
-| `device` | string | `"X3"` or `"X4"` hardware detection |
+| `device` | string | `"X3"` or `"X4"` on the C3 build (hardware detection); on other builds the board profile name, e.g. `"metalio_eink4_plus"` |
+| `screenWidth` | number | Panel's short edge in pixels (portrait width); the Files page sizes optimized EPUB images to it on boards it has no built-in profile for |
+| `screenHeight` | number | Panel's long edge in pixels (portrait height) |
 
 ## File Management
 
@@ -304,8 +308,9 @@ Applied 2 setting(s)
 ### `GET /api/fonts`
 
 Lists installed SD-card font families. On devices that load TTF/OTF/TTC files,
-these families appear with `sizes: [0]`. The `0` means that the font file has
-no fixed point size; the reader offers 12, 14, 16, and 18 pt.
+these families appear with `sizes: [0]`. The `0` means the font supports every whole
+point size in the reader’s selectable range, from 8 pt up to a device-dependent
+maximum.
 
 ```bash
 curl http://crosspoint.local/api/fonts
