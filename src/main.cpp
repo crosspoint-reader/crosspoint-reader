@@ -283,6 +283,8 @@ void handleSlideSwitch() {
   appliedAction = SETTINGS.slideSwitchAction;
   appliedOn = on;
   switch (SETTINGS.slideSwitchAction) {
+    case CrossPointSettings::SLIDE_SWITCH_DISABLED:
+      return;
     case CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE:
       if ((SETTINGS.screenInverted != 0) == on) return;
       SETTINGS.screenInverted = on ? 1 : 0;
