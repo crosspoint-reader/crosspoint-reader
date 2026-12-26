@@ -98,6 +98,9 @@ int eventFromName(const char* name) {
 }
 
 std::string outboxPath(const Subscriber& sub) { return std::string(sub.dir) + OUTBOX_NAME; }
+std::string launchTarget(const Subscriber& sub) {
+  return std::string(sub.dir) + "/" + (sub.launchBin[0] ? sub.launchBin : "app.bin");
+}
 std::string appOutboxPath(const Subscriber& sub) { return std::string(sub.dir) + APP_OUTBOX_NAME; }
 
 // FNV-1a, never 0 (0 marks an unfiltered handler).
@@ -326,6 +329,26 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
     // Filtered at queue time, so other books' events take no outbox space
     // and never make the sleep path bring WiFi up.
     if (!bookHasMeta(book, wanted, meta, metaLoaded)) continue;
+    // Launch mode: once the event is in the app's queue, the UI loop is asked to
+    // open the app. First wins.
+    std::string& launchPath = e == Event::SleepEnter ? sleepAppPath
+                              : callerRunsApp(e)     ? callerAppPath
+                                                     : pendingLaunchPath;
+    const bool inBackground = !callerRunsApp(e) && e != Event::SleepEnter && (sub.backgroundMask & eventBit(e));
+    std::string target;
+    if ((sub.launchMask & eventBit(e)) && (inBackground || launchPath.empty())) {
+      target = launchTarget(sub);
+      // A missing binary must not take the handoff: the event stays queued, but
+      // the firmware's own end-of-book handling runs.
+      if (!Storage.exists(target.c_str())) {
+        LOG_ERR("PEVT", "%s: launch target %s missing", sub.name, target.c_str());
+        target.clear();
+      }
+    }
+    // Sync Progress is handed to one app, and only that app is told: another
+    // plugin's app, or KOReader's sync when no app takes it, would leave a
+    // request behind for a later run.
+    if (e == Event::ReaderSync && target.empty()) continue;
     const std::string path = (sub.appMask & eventBit(e)) ? appOutboxPath(sub) : outboxPath(sub);
     HalFile file = Storage.open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND);
     if (!file || !file.isOpen()) {
@@ -349,31 +372,18 @@ bool emit(const Event e, const Var* vars, const size_t varCount) {
       file.truncate(before);
     }
     file.flush();
-    // Launch mode: the event is now in the app's queue; ask the UI loop to open
-    // the app. Only once the append actually landed (a rolled-back short write
-    // would open the app with no event to read). First wins.
-    std::string& launchPath = e == Event::SleepEnter ? sleepAppPath
-                              : callerRunsApp(e)     ? callerAppPath
-                                                     : pendingLaunchPath;
-    const bool inBackground = !callerRunsApp(e) && e != Event::SleepEnter && (sub.backgroundMask & eventBit(e));
-    if (appended && (sub.launchMask & eventBit(e)) && (inBackground || launchPath.empty())) {
-      std::string target = std::string(sub.dir) + "/" + (sub.launchBin[0] ? sub.launchBin : "app.bin");
-      // A missing binary must not take the handoff: the event stays queued, but
-      // the firmware's own end-of-book handling runs.
-      if (!Storage.exists(target.c_str())) {
-        LOG_ERR("PEVT", "%s: launch target %s missing", sub.name, target.c_str());
-        continue;
-      }
-      if (inBackground) {
-        backgroundLaunch = {std::move(target), path, line, 0};
-        continue;
-      }
-      if (callerRunsApp(e)) callerLaunch = {target, path, line, 0};
-      launchPath = std::move(target);
-      // An EOB replacement really took the handoff (replacesEob is a plugin-wide
-      // flag, so also require this to be the reader.end event).
-      if (sub.replacesEob && e == Event::ReaderEnd) armedReplacer = true;
+    // Only once the append actually landed: a rolled-back short write would open
+    // the app with no event to read.
+    if (!appended || target.empty()) continue;
+    if (inBackground) {
+      backgroundLaunch = {std::move(target), path, line, 0};
+      continue;
     }
+    if (callerRunsApp(e)) callerLaunch = {target, path, line, 0};
+    launchPath = std::move(target);
+    // An EOB replacement really took the handoff (replacesEob is a plugin-wide
+    // flag, so also require this to be the reader.end event).
+    if (sub.replacesEob && e == Event::ReaderEnd) armedReplacer = true;
   }
   return armedReplacer;
 }

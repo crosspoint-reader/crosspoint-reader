@@ -240,7 +240,9 @@ book comes back.
 
 **`reader.sync`** takes over **Sync Progress** in the reader menu (and a button
 set to it) for the books it matches; any other book goes to the KOReader server
-as before. The app has the screen, as if opened from Home. If it used WiFi, the device restarts straight into the book.
+as before. Only the app that takes it gets the event in its queue: a second
+plugin that matches the book gets nothing, and with its app missing the book goes
+to the KOReader server and nothing is queued. The app has the screen, as if opened from Home. If it used WiFi, the device restarts straight into the book.
 
 **`reader.progress`** fires as the book is read on. `"every"` is `"chapter"`
 (the default), or whole-book percentage points from 1 to 50.

@@ -166,6 +166,7 @@ std::string takeSleepApp();
 BackgroundLaunch appForOpening(const char* book);
 
 // Emits "reader.sync". Returns the path of the app that syncs this book, or "".
+// Only that app's queue gets the event: with none, Sync Progress stays KOReader's.
 std::string appForSync(const char* book);
 
 // The smallest "every" a "reader.progress" handler for this book asks for
