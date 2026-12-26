@@ -25,6 +25,9 @@
 #include "KOReaderSettingsActivity.h"
 #include "KeyboardLayoutsActivity.h"
 #include "LanguageSelectActivity.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "util/HomeApps.h"
+#endif
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
@@ -33,6 +36,7 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "TapZonesSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
@@ -89,8 +93,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
       return shared || field == &CrossPointSettings::sideButtonLayout ||
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
-      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::nextPageSwipe ||
+             field == &CrossPointSettings::prevPageSwipe || field == &CrossPointSettings::menuSwipeUp ||
              field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
@@ -132,6 +136,9 @@ void SettingsActivity::rebuildSettings() {
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+#if CROSSPOINT_DESSEN_APPS
+  addAction(SettingsSection::Display, StrId::STR_HOME_LAUNCHER, SettingAction::HomeApp);
+#endif
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
@@ -162,6 +169,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_CAP_TOUCH
+    if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
+      addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
+    }
+#endif
   }
 
   for (auto& setting : all) {
@@ -404,6 +416,15 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+      case SettingAction::TapZones: {
+        auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput);
+        if (!activity) {
+          LOG_ERR("SET", "OOM: Tap zones settings");
+          return;
+        }
+        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        return;
+      }
 #endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
@@ -502,6 +523,31 @@ void SettingsActivity::toggleSelectedSetting() {
                                  rebuildSettings();
                                });
         break;
+#if CROSSPOINT_DESSEN_APPS
+      case SettingAction::HomeApp: {
+        const std::vector<HomeApp> apps = scanHomeApps();
+        std::vector<std::string> options;
+        options.reserve(apps.size() + 1);
+        options.emplace_back("Default (CrossPoint)");
+        int current = 0;
+        for (size_t i = 0; i < apps.size(); i++) {
+          options.push_back(apps[i].title);
+          if (apps[i].appPath == SETTINGS.customHomeApp) current = static_cast<int>(i) + 1;
+        }
+        optionPopup.show(StrId::STR_HOME_LAUNCHER, options, current, [this, apps](const int idx) {
+          if (idx <= 0 || idx > static_cast<int>(apps.size())) {
+            SETTINGS.customHomeApp[0] = '\0';
+          } else {
+            strncpy(SETTINGS.customHomeApp, apps[idx - 1].appPath.c_str(), sizeof(SETTINGS.customHomeApp) - 1);
+            SETTINGS.customHomeApp[sizeof(SETTINGS.customHomeApp) - 1] = '\0';
+          }
+          SETTINGS.saveToFile();
+          rebuildSettings();
+        });
+        requestUpdate();
+        return;
+      }
+#endif
 #if FREEINK_DEVICE_EEGO_A4
       case SettingAction::CalibrateDisplay: {
         const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
@@ -658,6 +704,15 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
   }
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
+#if CROSSPOINT_DESSEN_APPS
+  if (setting.action == SettingAction::HomeApp) {
+    const std::string p = SETTINGS.customHomeApp;
+    if (p.empty()) return "Default";
+    const size_t slash = p.find_last_of('/');  // ".../plugins/<name>/app.bin" -> <name>
+    const size_t prev = slash == std::string::npos ? std::string::npos : p.find_last_of('/', slash - 1);
+    return (slash != std::string::npos && prev != std::string::npos) ? p.substr(prev + 1, slash - prev - 1) : "Custom";
+  }
+#endif
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     // Guard like the valueGetter branch below: a corrupt/migrated settings
     // byte must not index past the enum table.
