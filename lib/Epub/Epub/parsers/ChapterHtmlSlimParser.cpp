@@ -18,6 +18,7 @@
 #include <new>
 
 #include "Epub.h"
+#include "Epub/CjkBreaks.h"
 #include "Epub/Page.h"
 #include "Epub/VisibleTextUtils.h"
 #include "Epub/converters/ImageDecoderFactory.h"
@@ -49,9 +50,11 @@ constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 
 // Reuse serializable PageLine/PageHorizontalRule elements for a small grid.
 constexpr int16_t TABLE_CELL_HORIZONTAL_PADDING = 4;
+constexpr int TABLE_CJK_COLUMN_CHARS = 6;  // characters per line a CJK column gets when all columns fit
 constexpr int16_t TABLE_ROW_SEPARATOR_GAP = 4;
 constexpr uint8_t TABLE_ROW_SEPARATOR_THICKNESS = 1;
 constexpr int16_t TABLE_MIN_CELL_WIDTH_LINE_HEIGHTS = 3;
+constexpr int TABLE_MIN_TEXT_EMS = 2;  // text room a column keeps when long words must be split
 
 constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
 constexpr const char* BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote", "ul", "ol", "pre", "figure"};
@@ -1182,10 +1185,17 @@ void ChapterHtmlSlimParser::addTableRowSeparator() {
   currentPageNextY = static_cast<int16_t>(top + TABLE_ROW_SEPARATOR_GAP);
 }
 
+// Author padding on one side of a cell, bounded so even a stacked cell leaves room for content.
+int16_t ChapterHtmlSlimParser::tableCellSidePadding(const bool defined, const CssLength& length) const {
+  if (!defined) return TABLE_CELL_HORIZONTAL_PADDING;
+  const float emSize = static_cast<float>(renderer.getFontAscenderSize(fontId));
+  return static_cast<int16_t>(std::clamp<int>(length.toPixelsInt16(emSize, viewportWidth), 0, viewportWidth / 4));
+}
+
 // Streams a table's raw markup from its opening tag and measures each column's
 // longest word and longest unwrapped line, so every row can share one set of
 // widths. Returns false when the table is too long or too wide to plan.
-bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasure& out) const {
+bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasure& out) {
   out = TableColumnMeasure{};
   constexpr size_t MAX_SCAN_BYTES = 32 * 1024;
   const bool sdFont = renderer.isSdCardFont(fontId);
@@ -1194,8 +1204,17 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
   char buffer[96];
   char word[40];
   size_t wordLength = 0;
-  int wordWidth = 0;  // flushed chunks of a word longer than the buffer
-  char tagText[48];
+  int wordWidth = 0;        // unbreakable run so far: a word, or a CJK character with its punctuation
+  uint32_t previousCp = 0;  // last flushed codepoint of the current word
+  bool spacePending = false;
+  // Inline styles make long tags; attributes past the end are not seen.
+  constexpr size_t TAG_TEXT_SIZE = 512;
+  const auto tagBuffer = makeUniqueNoThrow<char[]>(TAG_TEXT_SIZE);
+  if (!tagBuffer) {
+    LOG_ERR("EHP", "OOM: table tag buffer");
+    return false;
+  }
+  char* const tagText = tagBuffer.get();
   size_t tagLength = 0;
   bool inTag = false;
   bool inEntity = false;
@@ -1204,27 +1223,103 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
   int column = -1;
   bool inCell = false;
   bool skipCell = false;
+  bool inRowGroup = false;  // inside thead, tbody or tfoot
   int lineWidth = 0;
+  EpdFontFamily::Style cellStyle = EpdFontFamily::REGULAR;
   EpdFontFamily::Style style = EpdFontFamily::REGULAR;
+  int boldNesting = 0;  // open <b> and <strong> in the cell
 
+  const auto finishRun = [&] {
+    if (wordWidth == 0 || column < 0) return;
+    out.minWidth[column] = static_cast<uint16_t>(std::clamp<int>(wordWidth, out.minWidth[column], UINT16_MAX));
+    lineWidth += (spacePending ? spaceWidth : 0) + wordWidth;
+    spacePending = false;
+    wordWidth = 0;
+  };
+  // Splits where line layout may break CJK text, so a sentence without spaces is not one long word.
   const auto flushChunk = [&] {
     if (wordLength == 0) return;
     word[wordLength] = '\0';
-    if (sdFont) renderer.ensureSdCardFontReady(fontId, word, static_cast<uint8_t>(1u << style));
-    wordWidth += renderer.getTextAdvanceX(fontId, word, style);
+    // Focus Reading sets the head of a word bold; all of it in bold is never narrower.
+    const auto wordStyle = focusReadingEnabled ? static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD) : style;
+    if (sdFont) renderer.ensureSdCardFontReady(fontId, word, static_cast<uint8_t>(1u << wordStyle));
+    const auto measureRun = [&](const char* text) {
+      return renderer.getTextAdvanceX(fontId, text, wordStyle, characterSpacing);
+    };
+    const auto* cursor = reinterpret_cast<const uint8_t*>(word);
+    char* runStart = word;
+    while (*cursor) {
+      char* const at = word + (cursor - reinterpret_cast<const uint8_t*>(word));
+      const uint32_t cp = utf8NextCodepoint(&cursor);
+      if (previousCp != 0 && (utf8IsCjkBreakable(previousCp) || utf8IsCjkBreakable(cp)) &&
+          CjkBreaks::hasBreakOpportunityBetween(previousCp, cp)) {
+        const char kept = *at;
+        *at = '\0';
+        wordWidth += measureRun(runStart);
+        *at = kept;
+        finishRun();
+        lineWidth += characterSpacing;
+        out.breaksCjk[column] = true;
+        runStart = at;
+      } else if (at == word && previousCp != 0) {
+        wordWidth += characterSpacing;  // the word goes on from the previous chunk
+      }
+      previousCp = cp;
+    }
+    wordWidth += measureRun(runStart);
     wordLength = 0;
   };
   const auto finishWord = [&] {
     flushChunk();
-    if (wordWidth == 0 || column < 0) return;
-    out.minWidth[column] = static_cast<uint16_t>(std::max<int>(out.minWidth[column], wordWidth));
-    lineWidth += (lineWidth > 0 ? spaceWidth : 0) + wordWidth;
-    wordWidth = 0;
+    finishRun();
+    previousCp = 0;
+    spacePending = lineWidth > 0;
   };
   const auto finishLine = [&] {
     finishWord();
-    if (column >= 0) out.prefWidth[column] = static_cast<uint16_t>(std::max<int>(out.prefWidth[column], lineWidth));
+    if (column >= 0) {
+      out.prefWidth[column] =
+          static_cast<uint16_t>(std::max<int>(out.prefWidth[column], std::min<int>(lineWidth, UINT16_MAX)));
+    }
     lineWidth = 0;
+    spacePending = false;
+  };
+  const auto attribute = [&](const std::string_view key) -> std::string_view {
+    const std::string_view text(tagText, tagLength);
+    size_t at = 0;
+    while (at < text.size() && !isWhitespace(text[at])) ++at;  // element name
+    while (at < text.size()) {
+      while (at < text.size() && isWhitespace(text[at])) ++at;
+      const size_t nameStart = at;
+      while (at < text.size() && !isWhitespace(text[at]) && text[at] != '=') ++at;
+      const std::string_view name = text.substr(nameStart, at - nameStart);
+      while (at < text.size() && (isWhitespace(text[at]) || text[at] == '=')) ++at;
+      if (at >= text.size() || (text[at] != '"' && text[at] != '\'')) return {};
+      const size_t end = text.find(text[at], at + 1);
+      if (end == std::string_view::npos) return {};
+      if (name == key) return text.substr(at + 1, end - at - 1);
+      at = end + 1;
+    }
+    return {};
+  };
+  // Makes the tag at `level` below the table the CSS ancestor of the cells inside it. The parser
+  // has not reached that slot yet and rewrites it when it does.
+  const auto setAncestor = [&](const std::string_view tag, const size_t level) {
+    const size_t index = static_cast<size_t>(depth) + 1 + level;
+    if (cssParser && index < MAX_CSS_ANCESTORS) {
+      cssAncestors[index] = CssParser::makeAncestor(tag, attribute("class"), attribute("id"));
+    }
+  };
+  const auto cellPadding = [&](const std::string_view tag) -> uint16_t {
+    if (!cssParser) return TABLE_CELL_HORIZONTAL_PADDING * 2;
+    const size_t index = static_cast<size_t>(depth) + (inRowGroup ? 3 : 2);
+    CssStyle css = cssParser->resolveStyle(tag, attribute("class"), attribute("id"), cssAncestors.data(),
+                                           index <= MAX_CSS_ANCESTORS ? index : 0);
+    if (const auto inlineStyle = attribute("style"); !inlineStyle.empty()) {
+      css.applyOver(CssParser::parseInlineStyle(inlineStyle));
+    }
+    return static_cast<uint16_t>(tableCellSidePadding(css.hasPaddingLeft(), css.paddingLeft) +
+                                 tableCellSidePadding(css.hasPaddingRight(), css.paddingRight));
   };
   // Returns 1 when the table ends, -1 when it cannot be planned, 0 otherwise.
   const auto handleTag = [&]() -> int {
@@ -1243,10 +1338,16 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
       finishWord();
       return 0;
     }
-    if (tag == "tr" && !closing) {
+    if (tag == "thead" || tag == "tbody" || tag == "tfoot") {
+      if (inCell) finishLine();
+      inCell = false;
+      inRowGroup = !closing;
+      if (!closing) setAncestor(tag, 0);
+    } else if (tag == "tr" && !closing) {
       if (inCell) finishLine();
       inCell = false;
       column = -1;
+      setAncestor(tag, inRowGroup ? 1 : 0);
     } else if (tag == "td" || tag == "th") {
       if (inCell) finishLine();
       inCell = !closing;
@@ -1255,10 +1356,18 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
         skipCell = strstr(tagText, "colspan") != nullptr || strstr(tagText, "rowspan") != nullptr;
         if (++column >= static_cast<int>(MAX_GRID_TABLE_COLUMNS)) return -1;
         out.columns = static_cast<uint8_t>(std::max<int>(out.columns, column + 1));
-        style = tag == "th" ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+        cellStyle = tag == "th" ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+        style = cellStyle;
+        boldNesting = 0;
+        if (!skipCell) out.padding[column] = std::max(out.padding[column], cellPadding(tag));
       }
     } else if (tag == "br") {
       finishLine();
+    } else if (tag == "b" || tag == "strong") {
+      if (!inCell || tagText[tagLength - 1] == '/') return 0;
+      flushChunk();  // the word goes on in the other weight
+      boldNesting = std::max(0, boldNesting + (closing ? -1 : 1));
+      style = boldNesting > 0 ? EpdFontFamily::BOLD : cellStyle;
     } else if (tag == "p" || tag == "div" || tag == "li" || (tag.size() == 2 && tag[0] == 'h')) {
       finishWord();  // block markup inside a cell collapses to a word boundary
     }
@@ -1283,8 +1392,8 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
           if (result != 0) return result > 0 && out.columns >= 2;
           continue;
         }
-        if (tagLength + 1 < sizeof(tagText)) {
-          tagText[tagLength++] = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (tagLength + 1 < TAG_TEXT_SIZE) {
+          tagText[tagLength++] = c;
         }
         continue;
       }
@@ -1302,7 +1411,9 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
         finishWord();
         continue;
       }
-      if (wordLength + 1 >= sizeof(word)) flushChunk();
+      // Flush between characters, never inside a UTF-8 sequence.
+      const bool startsCharacter = (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+      if (wordLength + (startsCharacter ? 4 : 1) >= sizeof(word)) flushChunk();
       // An entity measures roughly as one character.
       inEntity = c == '&';
       word[wordLength++] = inEntity ? 'n' : c;
@@ -1318,17 +1429,83 @@ void ChapterHtmlSlimParser::planTableColumns(const TableColumnMeasure& measure) 
   tableColumnCount = 0;
   const int columns = measure.columns;
   if (columns < 2 || columns > static_cast<int>(MAX_GRID_TABLE_COLUMNS)) return;
-  constexpr int padding = TABLE_CELL_HORIZONTAL_PADDING * 2;
   const int available = viewportWidth;
+  int padding[MAX_GRID_TABLE_COLUMNS];
   int minWidth[MAX_GRID_TABLE_COLUMNS];
   int prefWidth[MAX_GRID_TABLE_COLUMNS];
+  int paddingTotal = 0;
   int minTotal = 0;
   int prefTotal = 0;
+  bool hasCjk = false;
   for (int c = 0; c < columns; ++c) {
-    minWidth[c] = measure.minWidth[c] + padding;
-    prefWidth[c] = std::max(minWidth[c], measure.prefWidth[c] + padding);
+    padding[c] = std::max<int>(measure.padding[c], TABLE_CELL_HORIZONTAL_PADDING * 2);
+    minWidth[c] = std::max<int>(measure.minWidth[c], 1) + padding[c];
+    prefWidth[c] = std::max(minWidth[c], measure.prefWidth[c] + padding[c]);
+    paddingTotal += padding[c];
     minTotal += minWidth[c];
     prefTotal += prefWidth[c];
+    hasCjk = hasCjk || measure.breaksCjk[c];
+  }
+  // Zero widths make finishTableRow() stack the rows. They stay when the text gets too little room.
+  tableColumnWidths.fill(0);
+  tableColumnCount = static_cast<uint8_t>(columns);
+  const int textRoom = available - paddingTotal - columns;
+  if (textRoom <= 0) return;
+  // A CJK column can break after almost any character. Keep short entries on one line instead,
+  // with as many characters per column as fit.
+  if (hasCjk && prefTotal > available) {
+    constexpr char IDEOGRAPH[] = "\xE4\xB8\x80";
+    if (renderer.isSdCardFont(fontId)) {
+      renderer.ensureSdCardFontReady(fontId, IDEOGRAPH, static_cast<uint8_t>(1u << EpdFontFamily::REGULAR));
+    }
+    const int cell = renderer.getTextAdvanceX(fontId, IDEOGRAPH, EpdFontFamily::REGULAR) + characterSpacing;
+    int chars = TABLE_CJK_COLUMN_CHARS;
+    for (; chars > 1; --chars) {
+      int widened[MAX_GRID_TABLE_COLUMNS];
+      int total = 0;
+      for (int c = 0; c < columns; ++c) {
+        widened[c] = minWidth[c];
+        if (measure.breaksCjk[c]) {
+          widened[c] = std::max(widened[c], std::min(prefWidth[c], chars * cell + padding[c]));
+        }
+        total += widened[c];
+      }
+      if (total > available) continue;
+      std::copy_n(widened, columns, minWidth);
+      minTotal = total;
+      break;
+    }
+    if (chars == 1) {
+      if (minTotal <= available) return;  // sentences would run one character per line
+      // A long word elsewhere overflows the page: let CJK columns claim their part of the even share.
+      minTotal = 0;
+      for (int c = 0; c < columns; ++c) {
+        if (measure.breaksCjk[c]) {
+          minWidth[c] = std::max(minWidth[c], std::min(prefWidth[c], TABLE_CJK_COLUMN_CHARS * cell + padding[c]));
+        }
+        minTotal += minWidth[c];
+      }
+    }
+  }
+  // When even the longest words do not fit, only the columns asking for more than an even share of
+  // the text room give way, so a number beside a long word stays whole.
+  int share = 0;
+  if (minTotal > available) {
+    bool settled[MAX_GRID_TABLE_COLUMNS] = {};
+    int room = textRoom;
+    int open = columns;
+    for (bool changed = true; changed && open > 0;) {
+      changed = false;
+      share = room / open;
+      for (int c = 0; c < columns; ++c) {
+        const int text = minWidth[c] - padding[c];
+        if (settled[c] || text > share) continue;
+        settled[c] = changed = true;
+        room -= text;
+        --open;
+      }
+    }
+    if (share < TABLE_MIN_TEXT_EMS * renderer.getFontAscenderSize(fontId)) return;
   }
   int assigned = 0;
   for (int c = 0; c < columns; ++c) {
@@ -1338,13 +1515,12 @@ void ChapterHtmlSlimParser::planTableColumns(const TableColumnMeasure& measure) 
     } else if (minTotal <= available) {
       width = minWidth[c] + (available - minTotal) * (prefWidth[c] - minWidth[c]) / (prefTotal - minTotal);
     } else {
-      width = available * minWidth[c] / minTotal;
+      width = padding[c] + 1 + std::min(minWidth[c] - padding[c], share);
     }
     if (c + 1 == columns) width = available - assigned;
-    tableColumnWidths[c] = static_cast<uint16_t>(std::max(width, padding + 1));
+    tableColumnWidths[c] = static_cast<uint16_t>(width);
     assigned += width;
   }
-  tableColumnCount = static_cast<uint8_t>(columns);
 }
 
 void ChapterHtmlSlimParser::finishTableRow() {
@@ -1371,7 +1547,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
   for (size_t column = 0; column < columnCount; ++column) {
     columnWidths[column] = planned ? tableColumnWidths[column] : static_cast<uint16_t>(viewportWidth / columnCount);
     // Equal columns keep enough width for a few glyphs so ordinary three-column tables stay
-    // tabular in portrait; planned columns already fit their longest word.
+    // tabular in portrait; planTableColumns() has already checked planned ones.
     const auto& style = tableRowCells[column]->getBlockStyle();
     topPadding[column] = style.paddingTop;
     maxTopPadding = std::max<int>(maxTopPadding, style.paddingTop);
@@ -1784,15 +1960,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     auto tableCellBlockStyle = BlockStyle();
     self->applyBlockFontScale(tableCellBlockStyle, cssStyle, name);
     const float emSize = static_cast<float>(self->renderer.getFontAscenderSize(self->fontId));
-    // Bound author padding so even a stacked cell leaves room for content.
     const auto padding = [&](const CssLength& length, const int limit) {
       return static_cast<int16_t>(std::clamp<int>(length.toPixelsInt16(emSize, self->viewportWidth), 0, limit));
     };
-    tableCellBlockStyle.paddingLeft = cssStyle.hasPaddingLeft() ? padding(cssStyle.paddingLeft, self->viewportWidth / 4)
-                                                                : TABLE_CELL_HORIZONTAL_PADDING;
-    tableCellBlockStyle.paddingRight = cssStyle.hasPaddingRight()
-                                           ? padding(cssStyle.paddingRight, self->viewportWidth / 4)
-                                           : TABLE_CELL_HORIZONTAL_PADDING;
+    tableCellBlockStyle.paddingLeft = self->tableCellSidePadding(cssStyle.hasPaddingLeft(), cssStyle.paddingLeft);
+    tableCellBlockStyle.paddingRight = self->tableCellSidePadding(cssStyle.hasPaddingRight(), cssStyle.paddingRight);
     tableCellBlockStyle.paddingTop = padding(cssStyle.paddingTop, self->viewportHeight / 4);
     tableCellBlockStyle.paddingBottom = padding(cssStyle.paddingBottom, self->viewportHeight / 4);
     tableCellBlockStyle.textAlignDefined = true;
@@ -1809,7 +1981,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
 
     self->currentTextBlock = makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled,
-                                                           tableCellBlockStyle, self->paragraphIndentSpaces);
+                                                           tableCellBlockStyle, /*paragraphIndentSpaces=*/0);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: table cell");
       self->skipUntilDepth = self->depth;

@@ -91,6 +91,10 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 84
+
+Binary layout unchanged from Version 83. Table columns are sized with the CJK line break rules and the author's cell padding, and cells have no first-line indent, so cached tables re-paginate.
+
 ### Version 83
 
 Binary layout unchanged. TextBlock flags bit `0x04` marks text of an HTML `h1`–`h6`
@@ -462,15 +466,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
-rejects partial Sections marked `0xC7`.
+ImHex pattern for completed Sections. This pattern accepts version 84 only and
+rejects partial Sections marked `0xC6`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 84
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

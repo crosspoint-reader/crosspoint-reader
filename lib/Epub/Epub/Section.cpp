@@ -95,7 +95,8 @@ namespace {
 // v80: Small caps measure with a smaller font size when one exists.
 // v81: Support final shaping of Arabic ae (U+06D5)
 // v83: Lines store whether they are a heading and, in tables, their cell's right edge, for reading guidelines.
-constexpr uint8_t SECTION_FILE_VERSION = 83;
+// v84: Table columns are sized with CJK line breaks and cell padding; cells have no first-line indent.
+constexpr uint8_t SECTION_FILE_VERSION = 84;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
