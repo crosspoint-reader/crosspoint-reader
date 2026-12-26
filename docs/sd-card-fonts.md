@@ -300,7 +300,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `cherokee` | Cherokee (historic + supplement block) |
 | `tifinagh` | Tifinagh |
 | `symbols` | Math, currency, letterlike (℃ №), circled numbers and letters (① Ⓐ), arrows, box-drawing, misc symbols, dingbats |
-| `reading` | Literary fiction coverage: Latin, Greek, Cyrillic, math/symbol blocks, supplemental punctuation, and CJK quote marks |
+| `reading` | Literary fiction coverage: Latin, Greek, Cyrillic, superscripts and subscripts, math/symbol blocks, supplemental punctuation, and CJK quote marks |
 | `builtin` | Matches the firmware's built-in font conversion intervals |
 
 Combine presets with commas: `--intervals latin-ext,greek,cyrillic`
