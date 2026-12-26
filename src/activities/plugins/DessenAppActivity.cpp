@@ -114,6 +114,12 @@ void DessenAppActivity::onExit() {
   Activity::onExit();
 }
 
+// The sleep screen replaces this app before Sync On Sleep runs: the Wi-Fi the app
+// joined stays up for it, and goes down with the rest of sleep.
+void DessenAppActivity::prepareForSleep() {
+  if (services) services->handWifiToSleep();
+}
+
 void DessenAppActivity::leaveApp(const bool home) {
   {
     RenderLock lock;  // render() also stores/restores this frame

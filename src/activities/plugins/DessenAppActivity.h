@@ -21,6 +21,7 @@ class DessenAppActivity final : public Activity {
 
   void onEnter() override;
   void onExit() override;
+  void prepareForSleep() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool handleHomeGesture() override;
