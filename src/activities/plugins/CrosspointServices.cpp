@@ -748,9 +748,10 @@ bool CrosspointServices::serviceAsyncWork() {
         break;
       }
       BoundedOutput response(outCap_ - 4);
-      const int status =
-          HttpDownloader::request(method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
-                                  [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); });
+      const int status = HttpDownloader::request(
+          method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
+          [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); },
+          [this] { return requestStop(false); });
       if (status == 0) {
         result_ = response.error ? response.error : DSN_ERR_IO;
         break;
@@ -778,12 +779,7 @@ bool CrosspointServices::serviceAsyncWork() {
       // No call makes folders, and a book goes where its plugin keeps them.
       const size_t slash = dest_.rfind('/');
       if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(dest_.substr(0, slash).c_str());
-      const auto stop = [this, &cancel] {
-        if (cancel || !hintInput_) return cancel;
-        hintInput_->update(true);
-        if (hintInput_->wasHomeGesture()) return cancel = home_ = true;
-        return cancel = backPending_ = hintInput_->wasReleased(MappedInputManager::Button::Back);
-      };
+      const auto stop = [this, &cancel] { return cancel = cancel || requestStop(true); };
       const auto error =
           HttpDownloader::downloadToFile(url, dest_, nullptr, &cancel, "", "", headersAfter(url + strlen(url) + 1),
                                          false, &bytes, dessen::kPending - 1, stop);
@@ -867,6 +863,26 @@ bool CrosspointServices::serviceAsyncWork() {
   }
   done_ = true;
   return true;
+}
+
+bool CrosspointServices::requestStop(const bool backStops) {
+  // Nobody waits for it: a finished request runs past the app's time, a stuck one does not.
+  if (unattended_ && static_cast<long>(millis() - deadline_) >= 0) {
+    LOG_ERR("DSN", "Request given up: past the run's time");
+    return true;
+  }
+  if (!hintInput_ || (!backStops && !pressesStop_)) return false;
+  hintInput_->update(true);
+  if (pressesStop_) {
+    // The screen behind gets these once the run ends; the loop does not see them now.
+    for (uint8_t button = HalGPIO::BTN_BACK; button <= HalGPIO::BTN_DOWN; button++) {
+      if (gpio.wasPressed(button)) presses_ |= 1u << button;
+    }
+    touched_ = touched_ || gpio.wasTouchActivity();
+    if (presses_ || touched_) return true;
+  }
+  if (hintInput_->wasHomeGesture()) return home_ = true;
+  return backStops && (backPending_ = hintInput_->wasReleased(MappedInputManager::Button::Back));
 }
 
 void CrosspointServices::deliverText(const char* text) {

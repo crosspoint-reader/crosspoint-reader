@@ -33,6 +33,8 @@ class KeyWatch {
   }
   // Buttons pressed since the last call, a bit per HalGPIO::BTN_*.
   uint8_t take() { return seen.exchange(0); }
+  // A press is waiting for take().
+  bool pending() const { return seen.load() != 0; }
 
  private:
   static constexpr uint32_t STACK_BYTES = 2560;

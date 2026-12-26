@@ -33,6 +33,8 @@ constexpr unsigned long FORCE_QUIT_HOLD_MS = 1000;
 // not slow it. ponytail: tuned by eye; raise if a heavy app's first frame drags.
 constexpr uint32_t STEP_BUDGET = 200000;
 constexpr int MAX_STEPS_PER_RENDER = 16;
+// How long past its run's time a request nobody watches may still finish.
+constexpr unsigned long REQUEST_GRACE_MS = 30000;
 
 // When a background run last found no network.
 constexpr uint32_t NO_NETWORK_MAGIC = 0x4e4f4e45;
@@ -151,6 +153,7 @@ bool DessenAppActivity::runUnattended(bool (*joinWifi)(), const uint32_t limitMs
   if (!loadApp() || !joinWifi()) return false;
   const fui::DeviceContext device = uiTarget.deviceContext();
   const unsigned long start = millis();
+  services->setUnattended(start + limitMs + REQUEST_GRACE_MS, /*pressesStop=*/false);
   while (millis() - start < limitMs) {
     const dessen::State state =
         host.step(uiTarget, device, fui::InputSnapshot{}, dessen::FreeInkHost::SwipeNone, STEP_BUDGET);
@@ -270,10 +273,21 @@ void DessenAppActivity::loopInBackground() {
 
   // A press, seen by the loop or during a request, belongs to the screen behind.
   uint8_t pressed = keys.take();
+  // Read by a request it stopped (where KeyWatch cannot read the buttons), or Home or Back
+  // as a gesture: they end the run the same way.
+  bool home = false;
+  bool stopped = false;
+  if (services) {
+    pressed |= services->takePresses();
+    home = services->takeHome();
+    stopped = services->takeTouched();
+    stopped = services->takeBack() || stopped;
+    stopped = stopped || home;
+  }
   for (uint8_t button = HalGPIO::BTN_BACK; button <= HalGPIO::BTN_DOWN; button++) {
     if (gpio.wasPressed(button) || gpio.isPressed(button)) pressed |= 1u << button;
   }
-  if (pressed || gpio.wasAnyPressed() || gpio.wasTouchActivity()) {
+  if (pressed || stopped || gpio.wasAnyPressed() || gpio.wasTouchActivity()) {
     endBackground(End::Interrupted);
     if (pressed) {
       // Its release is taken here too, so that it counts once. A button that stays
@@ -291,7 +305,7 @@ void DessenAppActivity::loopInBackground() {
       }
       gpio.replay(pressed, held());
     }
-    leaveApp();
+    leaveApp(home);
     return;
   }
 
@@ -318,6 +332,7 @@ void DessenAppActivity::loopInBackground() {
       leaveApp();
       return;
     }
+    services->setUnattended(backgroundStart + LIMIT_MS + REQUEST_GRACE_MS, /*pressesStop=*/true);
     keys.begin();
     return;
   }
@@ -339,11 +354,14 @@ void DessenAppActivity::loopInBackground() {
       }
     }
   }
+  // A press during that request: the next pass ends the run and hands it on, whatever the app did.
+  if (keys.pending() || services->inputPending()) return;
   if (state == dessen::State::Waiting) {
     // It asks something: what it drew last goes up, and from here on it is an app like any other.
     LOG_INF("DSN", "Background run takes the screen after %lu ms", millis() - backgroundStart);
     background = false;
     keys.end();
+    services->endUnattended();
     setResult(BackgroundAppResult{End::Shown});
     revealPending = true;
     requestUpdate();

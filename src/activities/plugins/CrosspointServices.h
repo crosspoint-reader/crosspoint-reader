@@ -118,6 +118,32 @@ class CrosspointServices : public dessen::Services {
   }
   bool backPending() const { return backPending_; }
 
+  // ---- a run nobody watches ----  behind a screen, or on the way into sleep.
+  // A request still going at `requestDeadline` (millis) is given up, so a server
+  // that never finishes cannot hold the device. With pressesStop (behind a
+  // screen) a press stops a request too, and is kept for that screen.
+  void setUnattended(const unsigned long requestDeadline, const bool pressesStop) {
+    unattended_ = true;
+    deadline_ = requestDeadline;
+    pressesStop_ = pressesStop;
+  }
+  // The app took the screen: its requests are the user's again.
+  void endUnattended() { unattended_ = pressesStop_ = false; }
+  // The buttons that stopped a request (a bit per HalGPIO::BTN_*), once.
+  uint8_t takePresses() {
+    const uint8_t presses = presses_;
+    presses_ = 0;
+    return presses;
+  }
+  // A touch stopped a request: true once.
+  bool takeTouched() {
+    const bool touched = touched_;
+    touched_ = false;
+    return touched;
+  }
+  // Something read during a request is still to be taken.
+  bool inputPending() const { return presses_ || touched_ || home_ || backPending_; }
+
   // ---- button hints ----  the active theme's own, over the keys as the user
   // mapped them. Without a renderer (or on a touch board, or turned) none.
   void setHintContext(GfxRenderer* renderer, const MappedInputManager* input) {
@@ -140,6 +166,8 @@ class CrosspointServices : public dessen::Services {
   enum class Op : uint8_t { None, Net, Fetch, Keygen, TextInput, WifiStart, WifiConnecting };
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
+  // Asked while a request waits or reads: true stops it. backStops: Back does (a download).
+  bool requestStop(bool backStops);
 
   std::string appName_, appDir_;
   GfxRenderer* hintRenderer_ = nullptr;
@@ -155,6 +183,11 @@ class CrosspointServices : public dessen::Services {
   bool done_ = false;
   bool home_ = false;
   bool backPending_ = false;  // Back stopped a download; the app has not had it yet
+  bool unattended_ = false;
+  bool pressesStop_ = false;
+  bool touched_ = false;
+  uint8_t presses_ = 0;
+  unsigned long deadline_ = 0;
   int result_ = 0;
   std::string head_, dest_, prompt_;
   const uint8_t* body_ = nullptr;
