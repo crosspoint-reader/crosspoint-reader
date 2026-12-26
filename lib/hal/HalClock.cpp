@@ -8,6 +8,9 @@
 HalClock halClock;  // Singleton instance
 
 void HalClock::begin() {
+  // The first clock read allocates ESP-IDF's time locks and never frees them. Do it here, before
+  // the heap fills up, not in the first XML parse of a book.
+  (void)time(nullptr);
   _available = _sdkRtc.begin();
   LOG_INF("CLK", _available ? "SDK RTC found" : "RTC not found");
 }

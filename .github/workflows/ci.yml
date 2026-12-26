@@ -117,6 +117,12 @@ jobs:
             asset: firmware-onepage.bin
           - env: ws397
             asset: firmware-ws397.bin
+          - env: m5paper_v11
+            asset: firmware-m5paper_v11.bin
+          - env: lilygo_t5s3
+            asset: firmware-lilygo_t5s3.bin
+          - env: papers3
+            asset: firmware-papers3.bin
     env:
       PIO_CORE_VERSION: ${{ matrix.env == 'metalio_eink4_plus' && '6.2.0' || '6.1.19' }}
     steps:

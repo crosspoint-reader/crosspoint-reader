@@ -67,6 +67,7 @@
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 
 namespace {
@@ -343,6 +344,7 @@ bool EpubReaderActivity::loadBook() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
+  if (!progressLoaded) fallbackSpineIndex = currentSpineIndex;
 
   // A finished book reopens on its last page.
   if (isAtEndOfBook()) onReturnFromEndOfBook();
@@ -849,16 +851,24 @@ void EpubReaderActivity::loop() {
   const bool atEndOfBook = currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount();
   clearEndOfBookOptionsIfNeeded();
 
+  // A plugin-replaced end-of-book finish latches `bookFinished`: the handoff
+  // stepped back off the end, so without the latch the finished-book handling
+  // below would skip (or undo) on the very next pass. Leaving the last chapter
+  // (or paging back or a percent jump, see pageTurn/skipPages/jumpToPercent)
+  // resumes reading and drops it.
+  if (bookFinished && currentSpineIndex < epub->getSpineItemsCount() - 1) bookFinished = false;
+  const bool finished = atEndOfBook || bookFinished;
+
   if (SETTINGS.removeReadBooksFromRecents) {
-    if (atEndOfBook && !recentsEntryRemoved) {
+    if (finished && !recentsEntryRemoved) {
       recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
-    } else if (!atEndOfBook && recentsEntryRemoved) {
+    } else if (!finished && recentsEntryRemoved) {
       RECENT_BOOKS.addBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), epub->getThumbBmpPath());
       recentsEntryRemoved = false;
     }
   }
 
-  if (atEndOfBook) {
+  if (finished) {
     pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
   } else {
     pendingReadFolderMove = false;
@@ -988,6 +998,10 @@ void EpubReaderActivity::loop() {
   // -- a hold there must not drop a bookmark onto the suggestion screen or paint the
   // dictionary word picker over it. Anything the menu does not handle (long-press Back to
   // the file browser, say) still falls through to the regular handlers.
+  // reader.end fires here (and a replacer app takes over the end-of-book screen).
+  if (handleEndOfBookReached()) {
+    return;
+  }
   if (handleEndOfBookMenu()) {
     return;
   }
@@ -1239,6 +1253,7 @@ void EpubReaderActivity::jumpToPercent(int percent) {
   {
     RenderLock lock;
     clearDeferredReposition();
+    bookFinished = false;  // an explicit jump resumes reading, even inside the last chapter
     currentSpineIndex = targetSpineIndex;
     nextPageNumber = 0;
     pendingPercentJump = true;
@@ -1673,9 +1688,16 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
     } else {
       currentSpineIndex = epub->getSpineItemsCount();
       lastPageTurnTime = millis();
+      // A plugin replaces the end-of-book screen: hand over now, before the
+      // firmware menu is drawn; the last page stays on screen under the app.
+      if (pluginevents::anyEndOfBookReplacer()) {
+        handleEndOfBookReached();
+        return false;
+      }
       return true;
     }
   } else {
+    bookFinished = false;  // paging back resumes reading
     if (section->currentPage > 0) {
       section->currentPage--;
       pendingTurnDirection = -1;
@@ -1704,6 +1726,7 @@ bool EpubReaderActivity::skipPages(int amount) {
     section.reset();
     return true;
   } else {
+    bookFinished = false;  // skipping back resumes reading
     if (section->currentPage > 0) {
       section->currentPage = 0;
       return true;
@@ -1813,6 +1836,20 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
     nextPageNumber = 0;
     pendingPageJump = std::numeric_limits<uint16_t>::max();
   }
+}
+
+void EpubReaderActivity::onEndOfBookReplaced() {
+  // The plugin takes over the end screen and onReturnFromEndOfBook() steps back
+  // off the end, so the atEndOfBook-driven finished handling (see update loop)
+  // would otherwise never run. Latch "finished" and commit the handling now, in
+  // case the reader is suspended/destroyed behind the app before the loop runs;
+  // the latch then keeps the loop from undoing it.
+  bookFinished = true;
+  if (!epub) return;
+  if (SETTINGS.removeReadBooksFromRecents && !recentsEntryRemoved) {
+    recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
+  }
+  pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
 }
 
 // A started build runs to the end of the chapter, one bounded step per idle loop frame, so the
@@ -2276,13 +2313,23 @@ void EpubReaderActivity::clearDeferredReposition() {
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
+  // The fallback position may only mean that the saved one could not be read. Keep that file until the reader
+  // moves, and report success: a sync started here can still restore the position.
+  if (spineIndex == fallbackSpineIndex && currentPage == 0 &&
+      Storage.exists((epub->getCachePath() + "/progress.bin").c_str())) {
+    LOG_ERR("ERS", "Saved position could not be read; keeping it");
+    return true;
+  }
   // The book's confirmed last page saves the end-of-book position, which Home shows as 100%.
   const bool atEnd =
       spineIndex >= epub->getSpineItemsCount() ||
       (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && onLastPageOfBook());
   if (atEnd) {
     const bool saved = EpubReaderUtils::saveProgress(*epub, epub->getSpineItemsCount(), 0, 0, std::nullopt);
-    if (saved) lastSavedAtEnd = true;
+    if (saved) {
+      lastSavedAtEnd = true;
+      fallbackSpineIndex = -1;
+    }
     return saved;
   }
   std::optional<uint32_t> offset;
@@ -2292,7 +2339,10 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
   const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
-  if (saved) lastSavedAtEnd = false;
+  if (saved) {
+    lastSavedAtEnd = false;
+    fallbackSpineIndex = -1;
+  }
   return saved;
 }
 

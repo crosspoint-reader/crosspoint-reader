@@ -10,6 +10,7 @@
 
 // Application-owned feedback policy; the SDK owns motor timing and PWM.
 class HalHaptics {
+#if FREEINK_CAP_HAPTIC && !CROSSPOINT_EMULATED
   // Persisted Low, Medium and High gains also select the Plus software PWM timings.
   static constexpr uint8_t gain(uint8_t level) { return level == 0 ? 153 : level == 1 ? 191 : 224; }
   // Stock Plus tap durations. Long presses keep their double-pulse pattern.
@@ -20,6 +21,7 @@ class HalHaptics {
     (void)level;
     return 35;  // HapticManager::kDefaultPulseMs
   }
+#endif
 
  public:
   static void longPress(bool enabled, uint8_t intensity) {

@@ -37,6 +37,12 @@ jobs:
             device: onepage
           - pio_env: ws397-gh_release_rc
             device: ws397
+          - pio_env: m5paper_v11-gh_release_rc
+            device: m5paper
+          - pio_env: lilygo_t5s3-gh_release_rc
+            device: lilygo
+          - pio_env: papers3-gh_release_rc
+            device: papers3
     env:
       # The ESP32-S31 platform needs PlatformIO Core 6.2.
       PIO_CORE_VERSION: ${{ matrix.device == 'metalio_eink4_plus' && '6.2.0' || '6.1.19' }}

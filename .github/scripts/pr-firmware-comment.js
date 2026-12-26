@@ -49,6 +49,9 @@ module.exports = async ({github, context, core}) => {
     { env: 'metalio_eink4_plus', name: 'firmware-metalio_eink4_plus.bin', device: 'Metalio E-Ink4-Plus' },
     { env: 'onepage', name: 'firmware-onepage.bin', device: 'OnePage' },
     { env: 'ws397', name: 'firmware-ws397.bin', device: 'Waveshare 3.97' },
+    { env: 'm5paper_v11', name: 'firmware-m5paper_v11.bin', device: 'M5Paper v1.1' },
+    { env: 'lilygo_t5s3', name: 'firmware-lilygo_t5s3.bin', device: 'LilyGo T5 S3' },
+    { env: 'papers3', name: 'firmware-papers3.bin', device: 'M5Stack PaperS3' },
   ];
   const artifactResponse =
     await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
