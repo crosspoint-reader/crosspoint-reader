@@ -103,6 +103,23 @@ void DessenAppActivity::onEnter() {
   leaveApp();
 }
 
+// Also when the screen is replaced without leaving through leaveApp(), as an
+// event-launched app replaces a home launcher: its stored frame goes with it.
+// The caller holds the RenderLock.
+void DessenAppActivity::onExit() {
+  if (frameStored) {
+    renderer.discardStoredBwBuffer();
+    frameStored = false;
+  }
+  Activity::onExit();
+}
+
+// The sleep screen replaces this app before Sync On Sleep runs: the Wi-Fi the app
+// joined stays up for it, and goes down with the rest of sleep.
+void DessenAppActivity::prepareForSleep() {
+  if (services) services->handWifiToSleep();
+}
+
 void DessenAppActivity::leaveApp(const bool home) {
   {
     RenderLock lock;  // render() also stores/restores this frame

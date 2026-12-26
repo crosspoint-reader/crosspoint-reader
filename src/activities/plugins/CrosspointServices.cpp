@@ -207,7 +207,11 @@ struct CrosspointServices::ShelfOverlap {
 
 CrosspointServices::CrosspointServices(std::string appName, std::string appDir)
     : appName_(std::move(appName)), appDir_(std::move(appDir)), crypto_(new WolfsslCrypto()) {}
-CrosspointServices::~CrosspointServices() = default;
+CrosspointServices::~CrosspointServices() {
+  if (!wifiOurs_) return;
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
 
 // ---- core ----
 uint32_t CrosspointServices::timeNow() {
@@ -769,6 +773,9 @@ bool CrosspointServices::serviceAsyncWork() {
       // once seen, the cancel stays, for a redirect hop or a resumed attempt.
       bool cancel = false;
       size_t bytes = 0;
+      // No call makes folders, and a book goes where its plugin keeps them.
+      const size_t slash = dest_.rfind('/');
+      if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(dest_.substr(0, slash).c_str());
       const auto stop = [this, &cancel] {
         if (cancel || !hintInput_) return cancel;
         hintInput_->update(true);
@@ -783,6 +790,7 @@ bool CrosspointServices::serviceAsyncWork() {
                 : error == HttpDownloader::UNAUTHORIZED ? DSN_ERR_DENIED
                 : error == HttpDownloader::ABORTED      ? DSN_ERR_CANCELLED
                                                         : DSN_ERR_IO;
+      if (error == HttpDownloader::OK && library::isLibraryBookFile(dest_)) library::markLibraryIndexDirty();
       break;
     }
     case Op::Keygen: {
@@ -819,6 +827,9 @@ bool CrosspointServices::serviceAsyncWork() {
         break;
       }
       WiFi.persistent(false);
+      // Only a radio the app turned on goes off with it: one already on (a
+      // screen behind keeps it, between networks) stays on.
+      const bool radioWasOff = WiFi.getMode() == WIFI_MODE_NULL;
       LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
               static_cast<unsigned>(ESP.getMaxAllocHeap()));
       if (!WiFi.mode(WIFI_STA)) {
@@ -827,6 +838,7 @@ bool CrosspointServices::serviceAsyncWork() {
       }
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
       wifiStart_ = millis();
+      wifiOurs_ = wifiOurs_ || radioWasOff;
       pending_ = Op::WifiConnecting;
       return false;
     }

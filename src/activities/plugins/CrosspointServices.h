@@ -35,6 +35,9 @@ class CrosspointServices : public dessen::Services {
   // `appName` scopes device_id and the key store; `appDir` is the plugin folder.
   CrosspointServices(std::string appName, std::string appDir);
   ~CrosspointServices() override;
+  // Sleep takes the radio the app brought up: Sync On Sleep uses the connection,
+  // and enterDeepSleep() turns it off after that.
+  void handWifiToSleep() { wifiOurs_ = false; }
 
   // ---- core ----
   uint32_t timeNow() override;
@@ -158,6 +161,7 @@ class CrosspointServices : public dessen::Services {
   uint32_t privCap_ = 0;
   uint32_t bits_ = 0;
   unsigned long wifiStart_ = 0;
+  bool wifiOurs_ = false;  // the app brought WiFi up, so it goes down with the app
 };
 
 #endif  // CROSSPOINT_DESSEN_APPS

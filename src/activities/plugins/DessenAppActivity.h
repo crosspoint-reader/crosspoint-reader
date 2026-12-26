@@ -20,9 +20,12 @@ class DessenAppActivity final : public Activity {
                     bool homeLauncher = false);
 
   void onEnter() override;
+  void onExit() override;
+  void prepareForSleep() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool handleHomeGesture() override;
+  bool isHomeScreen() const override { return homeLauncher; }
 
  private:
   // Every app gets one fixed block; nothing else is allocated while it runs.
