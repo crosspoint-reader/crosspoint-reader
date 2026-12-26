@@ -44,6 +44,10 @@ void startSync();
 // right now (e.g. progress-sync timestamps). Returns true when synced.
 bool syncNow(uint32_t timeoutMs);
 
+// True once SNTP has set the clock since boot: time() is today, not a floor
+// restored from before a power-off. Safe from any task.
+bool syncedThisBoot();
+
 // Epoch seconds when the clock is trustworthy (a plausible present-day
 // value, restored or synced), else 0. Never earlier than a time already seen
 // this boot or restored from the floor, so a backward clock step cannot undo
