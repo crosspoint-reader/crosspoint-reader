@@ -74,6 +74,11 @@ static void sendStaticContent(WebServer* server, const char* data, size_t len, c
                               const char* contentType);
 
 namespace {
+constexpr char LEGACY_PARAGRAPH_INDENT_KEY[] = "paragraphIndentSpaces";
+constexpr char PARAGRAPH_INDENT_MENU_KEY[] = "paragraphIndentation";
+constexpr uint8_t PARAGRAPH_INDENT_MAX_WIDTH = 5;
+constexpr uint8_t PARAGRAPH_INDENT_MAX_MENU_INDEX = PARAGRAPH_INDENT_MAX_WIDTH + 1;
+
 // Arduino's WebServer retains parsed request arguments until the next request.
 // For JSON POSTs, that includes the complete "plain" body. Expose a narrowly
 // scoped release operation so large request bodies do not remain resident
@@ -1500,6 +1505,11 @@ void CrossPointWebServer::handleGetSettings() const {
   // ?keys=a,b returns only those settings, so a plugin need not read the whole list.
   const String keys = server->arg("keys");
   const auto wants = [&keys](const char* key) { return key && (keys.isEmpty() || listContainsKey(keys, key)); };
+  const auto wantsSetting = [&wants](const char* key) {
+    // The settings registry still uses the persisted key for the device menu.
+    if (key && strcmp(key, LEGACY_PARAGRAPH_INDENT_KEY) == 0) return wants(PARAGRAPH_INDENT_MENU_KEY);
+    return wants(key);
+  };
 
   ChunkedReply reply(*server);
   if (!reply.begin()) return;
@@ -1507,14 +1517,27 @@ void CrossPointWebServer::handleGetSettings() const {
 
   bool seenFirst = false;
   JsonDocument doc;
+  const auto sendSetting = [&](const char* key) {
+    // A truncated options list would shift option indexes, so skip the entry instead.
+    if (doc.overflowed()) {
+      LOG_ERR("WEB", "OOM: setting JSON for %s", key);
+      return;
+    }
+    if (seenFirst) reply.write(',');
+    seenFirst = true;
+    serializeJson(doc, reply);
+    yield();                          // Yield to allow WiFi and other tasks to process during a slow send
+    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
+  };
 
   // One entry at a time: building the whole list first can exhaust the heap
   // right after a plugin relay.
-  forEachSetting(&sdFontSystem.registry(), &dictionaries, wants, [&](const SettingInfo& s) {
+  forEachSetting(&sdFontSystem.registry(), &dictionaries, wantsSetting, [&](const SettingInfo& s) {
     if (s.webHidden) return;
 
     doc.clear();
-    doc["key"] = s.key;
+    const char* key = s.nameId == StrId::STR_PARAGRAPH_INDENTATION ? PARAGRAPH_INDENT_MENU_KEY : s.key;
+    doc["key"] = key;
     doc["name"] = I18N.get(s.nameId);
     // No category: persisted and readable by plugins, but not a row on the settings page.
     if (s.category != StrId::STR_NONE_OPT) doc["category"] = I18N.get(s.category);
@@ -1580,17 +1603,22 @@ void CrossPointWebServer::handleGetSettings() const {
         return;
     }
 
-    // A truncated options list would shift option indexes, so skip the entry instead.
-    if (doc.overflowed()) {
-      LOG_ERR("WEB", "OOM: setting JSON for %s", s.key);
-      return;
-    }
-    if (seenFirst) reply.write(',');
-    seenFirst = true;
-    serializeJson(doc, reply);
-    yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
+    sendSetting(key);
   });
+
+  if (wants(LEGACY_PARAGRAPH_INDENT_KEY)) {
+    doc.clear();
+    // The legacy entry has no category, so it does not create a second UI row.
+    doc["key"] = LEGACY_PARAGRAPH_INDENT_KEY;
+    doc["name"] = I18N.get(StrId::STR_PARAGRAPH_INDENTATION);
+    doc["type"] = "value";
+    const auto width = SETTINGS.paragraphIndentSpaces;
+    doc["value"] = width == PARAGRAPH_INDENT_BOOK_STYLE ? 0 : width;
+    doc["min"] = 0;
+    doc["max"] = PARAGRAPH_INDENT_MAX_WIDTH;
+    doc["step"] = 1;
+    sendSetting(LEGACY_PARAGRAPH_INDENT_KEY);
+  }
 
   reply.write("]");
   reply.end();
@@ -1621,6 +1649,18 @@ void CrossPointWebServer::handlePostSettings() {
   int applied = 0;
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
+    if (s.nameId == StrId::STR_PARAGRAPH_INDENTATION) {
+      const auto menu = doc[PARAGRAPH_INDENT_MENU_KEY];
+      const auto legacy = doc[LEGACY_PARAGRAPH_INDENT_KEY];
+      if (menu.is<uint8_t>() && menu.as<uint8_t>() <= PARAGRAPH_INDENT_MAX_MENU_INDEX) {
+        SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(menu.as<uint8_t>());
+        ++applied;
+      } else if (legacy.is<uint8_t>() && legacy.as<uint8_t>() <= PARAGRAPH_INDENT_MAX_WIDTH) {
+        SETTINGS.paragraphIndentSpaces = legacy.as<uint8_t>();
+        ++applied;
+      }
+      continue;
+    }
     if (!doc[s.key].is<JsonVariant>()) continue;
 
     switch (s.type) {

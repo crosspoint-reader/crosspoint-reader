@@ -286,9 +286,26 @@ Types:
 
 The font-family setting includes SD-card font families when they are installed.
 
+`paragraphIndentation` is an enum with Book's Style at index 0 and numeric
+widths 0–5 at indexes 1–6. `paragraphIndentSpaces` is a legacy numeric field
+with `min: 0`, `max: 5`, and `step: 1`. It returns the actual width, or 0
+for Book's Style. The legacy field has no category, so the settings page
+shows one indentation control. Both keys support the `keys` filter.
+
 ### `POST /api/settings`
 
 Applies a partial settings update from a JSON object.
+
+For paragraph indentation, a valid integer `paragraphIndentation` index takes
+priority. If it is absent or invalid, a valid integer `paragraphIndentSpaces`
+width sets numeric indentation. If neither value is valid, the setting stays
+as it is. A request counts indentation as at most one applied setting.
+
+Firmware with the original #4940 Web API used `paragraphIndentSpaces` for
+menu indexes. An unchanged request such as `{"paragraphIndentSpaces":2}`
+set width 1 on that firmware and sets width 2 here. Refresh a settings page
+left open across the update to load the new field name. External clients
+that send menu indexes must change the key to `paragraphIndentation`.
 
 ```bash
 curl -X POST \
