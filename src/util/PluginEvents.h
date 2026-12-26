@@ -39,7 +39,9 @@ struct Entry;
 // A "reader.end" app handler may also set "replaces": "end of book": reaching
 // the last page then opens the app full-screen IN PLACE OF the firmware's
 // end-of-book menu (implies launch). The app owns that screen and offers its
-// own actions (it can launch another book or exit via syscalls).
+// own actions (it can launch another book or exit via syscalls). A plugin opens
+// one binary: handlers naming another are not launched, and when they name a
+// different one from this replacement, it is they that give way.
 // App events never touch the network outbox, so drain() neither delivers nor
 // deletes them.
 // "reader.opening" is for app handlers that open the app only: it runs behind the

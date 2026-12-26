@@ -204,6 +204,13 @@ void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered)
           const char* want = bare ? bin : "";
           // One launch binary per plugin (saves a per-event table): a handler
           // naming a different one is not launched instead of opening the wrong app.
+          // The end-of-book replacement keeps it whatever comes first in the
+          // manifest: the launches of the other binary give way to it.
+          if (launchMask && strcmp(want, launchBin) != 0 && replaceEob) {
+            LOG_ERR("PEVT", "%s: end of book launches a second binary; other launches ignored", entry.name.c_str());
+            launchMask = 0;
+            backgroundMask = 0;
+          }
           if (launchMask && strcmp(want, launchBin) != 0) {
             LOG_ERR("PEVT", "%s: %s launches a second binary; launch ignored", entry.name.c_str(), kv.key().c_str());
           } else {
