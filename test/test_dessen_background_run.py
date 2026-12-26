@@ -10,6 +10,7 @@ APP = (ROOT / "plugins/DessenAppActivity.cpp").read_text(encoding="utf-8")
 SERVICES = (ROOT / "plugins/CrosspointServices.cpp").read_text(encoding="utf-8")
 READER = (ROOT / "reader/EpubReaderActivity.cpp").read_text(encoding="utf-8")
 BROWSER = (ROOT / "home/FileBrowserActivity.cpp").read_text(encoding="utf-8")
+MAIN = (ROOT.parent / "main.cpp").read_text(encoding="utf-8")
 
 
 def body(source, start, end):
@@ -81,6 +82,22 @@ class BackgroundRunTests(unittest.TestCase):
         run = body(MANAGER, "bool ActivityManager::runBackgroundApp() {", "\n}\n")
         self.assertLess(run.index("!backgroundApp.granted()"), run.index("makeUniqueNoThrow<DessenAppActivity>"))
         self.assertIn("if (!launch.granted() || !launch.requeue()) return false;", READER)
+
+    def test_an_opening_survives_the_loan_time_reboot(self):
+        # The first load failed, so "reader.opening" never ran: the reboot carries it.
+        sync = body(READER, "void EpubReaderActivity::beginLoanTimeSync() {", "\n}\n")
+        self.assertIn("silentRestartToReader(openingPending);", sync)
+        self.assertIn(
+            'silentRestartTo(SILENT_REBOOT_TARGET_READER, "reader", opening ? SILENT_REBOOT_READER_OPENING : 0);',
+            MAIN)
+        # Read before the RTC payload is cleared, once per boot.
+        setup = body(MAIN, "const bool isSilentReboot =", "gpio.begin();")
+        self.assertLess(setup.index("silentRebootPayload & SILENT_REBOOT_READER_OPENING"),
+                        setup.index("silentRebootPayload = 0;"))
+        self.assertRegex(MAIN, r"if \(readerOpening\)\s*activityManager\.goToReader\(APP_STATE\.openEpubPath\);"
+                               r"\s*else\s*activityManager\.returnToReader\(APP_STATE\.openEpubPath\);")
+        # Reopens after an app run are come back to.
+        self.assertIn("silentRestartToReader();  // returns only on the way into sleep", APP)
 
     def test_file_browser_follows_the_restored_entry(self):
         after = body(BROWSER, "void FileBrowserActivity::afterBackgroundApp() {", "\n}\n")
