@@ -354,4 +354,25 @@ TEST(PluginEventEndOfBook, SameBinaryStillLaunchesBoth) {
   EXPECT_EQ(pluginevents::takeBackgroundLaunch().app, "/plugins/a/app.bin");
 }
 
+TEST(PluginEventSync, OnlyTheAppThatSyncsIsTold) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {"app.bin"});
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/a/app.bin");
+  EXPECT_FALSE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+}
+
+TEST(PluginEventSync, MissingAppLeavesNothingQueued) {
+  setupApps({"a", "b"}, R"({"events":{"reader.sync":{"app":"app.bin","mode":"launch"}}})", {});
+  Storage.files["/plugins/b/app.bin"] = "bin";
+  // a's binary is gone: b syncs, and a's queue gets nothing.
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "/plugins/b/app.bin");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  Storage.files.erase("/plugins/b/app.bin");
+  Storage.files.erase("/plugins/b/app-events.jsonl");
+  // Neither: KOReader syncs, and no app finds the request later.
+  EXPECT_EQ(pluginevents::appForSync("/books/b.epub"), "");
+  EXPECT_FALSE(Storage.exists("/plugins/a/app-events.jsonl"));
+  EXPECT_FALSE(Storage.exists("/plugins/b/app-events.jsonl"));
+}
+
 }  // namespace
