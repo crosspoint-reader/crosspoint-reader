@@ -105,6 +105,14 @@ class BackgroundRunTests(unittest.TestCase):
             self.assertNotIn(".requeue()", caller)
         self.assertIn("if (!app.empty()) return runSyncApp(app);", launch)
 
+    def test_progress_is_checked_per_handler_on_each_new_page(self):
+        # Each page, not only chapter starts: a 10-point handler must see its mark mid-chapter.
+        reading = body(READER, "bool EpubReaderActivity::syncWhileReading() {", "\n}\n")
+        self.assertIn(
+            "if (!pluginevents::progressDue(currentSpineIndex, section->currentPage, getProgressBasisPoints())) "
+            "return false;", reading)
+        self.assertNotIn("readingMark", READER)
+
     def test_an_opening_survives_the_loan_time_reboot(self):
         # The first load failed, so "reader.opening" never ran: the reboot carries it.
         sync = body(READER, "void EpubReaderActivity::beginLoanTimeSync() {", "\n}\n")

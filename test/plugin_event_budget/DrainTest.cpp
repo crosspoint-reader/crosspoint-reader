@@ -274,6 +274,13 @@ void setupProgress() {
   pluginevents::refreshSubscriptions();
 }
 
+// The book opens at its start and is read on to `progressBp`, past b's 10-point mark.
+void readOn(const char* book, const int progressBp = 2000) {
+  pluginevents::progressInterval(book);
+  pluginevents::progressDue(0, 0, 0);
+  ASSERT_TRUE(pluginevents::progressDue(0, 5, progressBp));
+}
+
 TEST(PluginEventProgress, PaceComesFromTheBooksOwnHandlers) {
   setupProgress();
   EXPECT_EQ(pluginevents::progressInterval("/books/b.epub"), 10);
@@ -286,6 +293,7 @@ TEST(PluginEventProgress, PaceComesFromTheBooksOwnHandlers) {
 
 TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
   setupProgress();
+  readOn("/books/b.epub");
   const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
   EXPECT_EQ(launch.app, "/plugins/b/app.bin");
   const std::string first = Storage.files[launch.outbox];
@@ -307,6 +315,7 @@ TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
 
 TEST(PluginEventProgress, ShortRetryAppendLeavesNoTornLine) {
   setupProgress();
+  readOn("/books/b.epub");
   const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
   ASSERT_EQ(launch.app, "/plugins/b/app.bin");
   const std::string first = Storage.files[launch.outbox];
@@ -321,6 +330,35 @@ TEST(PluginEventProgress, ShortRetryAppendLeavesNoTornLine) {
   ASSERT_GT(both.size(), first.size());
   EXPECT_EQ(both.compare(0, first.size(), first), 0);
   EXPECT_EQ(both.substr(first.size()).find('\n'), both.size() - first.size() - 1);
+}
+
+TEST(PluginEventProgress, EachHandlerKeepsItsOwnPace) {
+  setupProgress();
+  Storage.files["/books/ab.epub.meta.json"] = R"({"a":"1","b":"2"})";
+  EXPECT_EQ(pluginevents::progressInterval("/books/ab.epub"), 0);
+  EXPECT_FALSE(pluginevents::progressDue(0, 0, 0));  // where it opened
+  // A new chapter, 5 points on: only a, which wants chapters, is told.
+  ASSERT_TRUE(pluginevents::progressDue(1, 1, 500));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/a/app.bin");
+  EXPECT_EQ(pluginevents::appForProgress("/books/ab.epub", "5", "6").app, "/plugins/a/app.bin");
+  EXPECT_FALSE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+  EXPECT_TRUE(Storage.files["/plugins/b/app-events.jsonl"].empty());
+  // Past 10 points in the same chapter: only b.
+  const std::string aQueue = Storage.files["/plugins/a/app-events.jsonl"];
+  ASSERT_TRUE(pluginevents::progressDue(1, 5, 1100));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/b/app.bin");
+  EXPECT_EQ(pluginevents::appForProgress("/books/ab.epub", "11", "12").app, "/plugins/b/app.bin");
+  EXPECT_EQ(Storage.files["/plugins/a/app-events.jsonl"], aQueue);
+  EXPECT_NE(Storage.files["/plugins/b/app-events.jsonl"].find("\"percent\":\"11\""), std::string::npos);
+  // Neither is due: nothing is handed out.
+  EXPECT_FALSE(pluginevents::progressDue(1, 6, 1200));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "");
+  EXPECT_TRUE(pluginevents::appForProgress("/books/ab.epub", "12", "13").app.empty());
+  // Opened again, at an earlier chapter: each counts from the new place.
+  pluginevents::progressInterval("/books/ab.epub");
+  EXPECT_FALSE(pluginevents::progressDue(0, 3, 300));
+  EXPECT_TRUE(pluginevents::progressDue(1, 1, 900));
+  EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/ab.epub"), "/plugins/a/app.bin");
 }
 
 // One plugin's manifest, its app binaries, and nothing armed from an earlier test.
@@ -410,6 +448,7 @@ TEST(PluginEventSync, AskingWhichAppQueuesNothing) {
 
 TEST(PluginEventProgress, AskingWhichAppFollowsTheBooksHandlers) {
   setupProgress();
+  readOn("/books/b.epub");
   EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/b.epub"), "/plugins/b/app.bin");
   EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderProgress, "/books/other.epub"), "");
   EXPECT_EQ(pluginevents::callerApp(pluginevents::Event::ReaderOpening, "/books/b.epub"), "");
@@ -446,6 +485,7 @@ TEST(PluginEventGrant, WaitingLaunchNeedsTheManifestAsItIsNow) {
 
 TEST(PluginEventGrant, ReadersRetryNeedsTheManifestToo) {
   setupProgress();
+  readOn("/books/b.epub");
   const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
   ASSERT_EQ(launch.app, "/plugins/b/app.bin");
   EXPECT_TRUE(launch.granted());
