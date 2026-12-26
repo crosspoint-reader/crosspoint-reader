@@ -17,7 +17,7 @@
 bool Txt::isTxtOrMd(std::string_view path) {
   if (!FsHelpers::hasMarkdownExtension(path)) return FsHelpers::hasTxtExtension(path);
 #if CROSSPOINT_BOOK_MODULES
-  return BookModule::findFile(BookModule::nameFor(path)).empty();
+  return ModuleImage::findFile(BookModule::nameFor(path)).empty();
 #else
   return true;
 #endif

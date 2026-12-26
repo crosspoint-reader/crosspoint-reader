@@ -34,8 +34,9 @@ File Transfer, can replace a module.
 The modules have their own repository, `crosspoint-format-modules`, with the build script, the tests and the notices of
 the libraries. The firmware does not contain any code of a module.
 
-The loader (`lib/BookModule`) reads the `.cpm` file into PSRAM and checks its version, chip and CRC. The file has a list
-of the 32-bit values that depend on the load address. The loader adjusts them and synchronizes the caches.
+The loader (`ModuleImage` in `lib/BookModule`) reads the `.cpm` file into PSRAM and checks its version, chip and CRC.
+The file has a list of the 32-bit values that depend on the load address. The loader adjusts them and synchronizes the
+caches.
 
 The interface is `lib/BookModule/BookModuleAbi.h`. The modules have a copy of this file: always change both together.
 Change `CPM_ABI_VERSION` when it changes in an incompatible way.
@@ -43,7 +44,7 @@ Change `CPM_ABI_VERSION` when it changes in an incompatible way.
 - Each call runs in a temporary task with a 96 KB stack in PSRAM.
 - When memory runs out, or a parser gives up, the call ends with an error. The firmware then loads the module and the
   book again for the next call.
-- A call may take 60 seconds, the first one, which opens the book, 5 minutes. After that the loader asks the module to
+- A call may take 60 seconds, the first one, which opens the book, 5 minutes. After that the firmware asks the module to
   stop. Until then the reader does not react to buttons.
 - A module leaves 256 KB of the PSRAM to the firmware.
 - Only one module is loaded at a time for a book. Closing the book frees all of its memory.

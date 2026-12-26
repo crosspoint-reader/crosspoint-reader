@@ -54,7 +54,7 @@ bool ModuleBook::buildCache(std::unique_ptr<BookMetadataCache>& metadataCache, s
   std::string installed;
   const char* name = BookModule::nameFor(filepath);
   if (!BookModule::readSignature(name, installed)) {
-    error = BookModule::findFile(name).empty() ? BookModule::Error::Missing : BookModule::Error::Incompatible;
+    error = ModuleImage::findFile(name).empty() ? BookModule::Error::Missing : BookModule::Error::Incompatible;
     return false;
   }
   Storage.mkdir(cachePath.c_str());

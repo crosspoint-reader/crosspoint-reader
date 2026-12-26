@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "BookModuleAbi.h"
+#include "ModuleImage.h"
 
 // Parser code for one book format, loaded from the SD card into PSRAM and run there.
 // One instance serves one open book, one call at a time. Calls block and run on a short-lived worker
@@ -23,8 +24,6 @@ class BookModule {
 
   // The module that reads this file type, or null when the firmware reads it itself.
   static const char* nameFor(std::string_view bookPath);
-  // Path of the installed module file; empty when it is not on the card.
-  static std::string findFile(const char* name);
   // Name and version of the installed module, stored with each cached book. False when there is no usable module.
   static bool readSignature(const char* name, std::string& signature);
 
@@ -44,7 +43,6 @@ class BookModule {
 
  private:
   explicit BookModule(std::string cachePath);
-  Error loadImage(const std::string& modulePath);
   Error openBook(const std::string& bookPath);
 
   // The reader cannot react during a call, so a file that keeps a module busy for longer is given up.
@@ -60,8 +58,7 @@ class BookModule {
   HalFile index;
   CpmSource source{};
   std::string title;
-  void* image = nullptr;
-  CpmEntry entry = nullptr;
+  ModuleImage image;
   const CpmModule* module = nullptr;
   CpmHost host;
   uint32_t callStart = 0;
