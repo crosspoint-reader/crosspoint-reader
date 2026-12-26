@@ -14,7 +14,8 @@ power_actions = "enum SHORT_PWRBTN {" + settings_header.split(
 methods = []
 for signature, following in (
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
-    ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::wasLightPanelGesture("),
+    ("bool MappedInputManager::wasEdgeSwipe(", "bool MappedInputManager::wasBackGesture("),
+    ("bool MappedInputManager::wasTopEdgeDownSwipe(", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
@@ -46,6 +47,7 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
+  int swipeStartY = -1;
   bool hasHomeKey() const { return homePresent; }
   bool wasHomeKeyTapped() const { return homeTap; }
   bool wasHomeKeyLongPressed() const { return false; }
@@ -56,7 +58,13 @@ struct HalGPIO {
 harness = r"""
 #include <cassert>
 #include "MappedInputManager.h"
-class GfxRenderer {};
+#include <FreeInkUICore.h>
+namespace fui = freeink::ui;
+struct GfxRenderer {
+  int height = 800;
+  int getScreenHeight() const { return height; }
+  int getScreenWidth() const { return 480; }
+};
 namespace BoardConfig {
   enum class InputStyle { DigitalButtons, DigitalConfirmPowerHold };
   struct {
@@ -91,7 +99,14 @@ struct HalHaptics {
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
-bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
+bool MappedInputManager::decodeSwipe(int& sx, int& sy, int& ex, int& ey) const {
+  if (gpio.swipeStartY < 0) return false;
+  sx = ex = 240;
+  sy = gpio.swipeStartY;
+  ey = sy - 150;
+  return true;
+}
+void MappedInputManager::rememberTouchHeldTime() const {}
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -426,7 +441,31 @@ void checkPowerClicks() {
   checkSleepDispatch(input, gpio);
 }
 
+void checkBottomSwipes() {
+  HalGPIO gpio;
+  GfxRenderer renderer;
+  MappedInputManager input(gpio, renderer);
+  for (int height : {480, 800, 824, 1000, 1200, 1600}) {
+    renderer.height = height;
+    const int homeStart = height - height * 7 / 100;
+    const int menuStart = height - height * 14 / 100;
+    // Probe both sides of each inclusive boundary, including fractional pixel rounding.
+    for (int y : {menuStart - 1, menuStart, homeStart - 1, homeStart, height - 1}) {
+      gpio.swipeStartY = y;
+      gpio.homePresent = false;
+      assert(input.wasHomeGesture() == (y >= homeStart));
+      assert(!input.wasReaderMenuSwipeUp());
+      gpio.homePresent = true;
+      assert(!input.wasHomeGesture());
+      assert(input.wasReaderMenuSwipeUp() == (y >= menuStart));
+    }
+  }
+}
+
 int main() {
+#if FREEINK_CAP_TOUCH
+  checkBottomSwipes();
+#endif
   for (const bool x4Pro : {false, true}) {
     BoardConfig::x4Pro = x4Pro;
     checkRemoteButtons();
@@ -486,7 +525,8 @@ with tempfile.TemporaryDirectory() as directory:
         for touch in (0, 1):
             subprocess.run([
                 "c++", "-std=c++20", *hook_flags, f"-DFREEINK_CAP_TOUCH={touch}", "-I", str(directory),
+                "-I", str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"),
                 "-I", str(ROOT / "src"), str(cpp), "-o", str(executable),
             ], check=True)
             subprocess.run([str(executable)], check=True)
-print("Remote button input regression checks passed")
+print("Remote button and bottom swipe regression checks passed")
