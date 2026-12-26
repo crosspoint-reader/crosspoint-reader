@@ -119,13 +119,15 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
           break;
+        case CrossPointSettings::PWR_DICTIONARY:
+          homeAction = HomeButtonAction::Dictionary;
+          break;
       }
     }
   } else {
     powerButtonClickInput.reset();
   }
-  // Touch boards without a home key: a short power click can carry a reader
-  // shortcut (see SHORT_PWRBTN).
+  // A short power click can carry a reader shortcut (see SHORT_PWRBTN).
   if (!classifyPower && homeAction == HomeButtonAction::Ignore && wasShortPowerReleased()) {
     switch (SETTINGS.shortPwrBtn) {
       case CrossPointSettings::PWR_BOOKMARK:
@@ -136,6 +138,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         break;
       case CrossPointSettings::PWR_READER_MENU:
         homeAction = HomeButtonAction::ReaderMenu;
+        break;
+      case CrossPointSettings::PWR_DICTIONARY:
+        homeAction = HomeButtonAction::Dictionary;
         break;
       default:
         break;
