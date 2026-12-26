@@ -44,7 +44,7 @@ INTERVAL_PRESETS = {
     "latin1":      [(0x0080, 0x00FF)],
     "latin-ext":   [(0x0020, 0x007E), (0x0080, 0x00FF), (0x0100, 0x024F),
                     (0x02B0, 0x02FF), (0x0300, 0x036F),
-                    (0x1D2C, 0x1D6A),    # Superscript and subscript letters: 9ᵉ 1ᵉʳ
+                    (0x1D2C, 0x1D6A), (0x1D9B, 0x1DBF), # Superscript and subscript letters: 9ᵉ xᵢ ᶜ
                     (0x1E00, 0x1EFF), (0x2000, 0x206F),
                     (0x2070, 0x209F),    # Superscripts and subscripts: x⁴ CO₂
                     (0x20A0, 0x20CF), (0x2100, 0x214F), (0x2190, 0x21FF), (0x2200, 0x22FF),
@@ -86,7 +86,7 @@ INTERVAL_PRESETS = {
     # dialogue punctuation, CJK quote marks, miscellaneous symbols (♪♫♬), dingbats.
     "reading":     [(0x0020, 0x024F), (0x02B0, 0x02FF), (0x0300, 0x036F), (0x0370, 0x03FF),
                     (0x0400, 0x04FF),
-                    (0x1D2C, 0x1D6A),    # Superscript and subscript letters: 9ᵉ 1ᵉʳ
+                    (0x1D2C, 0x1D6A), (0x1D9B, 0x1DBF), # Superscript and subscript letters: 9ᵉ xᵢ ᶜ
                     (0x1E00, 0x1EFF), (0x2000, 0x206F),
                     (0x2070, 0x209F), (0x20A0, 0x20CF), (0x2150, 0x218F),
                     (0x2190, 0x21FF), (0x2200, 0x22FF), (0x2500, 0x257F),
