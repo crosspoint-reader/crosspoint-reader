@@ -38,6 +38,7 @@ const std::string download =
 
 void setup(const std::vector<std::string>& names, const std::string& deviceJson, const std::string& outbox) {
   Storage.files.clear();
+  stubWriteRoom = SIZE_MAX;
   PluginLocations::entries.clear();
   freeink::fakeNow = 0;
   SecureHttpClient::sends = 0;
@@ -302,6 +303,24 @@ TEST(PluginEventProgress, RetryQueuesTheSameEvent) {
   EXPECT_NE(again.find("\"percent\":\"20\""), std::string::npos);
   // a's queue got nothing: the book is not one of its.
   EXPECT_TRUE(Storage.files["/plugins/a/app-events.jsonl"].empty());
+}
+
+TEST(PluginEventProgress, ShortRetryAppendLeavesNoTornLine) {
+  setupProgress();
+  const pluginevents::BackgroundLaunch launch = pluginevents::appForProgress("/books/b.epub", "20", "21");
+  ASSERT_EQ(launch.app, "/plugins/b/app.bin");
+  const std::string first = Storage.files[launch.outbox];
+  // The card fills part way through the retry's line.
+  stubWriteRoom = 10;
+  EXPECT_FALSE(launch.requeue());
+  EXPECT_EQ(Storage.files[launch.outbox], first);
+  // Room again: the next line starts on a line of its own.
+  stubWriteRoom = SIZE_MAX;
+  ASSERT_TRUE(launch.requeue());
+  const std::string both = Storage.files[launch.outbox];
+  ASSERT_GT(both.size(), first.size());
+  EXPECT_EQ(both.compare(0, first.size(), first), 0);
+  EXPECT_EQ(both.substr(first.size()).find('\n'), both.size() - first.size() - 1);
 }
 
 // One plugin's manifest, its app binaries, and nothing armed from an earlier test.
