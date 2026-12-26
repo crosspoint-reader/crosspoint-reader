@@ -41,5 +41,6 @@ inline constexpr auto STATUS_BAR_CLOCK_IDS = [] {
   ids[CrossPointSettings::STATUS_BAR_CLOCK_HIDE] = StrId::STR_HIDE;
   ids[CrossPointSettings::STATUS_BAR_CLOCK_RIGHT] = StrId::STR_DIR_RIGHT;
   ids[CrossPointSettings::STATUS_BAR_CLOCK_LEFT] = StrId::STR_DIR_LEFT;
+  ids[CrossPointSettings::STATUS_BAR_CLOCK_TOP] = StrId::STR_TOP;
   return ids;
 }();
