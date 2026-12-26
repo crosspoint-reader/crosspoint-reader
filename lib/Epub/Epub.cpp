@@ -1,11 +1,13 @@
 #include "Epub.h"
 
+#include <Bitmap.h>
 #include <BitmapHelpers.h>
 #include <CoverToBmpConverter.h>
 #include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
+#include <HalDisplay.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -352,6 +354,14 @@ void Epub::discoverCssFilesFromZip(ZipFile* sharedZip) {
   }
 }
 
+// Only indexing reads these. If they stay allocated while the book is open, they split the largest
+// free heap block. Swap, because clear() keeps the buffer.
+void Epub::releaseIndexingLists() {
+  std::vector<std::string>().swap(cssFiles);
+  std::string().swap(tocNcxItem);
+  std::string().swap(tocNavItem);
+}
+
 CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existingCacheStatus) const {
   // Maximum CSS file size we'll attempt to parse (uncompressed)
   // Larger files risk memory exhaustion on ESP32
@@ -608,6 +618,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
           bookMetadataCache.reset();
           cssParseResult = parseCssFiles(cacheStatus);
         }
+        releaseIndexingLists();
         bookMetadataCache.reset();
         bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
         if (!bookMetadataCache || !bookMetadataCache->load()) {
@@ -735,6 +746,8 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
       Storage.removeDir((cachePath + "/sections").c_str());
     }
   }
+
+  releaseIndexingLists();
 
   // Reload the cache from disk so it's in the correct state
   bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
@@ -911,6 +924,34 @@ bool extractGifCover(const Epub& epub, const std::string& href, const std::strin
   return success;
 }
 
+// True when bmpPath needs no work. A full-size cover on a gray-UI panel must also carry its gray copy.
+bool coverUpToDate(const std::string& bmpPath, [[maybe_unused]] const int thumbHeight) {
+  if (!Storage.exists(bmpPath.c_str())) return false;
+#if CROSSPOINT_GRAY_UI
+  if (thumbHeight == 0) return !Bitmap::lacksGrayCopy(bmpPath);
+#endif
+  return true;
+}
+
+// Converts imagePath into bmpPath. On a gray-UI panel, a full-size cover also gets its gray copy.
+bool makeCoverBmp(const std::string& imagePath, const std::string& bmpPath, const int thumbHeight, const bool cropped,
+                  const bool originalThresholds) {
+#if CROSSPOINT_GRAY_UI
+  if (thumbHeight == 0) {
+    // Keep a usable cover that only lacks the copy. Remove a damaged one, because the converter needs a free name.
+    if (Storage.exists(bmpPath.c_str())) {
+      if (CoverToBmpConverter::addGrayCopy(imagePath, bmpPath, cropped)) return true;
+      Storage.remove(bmpPath.c_str());
+    }
+    if (!CoverToBmpConverter::coverFileToBmpFile(imagePath, bmpPath, 0, cropped, originalThresholds)) return false;
+    // The 2-bit cover is complete, so a missing gray copy is not a failure.
+    CoverToBmpConverter::addGrayCopy(imagePath, bmpPath, cropped);
+    return true;
+  }
+#endif
+  return CoverToBmpConverter::coverFileToBmpFile(imagePath, bmpPath, thumbHeight, cropped, originalThresholds);
+}
+
 // Extracts the cover to the book cache and converts it into bmpPath.
 // A thumbHeight above 0 selects the 1-bit thumbnail; cropped and originalThresholds then do not apply.
 bool generateBmpFromCover(const Epub& epub, const std::string& href, const char* tempName, const std::string& bmpPath,
@@ -922,15 +963,14 @@ bool generateBmpFromCover(const Epub& epub, const std::string& href, const char*
   }
   const ScopedCleanup unlock{[]() { xSemaphoreGive(coverGenerationMutex); }};
   // Another caller may have completed this cache while we waited.
-  if (Storage.exists(bmpPath.c_str())) return true;
+  if (coverUpToDate(bmpPath, thumbHeight)) return true;
 
   const auto imagePath = epub.getCachePath() + tempName;
   const bool extracted = FsHelpers::hasGifExtension(href) ? extractGifCover(epub, href, imagePath)
                                                           : epub.extractItemToFile(href, imagePath);
   if (!extracted) return false;
 
-  const bool success =
-      CoverToBmpConverter::coverFileToBmpFile(imagePath, bmpPath, thumbHeight, cropped, originalThresholds);
+  const bool success = makeCoverBmp(imagePath, bmpPath, thumbHeight, cropped, originalThresholds);
   removeCoverTemporaryFile(imagePath);
   LOG_DBG("EBP", "Generated %s, success: %s", bmpPath.c_str(), success ? "yes" : "no");
   return success;
@@ -939,7 +979,7 @@ bool generateBmpFromCover(const Epub& epub, const std::string& href, const char*
 
 bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   // Already generated, return true
-  if (Storage.exists(getCoverBmpPath(cropped, originalThresholds).c_str())) {
+  if (coverUpToDate(getCoverBmpPath(cropped, originalThresholds), 0)) {
     return true;
   }
 
@@ -955,8 +995,7 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return CoverToBmpConverter::coverFileToBmpFile(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0,
-                                                   cropped, originalThresholds);
+    return makeCoverBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped, originalThresholds);
   }
 
   if (const char* tempName = coverTempName(coverImageHref)) {

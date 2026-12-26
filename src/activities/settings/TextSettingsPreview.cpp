@@ -123,6 +123,10 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
     for (const auto& line : layout.lines) {
       if (y + lineH > textBottomLimit) return;
       line->render(renderer, fontId, textLeft, y);
+      if (SETTINGS.readingGuidelinesEnabled) {
+        const int guideY = y + line->guidelineOffset(renderer, fontId);
+        renderer.drawLine(textLeft, guideY, textLeft + textWidth - 1, guideY, 1, true);
+      }
       y += lineAdvance;
     }
     y += paragraphGap;

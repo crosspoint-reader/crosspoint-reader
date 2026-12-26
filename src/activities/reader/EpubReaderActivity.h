@@ -92,6 +92,10 @@ class EpubReaderActivity final : public ReaderActivity {
   bool recentsEntryRemoved = false;
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
+  // Latched when a plugin replaced the end-of-book screen: the handoff steps back
+  // off the end state, so this keeps the finished-book handling committed instead
+  // of letting the step-back undo it.
+  bool bookFinished = false;
 
   // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
   // over the page instead of pushing the full-screen list menu. Select opens the
@@ -162,6 +166,8 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
+  // Where the book opened, on page 0, when no saved position was read. -1 once one is read or saved.
+  int fallbackSpineIndex = -1;
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
@@ -218,8 +224,21 @@ class EpubReaderActivity final : public ReaderActivity {
   ChapterPosition chapterPosition() const;
   int bookPercentFor(const ChapterPosition& position) const;
   void openReaderMenu();
+  // reopenMenu: return to the reader menu on exit, else repaint the page.
+  void openTextSettings(bool reopenMenu);
+  void openBookmarks(bool reopenMenuOnCancel);
+#if FREEINK_CAP_TOUCH
+  bool onTapZoneAction(tap_zones::Action action) override;
+#endif
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
+  // The toolbar and its panels are UI drawn over the page: on a gray-UI panel
+  // their frames go out as 16-level images like any other screen's. Begun when
+  // the chrome is painted, ended once that paint has been pushed.
+  bool overlayGrayFrame = false;
+  // The page on screen went out with a grayscale pass (images or AA text).
+  bool pageShownWithGrays = false;
+  void endOverlayGrayFrame();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();
@@ -232,6 +251,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void showTextRowPopup(int row);
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void stepFontSize(int direction);
+#endif
   void paintOverlayPopup();
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.
@@ -313,6 +335,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool remoteShortcut(bool readerMenu) override;
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
+  void onEndOfBookReplaced() override;
 
   bool skipLoopDelay() override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout.

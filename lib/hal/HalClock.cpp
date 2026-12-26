@@ -8,6 +8,9 @@
 HalClock halClock;  // Singleton instance
 
 void HalClock::begin() {
+  // The first clock read allocates ESP-IDF's time locks and never frees them. Do it here, before
+  // the heap fills up, not in the first XML parse of a book.
+  (void)time(nullptr);
   _available = _sdkRtc.begin();
   LOG_INF("CLK", _available ? "SDK RTC found" : "RTC not found");
 }
@@ -117,7 +120,13 @@ bool HalClock::syncFromNTP() {
       dt.minute = static_cast<uint8_t>(timeinfo.tm_min);
       dt.second = static_cast<uint8_t>(timeinfo.tm_sec);
       dt.weekday = static_cast<uint8_t>(timeinfo.tm_wday);
-      const bool ok = _sdkRtc.set(dt);
+      // One retry: on the Metalio Plus the shared I2C bus has NACKed this write
+      // while WiFi was busy.
+      bool ok = _sdkRtc.set(dt);
+      if (!ok) {
+        delay(10);
+        ok = _sdkRtc.set(dt);
+      }
       if (ok) {
         _cachedUtc = epochFromUtc(dt);
         _hasCachedTime = true;

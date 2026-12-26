@@ -11,7 +11,7 @@
 
 #include "HalGPIO.h"
 
-#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <HalFrontlight.h>
 #endif
 
@@ -21,6 +21,10 @@
 
 #if FREEINK_DEVICE_PAPERMONO
 #include <M5Pm1.h>
+#endif
+
+#if FREEINK_DEVICE_PAPERS3
+#include <BoardPaperS3.h>
 #endif
 
 HalPowerManager powerManager;  // Singleton instance
@@ -37,6 +41,11 @@ void HalPowerManager::begin() {
   // Board charger setup (Picco SGM41562: stock charge voltage and limits); a
   // no-op on boards without a configurable charger.
   if (BatteryMonitor::configureCharger()) LOG_INF("PWR", "Charger configured");
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // EPDiy's two line producers keep the S31 LCD stream fed only at 320 MHz.
+  // Rendering holds a Lock, so every draw runs at normalFreq.
+  setCpuFrequencyMhz(320);
+#endif
   normalFreq = getCpuFrequencyMhz();
   modeMutex = xSemaphoreCreateMutex();
   assert(modeMutex != nullptr);
@@ -81,11 +90,28 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   xSemaphoreGive(modeMutex);
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void HalPowerManager::sleepOnExpanderKey() const {
+  // A sleep with no valid wake source could only end with a reset.
+  if (esp_sleep_is_valid_wakeup_gpio(freeink::metalioplus::EXPANDER_INT_GPIO) &&
+      freeink::metalioplus::prepareKeyWake()) {
+    // armWakeOnPins keeps the RTC domain's pull-up on GPIO2 through the sleep
+    // (the board also has an external one).
+    freeink::PowerManager::armWakeOnPins(1ULL << freeink::metalioplus::EXPANDER_INT_GPIO, true);
+    freeink::PowerManager::deepSleep();
+  }
+  setCpuFrequencyMhz(LOW_POWER_FREQ);
+  freeink::metalioplus::waitForPowerKeyThenRestart();
+}
+#endif
+
 void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton) const {
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
   // The frontlight driver and touch share I2C; turn the light off before touch
   // releases the bus. On Picco this also puts the TMA525C to sleep.
   Frontlight.setOn(false);
+#endif
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
   gpio.prepareForDeepSleep();
 #endif
 #ifdef ENABLE_SERIAL_LOG
@@ -148,10 +174,35 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
     delay(1000);  // allow the PMIC firmware time to drop power
   }
 #endif
+#if FREEINK_DEVICE_PAPERS3
+  // Its only button feeds the PMS150G power latch rather than an ESP GPIO, so
+  // deep sleep would have no wake source. Release the latch; a button click
+  // then cold-boots it. On USB power the rail may stay up, so fall through.
+  BoardPaperS3::powerOff();
+  delay(1000);  // allow the latch time to drop power
+#endif
+#if FREEINK_DEVICE_LILYGO
+  // The PWR button feeds the charger's /QON rather than an ESP GPIO. On battery,
+  // ship mode cuts power so that button cold-boots the device. Skipped on USB:
+  // the rail would stay up anyway and an open BATFET stops the charge.
+  if (!gpio.isUsbConnected() && BatteryMonitor::enterShipMode()) {
+    delay(500);  // allow the charger time to drop power
+  }
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4
   // Deep sleep leaves the board, 4G modem and audio module powered, so cut
   // power instead; the button cold-boots it. Returns only on USB power.
   freeink::metalio::powerOff();
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The power-switch chip cuts power and the power key cold-boots the board;
+  // it cuts power with USB connected too. Still running means it did not
+  // respond: try once more, then fall back to a key-wake deep sleep. The light
+  // goes off first because that fallback can end up staying awake.
+  Frontlight.setOn(false);
+  freeink::metalioplus::powerOff();
+  freeink::metalioplus::powerOff();
+  sleepOnExpanderKey();
 #endif
 
   if (wakeOnHeldButton) {
@@ -222,11 +273,29 @@ uint16_t HalPowerManager::getBatteryPercentage() const {
     return _batteryCachedPercent;
   }
 
+  // Charge current lifts the terminal voltage, so readings taken while
+  // charging and on battery must not be averaged together.
+  const bool charging = battery.isCharging();
+  if (charging != _batteryWasCharging) {
+    _batteryWasCharging = charging;
+    _batteryCachedPercent = 0;
+  }
+
+#if FREEINK_DEVICE_PAPERS3
+  // Bench readings while charging sat 110 to 200 mV above the rest voltage.
+  constexpr uint16_t CHARGE_LIFT_MV = 120;
+  const uint16_t millivolts = battery.readMillivolts();
+  const uint16_t sample = BatteryMonitor::percentageFromMillivolts(
+      charging && millivolts > CHARGE_LIFT_MV ? millivolts - CHARGE_LIFT_MV : millivolts);
+#else
+  const uint16_t sample = battery.readPercentage();
+#endif
+
   // smooth the battery %.
   if (_batteryCachedPercent == 0) {
-    _batteryCachedPercent = 10 * battery.readPercentage();
+    _batteryCachedPercent = 10 * sample;
   } else {
-    _batteryCachedPercent = (_batteryCachedPercent * 9 + battery.readPercentage() * 10) / 10;
+    _batteryCachedPercent = (_batteryCachedPercent * 9 + sample * 10) / 10;
   }
   return _batteryCachedPercent / 10;
 }
