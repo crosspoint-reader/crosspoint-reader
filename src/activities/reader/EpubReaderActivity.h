@@ -334,6 +334,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool skipPages(int amount) override;
   bool remoteShortcut(bool readerMenu) override;
   bool isAtEndOfBook() const override;
+  // Also true after a plugin took over the end of the book and no page has been loaded since.
+  bool isPositionAtBookEnd() const;
   void onReturnFromEndOfBook() override;
   void onEndOfBookReplaced() override;
 
