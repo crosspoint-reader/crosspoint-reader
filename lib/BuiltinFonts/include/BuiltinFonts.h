@@ -24,7 +24,7 @@ inline constexpr bool HAS_SERIF = FREEINK_NOTO_SERIF;
 EpdFontFamily readerFamily(bool serif, uint8_t pointSize);
 // Menu text: 8, 10 or 12 points. 8 has no bold.
 EpdFontFamily uiFamily(bool serif, uint8_t pointSize);
-// Menu text in grays for a board that draws its menus at 1.5 times the size: 12, 15 or 18 points.
+// The same in grays for a board that draws its menus at 1.5 times the size: 12, 15 or 18 points. 12 has no bold.
 EpdFontFamily scaledUiFamily(bool serif, uint8_t pointSize);
 
 inline bool isBuiltin(const EpdFontData* data) { return data && data->metricsHandler; }

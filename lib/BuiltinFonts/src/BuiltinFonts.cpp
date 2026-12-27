@@ -315,7 +315,7 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
       cache->usedOnPage = true;
       if (han) cache->hanUsed = true;
       unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
-      if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | face.font.hint.mono << 6;
+      if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | (face.font.hint.boldX != 0) << 6;
       image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, sizeof(pixels)); });
     } else {
       image = paint(pixels, sizeof(pixels));
@@ -394,28 +394,51 @@ constexpr std::array<EpdFont, sizeof...(I)> makeFonts(std::index_sequence<I...>)
 }
 constexpr auto FONTS = makeFonts(std::make_index_sequence<FACE_COUNT>());
 
-// The reader's letters with the line heights of the menus, 1.5 times as large.
-constexpr EpdFontData makeScaledUiData(const bool serif, const unsigned size, const noto::Style style) {
-  constexpr uint8_t POINTS[] = {12, 15, 18};
-  constexpr Size LINES[] = {{25, 30, 24, -7}, {31, 38, 30, -9}, {38, 45, 36, -10}};
-  auto data = makeData(faceIndex(serif && HAS_SERIF, POINTS[size] - MIN_POINT_SIZE, unsigned(style)));
-  data.advanceY = LINES[size].advanceY;
-  data.ascender = LINES[size].ascender;
-  data.descender = LINES[size].descender;
+// Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
+// black and white menu fonts, which such a board does not use.
+constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {
+    {{25, 30, 24, -7}, noto::Style::Regular, palette12Regular, nullptr},
+    {{31, 38, 30, -9}, noto::Style::Regular, palette15Regular, nullptr},
+    {{31, 38, 30, -9}, noto::Style::Bold, palette15Bold, nullptr},
+    {{38, 45, 36, -10}, noto::Style::Regular, palette18Regular, nullptr},
+    {{38, 45, 36, -10}, noto::Style::Bold, palette18Bold, nullptr}};
+
+constexpr Face makeScaledUiFace(const unsigned index) {
+  Face face = FACES[UI_FIRST + index];
+  const auto& ui = SCALED_UI_SIZES[index % UI_FACE_COUNT];
+  face.font = noto::font(index >= UI_FACE_COUNT, ui.style, ui.size.pixels, nullptr, noto::Use::Menu);
+  face.font.hint.mono = false;
+  return face;
+}
+
+template <size_t... I>
+constexpr std::array<Face, sizeof...(I)> makeScaledUiFaces(std::index_sequence<I...>) {
+  return {makeScaledUiFace(I)...};
+}
+constexpr auto SCALED_UI_FACES = makeScaledUiFaces(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
+
+constexpr EpdFontData makeScaledUiData(const unsigned index) {
+  const auto& ui = SCALED_UI_SIZES[index % UI_FACE_COUNT];
+  auto data = makeData(UI_FIRST + index);
+  data.advanceY = ui.size.advanceY;
+  data.ascender = ui.size.ascender;
+  data.descender = ui.size.descender;
+  data.kernMatrix = ui.palette;
+  data.glyphMissCtx = const_cast<Face*>(&SCALED_UI_FACES[index]);
   return data;
 }
 
 template <size_t... I>
 constexpr std::array<EpdFontData, sizeof...(I)> makeAllScaledUiData(std::index_sequence<I...>) {
-  return {makeScaledUiData(I / 6, I / 2 % 3, I % 2 ? noto::Style::Bold : noto::Style::Regular)...};
+  return {makeScaledUiData(I)...};
 }
-constexpr auto SCALED_UI_DATA = makeAllScaledUiData(std::make_index_sequence<FAMILY_COUNT * 6>());
+constexpr auto SCALED_UI_DATA = makeAllScaledUiData(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
 
 template <size_t... I>
 constexpr std::array<EpdFont, sizeof...(I)> makeScaledUiFonts(std::index_sequence<I...>) {
   return {EpdFont(&SCALED_UI_DATA[I])...};
 }
-constexpr auto SCALED_UI_FONTS = makeScaledUiFonts(std::make_index_sequence<FAMILY_COUNT * 6>());
+constexpr auto SCALED_UI_FONTS = makeScaledUiFonts(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
 
 // Keeps the cache for the next page only if it was used and enough memory is left.
 void keepCache(const bool useful) {
@@ -447,9 +470,10 @@ EpdFontFamily uiFamily(const bool serif, const uint8_t pointSize) {
 }
 
 EpdFontFamily scaledUiFamily(const bool serif, const uint8_t pointSize) {
-  const unsigned size = pointSize <= 12 ? 0 : pointSize <= 15 ? 1 : 2;
-  const auto* fonts = &SCALED_UI_FONTS[(serif && HAS_SERIF) * 6 + size * 2];
-  return EpdFontFamily(pointSize, fonts, fonts + 1);
+  const auto* fonts = &SCALED_UI_FONTS[serif && HAS_SERIF ? UI_FACE_COUNT : 0];
+  if (pointSize == 12) return EpdFontFamily(12, fonts + Ui8);
+  if (pointSize == 15) return EpdFontFamily(15, fonts + Ui10, fonts + Ui10Bold);
+  return EpdFontFamily(18, fonts + Ui12, fonts + Ui12Bold);
 }
 
 void setScratch(FontScratch* memory) { scratch = memory; }
