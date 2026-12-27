@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -597,12 +598,16 @@ TEST_F(LibraryBuilderTest, AuthorsSharingASurnamePrefixStayGrouped) {
   std::vector<std::string> authors;
   for (uint16_t row = 0; row < index.header().bookCount; row++) {
     ClixRecord record{};
+    std::string path;
     std::string author;
     ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::AuthorAsc, row), record));
     ASSERT_TRUE(index.readAuthor(record, author));
     if (author == "Author") continue;  // the fixture's own books
+    ASSERT_TRUE(index.readPath(record, path));
+    EXPECT_EQ(author, bookMetadata[path].author) << path;
     authors.push_back(author);
   }
+  EXPECT_EQ(authors.size(), std::size(books));
 
   // One run per author: Paolini is no longer merged into Ruocchio (#3780) and
   // the two Sandersons do not interleave.
