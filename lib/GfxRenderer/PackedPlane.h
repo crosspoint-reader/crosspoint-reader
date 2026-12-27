@@ -96,7 +96,7 @@ class PackedPlane {
 
  private:
   static constexpr size_t WORST = 1 + 8 * 9;
-  uint8_t* chunks_[MAX_CHUNKS];
-  uint8_t above_[132];
+  uint8_t* chunks_[MAX_CHUNKS] = {};
+  uint8_t above_[132] = {};
   size_t chunkCount_ = 0, used_ = 0, length_ = 0;
 };
