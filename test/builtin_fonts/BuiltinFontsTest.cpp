@@ -88,9 +88,9 @@ TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {
 TEST_F(BuiltinFontsTest, DrawsPronunciations) {
   // Every IPA letter, stress mark and tone, as dictionaries print them.
   const auto family = builtinFonts::readerFamily(false, 14);
-  for (const auto* data : {family.getData(EpdFontFamily::REGULAR), family.getData(EpdFontFamily::BOLD),
-                           family.getData(EpdFontFamily::ITALIC),
-                           builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR)}) {
+  for (const auto* data :
+       {family.getData(EpdFontFamily::REGULAR), family.getData(EpdFontFamily::BOLD),
+        family.getData(EpdFontFamily::ITALIC), builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR)}) {
     const EpdFont font(data);
     for (uint32_t cp = 0x250; cp < 0x300; ++cp) {
       EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;

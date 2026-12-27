@@ -164,8 +164,8 @@ uint8_t bitmapUiSize(const SdCardFontFamilyInfo& family, const uint8_t pointSize
 const EpdFontFamily* builtinUiFonts(const bool serif) {
   // Menus of a scaled board use gray text at its larger sizes.
   static constexpr auto family = HalDisplay::UI_SCALE == 1.0f ? builtinFonts::uiFamily : builtinFonts::scaledUiFamily;
-  static_assert(HalDisplay::UI_SCALE == 1.0f || (scaledFontPointSize(8) == 12 && scaledFontPointSize(10) == 15 &&
-                                                 scaledFontPointSize(12) == 18));
+  static_assert(HalDisplay::UI_SCALE == 1.0f ||
+                (scaledFontPointSize(8) == 12 && scaledFontPointSize(10) == 15 && scaledFontPointSize(12) == 18));
   static const EpdFontFamily families[2][std::size(kUiFontSizes)] = {
       {family(false, kUiFontSizes[0].pointSize), family(false, kUiFontSizes[1].pointSize),
        family(false, kUiFontSizes[2].pointSize)},
