@@ -3393,7 +3393,7 @@ TEST_F(ChapterHtmlSlimParserTest, BlankLinesNeverOpenAPage) {
     parser.viewportHeight = 40;
     size_t pages = 0;
     size_t blankFirstPages = 0;
-    std::string text;
+    std::vector<std::string> tokens;
     parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
       ++pages;
       bool first = true;
@@ -3402,14 +3402,30 @@ TEST_F(ChapterHtmlSlimParserTest, BlankLinesNeverOpenAPage) {
         const auto& block = *static_cast<const PageLine&>(*element).getBlock();
         if (first && block.isBlank()) ++blankFirstPages;
         first = false;
-        for (uint16_t i = 0; i < block.wordCount(); ++i) text += std::string(block.wordText(i)) + " ";
+        for (uint16_t i = 0; i < block.wordCount(); ++i) {
+          const std::string word = block.wordText(i);
+          if (word.rfind("Line", 0) == 0) tokens.push_back(word);
+        }
       }
     };
     ASSERT_TRUE(parser.parseAndBuildPages());
     EXPECT_GE(pages, 3u);
     EXPECT_EQ(blankFirstPages, 0u);
-    EXPECT_NE(text.find("Line11"), std::string::npos);  // text is never lost
+    // Every paragraph survives, once and in order.
+    std::vector<std::string> expected;
+    for (int i = 0; i < 12; ++i) expected.push_back("Line" + std::to_string(i));
+    EXPECT_EQ(tokens, expected);
   }
+}
+
+TEST(TextBlockBlankTest, RubyOverBlankBaseIsNotBlank) {
+  const std::vector<std::string> words = {"\xC2\xA0"};
+  const std::vector<int16_t> xpos = {0};
+  const std::vector<EpdFontFamily::Style> styles = {EpdFontFamily::REGULAR};
+  const TextBlock plain(words, xpos, styles, {0}, {0});
+  EXPECT_TRUE(plain.isBlank());
+  const TextBlock annotated(words, xpos, styles, {0}, {0}, BlockStyle(), {"kana"});
+  EXPECT_FALSE(annotated.isBlank());
 }
 
 TEST_F(ChapterHtmlSlimParserTest, EmptyBorderedTocBlockBreaksBeforeBorder) {

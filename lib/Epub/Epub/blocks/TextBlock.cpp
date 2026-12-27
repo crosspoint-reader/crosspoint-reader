@@ -183,6 +183,7 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
 }
 
 bool TextBlock::isBlank() const {
+  if (hasRuby()) return false;  // annotations over a blank base are still visible text
   for (uint16_t i = 0; i < numWords; ++i) {
     const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
     while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
