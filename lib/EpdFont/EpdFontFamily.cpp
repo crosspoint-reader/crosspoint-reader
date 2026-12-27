@@ -74,6 +74,14 @@ const EpdGlyph* EpdFontFamily::getGlyphMetrics(const uint32_t cp, EpdGlyph& scra
   return lookup(cp, scratch, style, source, true);
 }
 
+int32_t EpdFontFamily::getAdvance(const uint32_t cp, const Style style) const {
+  const auto* font = glyphFont(cp, style);
+  if (font && font->data->advanceHandler) return font->getAdvance(cp);
+  EpdGlyph scratch;
+  const auto* glyph = getGlyphMetrics(cp, scratch, style);
+  return glyph ? glyph->advanceX : -1;
+}
+
 const EpdGlyph* EpdFontFamily::lookup(const uint32_t cp, EpdGlyph& scratch, const Style style,
                                       GlyphBitmapSource* source, bool allowSolid) const {
   const auto read = [&](const EpdFont* font) -> const EpdGlyph* {

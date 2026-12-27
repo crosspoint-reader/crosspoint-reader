@@ -338,3 +338,13 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, u
              0};
   return &scratch;
 }
+
+int32_t EpdFont::getAdvance(const uint32_t cp) const {
+  if (data->advanceHandler) {
+    const uint16_t advance = data->advanceHandler(data->glyphMissCtx, cp);
+    if (advance != 0xFFFF) return advance;
+  }
+  EpdGlyph scratch;
+  const EpdGlyph* glyph = getGlyphMetrics(cp, scratch);
+  return glyph ? glyph->advanceX : -1;
+}
