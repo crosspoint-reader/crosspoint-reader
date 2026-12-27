@@ -214,4 +214,24 @@ TEST_F(ImageScalingTest, ScaledPortraitScratchOomMatchesDisabledConverters) {
     ASSERT_NO_FATAL_FAILURE(compare(true, true));
   }
 }
+
+TEST_F(ImageScalingTest, LargeFramesBatchJpegAndPngRowsBeyond64KiB) {
+  FileTest::files["scale.png"] = makeRgbPng(WIDTH, HEIGHT);
+  FileTest::files["scale.jpg"] = {std::begin(SCALING_JPEG), std::end(SCALING_JPEG)};
+  renderer.physicalWidth = 1216;
+  renderer.physicalHeight = renderer.rows = 684;
+  config.maxWidth = 41;
+  config.maxHeight = 29;
+  for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted}) {
+    renderer.orientation = orientation;
+    // Straddle byte 65,536, which falls in physical row 431.
+    config.x = (orientation == GfxRenderer::Portrait ? 683 - 431 : 431) - 20;
+    for (const bool jpeg : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "orientation=" << orientation << " jpeg=" << jpeg);
+      ASSERT_NO_FATAL_FAILURE(compare(jpeg));
+      // The failed allocation shows that the batched path was selected.
+      ASSERT_NO_FATAL_FAILURE(compare(jpeg, true));
+    }
+  }
+}
 }  // namespace
