@@ -2981,11 +2981,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
     const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     // Shaped glyphs carry their advance; only fetch the glyph when they don't.
-    EpdGlyph scratch;
-    const EpdGlyph* glyph =
-        isShapedGlyph && shaped.advanceFP >= 0 ? nullptr : glyphFont.getGlyphMetrics(cp, scratch, style);
+    const int32_t advance = isShapedGlyph && shaped.advanceFP >= 0 ? -1 : glyphFont.getAdvance(cp, style);
     // Neither the UI font nor its built-in fallback covers cp.
-    if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
+    if (advance < 0 && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
@@ -2996,7 +2994,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
     prevAdvanceFP =
-        scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
+        scaledGlyph::advanceFP(shaped.advanceOr(std::max<int32_t>(advance, 0)), isSupSub, isSmallCap, fromSmallFont);
     shaped.reset();
     prevCp = cp;
     prevFromSmallFont = fromSmallFont;

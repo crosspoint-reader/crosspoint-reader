@@ -45,6 +45,8 @@ class EpdFontFamily {
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
                                   GlyphBitmapSource* source = nullptr) const;
+  // Advance alone, or -1 without a glyph. See EpdFont::getAdvance().
+  int32_t getAdvance(uint32_t cp, Style style = REGULAR) const;
   void setGlyphFallback(const EpdFontFamily* fallback, const bool omitMissing = true) {
     glyphFallback = fallback;
     omitMissingGlyphs = omitMissing;

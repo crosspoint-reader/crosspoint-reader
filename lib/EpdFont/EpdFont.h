@@ -23,6 +23,9 @@ class EpdFont {
   /// Synthetic solids return GlyphBitmapSource::SOLID through index.
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
 
+  /// Advance of getGlyphMetrics(), or -1 without a glyph. Never reads an outline from storage.
+  int32_t getAdvance(uint32_t cp) const;
+
   /// Returns true if this font covers `cp`: either via its in-RAM interval
   /// table or, for SD card fonts, via the coverageHandler that consults the
   /// full RAM-resident coverage index. Unlike getGlyph(), it never performs

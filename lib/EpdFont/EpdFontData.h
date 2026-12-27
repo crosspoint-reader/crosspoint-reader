@@ -276,6 +276,9 @@ struct EpdFontData {
   /// Whether a mapped glyph has a drawing (set with metricsHandler). Rare Han characters have a
   /// width but only a box to show, so another font that has them is used when there is one.
   bool (*drawnHandler)(unsigned index) = nullptr;
+  /// The advance alone, for a font whose outlines are on the SD card: laying out a chapter must not
+  /// read one for every letter. Takes a codepoint, and returns 0xFFFF when only the glyph can tell.
+  uint16_t (*advanceHandler)(void* ctx, unsigned codepoint) = nullptr;
 
   // SD caches identify resident glyphs by their original addresses.
   const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded) const {
