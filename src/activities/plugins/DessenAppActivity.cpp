@@ -1,6 +1,7 @@
 #if CROSSPOINT_DESSEN_APPS
 #include "DessenAppActivity.h"
 
+#include <BuiltinFonts.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -9,11 +10,14 @@
 #include <esp_random.h>
 #include <sdk/dessen_abi.h>  // DSN_HOME_*
 
+#include <algorithm>
 #include <utility>
 
+#include "BoardFontSizes.h"
 #include "MappedInputManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UiAppHelpers.h"
+#include "fontIds.h"
 
 namespace fui = freeink::ui;
 
@@ -67,6 +71,15 @@ bool DessenAppActivity::loadApp() {
     return false;
   }
   host.setRandom(esp_random);
+  // Text an app sizes in points: one spare font slot, bound again for each call.
+  host.setPointFont(
+      [](void* context, const uint8_t points) -> fui::FontId {
+        constexpr auto SLOT = fui::GfxRendererTarget::FONT_NOTOSANS_12;
+        const uint8_t size = std::min(scaledFontPointSize(points), builtinFonts::MAX_POINT_SIZE);
+        static_cast<fui::GfxRendererTarget*>(context)->setFont(SLOT, readerFontId(false, size));
+        return SLOT;
+      },
+      &uiTarget);
 #ifdef BOARD_HAS_PSRAM
   host.setPsram(true);  // dsn_device's has_psram
 #endif
