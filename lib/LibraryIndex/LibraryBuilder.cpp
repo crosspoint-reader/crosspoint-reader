@@ -708,7 +708,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
       ClixRecord r{};
       if (!readStageAt(static_cast<uint64_t>(order[i]) * STAGE_STRIDE, &r, sizeof(r))) break;
       if (r.authorKeyLen == 0) {
-        // 0xFF outranks every folded byte, so unknown authors land at the end.
+        // authorKey() never starts with 0xFF, so unknown authors land at the end.
         memset(authorSort[i].key, 0xFF, sizeof(authorSort[i].key));
       } else {
         memset(authorSort[i].key, 0, sizeof(authorSort[i].key));
@@ -730,8 +730,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // --- one spelling per person --------------------------------------------
   //
   // The author KEY already merges "Xun, Lu", "Lu Xun_" and
-  // "Lu Xun [Xun, Lu]" into one identity, because its tokens are
-  // sorted. The displayed STRING is still whatever each filename happened to
+  // "Lu Xun [Xun, Lu]" into one identity, because word order does
+  // not change it. The displayed STRING is still whatever each filename happened to
   // carry, so one person appears under several spellings in the same list.
   //
   // Fix: within each key group show the spelling that occurs most often, ties

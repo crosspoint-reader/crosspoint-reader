@@ -198,8 +198,7 @@ TEST(LibraryAuthorKey, DistinctPeopleDoNotCollide) {
 }
 
 TEST(LibraryAuthorKey, SharedLeadingWordsDoNotCollide) {
-  // Issue #3780: "christopher" fills eleven of the twelve bytes, so a byte
-  // prefix filed Paolini's books under Ruocchio.
+  // Names that share a word must still get different keys (#3780).
   EXPECT_NE(authorKey("Christopher Paolini"), authorKey("Christopher Ruocchio"));
   EXPECT_NE(authorKey("Alexandre Dumas"), authorKey("Alexandre Dumont"));
   EXPECT_NE(authorKey("Wollstonecraft, Mary"), authorKey("Mary Trevelyan"));
@@ -207,10 +206,27 @@ TEST(LibraryAuthorKey, SharedLeadingWordsDoNotCollide) {
   EXPECT_EQ(authorKey("Paolini, Christopher"), authorKey("Christopher Paolini"));
 }
 
-TEST(LibraryAuthorKey, FillsTheRecordField) {
+TEST(LibraryAuthorKey, EveryWordOfALongNameCounts) {
+  const std::string twelve = "Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll";
+  EXPECT_NE(authorKey(twelve + " Rossi"), authorKey(twelve + " Bianchi"));
+  EXPECT_NE(authorKey(twelve + " Rossi"), authorKey(twelve));
+  EXPECT_EQ(authorKey(twelve + " Rossi"), authorKey("Rossi " + twelve));
+}
+
+TEST(LibraryAuthorKey, SwappedLettersBetweenWordsDoNotCollide) {
+  for (char a = 'a'; a <= 'z'; a++) {
+    for (char b = a + 1; b <= 'z'; b++) {
+      const std::string first = std::string("Ja") + a + " Ki" + b;
+      const std::string second = std::string("Ja") + b + " Ki" + a;
+      EXPECT_NE(authorKey(first), authorKey(second)) << first;
+    }
+  }
+}
+
+TEST(LibraryAuthorKey, HasFixedSize) {
   for (const char* name : {"Bartholomew Fitzgerald Wellington", "Nebuchadnezzarson", "Lu Xun", "Christopher Paolini"}) {
     const std::string key = authorKey(name);
-    EXPECT_EQ(key.size(), library::AUTHOR_KEY_MAX_BYTES) << name;
+    EXPECT_EQ(key.size(), library::AUTHOR_KEY_BYTES) << name;
     // 0xFF in the first byte is the builder's unknown-author sentinel.
     EXPECT_NE(static_cast<unsigned char>(key[0]), 0xFFu) << name;
   }

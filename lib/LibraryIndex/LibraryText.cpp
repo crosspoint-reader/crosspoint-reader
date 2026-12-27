@@ -4,6 +4,7 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cstring>
 
 namespace library {
 
@@ -143,19 +144,15 @@ bool isUnicodeLetter(const uint32_t cp) {
   return inRanges(cp, LETTER_RANGES, sizeof(LETTER_RANGES) / sizeof(LETTER_RANGES[0]));
 }
 
-// Views into `folded`, not copies: the caller keeps that string alive for as
-// long as the tokens, and a std::string per token costs an allocation each plus
-// 24 bytes of stack apiece -- 288 B for the twelve, over the 256 B this repo
-// asks callers to justify.
-void splitTokens(std::string_view folded, std::string_view* out, size_t maxTokens, size_t& count) {
-  count = 0;
-  size_t i = 0;
-  while (i < folded.size() && count < maxTokens) {
-    while (i < folded.size() && folded[i] == ' ') i++;
-    const size_t start = i;
-    while (i < folded.size() && folded[i] != ' ') i++;
-    if (i > start) out[count++] = folded.substr(start, i - start);
-  }
+// MurmurHash3's 64-bit finalizer. FNV-1a leaves a word's last letter in the low
+// bits, so plain sums can match when two words swap it ("jaa kic", "jac kia").
+uint64_t mixBits(uint64_t h) {
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdULL;
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ULL;
+  h ^= h >> 33;
+  return h;
 }
 
 bool isSingleCodepoint(const std::string_view text) {
@@ -307,49 +304,30 @@ std::string cleanPersonName(const std::string_view author) {
 std::string authorKey(const std::string_view author) {
   // The same cleanup the display name gets: bracketed spans dropped
   // ("George Sand [Sand, George]") and everything after a multi-author
-  // separator cut. cleanPersonName also turns "Austen, Jane" round, which makes
-  // no difference here — the tokens are sorted below, so word order is already
-  // irrelevant to the key.
+  // separator cut.
   const std::string folded = fold(cleanPersonName(author));
 
-  constexpr size_t MAX_TOKENS = 12;
-  std::string_view tokens[MAX_TOKENS];
-  size_t count = 0;
-  splitTokens(folded, tokens, MAX_TOKENS, count);
+  // Adding the word hashes makes word order irrelevant without storing a word list.
+  uint64_t sum = 0;
+  bool hasWord = false;
+  size_t start = 0;
+  while (start < folded.size()) {
+    const size_t end = std::min(folded.find(' ', start), folded.size());
+    const std::string_view word(folded.data() + start, end - start);
+    start = end + 1;
+    // Initials carry no identity and appear inconsistently ("Herbert G Wells" vs
+    // "Herbert Wells"), so they must not change the key.
+    if (word.empty() || isSingleCodepoint(word)) continue;
+    sum += mixBits(fnv1a::hash64(word.data(), word.size()));
+    hasWord = true;
+  }
+  if (!hasWord) return {};
 
-  // Initials carry no identity and appear inconsistently ("Herbert G Wells" vs
-  // "Herbert Wells"), so they must not change the key.
-  size_t kept = 0;
-  for (size_t i = 0; i < count; i++) {
-    if (!isSingleCodepoint(tokens[i])) tokens[kept++] = tokens[i];
-  }
-  std::sort(tokens, tokens + kept);
-
-  std::string key;
-  for (size_t i = 0; i < kept; i++) {
-    if (!key.empty()) key.push_back(' ');
-    key.append(tokens[i]);
-  }
-  if (key.empty()) return key;
-
-  // Hashed rather than truncated: a byte prefix cannot tell apart names that
-  // share their first sorted word, such as "christopher paolini" and
-  // "christopher ruocchio". Two FNV-1a passes with different offset bases fill
-  // the field; only equality is ever tested, so the bytes need no order.
-  uint64_t h1 = fnv1a::OFFSET_BASIS_64;
-  uint64_t h2 = 0x84222325cbf29ce4ULL;
-  for (const char c : key) {
-    h1 = (h1 ^ static_cast<uint8_t>(c)) * fnv1a::PRIME_64;
-    h2 = (h2 ^ static_cast<uint8_t>(c)) * fnv1a::PRIME_64;
-  }
-  std::string hashed(AUTHOR_KEY_MAX_BYTES, '\0');
-  for (size_t i = 0; i < AUTHOR_KEY_MAX_BYTES; i++) {
-    const uint64_t h = i < 8 ? h1 : h2;
-    hashed[i] = static_cast<char>((h >> (8 * (i % 8))) & 0xFF);
-  }
+  std::string key(AUTHOR_KEY_BYTES, '\0');
+  memcpy(key.data(), &sum, AUTHOR_KEY_BYTES);
   // A leading 0xFF is the builder's unknown-author sentinel.
-  if (static_cast<uint8_t>(hashed[0]) == 0xFF) hashed[0] = static_cast<char>(0xFE);
-  return hashed;
+  if (static_cast<uint8_t>(key[0]) == 0xFF) key[0] = static_cast<char>(0xFE);
+  return key;
 }
 
 // fold() keeps the apostrophe, which is right for sorting — "L'Eneide" belongs

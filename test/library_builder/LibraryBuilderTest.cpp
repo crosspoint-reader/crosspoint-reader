@@ -617,6 +617,26 @@ TEST_F(LibraryBuilderTest, AuthorsSharingASurnamePrefixStayGrouped) {
               (runs[2] == "Brian Sanderson" && runs[3] == "Brandon Sanderson"));
 }
 
+TEST_F(LibraryBuilderTest, AuthorsDifferingAfterTheTwelfthWordKeepTheirNames) {
+  const std::string shared = "Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll ";
+  bookMetadata["/a.epub"].author = shared + "Rossi";
+  bookMetadata["/b.epub"].author = shared + "Bianchi";
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 2u);
+  for (uint16_t ordinal = 0; ordinal < index.bookCount(); ordinal++) {
+    ClixRecord record{};
+    std::string path;
+    std::string author;
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    ASSERT_TRUE(index.readPath(record, path));
+    ASSERT_TRUE(index.readAuthor(record, author));
+    EXPECT_EQ(author, bookMetadata[path].author) << path;
+  }
+}
+
 TEST_F(LibraryBuilderTest, EqualBasenamesInDifferentFoldersReconcileIndependently) {
   fake::add("/one/same.epub");
   fake::add("/two/same.epub");
