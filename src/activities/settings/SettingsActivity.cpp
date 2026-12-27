@@ -54,7 +54,15 @@ namespace {
 SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
+  // Gesture actions live on their own sub-screens (HomeButtonSettingsActivity).
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (shortcut_button::isSetting(setting.valuePtr)) return false;
+#endif
+  if (setting.valuePtr == &CrossPointSettings::hapticIntensity &&
+      SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
+    return false;
+  }
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
   return true;
@@ -169,6 +177,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (controlsGroup == ControlsGroup::Side) {
+      addAction(section, StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton);
+    }
+#endif
 #if FREEINK_CAP_TOUCH
     if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
@@ -406,16 +419,14 @@ void SettingsActivity::toggleSelectedSetting() {
         return;
       }
 #if FREEINK_CAP_TOUCH
-      case SettingAction::HomeButton: {
-        // Activities must outlive this call and are owned by the activity stack.
-        auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
-        if (!activity) {
-          LOG_ERR("SET", "OOM: Home button settings");
-          return;
-        }
-        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+      case SettingAction::HomeButton:
+        openButtonGestures(home_button::SCREEN);
         return;
-      }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      case SettingAction::ShortcutButton:
+        openButtonGestures(shortcut_button::SCREEN);
+        return;
+#endif
       case SettingAction::TapZones: {
         auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput);
         if (!activity) {
@@ -682,6 +693,18 @@ void SettingsActivity::syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChan
     quickResumeTimeoutAutoEnabled = false;
   }
 }
+
+#if FREEINK_CAP_TOUCH
+void SettingsActivity::openButtonGestures(const ButtonGestureSettings& gestures) {
+  // Activities must outlive this call and are owned by the activity stack.
+  auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput, gestures);
+  if (!activity) {
+    LOG_ERR("SET", "OOM: Button gesture settings");
+    return;
+  }
+  startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+}
+#endif
 
 void SettingsActivity::openSleepTimeoutPicker() {
   startActivityForResult(
