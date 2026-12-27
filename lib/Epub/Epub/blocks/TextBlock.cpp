@@ -182,6 +182,18 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   }
 }
 
+bool TextBlock::isBlank() const {
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+      const bool blank = cp == ' ' || cp == '\t' || cp == 0xA0 || (cp >= 0x2000 && cp <= 0x200D) || cp == 0x202F ||
+                         cp == 0x205F || cp == 0x2060 || cp == 0x3000 || cp == 0xFEFF;
+      if (!blank) return false;
+    }
+  }
+  return true;
+}
+
 bool TextBlock::hasRuby() const {
   for (const auto& rt : rubyTexts) {
     if (!rt.empty()) return true;

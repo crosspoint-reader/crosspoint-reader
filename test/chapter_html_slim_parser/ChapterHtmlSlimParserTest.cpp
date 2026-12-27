@@ -3372,6 +3372,46 @@ TEST_F(ChapterHtmlSlimParserTest, AnchorOnDropCapParagraphResolvesToDropCapPage)
   EXPECT_NE(pageWords[*recorded].find(" he "), std::string::npos);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, BlankLinesNeverOpenAPage) {
+  // Common ways books fake a blank line between paragraphs.
+  const char* const blanks[] = {"<p>&#160;</p>",  "<p>&#160;&#160;</p>", "<p>&#8203;</p>", "<p>&#12288;</p>",
+                                "<p> <br/> </p>", "<div>&#160;</div>",   "<br/><br/>",     "<br/>&#160;<br/>"};
+  for (const char* blank : blanks) {
+    SCOPED_TRACE(blank);
+    std::string html = "<html><body>";
+    for (int i = 0; i < 12; ++i) html += "<p>Line" + std::to_string(i) + "</p>" + blank + blank;
+    html += "</body></html>";
+
+    const ScopedTempDir tempDir;
+    filepath = (tempDir.path() / "blank.xhtml").string();
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+    file.close();
+
+    parser.viewportWidth = 160;
+    parser.viewportHeight = 40;
+    size_t pages = 0;
+    size_t blankFirstPages = 0;
+    std::string text;
+    parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+      ++pages;
+      bool first = true;
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+        if (first && block.isBlank()) ++blankFirstPages;
+        first = false;
+        for (uint16_t i = 0; i < block.wordCount(); ++i) text += std::string(block.wordText(i)) + " ";
+      }
+    };
+    ASSERT_TRUE(parser.parseAndBuildPages());
+    EXPECT_GE(pages, 3u);
+    EXPECT_EQ(blankFirstPages, 0u);
+    EXPECT_NE(text.find("Line11"), std::string::npos);  // text is never lost
+  }
+}
+
 TEST_F(ChapterHtmlSlimParserTest, EmptyBorderedTocBlockBreaksBeforeBorder) {
   parser.embeddedStyle = true;
   parser.tocAnchors = {"chapter"};
