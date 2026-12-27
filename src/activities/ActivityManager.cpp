@@ -21,6 +21,7 @@
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
@@ -96,6 +97,8 @@ void ActivityManager::renderTaskLoop() {
       // Night mode is a global output polarity applied to every activity.
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
+      // Set under the lock, so a frame never mixes two shifts and the first one after boot has it too.
+      UITheme::applyScreenShift(renderer);
       const uint32_t renderingVisit = screenVisit;
 #if CROSSPOINT_GRAY_UI
       // Frames this render shows go out as 16-level images.

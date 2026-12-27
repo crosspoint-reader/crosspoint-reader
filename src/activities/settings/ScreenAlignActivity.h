@@ -14,8 +14,9 @@ class ScreenAlignActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  uint8_t initialX = 0;
-  uint8_t initialY = 0;
+  // Previewed values: SETTINGS gets them only on Done. Written under RenderLock.
+  uint8_t shiftX = 0;
+  uint8_t shiftY = 0;
 
   void move(int right, int down);
 };

@@ -1,4 +1,4 @@
-"""The screen shift moves the viewable insets with the panel, in every orientation, without changing the content size."""
+"""The screen shift moves the viewable insets with the panel, in every orientation and UI scale, at a constant size."""
 
 from pathlib import Path
 import subprocess
@@ -16,6 +16,7 @@ def method(signature):
 program = r"""
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 namespace BoardConfig {
 struct ViewableInsets { uint8_t top, right, bottom, left; };
@@ -24,9 +25,8 @@ struct { ViewableInsets viewableInsets; } ACTIVE{{9, 7, 3, 7}};
 struct GfxRenderer {
   enum Orientation { Portrait, LandscapeClockwise, PortraitInverted, LandscapeCounterClockwise } orientation;
   int8_t viewableShiftX = 0, viewableShiftY = 0;
-  bool uiScaleActive_ = false;
-  struct PhysicalScope { explicit PhysicalScope(const GfxRenderer&) {} };
-  static int lp(int v) { return v; }
+  static inline bool uiScaleActive_ = false;
+  static int lp(int v) { return static_cast<int>(lroundf(v / 1.5f)); }
   void setViewableShift(int right, int down);
   void getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const;
 };
@@ -50,6 +50,27 @@ int main() {
   assert(is(GfxRenderer::Portrait, 12, 0, 0, 14));
   r.setViewableShift(-50, -50);
   assert(is(GfxRenderer::Portrait, 0, 14, 12, 0));
+
+  // Rounded to scaled units, every shift keeps the unshifted sums and no side goes below zero.
+  GfxRenderer::uiScaleActive_ = true;
+  for (const auto insets : {BoardConfig::ViewableInsets{9, 7, 3, 7}, BoardConfig::ViewableInsets{2, 2, 2, 2}}) {
+    BoardConfig::ACTIVE.viewableInsets = insets;
+    for (const auto o : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise, GfxRenderer::PortraitInverted,
+                         GfxRenderer::LandscapeCounterClockwise}) {
+      r.orientation = o;
+      r.setViewableShift(0, 0);
+      r.getOrientedViewableTRBL(&t, &ri, &b, &l);
+      const int height = t + b, width = l + ri;
+      for (int x = -5; x <= 5; ++x) {
+        for (int y = -5; y <= 5; ++y) {
+          r.setViewableShift(x, y);
+          r.getOrientedViewableTRBL(&t, &ri, &b, &l);
+          assert(t + b == height && l + ri == width);
+          assert(t >= 0 && ri >= 0 && b >= 0 && l >= 0);
+        }
+      }
+    }
+  }
 }
 """
 

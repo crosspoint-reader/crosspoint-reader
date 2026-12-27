@@ -69,25 +69,24 @@ void drawRaisedSideHints(const GfxRenderer& renderer, const char* up, const char
 
 void ScreenAlignActivity::onEnter() {
   Activity::onEnter();
-  initialX = SETTINGS.screenShiftX;
-  initialY = SETTINGS.screenShiftY;
+  shiftX = SETTINGS.screenShiftX;
+  shiftY = SETTINGS.screenShiftY;
   requestUpdate();
 }
 
 void ScreenAlignActivity::move(const int right, const int down) {
   const auto& insets = BoardConfig::ACTIVE.viewableInsets;
-  SETTINGS.screenShiftX = shifted(SETTINGS.screenShiftX, right, insets.left, insets.right);
-  SETTINGS.screenShiftY = shifted(SETTINGS.screenShiftY, down, insets.top, insets.bottom);
-  UITheme::applyScreenShift(renderer);
+  {
+    RenderLock lock;
+    shiftX = shifted(shiftX, right, insets.left, insets.right);
+    shiftY = shifted(shiftY, down, insets.top, insets.bottom);
+  }
   requestUpdate();
 }
 
 void ScreenAlignActivity::loop() {
   using Button = MappedInputManager::Button;
   if (mappedInput.wasReleased(Button::Back)) {
-    SETTINGS.screenShiftX = initialX;
-    SETTINGS.screenShiftY = initialY;
-    UITheme::applyScreenShift(renderer);
     finish();
     return;
   }
@@ -108,6 +107,11 @@ void ScreenAlignActivity::loop() {
     }
   }
   if (done) {
+    {
+      RenderLock lock;
+      SETTINGS.screenShiftX = shiftX;
+      SETTINGS.screenShiftY = shiftY;
+    }
     SETTINGS.saveToFile();
     finish();
     return;
@@ -121,6 +125,8 @@ void ScreenAlignActivity::loop() {
 
 void ScreenAlignActivity::render(RenderLock&&) {
   renderer.clearScreen();
+  renderer.setViewableShift(shiftX - CrossPointSettings::SCREEN_SHIFT_MAX,
+                            shiftY - CrossPointSettings::SCREEN_SHIFT_MAX);
 
   // The text stays still while the frame moves, so it is clear what moved.
   const int width = renderer.getScreenWidth();
@@ -132,8 +138,8 @@ void ScreenAlignActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_12_FONT_ID, y, text);
     y += renderer.getLineHeight(UI_12_FONT_ID) + 6;
   };
-  drawValue(tr(STR_HORIZONTAL), SETTINGS.screenShiftX);
-  drawValue(tr(STR_VERTICAL), SETTINGS.screenShiftY);
+  drawValue(tr(STR_HORIZONTAL), shiftX);
+  drawValue(tr(STR_VERTICAL), shiftY);
   UITheme::drawCenteredWrappedText(renderer, Rect{width / 6, y + 20, width * 2 / 3, 160}, UI_10_FONT_ID,
                                    mappedInput.hasTouch() ? tr(STR_SCREEN_ALIGN_HELP_TOUCH) : tr(STR_SCREEN_ALIGN_HELP),
                                    6, true, EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::TOP);
