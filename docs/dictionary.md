@@ -75,7 +75,7 @@ A readable `.ifo` file with a missing or empty `sametypesequence` enables the ty
 
 Inline entries with only empty or binary fields are skipped. If all matching entries are empty, the lookup reports no match.
 
-Definitions are drawn in your reading font. Dictionaries may use IPA symbols as a pronunciation guide. The built-in font lacks many of them (e.g. `ˈ ɹ ʃ ɑ`) and shows `�` instead. To see them, install an [SD card font](./sd-card-fonts.md) that covers IPA and select it as the reading font.
+Definitions are drawn in your reading font. Dictionaries may use IPA symbols as a pronunciation guide (e.g. `ˈ ɹ ʃ ɑ`). The built-in font has them. If you read with an [SD card font](./sd-card-fonts.md), it must cover IPA to show them.
 
 - **Left/Right** or side **Up/Down** — previous / next page
 - **Confirm** — select words or a phrase inside the definition, then choose **Look Up**

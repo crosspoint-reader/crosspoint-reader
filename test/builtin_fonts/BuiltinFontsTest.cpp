@@ -76,6 +76,39 @@ TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {
   }
 }
 
+TEST_F(BuiltinFontsTest, DrawsPronunciations) {
+  // Every IPA letter, stress mark and tone, as dictionaries print them.
+  const auto family = builtinFonts::readerFamily(false, 14);
+  for (const auto* data : {family.getData(EpdFontFamily::REGULAR), family.getData(EpdFontFamily::BOLD),
+                           family.getData(EpdFontFamily::ITALIC),
+                           builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR)}) {
+    const EpdFont font(data);
+    for (uint32_t cp = 0x250; cp < 0x300; ++cp) {
+      EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+      EXPECT_FALSE(draw(data, cp).empty()) << std::hex << cp;
+    }
+    for (const uint32_t cp : {0xE6u, 0xF0u, 0x14Bu, 0x3B8u, 0x3B2u, 0x3C7u, 0x361u, 0x329u, 0x1D4Au, 0x1D7Bu}) {
+      EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, CachedPhoneticLettersKeepTheirWeight) {
+  const auto family = builtinFonts::readerFamily(false, 10);
+  const auto* menu = builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR);
+  const auto* regular = family.getData(EpdFontFamily::REGULAR);
+  const auto* bold = family.getData(EpdFontFamily::BOLD);
+  std::vector<std::vector<uint8_t>> plain;
+  for (const auto* data : {regular, bold, menu}) plain.push_back(draw(data, 0x283));
+  builtinFonts::beginPage();
+  for (int pass = 0; pass < 2; ++pass) {
+    EXPECT_EQ(draw(regular, 0x283), plain[0]);
+    EXPECT_EQ(draw(bold, 0x283), plain[1]);
+    EXPECT_EQ(draw(menu, 0x283), plain[2]);
+  }
+  EXPECT_NE(plain[0], plain[1]);
+}
+
 TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
   builtinFonts::beginPage();

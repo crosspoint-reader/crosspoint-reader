@@ -246,6 +246,8 @@ struct Cache {
   }
 };
 static_assert(sizeof(Cache::Slot) == 4);
+static_assert(FREEINK_NOTO_IPA, "Tables.h has the phonetic letters");
+static_assert(noto::maxPixels < 64);  // Two flags above the size in the cache variant of a phonetic letter
 static_assert(noto::glyphNumbering == 1,
               "FreeInkNoto renumbered its glyphs. Update Tables.h, MarkLayout.h and ScriptLayout.cpp");
 
@@ -312,7 +314,8 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
     if (cache && bands) {
       cache->usedOnPage = true;
       if (han) cache->hanUsed = true;
-      const unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
+      unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
+      if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | face.font.hint.mono << 6;
       image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, sizeof(pixels)); });
     } else {
       image = paint(pixels, sizeof(pixels));
