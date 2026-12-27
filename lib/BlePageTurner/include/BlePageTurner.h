@@ -173,7 +173,7 @@ BuildRelease beforeChapterBuild();
 // Call once, when the page of a build that got Released or StillUp is on screen: the radio
 // stopped for it may start again.
 void afterPaint();
-// The radio holds the heap or is asking for it: the book defers its background work.
+// The radio holds heap a chapter build needs, or is asking for it: the book defers its background work.
 bool holdsHeap();
 
 struct Status {
@@ -184,8 +184,9 @@ struct Status {
   bool scanning;
   bool connected;
   bool connecting;
-  bool idleStopped;     // stopped for idleness, until a key or the user starts it again
-  bool readerDeferred;  // the book's start was refused for memory
+  bool idleStopped;      // stopped for idleness, until a key or the user starts it again
+  bool readerDeferred;   // the book's start was refused for memory
+  bool buildFitsBeside;  // running, and a chapter build fits next to it (RadioPolicy.h, S31 only)
 };
 Status status();
 // Why the radio may not be on at the last tick (Ok: it may), from radioVerdict.

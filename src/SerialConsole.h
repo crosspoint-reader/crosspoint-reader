@@ -12,6 +12,7 @@
 // development environments set; release builds ignore the other commands. The input
 // hooks KEY, TAP and LIGHT answer KEY_OK, KEY_ERR and so on, and
 // WIFI:<ssid>:<password> reports only in the log.
+// GRAY16 has its own build flag and replies: see util/Gray16Tuning.h.
 class GfxRenderer;
 class MappedInputManager;
 

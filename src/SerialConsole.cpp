@@ -23,6 +23,7 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/RenderLock.h"
+#include "util/Gray16Tuning.h"
 #include "util/SerialCommand.h"
 #include "util/SerialLineBuffer.h"
 
@@ -355,7 +356,7 @@ void runCommand(const SerialCommand& cmd, const Context& context) {
 bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] MappedInputManager& mappedInput) {
   // Act only on a full line, so a slow or partial write never stalls the main
   // loop or runs a cut-off command.
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+#if defined(CROSSPOINT_SERIAL_TEST_HOOKS) || CROSSPOINT_GRAY16_TUNING
   static SerialLineBuffer<256> input;  // room for OPEN with a long path, or a hook line
 #else
   static SerialLineBuffer<32> input;  // CMD:SCREENSHOT is all a release build takes
@@ -367,6 +368,11 @@ bool readCommand([[maybe_unused]] GfxRenderer& renderer, [[maybe_unused]] Mapped
     if (text.substr(0, 4) != "CMD:") continue;
     // At the idle clock the USB link can briefly look unplugged and lose output.
     powerManager.setPowerSaving(false);
+#if CROSSPOINT_GRAY16_TUNING
+    // Has its own build flag, so it also works without the test hooks.
+    const std::string_view tuning = serial_command::trim(text.substr(4));
+    if (!input.overflowed() && handleGray16Command(String(tuning.data(), tuning.size()))) return true;
+#endif
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
     const SerialCommand cmd = serial_command::split(text.substr(4));
     if (input.overflowed()) {

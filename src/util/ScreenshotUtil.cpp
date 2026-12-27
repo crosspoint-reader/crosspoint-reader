@@ -107,6 +107,8 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const GfxRendere
     return false;
   }
 
+  // The framebuffer holds panel pixels, so the BMP size must not be UI-scaled.
+  const GfxRenderer::PhysicalScope physical(renderer);
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int panelWidth = renderer.getDisplayWidth();

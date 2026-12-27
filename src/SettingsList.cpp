@@ -113,6 +113,13 @@ constexpr SettingDef homeButton(size_t gesture) {
 }
 #endif
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr SettingDef shortcutButton(size_t gesture) {
+  return choice(shortcut_button::GESTURE_LABELS[gesture], shortcut_button::FIELDS[gesture], home_button::ACTION_LABELS,
+                shortcut_button::KEYS[gesture], StrId::STR_CAT_CONTROLS);
+}
+#endif
+
 // Enum settings are persisted as numeric values. Assign these labels by enum
 // value so a reordered menu or enum cannot silently swap their behavior.
 constexpr auto SLEEP_SCREEN_VALUES = [] {
@@ -395,6 +402,11 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     homeButton(0),
     homeButton(1),
     homeButton(2),
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    shortcutButton(0),
+    shortcutButton(1),
+    shortcutButton(2),
 #endif
 };
 

@@ -6,6 +6,8 @@
 #include <Serialization.h>
 #include <Utf8.h>
 
+#include <algorithm>
+
 namespace {
 
 template <typename Predicate>
@@ -304,8 +306,12 @@ void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const
     const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
     const int offset = line.guidelineOffset(renderer, fontId);
     if (offset == 0) continue;
-    const int width = bodyWidth - element->xPos - line.getBlockStyle().rightInset();
-    renderer.fillRect(xOffset + element->xPos, yOffset + element->yPos + offset, width, 1, true);
+    const int left = xOffset + element->xPos;
+    // A negative CSS margin can end past the screen, where drawLine logs every pixel.
+    const int right = std::min(xOffset + bodyWidth - line.getBlockStyle().rightInset(), renderer.getScreenWidth()) - 1;
+    const int y = yOffset + element->yPos + offset;
+    // Not fillRect: under a fractional UI scale its height depends on y.
+    if (left <= right) renderer.drawLine(left, y, right, y, 1, true);
   }
 }
 
