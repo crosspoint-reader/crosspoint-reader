@@ -448,7 +448,7 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front().second;
+  const FootnoteEntry& footnote = parser.pendingFootnotes.front();
   EXPECT_STREQ(footnote.href, expectedHref);
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
@@ -2325,6 +2325,35 @@ TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
     EXPECT_TRUE(std::any_of(pages[0]->footnotes.begin(), pages[0]->footnotes.end(),
                             [](const auto& note) { return strcmp(note.href, "#other") == 0; }));
     EXPECT_EQ(parser.currentPage->links[0].y, 0);
+  }
+}
+
+// Words divided at a line end used to push a footnote to the page before its reference.
+TEST_F(ChapterWidowOrphanTest, FootnoteIsOnThePageOfItsReference) {
+  parser.hyphenationEnabled = true;
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (int count = 20; count < 80; ++count) {
+    SCOPED_TRACE(count);
+    pages.clear();
+    parser.currentPage.reset();
+    parser.currentPageNextY = 0;
+    open("p", nullptr);
+    for (int i = 0; i < count; ++i) text("abcdef\xC2\xADghilmn ");
+    text("word");
+    ChapterHtmlSlimParser::startElement(&parser, "a", link);
+    text("1");
+    close("a");
+    text(" " + words(30));
+    close("p");
+    paragraph(1);
+    int found = 0;
+    const auto check = [&found](const Page& page) {
+      EXPECT_EQ(page.footnotes.size(), page.links.size());
+      found += static_cast<int>(page.footnotes.size());
+    };
+    for (const auto& page : pages) check(*page);
+    if (parser.currentPage) check(*parser.currentPage);
+    EXPECT_EQ(found, 1);
   }
 }
 
