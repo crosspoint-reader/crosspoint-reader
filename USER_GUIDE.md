@@ -734,7 +734,7 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### PDF, Markdown, FB2 and MOBI (some devices)
 
-On devices with an ESP32-S3 chip, such as the X4 Pro, CrossPoint can also open these formats. They need a format module on the SD card. Copy the `.cpm` files that belong to your firmware to a folder named `modules` in the root of the card. Install modules only from a source that you trust, because they contain program code. See [docs/book-modules.md](docs/book-modules.md) for the supported devices and features.
+On devices with an ESP32-S3 or ESP32-S31 chip, such as the X4 Pro, CrossPoint can also open these formats. They need a format module on the SD card. Copy the `.cpm` files that belong to your firmware to a folder named `modules` in the root of the card. Install modules only from a source that you trust, because they contain program code. See [docs/book-modules.md](docs/book-modules.md) for the supported devices and features.
 
 Markdown, FB2 and MOBI books open like EPUB books. PDF pages are shown as images: text size and font settings do not change them. Search, clippings, the dictionary and KOReader Sync are not available in a PDF. Press **Confirm** or use the Reader Menu tap zone for the chapters (if the PDF has them), the bookmarks, **Go to %**, the orientation, and **Page View**:
 
@@ -745,7 +745,7 @@ Markdown, FB2 and MOBI books open like EPUB books. PDF pages are shown as images
 
 More ways to move around in a PDF:
 
-* **Zoom:** On a touchscreen that detects two fingers, spread them to enlarge the page and pinch to make it smaller. Swipe left or right to move the page. At the edge of the page, such a swipe turns the page. Swipe up or down, or turn the page, to move through it from top to bottom. The next pages keep the same zoom. Pinch back to the normal size, or choose a **Page View**, to end the zoom.
+* **Zoom:** On a touchscreen that detects two fingers, spread them to enlarge the page and pinch to make it smaller. Swipe left or right to move the page. At the edge of the page, such a swipe turns the page. Swipe up or down, or turn the page, to move through it from top to bottom. The next pages keep the same zoom. Pinch back to the normal size, or choose a **Page View**, to end the zoom. This needs **Touch controls while reading**.
 * **Bookmarks:** Choose **Toggle Bookmark** in the menu to mark a page or to remove the mark. The bookmark actions for tap zones, the Home key and **Menu long press** also work.
 * **Links:** Tap a link to another page, for example in the table of contents. This needs **Touch controls while reading**. **Back** returns to the page with the link. On devices without a **Back** button, choose **Back** in the menu.
 * **Chapters:** When **Page turn long press** is set to **Chapter Skip**, a long press goes to the next chapter, or back to the start of this chapter and then to the previous one. In a PDF without chapters, it moves 10 pages.

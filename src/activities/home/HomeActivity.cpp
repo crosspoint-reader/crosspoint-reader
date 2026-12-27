@@ -201,7 +201,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     book.coverBmpPath = Pdf::thumbBmpPathFor(book.path);
     if (Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str())) return;
     showLoadingOnce();
-    if (Pdf::makeThumbBmp(book.path, height)) return;
+    if (Pdf::makeThumbBmp(book.path, UITheme::coverThumbPixels(height))) return;
 #endif
   }
   gridCoverFailures.push_back(book.path);
@@ -276,7 +276,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
             popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
           }
           GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
-          if (!Pdf::makeThumbBmp(book.path, thumbHeight)) {
+          if (!Pdf::makeThumbBmp(book.path, UITheme::coverThumbPixels(thumbHeight))) {
             RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
             book.coverBmpPath = "";
           }

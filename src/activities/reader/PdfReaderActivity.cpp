@@ -34,7 +34,7 @@ constexpr int MAX_IMAGE_BYTES = 1536 * 1024;
 // Left for the module, which needs a few megabytes for a scanned page.
 constexpr size_t PSRAM_RESERVE = 2560 * 1024;
 // Text cut by the end of a view is repeated at the start of the next.
-constexpr int VIEW_OVERLAP = 24;
+constexpr int VIEW_OVERLAP = static_cast<int>(24 * HalDisplay::UI_SCALE + 0.5f);
 constexpr int STATUS_BAR_GAP = 6;
 // A page that is only this much too high is shown whole.
 constexpr float SPLIT_FROM = 1.15f;
@@ -63,7 +63,8 @@ bool PdfReaderActivity::loadBook() {
   if (loaded->loadDetails() != BookModule::Error::None) LOG_ERR(TAG, "No title and chapters");
   pdf = std::move(loaded);
 
-  if (!Pdf::loadProgress(pdf->getCachePath(), progress)) progress = {};
+  progressKnown = Pdf::loadProgress(pdf->getCachePath(), progress);
+  if (!progressKnown) progress = {};
   if (progress.page >= pdf->getPageCount()) {  // left at the end of the book, or the file is shorter now
     progress.page = pdf->getPageCount() - 1;
     progress.view = LAST_VIEW;
@@ -145,6 +146,12 @@ bool PdfReaderActivity::onTapZoneAction(const tap_zones::Action action) {
 }
 #endif
 
+void PdfReaderActivity::toPanelPixels(int& x, int& y) const {
+  int width = 0;
+  int height = 0;
+  renderer.physicalRect(x, y, width, height);
+}
+
 bool PdfReaderActivity::pageOffset(const int x, const int y, float& left, float& top) const {
   const Rect screen = pageArea();
   const Rect view = viewArea(scaled(layout), screen, progress.view, viewTop);
@@ -161,6 +168,7 @@ bool PdfReaderActivity::handlePinch() {
   if (!SETTINGS.touchReaderControls || !mappedInput.wasPinch(change, &x, &y)) return false;
   RenderLock lock(*this);
   if (layout.page != progress.page) return true;  // not on the screen yet
+  toPanelPixels(x, y);
   float left, top;
   pageOffset(x, y, left, top);
   left = std::clamp((left - layout.left) / layout.width, 0.0f, 1.0f);
@@ -212,6 +220,7 @@ bool PdfReaderActivity::followLink() {
   if (!SETTINGS.touchReaderControls || !mappedInput.wasScreenTapped(x, y)) return false;
   RenderLock lock(*this);
   if (layout.page != progress.page || !layout.links) return false;
+  toPanelPixels(x, y);
   float left, top;
   uint32_t target;
   if (!pageOffset(x, y, left, top) || !pdf->findLink(progress.page, left / layout.scale, top / layout.scale, target) ||
@@ -439,11 +448,13 @@ void PdfReaderActivity::onEndOfBookReplaced() {
 void PdfReaderActivity::onReturnFromEndOfBook() { moveTo(pdf->getPageCount() - 1, true); }
 
 Rect PdfReaderActivity::pageArea() const {
+  const int statusBar = UITheme::getStatusBarHeight();
+  const int reserved = statusBar > 0 ? lroundf((statusBar + STATUS_BAR_GAP) * GfxRenderer::uiScale()) : 0;
+  [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);
   int top, right, bottom, left;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  const int statusBar = UITheme::getStatusBarHeight();
   return Rect{left, top, renderer.getScreenWidth() - left - right,
-              renderer.getScreenHeight() - top - bottom - (statusBar > 0 ? statusBar + STATUS_BAR_GAP : 0)};
+              renderer.getScreenHeight() - top - bottom - reserved};
 }
 
 bool PdfReaderActivity::layOut(const uint32_t page, Layout& out) {
@@ -585,6 +596,7 @@ void PdfReaderActivity::prepareNextPage() {
 
 void PdfReaderActivity::drawLevels(const PageImage& image, const Rect& view, const Rect& screen,
                                    const GfxRenderer::RenderMode mode) const {
+  [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);
   const int left = screen.x + (screen.width - view.width) / 2;
   const int top = screen.y + (screen.height - view.height) / 2;
   for (int y = 0; y < view.height; y++) {
@@ -718,12 +730,19 @@ void PdfReaderActivity::renderBook() {
   prepareNextPage();
 }
 
-void PdfReaderActivity::saveProgress() const {
+void PdfReaderActivity::saveProgress() {
+  // The first page may only mean that the saved one could not be read. Keep that file until a page is turned.
+  if (!progressKnown && progress.page == 0 && Storage.exists((pdf->getCachePath() + "/progress.bin").c_str())) {
+    LOG_ERR(TAG, "Saved page could not be read; keeping it");
+    return;
+  }
   Pdf::Progress saved = progress;
   saved.pageCount = pdf->getPageCount();
   if (!ProgressFile::writeAtomic(pdf->getCachePath(), reinterpret_cast<const uint8_t*>(&saved), sizeof(saved))) {
     LOG_ERR(TAG, "Failed to save progress: page %lu", static_cast<unsigned long>(progress.page));
+    return;
   }
+  progressKnown = true;
 }
 
 ScreenshotInfo PdfReaderActivity::getScreenshotInfo() const {

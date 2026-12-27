@@ -87,6 +87,8 @@ class PdfReaderActivity final : public ReaderActivity {
   bool followLink();
   void discardImages();
 
+  // Pages are drawn in panel pixels. Touches and the UI use units that are larger on a board with a UI scale.
+  void toPanelPixels(int& x, int& y) const;
   Rect pageArea() const;  // of the screen
   bool layOut(uint32_t page, Layout& layout);
   bool zoomed() const { return wholePage || zoom != 1; }
@@ -101,14 +103,15 @@ class PdfReaderActivity final : public ReaderActivity {
   void drawLevels(const PageImage& image, const Rect& view, const Rect& screen, GfxRenderer::RenderMode mode) const;
   void drawStatusBar() const;
   void display(const PageImage& image, const Rect& view, const Rect& screen);
-  void saveProgress() const;
+  void saveProgress();
 
   std::shared_ptr<Pdf> pdf;
   BookModule::Error loadError = BookModule::Error::None;
   OptionPopup popup;
   uint8_t appliedOrientation = 0;
 
-  Pdf::Progress progress;  // `view` is LAST_VIEW after turning back to a page
+  Pdf::Progress progress;      // `view` is LAST_VIEW after turning back to a page
+  bool progressKnown = false;  // the saved page was read, or this reader has saved one
   Layout layout;
   Layout nextLayout;
   PageImage shown;
