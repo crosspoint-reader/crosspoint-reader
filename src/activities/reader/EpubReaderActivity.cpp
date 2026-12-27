@@ -79,6 +79,13 @@ bool xteinkClassPanel() {
   return gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isEegoA4();
 }
 
+// The A4 renders all three image planes into the same buffers as text.
+// Inversion needs image polarity handling in the real framebuffer.
+bool canPredictImages() {
+  return FREEINK_DEVICE_EEGO_A4 && !display.isInverted() &&
+         SETTINGS.imageRendering == CrossPointSettings::IMAGES_DISPLAY;
+}
+
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 constexpr float bookmarkProgressEpsilon = 0.0001f;
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
@@ -2370,10 +2377,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // font, margins, layout or orientation reloads the chapter, which drops it too.
   const int turnDirection = std::exchange(pendingTurnDirection, 0);
   if (turnDirection == 0) pagePrerender.valid = false;
-  const bool prerenderHit =
-      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
-      pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
-      pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
+  const bool predictImages = canPredictImages();
+  const bool prerenderHit = PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+                            pagePrerender.page == section->currentPage &&
+                            pagePrerender.pageCount == section->pageCount &&
+                            pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() &&
+                            (predictImages || !page->hasImages());
   pagePrerender.valid = false;
 
   auto* fcm = renderer.getFontCacheManager();
@@ -2548,11 +2557,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       msbPlaneBuf = internalMsb.get();
     }
 
-    // Text pages: the waveform time is used to render the neighbouring page into the PSRAM
+    // Use the waveform time to render the neighbouring page into the PSRAM
     // planes, which keep their contents until the next render. Whether the panel driver
     // leaves that time free is found out by displayGrayBuffer().
-    const bool prerenderNext = PRERENDER_BUILT && msbPlaneBuf && !internalLsb && needsTextGrayscale && !pageHasImages &&
-                               section && !page->hasImages() && planeBytes == renderer.getBufferSize();
+    const bool prerenderNext = PRERENDER_BUILT && msbPlaneBuf && !internalLsb && needsTextGrayscale && section &&
+                               (predictImages || !page->hasImages()) && planeBytes == renderer.getBufferSize();
     // The planes still hold this page from the previous turn's prerender.
     const bool planesHoldPage = prerenderHit && prerenderNext;
 
@@ -2621,6 +2630,25 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       const auto tGrayDisplay = millis();
 
       renderer.cleanupGrayscaleWithFrameBuffer();
+#if FREEINK_DEVICE_EEGO_A4
+      // Keep the glyph cache independent of the predicted status bar. A
+      // changed clock, bookmark or notification must still paint normally.
+      if (prerenderNext && pagePrerender.valid && !pagePrerender.images && pagesUntilFullRefresh > 1) {
+        if (auto* planes = display.nextGrayPage(planeBytes)) {
+          const auto draw = [&](GfxRenderer::RenderMode mode, uint8_t* target, const uint8_t* source) {
+            memcpy(target, source, planeBytes);
+            renderer.setRenderMode(mode);
+            renderer.beginStripTarget(target, 0, gh);
+            renderStatusBar(pagePrerender.page);
+            renderer.endStripTarget();
+          };
+          draw(GfxRenderer::BW, planes, pagePrerender.bw.get());
+          draw(GfxRenderer::GRAYSCALE_LSB, planes + planeBytes, lsbPlaneBuf);
+          draw(GfxRenderer::GRAYSCALE_MSB, planes + 2 * planeBytes, msbPlaneBuf);
+          renderer.setRenderMode(GfxRenderer::BW);
+        }
+      }
+#endif
       const auto tEnd = millis();
 
       LOG_DBG("ERS",
@@ -2758,7 +2786,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   if (!fcm) return;
   const auto t0 = millis();
   const auto p = section->loadPage(target);
-  if (!p || p->hasImages()) return;
+  if (!p || (p->hasImages() && !canPredictImages())) return;
   // Allocated here, after the A4 driver has taken its own gray buffers for this
   // page, so a short PSRAM never costs the page its gray levels.
   if (!ensurePrerenderBuffer(renderer.getBufferSize())) return;
@@ -2782,11 +2810,31 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
     EpubReaderUtils::renderPage(renderer, *p, fontId, marginLeft, marginTop);
     renderer.endStripTarget();
   };
+#if FREEINK_DEVICE_EEGO_A4
+  pre.images = p->hasImages();
+  if (pre.images) {
+    // The displayed page already belongs to the driver. Reuse its cache slot
+    // while BUSY runs, then replay the SD pixels uniformly in all three planes.
+    ImageBlock::releaseRenderCache();
+    ImageBlock::clearRenderFailures();
+    if (p->hasImagesNeedingDecode()) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      renderer.beginStripTarget(pre.bw.get(), 0, gh);
+      renderer.clearScreen(0xFF);
+      p->renderImages(renderer, fontId, marginLeft, marginTop);
+      renderer.endStripTarget();
+      if (ImageBlock::hadRenderFailure() || p->hasImagesNeedingDecode()) return;
+    }
+  }
+#endif
   renderPlane(GfxRenderer::BW, pre.bw.get(), 0xFF);
   renderPlane(GfxRenderer::GRAYSCALE_LSB, lsb, 0x00);
   renderPlane(GfxRenderer::GRAYSCALE_MSB, msb, 0x00);
   renderer.setRenderMode(GfxRenderer::BW);
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (pre.images && ImageBlock::hadRenderFailure()) return;
+#endif
   pre.page = target;
   pre.pageCount = section->pageCount;
   pre.valid = true;
@@ -2923,19 +2971,23 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   return highlightedWords != 0;
 }
 
-void EpubReaderActivity::renderStatusBar() const {
-  const int currentPage = section ? section->currentPage + 1 : 1;
+void EpubReaderActivity::renderStatusBar(int page) const {
+  const int currentPage = page >= 0 ? page + 1 : section ? section->currentPage + 1 : 1;
   const float pageCount = section ? section->estimatedTotalPages() : 1;
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
   const float bookProgress = !epub     ? 0
-                             : section ? static_cast<float>(pageEndPercent())
+                             : section ? static_cast<float>(pageEndPercent(page))
                                        : epub->calculateProgress(currentSpineIndex, sectionChapterProg) * 100;
 
   std::string title;
   int textYOffset = 0;
   const auto sb = SETTINGS.statusBarSpec();
 
-  const auto note = linkNoteTitle.draw(sb.showsTitle(), bleturner::linkNote());
+  // Drawing a prediction must not acknowledge a Bluetooth notification.
+  const auto link = bleturner::linkNote();
+  const auto note = page < 0          ? linkNoteTitle.draw(sb.showsTitle(), link)
+                    : sb.showsTitle() ? link
+                                      : bleturner::LinkNote::None;
   if (note == bleturner::LinkNote::Connected) {
     const auto peer = bleturner::linked();
     char connected[64];
@@ -3972,20 +4024,23 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
   return info;
 }
 
-bool EpubReaderActivity::onLastPageOfBook() const {
+bool EpubReaderActivity::onLastPageOfBook(int page) const {
   if (!epub || !section || section->isBuilding() || section->isPartial()) return false;
   const int total = section->estimatedTotalPages();
-  return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 && section->currentPage >= total - 1;
+  return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 &&
+         (page < 0 ? section->currentPage : page) >= total - 1;
 }
 
-int EpubReaderActivity::pageEndPercent() const {
+int EpubReaderActivity::pageEndPercent(int page) const {
   if (!epub || !section) return 0;
   const int total = section->estimatedTotalPages();
   const float chapterEnd =
-      total > 0 ? std::clamp(static_cast<float>(section->currentPage + 1) / static_cast<float>(total), 0.0f, 1.0f)
-                : 0.0f;
+      total > 0
+          ? std::clamp(static_cast<float>((page < 0 ? section->currentPage : page) + 1) / static_cast<float>(total),
+                       0.0f, 1.0f)
+          : 0.0f;
   // Rounding must not report a book finished before its last page.
-  if (onLastPageOfBook()) return 100;
+  if (onLastPageOfBook(page)) return 100;
   return std::clamp(static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f + 0.5f), 0, 99);
 }
 

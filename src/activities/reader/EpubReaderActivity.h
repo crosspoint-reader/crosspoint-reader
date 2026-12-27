@@ -74,6 +74,9 @@ class EpubReaderActivity final : public ReaderActivity {
     HalMemory::PsramBuffer bw;
     size_t planeBytes = 0;
     bool valid = false;
+#if FREEINK_DEVICE_EEGO_A4
+    bool images = false;
+#endif
     int page = -1;
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
   };
@@ -287,7 +290,7 @@ class EpubReaderActivity final : public ReaderActivity {
                       int orientedMarginBottom, int orientedMarginLeft);
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft,
                               int pageIndex = -1) const;
-  void renderStatusBar() const;
+  void renderStatusBar(int page = -1) const;
   void applyOrientation(uint8_t orientation);
   void applyInitialOrientation() override;
   // The orientation the current layout was built for. The control center's
@@ -314,9 +317,9 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
   // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
-  bool onLastPageOfBook() const;
+  bool onLastPageOfBook(int page = -1) const;
   // The book percent at the end of the current page: as the status bar and toolbar show it.
-  int pageEndPercent() const;
+  int pageEndPercent(int page = -1) const;
   void renderBook() override;
   void onEndOfBookRendered() override;
 

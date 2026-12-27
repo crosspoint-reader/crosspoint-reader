@@ -131,6 +131,7 @@ class HalDisplay {
   // several seconds and disturbs the image on screen: redraw afterwards.
   void refreshVcom() { einkDisplay.refreshVcom(); }
 #if FREEINK_DEVICE_EEGO_A4
+  uint8_t* nextGrayPage(size_t planeBytes) { return einkDisplay.nextGrayPage(planeBytes); }
   uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
 #endif
   // Power the panel down between frames, keeping its image; the next paint wakes it.
