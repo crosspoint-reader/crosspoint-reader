@@ -761,7 +761,13 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
   if (firstLineConsumed || !isFirstLine || !isNaturalAlign) {
     return 0;
   }
-  if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
+  if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) {
+    // The inset cap may have trimmed the margin this indent hangs back into. Let the first line
+    // reach the block's edge, plus any outdent the book itself put beyond its margin; no further.
+    const int inset = blockStyle.isRtl ? blockStyle.rightInset() : blockStyle.leftInset();
+    const int removed = blockStyle.isRtl ? blockStyle.cappedRight : blockStyle.cappedLeft;
+    return std::max<int>(blockStyle.textIndent, std::min({0, -inset, blockStyle.textIndent + removed}));
+  }
   if (paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) {
     return blockStyle.textIndentDefined ? blockStyle.textIndent : 0;
   }
