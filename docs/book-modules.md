@@ -22,8 +22,9 @@ Other targets, such as the X3 and X4, do not contain the loader: `CROSSPOINT_BOO
 
 Copy the `.cpm` files to `/modules` (or `/.crosspoint/modules`) on the SD card.
 Use modules with the same interface version as the firmware, and for the chip of the reader. The files have the
-same names for every chip; the firmware does not load one for another chip. Without the module, a book shows a message.
-Markdown without its module opens as plain text. With it, a Markdown file can have up to 2 MB.
+same names for every chip; the firmware does not load one for another chip. Without the module, or
+with an outdated one, a book does not open and a message says why. Only Markdown differs: without its module it opens
+as plain text. With the module, a Markdown file can have up to 2 MB. The library does not list files in `/modules`.
 
 **A module is native code with full access to the device. CrossPoint checks that the file is complete, not who
 made it. Only install modules from a source that you trust.** Anyone who can write to the SD card, also through

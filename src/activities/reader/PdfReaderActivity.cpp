@@ -64,7 +64,10 @@ bool PdfReaderActivity::loadBook() {
   pdf = std::move(loaded);
 
   if (!Pdf::loadProgress(pdf->getCachePath(), progress)) progress = {};
-  if (progress.page >= pdf->getPageCount()) progress.page = pdf->getPageCount() - 1;
+  if (progress.page >= pdf->getPageCount()) {  // left at the end of the book, or the file is shorter now
+    progress.page = pdf->getPageCount() - 1;
+    progress.view = LAST_VIEW;
+  }
   if (progress.viewMode >= static_cast<uint8_t>(ViewMode::COUNT)) progress.viewMode = 0;
   BookmarkFile::load(bookPath, bookmarks);
   return true;
@@ -385,19 +388,23 @@ bool PdfReaderActivity::pageTurn(const bool isForward) {
   if (!pdf) return false;
   RenderLock lock(*this);
   if (isForward && isAtEndOfBook()) return false;
-  if (zoomed()) {
-    if (layout.page == progress.page) {
-      const float height = layout.height * zoomOf(layout);
-      const float last = std::max(0.0f, 1 - pageArea().height / height);
-      const float step = (pageArea().height - VIEW_OVERLAP) / height;
-      if (isForward ? viewTop < last - VIEW_EDGE : viewTop > VIEW_EDGE) {
-        viewTop = std::clamp(isForward ? viewTop + step : viewTop - step, 0.0f, last);
-        return true;
-      }
+  // The end of a page is stored as a value beyond it, until the page is laid out.
+  const bool laidOut = layout.page == progress.page;
+  if (laidOut && zoomed()) {
+    const float height = layout.height * zoomOf(layout);
+    const float last = std::max(0.0f, 1 - pageArea().height / height);
+    const float step = (pageArea().height - VIEW_OVERLAP) / height;
+    viewTop = std::min(viewTop, last);
+    if (isForward ? viewTop < last - VIEW_EDGE : viewTop > VIEW_EDGE) {
+      viewTop = std::clamp(isForward ? viewTop + step : viewTop - step, 0.0f, last);
+      return true;
     }
-  } else if (isForward ? layout.page == progress.page && progress.view + 1 < layout.views() : progress.view > 0) {
-    progress.view += isForward ? 1 : -1;
-    return true;
+  } else if (laidOut) {
+    progress.view = std::min<int>(progress.view, layout.views() - 1);
+    if (isForward ? progress.view + 1 < layout.views() : progress.view > 0) {
+      progress.view += isForward ? 1 : -1;
+      return true;
+    }
   }
   if (!isForward && progress.page == 0) return false;
   moveTo(isForward ? progress.page + 1 : progress.page - 1, !isForward);
@@ -422,6 +429,11 @@ bool PdfReaderActivity::skipPages(const int amount) {
   if (target == progress.page && !(amount < 0 && inside)) return false;
   moveTo(target);
   return true;
+}
+
+void PdfReaderActivity::onEndOfBookReplaced() {
+  RenderLock lock(*this);
+  saveProgress();
 }
 
 void PdfReaderActivity::onReturnFromEndOfBook() { moveTo(pdf->getPageCount() - 1, true); }
@@ -541,8 +553,9 @@ bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, Pag
 
   // From here on only what the panel can show.
   const bool gray = SETTINGS.textAntiAliasing && renderer.grayscaleCapabilities().supported();
-  AtkinsonDitherer levels(area.width, true);
-  Atkinson1BitDitherer mono(area.width);
+  // The unused one gets no width and so no memory.
+  AtkinsonDitherer levels(gray ? area.width : 0, true);
+  Atkinson1BitDitherer mono(gray ? 0 : area.width);
   uint8_t* pixel = image.levels.get();
   for (int y = 0; y < area.height; y++) {
     for (int x = 0; x < area.width; x++, pixel++) {

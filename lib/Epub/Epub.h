@@ -89,6 +89,8 @@ class Epub {
   const std::string& getProtectionError() const { return protectionError; }
 #if CROSSPOINT_BOOK_MODULES
   BookModule::Error getModuleError() const { return moduleBook ? moduleBook->lastError() : BookModule::Error::None; }
+  // True when the installed module has to build the cache.
+  bool moduleCacheIsOld() const;
 #endif
   const std::string& getTitle() const;
   const std::string& getAuthor() const;

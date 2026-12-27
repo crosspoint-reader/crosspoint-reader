@@ -28,6 +28,7 @@ class BookModule {
   static bool readSignature(const char* name, std::string& signature);
 
   static std::unique_ptr<BookModule> open(const std::string& bookPath, const std::string& cachePath, Error& error);
+  explicit BookModule(std::string cachePath);  // for open() only
   ~BookModule();
   BookModule(const BookModule&) = delete;
   BookModule& operator=(const BookModule&) = delete;
@@ -42,7 +43,6 @@ class BookModule {
   Error findLink(uint32_t page, float x, float y, uint32_t& target, bool& found);
 
  private:
-  explicit BookModule(std::string cachePath);
   Error openBook(const std::string& bookPath);
 
   // The reader cannot react during a call, so a file that keeps a module busy for longer is given up.

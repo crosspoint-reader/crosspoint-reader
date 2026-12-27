@@ -206,7 +206,8 @@ std::string_view normalizeLibraryRootAliases(std::string_view path) {
 
 bool isLibrarySkipped(const std::string_view path, const bool isDirectory, const bool isNormalizedPath = false) {
   // Library-only exclusions: these paths must remain accessible in file managers.
-  constexpr std::string_view skippedDirectories[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};
+  constexpr std::string_view skippedDirectories[] = {"fonts",   "dictionaries", "modules",
+                                                     "plugins", "sleep",        "sleep-overlay"};
   constexpr std::string_view skippedFiles[] = {"my clippings.txt", "crash_report.txt"};
   const std::string_view relativePath = isNormalizedPath ? path : normalizeLibraryRootAliases(path);
   const size_t slash = relativePath.find('/');

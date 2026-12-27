@@ -61,6 +61,8 @@ class PdfReaderActivity final : public ReaderActivity {
   bool inputOverPage() const override { return popup.isActive() || ReaderActivity::inputOverPage(); }
   void applyInitialOrientation() override;
   void renderBook() override;
+  void onEndOfBookRendered() override { saveProgress(); }
+  void onEndOfBookReplaced() override;
 
   // Where a link was followed.
   struct Origin {

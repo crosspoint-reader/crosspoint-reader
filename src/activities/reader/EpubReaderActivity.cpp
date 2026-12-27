@@ -278,7 +278,10 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
 
-  const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
+  bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
+#if CROSSPOINT_BOOK_MODULES
+  uncached = uncached || loadedEpub->moduleCacheIsOld();
+#endif
   if (uncached) {
     disableFastInitialRefresh();
     GUI.drawPopup(renderer, tr(STR_INDEXING));

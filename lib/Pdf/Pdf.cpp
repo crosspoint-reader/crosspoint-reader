@@ -63,7 +63,8 @@ BookModule::Error Pdf::load() {
   const auto error = openModule();
   if (error != BookModule::Error::None) return error;
   Storage.mkdir(cachePath.c_str());
-  return module->pageCount(pageCount);
+  const auto counted = module->pageCount(pageCount);
+  return counted == BookModule::Error::None && !pageCount ? BookModule::Error::Damaged : counted;
 }
 
 BookModule::Error Pdf::loadDetails() {

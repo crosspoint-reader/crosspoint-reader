@@ -103,7 +103,7 @@ std::unique_ptr<BookModule> BookModule::open(const std::string& bookPath, const 
     error = Error::Missing;
     return nullptr;
   }
-  auto loaded = std::unique_ptr<BookModule>(new (std::nothrow) BookModule(cachePath));
+  auto loaded = makeUniqueNoThrow<BookModule>(cachePath);
   if (!loaded) {
     LOG_ERR(TAG, "OOM: module state");
     error = Error::OutOfMemory;

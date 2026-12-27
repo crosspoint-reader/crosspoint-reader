@@ -505,6 +505,13 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
       parseResult = CssParser::ParseResult::Error;
       continue;
     }
+    // A module does not tell the size in advance. A later try would only write the file to the card again.
+    if (!isZip && tempCssFile.size() > MAX_CSS_FILE_SIZE) {
+      LOG_ERR("EBP", "CSS file too large (%zu bytes), skipping: %s", tempCssFile.size(), cssPath.c_str());
+      tempCssFile.close();
+      Storage.remove(tmpCssPath.c_str());
+      continue;
+    }
     const size_t cssDirEnd = cssPath.find_last_of('/');
     const std::string_view cssDir =
         cssDirEnd == std::string::npos ? std::string_view{} : std::string_view(cssPath).substr(0, cssDirEnd + 1);
@@ -1016,9 +1023,18 @@ bool generateBmpFromCover(const Epub& epub, const std::string& href, const char*
 }
 }  // namespace
 
+#if CROSSPOINT_BOOK_MODULES
+bool Epub::moduleCacheIsOld() const {
+  std::string installed;
+  std::vector<std::string> stylesheets;
+  return moduleBook && BookModule::readSignature(BookModule::nameFor(filepath), installed) &&
+         !moduleBook->cacheIsCurrent(stylesheets);
+}
+#endif
+
 bool Epub::coverIsCardFile(const std::string& href) const {
 #if CROSSPOINT_BOOK_MODULES
-  if (moduleBook && href.front() == '/') return true;  // a picture found next to the book
+  if (moduleBook && href.starts_with('/')) return true;  // a picture found next to the book
 #endif
   return isText;
 }
