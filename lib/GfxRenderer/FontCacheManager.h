@@ -2,6 +2,7 @@
 
 #include <EpdFontFamily.h>
 #include <FontScratch.h>
+#include <PackedPlane.h>
 
 #include <cstdint>
 #include <map>
@@ -28,6 +29,8 @@ class FontCacheManager {
     releaseCtx_ = ctx;
   }
   void releaseSdFontCaches();
+  // The page that a turn will show next, drawn while the reader was idle. Freed with the caches above.
+  PackedPlane& nextPage() { return nextPage_; }
   bool prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F, bool accumulate = true);
   // Recommended lookahead depth for idle prewarming. TTF fonts on PSRAM
   // accumulate glyphs across multiple pages; single-page SD fonts use 1.
@@ -59,6 +62,7 @@ class FontCacheManager {
 
  private:
   void clearOtherCaches();
+  PackedPlane nextPage_;
   ReleaseCallback releaseCb_ = nullptr;
   void* releaseCtx_ = nullptr;
   const std::map<int, EpdFontFamily>& fontMap_;
