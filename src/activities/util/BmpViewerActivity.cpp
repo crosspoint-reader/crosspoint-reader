@@ -26,7 +26,6 @@ constexpr char JPEG_SLEEP_TMP_PXC[] = "/sleep.bmp.pxc.tmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_BMP[] = "/sleep-overlay.bmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_PNG[] = "/sleep-overlay.png";
 constexpr size_t COPY_BUFFER_SIZE = 2048;
-constexpr uint8_t GRAYSCALE_PALETTE[] = {0, 0, 0, 0, 85, 85, 85, 0, 170, 170, 170, 0, 255, 255, 255, 0};
 
 RenderConfig fitImage(const ImageDimensions& dimensions, const GfxRenderer& renderer) {
   const float scale = std::min({static_cast<float>(renderer.getScreenWidth()) / dimensions.width,
@@ -116,14 +115,22 @@ bool BmpViewerActivity::renderImage() {
   if (!decoder.getDimensions(filePath, dimensions)) return false;
   if (dimensions.width <= 0 || dimensions.height <= 0) return false;
 
-  const auto config = fitImage(dimensions, renderer);
+  // The decoder writes panel pixels: fit and decode in physical units, while
+  // the button hints stay in the UI's units.
+  const auto config = [&] {
+    const GfxRenderer::PhysicalScope physical(renderer);
+    return fitImage(dimensions, renderer);
+  }();
   const bool hasPrevious = siblingImages.size() > 1 && currentImageIndex > 0;
   const bool hasNext = siblingImages.size() > 1 && currentImageIndex != -1 &&
                        currentImageIndex < static_cast<int>(siblingImages.size()) - 1;
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), canSetSleepCover() ? tr(STR_SET_SLEEP_COVER) : "",
                                             hasPrevious ? "<" : "", hasNext ? ">" : "");
   const auto drawImage = [&]() {
-    if (!decoder.decodeToFramebuffer(filePath, renderer, config)) return false;
+    {
+      const GfxRenderer::PhysicalScope physical(renderer);
+      if (!decoder.decodeToFramebuffer(filePath, renderer, config)) return false;
+    }
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     return true;
   };
@@ -194,9 +201,12 @@ void BmpViewerActivity::onEnter() {
     // 2. Parse headers to get dimensions
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       int x, y;
+      // Image pixels are physical; lay them out in the screen's units.
+      const int imageWidth = renderer.bitmapWidth(bitmap);
+      const int imageHeight = renderer.bitmapHeight(bitmap);
 
-      if (bitmap.getWidth() > pageWidth || bitmap.getHeight() > pageHeight) {
-        float ratio = static_cast<float>(bitmap.getWidth()) / static_cast<float>(bitmap.getHeight());
+      if (imageWidth > pageWidth || imageHeight > pageHeight) {
+        float ratio = static_cast<float>(imageWidth) / static_cast<float>(imageHeight);
         const float screenRatio = static_cast<float>(pageWidth) / static_cast<float>(pageHeight);
 
         if (ratio > screenRatio) {
@@ -210,8 +220,8 @@ void BmpViewerActivity::onEnter() {
         }
       } else {
         // Center small images
-        x = (pageWidth - bitmap.getWidth()) / 2;
-        y = (pageHeight - bitmap.getHeight()) / 2;
+        x = (pageWidth - imageWidth) / 2;
+        y = (pageHeight - imageHeight) / 2;
       }
 
       // 4. Prepare Rendering
@@ -313,6 +323,8 @@ bool BmpViewerActivity::saveJpegSleepCover() {
     if (!keepBmpTemp) Storage.remove(CUSTOM_SLEEP_TMP_BMP);
   }};
 
+  // The sleep image is built from panel pixels.
+  const GfxRenderer::PhysicalScope physical(renderer);
   JpegToFramebufferConverter decoder;
   ImageDimensions dimensions;
   if (!decoder.getDimensions(filePath, dimensions)) return false;
@@ -358,15 +370,7 @@ bool BmpViewerActivity::saveJpegSleepCover() {
     return false;
   }
   if (!Storage.openFileForWrite("BMP", CUSTOM_SLEEP_TMP_BMP, output)) return false;
-  BmpHeader header;
-  createBmpHeader(&header, width, height, BmpRowOrder::TopDown);
-  header.infoHeader.biBitCount = 2;
-  header.infoHeader.biClrUsed = header.infoHeader.biClrImportant = 4;
-  header.infoHeader.biSizeImage = bmpRowBytes * height;
-  header.fileHeader.bfOffBits = sizeof(header) - sizeof(header.colors) + sizeof(GRAYSCALE_PALETTE);
-  header.fileHeader.bfSize = header.fileHeader.bfOffBits + header.infoHeader.biSizeImage;
-  if (output.write(&header, sizeof(header) - sizeof(header.colors)) != sizeof(header) - sizeof(header.colors) ||
-      output.write(GRAYSCALE_PALETTE, sizeof(GRAYSCALE_PALETTE)) != sizeof(GRAYSCALE_PALETTE)) {
+  if (!writeBmpHeader(output, width, height, 2, BmpRowOrder::TopDown)) {
     LOG_ERR("BMP", "Failed to write sleep image header");
     return false;
   }

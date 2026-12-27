@@ -65,11 +65,6 @@ uchar bidi_class(ucschar ch) {
  * Character class predicates
  * ═══════════════════════════════════════════════════════════════════════ */
 
-bool is_rtl_class(uchar bc) {
-  const int mask = (1 << R) | (1 << AL) | (1 << RLE) | (1 << RLO) | (1 << RLI) | (1 << FSI);
-  return (mask >> bc) & 1;
-}
-
 static inline bool is_NI(uchar bc) {
   const int mask = (1 << B) | (1 << S) | (1 << WS) | (1 << ON) | (1 << FSI) | (1 << LRI) | (1 << RLI) | (1 << PDI);
   return (mask >> bc) & 1;

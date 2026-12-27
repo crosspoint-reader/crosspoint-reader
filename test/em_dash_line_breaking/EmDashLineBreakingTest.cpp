@@ -144,6 +144,14 @@ TEST(EmDashLineBreaking, SpanishParentheticalEmDashBreaksBeforeWordNotBeforePeri
   EXPECT_EQ(wordsOf(lines), expected);
 }
 
+TEST(HyphenatedLayout, DecomposedAccentsBreakLikeComposed) {
+  Hyphenator::setPreferredLanguage("fr");
+  const auto composed = layout({"d\u00E9veloppement"}, /*hyphenation=*/true, 72);
+  const auto decomposed = layout({"de\u0301veloppement"}, /*hyphenation=*/true, 72);
+  ASSERT_GT(composed.size(), 1u);
+  EXPECT_EQ(wordsOf(decomposed), wordsOf(composed));
+}
+
 TEST(PartialLineLayout, WiderRemainderDoesNotKeepSpeculativeHyphens) {
   Hyphenator::setPreferredLanguage("en");
   for (const bool hyphenation : {false, true}) {

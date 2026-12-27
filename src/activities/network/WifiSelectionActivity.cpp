@@ -23,7 +23,6 @@ namespace fui = freeink::ui;
 namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
-constexpr fui::ActionId ACTION_PROMPT = 3;
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -39,10 +38,8 @@ void WifiSelectionActivity::onRowEvent(const fui::ActionEvent& event, void* user
   if (event.longPress) {
     if (self->networks[self->selectedNetworkIndex].hasSavedPassword) {
       self->selectedSSID = self->networks[self->selectedNetworkIndex].ssid;
-      self->state = WifiSelectionState::FORGET_PROMPT;
-      self->forgetPromptSelection = 0;  // Default to "Cancel"
       self->app.clearTapFlash();
-      self->requestUpdate();
+      self->showForgetPrompt();
     }
     return;
   }
@@ -57,34 +54,6 @@ void WifiSelectionActivity::onScanEvent(const fui::ActionEvent&, void* user) {
   if (self->state != WifiSelectionState::NETWORK_LIST) return;
   self->app.clearTapFlash();  // the scan screen replaces this one
   self->startWifiScan();
-}
-
-void WifiSelectionActivity::onPromptEvent(const fui::ActionEvent& event, void* user) {
-  auto* self = static_cast<WifiSelectionActivity*>(user);
-  if (self->state == WifiSelectionState::SAVE_PROMPT) {
-    self->savePromptSelection = event.value;
-    self->app.clearTapFlash();  // the action leaves this screen
-    if (self->savePromptSelection == 0) {
-      RenderLock lock(*self);
-      WIFI_STORE.addCredential(self->selectedSSID, self->enteredPassword);
-    }
-    self->onComplete(true);
-    return;
-  }
-  if (self->state == WifiSelectionState::FORGET_PROMPT) {
-    self->forgetPromptSelection = event.value;
-    self->app.clearTapFlash();  // the action leaves this screen
-    if (self->forgetPromptSelection == 1) {
-      RenderLock lock(*self);
-      WIFI_STORE.removeCredential(self->selectedSSID);
-      const auto network = find_if(self->networks.begin(), self->networks.end(),
-                                   [self](const WifiNetworkInfo& net) { return net.ssid == self->selectedSSID; });
-      if (network != self->networks.end()) {
-        network->hasSavedPassword = false;
-      }
-    }
-    self->startWifiScan();
-  }
 }
 
 void WifiSelectionActivity::onEnter() {
@@ -109,8 +78,6 @@ void WifiSelectionActivity::onEnter() {
   connectionError.clear();
   enteredPassword.clear();
   usedSavedPassword = false;
-  savePromptSelection = 0;
-  forgetPromptSelection = 0;
   autoConnecting = false;
   manualNetworkListRequested = false;
   autoAttemptedSsids.clear();
@@ -136,7 +103,6 @@ void WifiSelectionActivity::onEnter() {
   resetUi();
   app.on(ACTION_ROW, &WifiSelectionActivity::onRowEvent, this);
   app.on(ACTION_SCAN, &WifiSelectionActivity::onScanEvent, this);
-  app.on(ACTION_PROMPT, &WifiSelectionActivity::onPromptEvent, this);
   app.setScreen(&WifiSelectionActivity::listScreen, this);
 
   // Trigger first update to show scanning message
@@ -563,9 +529,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
     // If we entered a new password, ask if user wants to save it
     // Otherwise, immediately complete so parent can start web server
     if (!usedSavedPassword && !enteredPassword.empty()) {
-      state = WifiSelectionState::SAVE_PROMPT;
-      savePromptSelection = 0;  // Default to "Yes"
-      requestUpdate();
+      showSavePrompt();
     } else {
       // Using saved password or open network - complete immediately
       LOG_DBG("WIFI",
@@ -637,6 +601,12 @@ void WifiSelectionActivity::loop() {
         return;
       }
     }
+    // The next screen acts on a button release, so let a button held here come
+    // up before the result opens it.
+    if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
+        mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
+      return;
+    }
     checkConnectionStatus();
     return;
   }
@@ -663,77 +633,14 @@ void WifiSelectionActivity::loop() {
     return;
   }
 
-  // Handle save prompt state
-  if (state == WifiSelectionState::SAVE_PROMPT) {
-    // Touch goes through the FreeInkApp: render() registered the dialog
-    // button hit rects; route the snapshot and let onPromptEvent dispatch.
-    const auto route = routeTouch(mappedInput);
-    if (route.routed && app.invalidated()) requestUpdate();
-    if (route) return;  // dispatched to onPromptEvent
-
-    if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Left)) {
-      if (savePromptSelection > 0) {
-        savePromptSelection--;
-        requestUpdate();
-      }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
-               mappedInput.wasPressed(MappedInputManager::Button::Right)) {
-      if (savePromptSelection < 1) {
-        savePromptSelection++;
-        requestUpdate();
-      }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-      if (savePromptSelection == 0) {
-        // User chose "Yes" - save the password
-        RenderLock lock(*this);
-        WIFI_STORE.addCredential(selectedSSID, enteredPassword);
-      }
-      // Complete - parent will start web server
+  if (state == WifiSelectionState::SAVE_PROMPT || state == WifiSelectionState::FORGET_PROMPT) {
+    prompt.handleInput(mappedInput, [this] { requestUpdate(); });
+    if (prompt.isActive()) return;
+    // The selection callback did the saving or forgetting; dismissing the
+    // prompt does neither. Both continue the same way.
+    if (state == WifiSelectionState::SAVE_PROMPT) {
       onComplete(true);
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-      // Skip saving, complete anyway
-      onComplete(true);
-    }
-    return;
-  }
-
-  // Handle forget prompt state (connection failed with saved credentials)
-  if (state == WifiSelectionState::FORGET_PROMPT) {
-    // Touch goes through the FreeInkApp: render() registered the dialog
-    // button hit rects; route the snapshot and let onPromptEvent dispatch.
-    const auto route = routeTouch(mappedInput);
-    if (route.routed && app.invalidated()) requestUpdate();
-    if (route) return;  // dispatched to onPromptEvent
-
-    if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Left)) {
-      if (forgetPromptSelection > 0) {
-        forgetPromptSelection--;
-        requestUpdate();
-      }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
-               mappedInput.wasPressed(MappedInputManager::Button::Right)) {
-      if (forgetPromptSelection < 1) {
-        forgetPromptSelection++;
-        requestUpdate();
-      }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-      if (forgetPromptSelection == 1) {
-        RenderLock lock(*this);
-        // User chose "Forget network" - forget the network
-        WIFI_STORE.removeCredential(selectedSSID);
-        // Update the network list to reflect the change
-        const auto network = find_if(networks.begin(), networks.end(),
-                                     [this](const WifiNetworkInfo& net) { return net.ssid == selectedSSID; });
-        if (network != networks.end()) {
-          network->hasSavedPassword = false;
-        }
-      }
-      // Go back to network list (whether Cancel or Forget network was selected)
-      startWifiScan();
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-      // Skip forgetting, go back to network list
+    } else {
       startWifiScan();
     }
     return;
@@ -749,19 +656,20 @@ void WifiSelectionActivity::loop() {
 
   // Handle connection failed state
   if (state == WifiSelectionState::CONNECTION_FAILED) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+    // The forget prompt's buttons and the list's Confirm act on the release, so
+    // leave on the release too.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       // If we were auto-connecting or using a saved credential, offer to forget
       // the network
       if (autoConnecting || usedSavedPassword) {
         autoConnecting = false;
-        state = WifiSelectionState::FORGET_PROMPT;
-        forgetPromptSelection = 0;  // Default to "Cancel"
+        showForgetPrompt();
       } else {
         // Go back to network list on failure for non-saved credentials
         state = WifiSelectionState::NETWORK_LIST;
+        requestUpdate();
       }
-      requestUpdate();
       return;
     }
   }
@@ -801,9 +709,7 @@ void WifiSelectionActivity::loop() {
       const bool hasSavedPassword = !networks.empty() && networks[selectedNetworkIndex].hasSavedPassword;
       if (hasSavedPassword) {
         selectedSSID = networks[selectedNetworkIndex].ssid;
-        state = WifiSelectionState::FORGET_PROMPT;
-        forgetPromptSelection = 0;  // Default to "Cancel"
-        requestUpdate();
+        showForgetPrompt();
         return;
       }
     }
@@ -901,15 +807,9 @@ void WifiSelectionActivity::render(RenderLock&&) {
       renderConnected(&screen, &metrics);
       break;
     case WifiSelectionState::SAVE_PROMPT:
-    case WifiSelectionState::FORGET_PROMPT: {
-      // The app's screen builder draws the option dialog panel itself.
-      renderUi();
-      const auto labels =
-          mappedInput.mapLabels(state == WifiSelectionState::SAVE_PROMPT ? tr(STR_CANCEL) : tr(STR_BACK),
-                                tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-      break;
-    }
+    case WifiSelectionState::FORGET_PROMPT:
+      prompt.processRender(renderer, mappedInput);
+      return;
     case WifiSelectionState::CONNECTION_FAILED:
       renderConnectionFailed(&screen, &metrics);
       break;
@@ -933,11 +833,6 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
       static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.verticalSpacing * 2),
       static_cast<int16_t>(safe.x)});
 
-  if (state == WifiSelectionState::SAVE_PROMPT || state == WifiSelectionState::FORGET_PROMPT) {
-    buildPromptDialog(screen);
-    return;
-  }
-
   if (networks.empty()) {
     screen.centeredText(tr(STR_NO_NETWORKS), screen.theme().bodyText);
     if (mappedInput.hasTouch()) {
@@ -960,7 +855,7 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
 
   // networkStatuses/networkRowItems are built once per processWifiScanResults()
   // call (see rebuildNetworkRowItems()) and reused here on every repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = networkRowItems.data();
   props.count = static_cast<uint16_t>(networkRowItems.size());
   props.action = ACTION_ROW;
@@ -978,60 +873,34 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
   screen.list(props);
 }
 
-void WifiSelectionActivity::buildPromptDialog(UiScreen& screen) {
-  const bool isForget = state == WifiSelectionState::FORGET_PROMPT;
+void WifiSelectionActivity::showSavePrompt() {
+  const char* options[] = {tr(STR_YES), tr(STR_NO)};
+  const std::string network = std::string(tr(STR_NETWORK_PREFIX)) + selectedSSID;
+  prompt.showMessage(
+      tr(STR_CONNECTED), tr(STR_SAVE_PASSWORD), options, 2, 0,
+      [this](const int idx) {
+        if (idx != 0) return;
+        RenderLock lock(*this);
+        WIFI_STORE.addCredential(selectedSSID, enteredPassword);
+      },
+      network.c_str());
+  state = WifiSelectionState::SAVE_PROMPT;
+  requestUpdate();
+}
 
-  // Owned for the duration of the draw; the dialog wraps long SSIDs itself.
-  const std::string ssidInfo = std::string(tr(STR_NETWORK_PREFIX)) + selectedSSID;
-
-  const int selection = isForget ? forgetPromptSelection : savePromptSelection;
-  fui::DialogOption options[2];
-  options[0].label = isForget ? tr(STR_CANCEL) : tr(STR_YES);
-  options[1].label = isForget ? tr(STR_FORGET_NETWORK) : tr(STR_NO);
-  for (int i = 0; i < 2; i++) {
-    options[i].action = ACTION_PROMPT;
-    options[i].value = static_cast<int16_t>(i);
-    options[i].state = selection == i ? fui::StateFocused : fui::StateNormal;
-  }
-
-  fui::OptionDialogProps props;
-  props.title = isForget ? tr(STR_FORGET_NETWORK) : tr(STR_CONNECTED);
-  props.headline = ssidInfo.c_str();
-  props.message = isForget ? tr(STR_FORGET_AND_REMOVE) : tr(STR_SAVE_PASSWORD);
-  props.options = options;
-  props.optionCount = 2;
-  // Stacked full-width options (matching OptionPopup): side-by-side halves
-  // truncate the long "Forget network" label.
-  props.verticalOptions = true;
-  props.titleText = screen.theme().smallText;
-  props.titleText.bold = true;
-  // TextStyle defaults to maxLines=1 (ellipsis truncation); let the SSID
-  // headline and the question wrap. optionDialogHeight measures with the same
-  // styles, so the dialog grows to fit the wrapped lines.
-  props.headlineText = screen.theme().bodyText;
-  props.headlineText.maxLines = 2;
-  props.messageText = screen.theme().smallText;
-  props.messageText.maxLines = 3;
-  props.buttonText = screen.theme().smallText;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  // defaultPopupStyles() (fui::optionDialog's fallback when styles is left
-  // unset) has no border; opt one in explicitly using the theme's popup frame
-  // metrics, matching OptionPopup::render().
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  props.styles = fui::defaultPopupStyles();
-  props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-  props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
-  props.styles.normal.radius = static_cast<uint8_t>(metrics.popupCornerRadius);
-  props.styles.selected = props.styles.normal;
-  props.styles.focused = props.styles.normal;
-  props.styles.active = props.styles.normal;
-  props.styles.disabled = props.styles.normal;
-
-  const fui::Rect body = screen.body();
-  int16_t width = static_cast<int16_t>(renderer.getScreenWidth() * 3 / 4);
-  if (width > body.width) width = body.width;
-  const int16_t height = fui::optionDialogHeight(screen.target(), props, width);
-  fui::optionDialog(screen.frame(), fui::centeredRect(body, fui::Size{width, height}), props);
+void WifiSelectionActivity::showForgetPrompt() {
+  const char* options[] = {tr(STR_CANCEL), tr(STR_FORGET_NETWORK)};
+  const std::string network = std::string(tr(STR_NETWORK_PREFIX)) + selectedSSID;
+  prompt.showMessage(
+      tr(STR_FORGET_NETWORK), tr(STR_FORGET_AND_REMOVE), options, 2, 0,
+      [this](const int idx) {
+        if (idx != 1) return;
+        RenderLock lock(*this);
+        WIFI_STORE.removeCredential(selectedSSID);
+      },
+      network.c_str());
+  state = WifiSelectionState::FORGET_PROMPT;
+  requestUpdate();
 }
 
 void WifiSelectionActivity::renderNetworkList(const Rect* screen, const ThemeMetrics* metrics) {

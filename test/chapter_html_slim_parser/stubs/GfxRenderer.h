@@ -52,12 +52,22 @@ class GfxRenderer {
   }
   mutable int lastLineY = -1;
   mutable int drawnLineCount = 0;
-  void drawLine(int, int y, int, int, int, bool) const {
+  struct RectFill {
+    int x, y, width, height;
+    bool operator==(const RectFill&) const = default;
+  };
+  mutable std::vector<RectFill> lines;
+  void drawLine(int x1, int y, int x2, int, int lineWidth, bool) const {
     lastLineY = y;
     ++drawnLineCount;
+    lines.push_back({x1, y, x2 - x1 + 1, lineWidth});
   }
   mutable std::string boxPaints;
-  void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
+  mutable std::vector<RectFill> rectFills;
+  void fillRect(int x, int y, int width, int height, bool = true) const {
+    boxPaints += 'b';
+    rectFills.push_back({x, y, width, height});
+  }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {

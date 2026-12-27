@@ -15,8 +15,7 @@ The old bridge helpers (`rowTouch`, `colTouch`, manual rect `contains()` checks)
 | A single list of rows | subclass `UiListActivity` | [`LanguageSelectActivity`](../../src/activities/settings/LanguageSelectActivity.cpp) (minimal), [`FileBrowserActivity`](../../src/activities/home/FileBrowserActivity.cpp) (long-press and lazy rows) |
 | Tabbed lists | subclass `UiTabListActivity` | [`SettingsActivity`](../../src/activities/settings/SettingsActivity.cpp) |
 | Custom FUI layout (sliders, prompts, state machines) | inherit `UiAppHost` directly | [`EpubReaderPercentSelectionActivity`](../../src/activities/reader/EpubReaderPercentSelectionActivity.cpp), [`WifiSelectionActivity`](../../src/activities/network/WifiSelectionActivity.cpp) |
-| A modal picker or confirm inside a legacy activity | `OptionPopup` (or push `ConfirmationActivity`) | [`OtaUpdateActivity`](../../src/activities/settings/OtaUpdateActivity.cpp) |
-| A Yes/No prompt inside a FUI screen | build `fui::optionDialog` into the screen | `WifiSelectionActivity::buildPromptDialog` |
+| A modal picker or confirm inside any activity | `OptionPopup` (or push `ConfirmationActivity`) | [`OtaUpdateActivity`](../../src/activities/settings/OtaUpdateActivity.cpp), `WifiSelectionActivity::showForgetPrompt` |
 
 All of these paths route input through the same SDK interaction table, so touch and physical buttons fire the same actions with no per-screen coordinate code.
 
@@ -57,12 +56,13 @@ class MyListActivity final : public UiListActivity {
   }
 
   void buildScreen(UiScreen& screen) override {
-    // set content margin from the theme safe area, then:
-    fui::ListProps props;
+    // If the screen can rotate, use safeAreaContentMargin(renderer) and draw the
+    // header in UITheme's getHeaderRect().
+    screen.setContentMarginFromScreen(fullWidthContentMargin());
+    fui::ListProps props = makeListProps();  // touch only; physical buttons stay in the base loop
     props.items = rows.data();
     props.count = rows.size();
     props.action = ACTION_ROW;
-    props.inputMask = fui::InputTouch;  // physical buttons stay in the base loop
     syncListViewport(screen, props);    // selection/viewport handoff, always right before list()
     screen.list(props);
   }
@@ -154,8 +154,12 @@ profile. CrossPoint's CI and release workflows currently cover:
 | Xteink X4 Classic | `x4c` | ESP32-S3 |
 | M5Stack Paper Mono | `papermono` | ESP32-S3 |
 | Metalio E-Ink 4 | `metalio_eink4` | ESP32-S3 |
+| Metalio E-Ink4-Plus | `metalio_eink4_plus` | ESP32-S31 |
 | Onyx BOOX Picco | `picco` | ESP32-S3 |
 | Waveshare ESP32-S3-ePaper-3.97 | `ws397` | ESP32-S3 |
+| M5Paper v1.1 | `m5paper_v11` | ESP32 |
+| LilyGo T5 S3 | `lilygo_t5s3` | ESP32-S3 |
+| M5Stack PaperS3 | `papers3` | ESP32-S3 |
 
 Build with `pio run -e <environment>`. X3 and X4 share a binary with runtime
 board selection; different MCU families require separate binaries. Check the
@@ -163,75 +167,18 @@ current workflow matrices before claiming build coverage or published assets.
 
 The [FreeInk SDK profiles](../../freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h)
 cover additional hardware. An SDK profile does not by itself establish
-CrossPoint release support or hardware verification. The M5Paper v1.1 and
-LilyGo T5 S3 examples below are local profiles outside the current CI matrix.
+CrossPoint release support or hardware verification.
 
-Put those profiles in **`platformio.local.ini`**, a gitignored file merged over
+Put a profile for such a board in **`platformio.local.ini`**, a gitignored file merged over
 `platformio.ini` (see `extra_configs`). Personal ports and debug flags belong
 there too. If overriding `build_flags`, preserve the selected environment's
 device and capability flags as well as `${base.build_flags}`; a local value
 replaces its whole flag list. Follow [getting started](./getting-started.md)
 for the pinned pioarduino setup.
 
-Both envs below extend the repo's `[base]`, so they build against the `freeink-sdk` submodule with all the normal deps and scripts.
-
-### M5Paper v1.1 (classic ESP32, IT8951 panel)
-
-```ini
-[env:m5paper_v11]
-extends = base
-board = esp32dev
-board_build.mcu = esp32
-board_build.flash_mode = qio
-; CP2104 UART bridge: 921600 drops out on macOS after the stub baud switch
-upload_speed = 460800
-build_unflags =
-  ${base.build_unflags}
-  ; classic ESP32 has UART serial, not USB CDC; Logging.h keys off these
-  -DARDUINO_USB_MODE=1
-  -DARDUINO_USB_CDC_ON_BOOT=1
-build_flags =
-  ${base.build_flags}
-  -DFREEINK_DEVICE_M5PAPER=1
-  ; the 63KB 540x960 framebuffer lives in PSRAM (FREEINK_FB_PSRAM auto-on)
-  -DBOARD_HAS_PSRAM
-  -DCROSSPOINT_VERSION=\"${crosspoint.version}-m5paper\"
-  -DENABLE_SERIAL_LOG
-  -DLOG_LEVEL=2
-  ; touch-first device: hide front-button hint labels
-  -DCROSSPOINT_SHOW_BUTTON_HINTS=0
-  ; archive-scan-order workaround: without these a full relink drops Wire's i2c symbols
-  -Wl,-u,i2cInit
-  -Wl,-u,i2cSlaveInit
-```
-
-### LilyGo T5 S3 (ESP32-S3, controller-less panel via LovyanGFX)
-
-```ini
-[env:lilygo_t5s3]
-extends = base
-board = esp32-s3-devkitc1-n16r8
-board_build.mcu = esp32s3
-build_flags =
-  ${base.build_flags}
-  -DFREEINK_DEVICE_LILYGO=1
-  ; board injects the parallel-bus pins + PMIC power hooks (BoardT5S3)
-  -DFREEINK_LGFX_EPD_CONFIG=lilygoT5S3LgfxConfig
-  -DCROSSPOINT_VERSION=\"${crosspoint.version}-lilygo\"
-  -DENABLE_SERIAL_LOG
-  -DLOG_LEVEL=2
-  -DCROSSPOINT_SHOW_BUTTON_HINTS=0
-lib_deps =
-  ${base.lib_deps}
-  ; LgfxEpdConfig for the T5 S3 (pins, PCA9535/TPS65185 power sequence)
-  BoardT5S3=symlink://freeink-sdk/libs/hardware/BoardT5S3
-  ; LovyanGFX Panel_EPD drives the controller-less ED047TC1 panel
-  m5stack/M5GFX @ 0.2.20
-```
-
-Then `pio run -e m5paper_v11 -t upload` (or `-e lilygo_t5s3`). Gotchas worth knowing:
+Use a checked-in environment such as `m5paper_v11` or `lilygo_t5s3` as a template. Extend the repo's `[base]` so the profile builds against the `freeink-sdk` submodule with all the normal deps and scripts. Gotchas worth knowing:
 
 - **Flash mode matters.** The M5Paper is `qio`; the X4-family standalone envs need `dio`. A wrong flash-mode header boots into a `partition 0 invalid magic number 0xffff` loop even though esptool verified the write.
-- **Device flags select board profiles.** The local examples use one `FREEINK_DEVICE_*` flag; the C3 X3/X4 profile deliberately enables both. See `freeink-sdk/platformio.sample.ini` for SDK reference environments and `BoardConfig` for capability defaults.
+- **Device flags select board profiles.** Most profiles use one `FREEINK_DEVICE_*` flag; the C3 X3/X4 profile deliberately enables both. See `freeink-sdk/platformio.sample.ini` for SDK reference environments and `BoardConfig` for capability defaults.
 - **Serial logs:** `[base]` does not enable logging; without `-DENABLE_SERIAL_LOG` a non-default env prints nothing.
 - No touch hardware on your desk? The X4 build still exercises the same code paths through buttons; touch-specific behavior (tap zones, gestures) needs a real device.

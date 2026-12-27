@@ -11,7 +11,6 @@
 #include <cstring>
 #include <string>
 
-#include "Bitmap.h"  // Required for BmpHeader struct definition
 #include "activities/Activity.h"
 
 void ScreenshotUtil::buildFilename(const ScreenshotInfo& info, char* buf, size_t bufSize) {
@@ -108,6 +107,8 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const GfxRendere
     return false;
   }
 
+  // The framebuffer holds panel pixels, so the BMP size must not be UI-scaled.
+  const GfxRenderer::PhysicalScope physical(renderer);
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int panelWidth = renderer.getDisplayWidth();
@@ -139,14 +140,7 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const GfxRendere
     return false;
   }
 
-  BmpHeader header;
-
-  createBmpHeader(&header, width, height, BmpRowOrder::BottomUp);
-
-  bool write_error = false;
-  if (file.write(reinterpret_cast<uint8_t*>(&header), sizeof(header)) != sizeof(header)) {
-    write_error = true;
-  }
+  bool write_error = !writeBmpHeader(file, width, height, 1, BmpRowOrder::BottomUp);
 
   if (write_error) {
     // Explicitly close() file before calling Storage.remove()

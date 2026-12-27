@@ -163,8 +163,9 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
 
 void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
   // Differential fast path: only the highlight moved and the framebuffer still
-  // holds a clean page.
-  if (cursorActive && snapshotIdx >= 0 && !footnoteLinks.empty() && selected != snapshotIdx) {
+  // holds a clean page. Not in a gray frame: the snapshot has no gray levels.
+  if (cursorActive && !renderer.grayFrameActive() && snapshotIdx >= 0 && !footnoteLinks.empty() &&
+      selected != snapshotIdx) {
     renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
     if (drawHighlightWithSnapshot()) {
       drawHints();
@@ -178,7 +179,7 @@ void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
 
   // Render the page underneath
   if (page) {
-    page->render(renderer, SETTINGS.getReaderFontId(), marginLeft, marginTop);
+    EpubReaderUtils::renderPage(renderer, *page, SETTINGS.getReaderFontId(), marginLeft, marginTop);
   }
 
   if (cursorActive) {

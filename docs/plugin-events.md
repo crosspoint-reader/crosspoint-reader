@@ -281,8 +281,11 @@ belongs on the service's server, keyed by the id in the sidecar.
   are removed, the rest wait for the next drain.
 - A corrupt queue line, or a line whose event no longer has a handler, counts
   as delivered — a manifest edit cannot wedge the queue.
-- The subscription table is rebuilt at boot. A plugin installed mid-session
-  starts receiving events after the next restart.
+- The subscription table is rebuilt at boot, when the Plugins setting is
+  changed, each time Home → Plugins opens, after an on-device catalog
+  installs a bundle, and when a File Transfer session ends. Leaving USB
+  Drive reboots the device, so a plugin added or removed mid-session is
+  picked up without a manual restart.
 
 | Limit                          | Value                          |
 | ------------------------------ | ------------------------------ |

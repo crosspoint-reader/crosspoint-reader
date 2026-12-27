@@ -8,7 +8,7 @@
 
 #include "../Memory/Memory.h"
 
-struct BmpHeader;
+class Print;
 
 // Helper functions
 uint8_t quantize(int gray, int x, int y);
@@ -53,8 +53,8 @@ constexpr GrayPlanePixel grayPlanePixel(uint8_t level, bool msb, bool absolute) 
 
 enum class BmpRowOrder { BottomUp, TopDown };
 
-// Populates a 1-bit BMP header in the provided memory.
-void createBmpHeader(BmpHeader* bmpHeader, int width, int height, BmpRowOrder rowOrder);
+// Writes the headers and evenly spaced gray palette of a 1-bit or 2-bit BMP.
+bool writeBmpHeader(Print& out, int width, int height, int bitsPerPixel, BmpRowOrder rowOrder);
 
 // 1-bit Atkinson dithering - better quality than noise dithering for thumbnails
 // Error distribution pattern (same as 2-bit but quantizes to 2 levels):

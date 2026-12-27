@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="vector-font-identity-") as directory:
     subprocess.run(
         [os.environ.get("CXX", "c++"), "-std=c++20", "-Wall", "-Wextra", "-Werror",
          *shlex.split(os.environ.get("CXXFLAGS", "")),
-         "-UNDEBUG", "-I", str(ROOT / "lib/EpdFont"), str(cpp), "-o", str(executable)],
+         "-UNDEBUG", "-I", str(ROOT / "lib/Fnv1a"), str(cpp), "-o", str(executable)],
         check=True,
     )
     subprocess.run([str(executable)], check=True)

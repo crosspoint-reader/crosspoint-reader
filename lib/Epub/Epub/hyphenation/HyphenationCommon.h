@@ -20,4 +20,5 @@ bool isApostrophe(uint32_t cp);
 bool isExplicitHyphen(uint32_t cp);
 bool isSoftHyphen(uint32_t cp);
 void trimSurroundingPunctuationAndFootnote(std::vector<CodepointInfo>& cps);
+// Expects NFC text, see Hyphenator::breakOffsets().
 std::vector<CodepointInfo> collectCodepoints(const std::string& word);

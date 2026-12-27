@@ -11,6 +11,9 @@ std::string decodeUriEscapes(const std::string& path);
 
 std::string normalisePath(const std::string& path);
 
+// normalisePath() for a path in a web request: always absolute, "/" for the root.
+inline String normalizeWebPath(const String& path) { return String(("/" + normalisePath(path.c_str())).c_str()); }
+
 // Locale-independent equality: folds ASCII A-Z only; other bytes compare exactly.
 bool equalsIgnoreAsciiCase(std::string_view lhs, std::string_view rhs);
 

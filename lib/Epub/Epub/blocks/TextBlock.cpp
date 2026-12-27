@@ -7,6 +7,7 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -230,6 +231,24 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
   if (!wordFontData) return 0;
   return lineAscent(renderer, sectionFontId) -
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
+}
+
+int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFontId) const {
+  const auto isBlank = [this] {
+    for (uint16_t i = 0; i < numWords; ++i) {
+      const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+      while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+        // U+3000 is the ideographic space; U+2000-U+200A are the en, em and thinner spaces.
+        if (cp != ' ' && cp != 0x3000 && (cp < 0x2000 || cp > 0x200A)) return false;
+      }
+    }
+    return true;
+  };
+  if (blockStyle.isHeading || isBlank()) return 0;
+  const int ascent = lineAscent(renderer, sectionFontId);
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  // A quarter em below the baseline clears most descenders and, except at tight spacing, the next line's letters.
+  return getRubyShift(ascent) + ascent + renderer.getLineHeight(fontId, 0.25f);
 }
 
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
@@ -530,7 +549,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (blockStyle.isHeading ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -595,7 +615,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -709,6 +729,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   serialization::readPod(file, blockStyle.directionDefined);
   serialization::readPod(file, blockStyle.characterSpacing);
   serialization::readPod(file, blockStyle.fontId);
+  blockStyle.isHeading = (flags & FLAG_HEADING) != 0;
 
   uint8_t hasWordFonts = 0;
   serialization::readPod(file, hasWordFonts);
