@@ -429,7 +429,8 @@ def escape_cpp_string(s: str) -> List[str]:
     if not s:
         return [""]
 
-    s = s.replace("\n", "\\n")
+    # Offsets are counted in the text's own bytes, so a backslash in it must stay one.
+    s = s.replace("\\", "\\\\").replace("\n", "\\n")
 
     # Build a flat list of "tokens", where each token is either a regular
     # character sequence or a hex escape.  A segment break happens after
@@ -767,8 +768,7 @@ def pack_strings(rows: Dict[str, List[str]]) -> Dict[str, Tuple[List[str], List[
 def generate_strings_cpp(
     languages: List[str],
     language_names: List[str],
-    string_keys: List[str],
-    translations: Dict[str, List[str]],
+    packed: Dict[str, Tuple[List[str], List[int]]],
     output_path: str,
     verbose: bool = False,
     builtin: Optional[Set[str]] = None,
@@ -805,12 +805,7 @@ def generate_strings_cpp(
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
-    rows = {
-        code: [translations[key][i] for key in string_keys]
-        for i, code in enumerate(languages)
-        if code in compiled
-    }
-    for code, (blob_strings, offsets) in pack_strings(rows).items():
+    for code, (blob_strings, offsets) in packed.items():
         # Flat string data blob — all strings concatenated with \0 separators.
         lines.append(f"const char STRINGS_{code}_DATA[] =")
         for text in blob_strings:
@@ -858,6 +853,7 @@ def _print_language_table(
     string_keys: List[str],
     unused_keys: Set[str],
     data_sizes: List[int],
+    offset_table_size: int,
 ) -> None:
     """Print a per-language summary table."""
     total = len(string_keys)
@@ -897,9 +893,6 @@ def _print_language_table(
         _safe_print(fmt.format(*row))
     used = total - len(unused_keys)
     dedup_size = sum(data_sizes)
-    n_lang = len(rows)
-    n_keys = len(string_keys)
-    offset_table_size = n_lang * n_keys * 2
     current_total = dedup_size + offset_table_size
     print(
         f"\n  Total: {total}  |  Used in this build: {used}  |  Not used: {len(unused_keys)}"
@@ -1030,22 +1023,14 @@ def main(
             print()
             sys.exit(1)
 
-        # Compute per-language data blob sizes (after dedup).
-        # Non-English languages omit strings identical to English.
-        data_sizes = []
-        for i in range(len(languages)):
-            if i == 0:
-                data_sizes.append(
-                    sum(len(translations[k][0].encode("utf-8")) + 1 for k in string_keys)
-                )
-            else:
-                data_sizes.append(
-                    sum(
-                        len(translations[k][i].encode("utf-8")) + 1
-                        for k in string_keys
-                        if translations[k][i] != translations[k][0]
-                    )
-                )
+        stored_keys = [k for k in string_keys if not strip_unused or k not in unused_set]
+        packed = pack_strings({
+            code: [translations[k][i] for k in stored_keys]
+            for i, code in enumerate(languages)
+            if builtin is None or code in builtin
+        })
+        # Bytes in flash. The English blob also holds text that other languages share.
+        data_sizes = [sum(map(_stored_size, packed[c][0])) if c in packed else 0 for c in languages]
 
         _print_language_table(
             languages,
@@ -1055,6 +1040,7 @@ def main(
             string_keys,
             unused_set,
             data_sizes,
+            2 * len(stored_keys) * len(packed),
         )
         print()
 
@@ -1088,8 +1074,7 @@ def main(
         generate_strings_cpp(
             languages,
             language_names,
-            string_keys,
-            translations,
+            packed,
             str(out / "I18nStrings.cpp"),
             verbose,
             builtin,

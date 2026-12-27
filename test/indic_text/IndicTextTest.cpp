@@ -261,3 +261,20 @@ TEST(TextScan, ClassifiesOrdinaryAndMixedText) {
   }
   EXPECT_FALSE(utf8ScanText(cps({0x1F600, 0xEFFFF}).c_str()).tokenPlanes);
 }
+
+TEST(TextScan, ClassifiesScriptsOfTheBuiltinFonts) {
+  const auto check = [](const uint32_t cp, const bool complexScript, const bool rtl, const bool arabicSupplement) {
+    SCOPED_TRACE(cp);
+    const auto scan = utf8ScanText(cps({'a', cp}).c_str());
+    EXPECT_EQ(scan.complexScript, complexScript);
+    EXPECT_EQ(scan.rtl, rtl);
+    EXPECT_EQ(scan.arabicSupplement, arabicSupplement);
+    EXPECT_FALSE(scan.tokenPlanes);
+  };
+  for (const uint32_t cp : {0x0E01, 0x0E81, 0x1E100, 0xABC0})
+    check(cp, true, false, false);                                          // Thai, Lao, Hmong, Meetei
+  for (const uint32_t cp : {0x0780, 0x07B1}) check(cp, true, true, false);  // Thaana
+  for (const uint32_t cp : {0x0750, 0x077F}) check(cp, false, true, true);  // Arabic Supplement
+  // Their neighbours, which share lead bytes with them
+  for (const uint32_t cp : {0xAC00, 0xD7A3, 0x4E00, 0x20000, 0x1F600}) check(cp, false, false, false);
+}

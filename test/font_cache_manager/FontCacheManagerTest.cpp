@@ -144,6 +144,8 @@ TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
 TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
   const EpdFontData data;
   builtinFonts::builtin = &data;
+  builtinFonts::pagesBegun = builtinFonts::pagesReserved = builtinFonts::pagesEntered = 0;
+  builtinFonts::pagesLeft = builtinFonts::cachesFreed = 0;
   const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
   const std::map<int, SdCardFont*> noSdFonts;
   FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);

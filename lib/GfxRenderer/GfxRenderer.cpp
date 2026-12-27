@@ -792,10 +792,9 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     yPos += (getLineHeight(fontId) - getLineHeight(resolvedFontId)) / 2;
   }
   int lastBaseX = x;
-  int lastBaseLeft = 0;
-  int lastBaseWidth = 0;
-  int lastBaseTop = 0;
-  int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
+  scaledGlyph::Box lastBase{};
+  int scaleNum = 1, scaleDen = 1;  // Of the last base letter. Its marks are drawn alike.
+  int32_t prevAdvanceFP = 0;       // 12.4 fixed-point: prev glyph's advance + next kern for snap
 
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
@@ -833,15 +832,21 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     // the getGlyph lookup and skip them, as before.
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
       // getGlyph falls back to U+FFFD, which would be stamped over the base.
-      if (!font.hasCodepoint(cp, style)) continue;
-      const auto combiningGlyph = font.getGlyph(cp, style);
-      if (!combiningGlyph) continue;
+      const EpdFontFamily& markFont = prevFromSmallFont ? *smallFont : font;
+      if (!markFont.hasCodepoint(cp, style)) continue;
+      const auto glyph = markFont.getGlyph(cp, style);
+      if (!glyph) continue;
+      const auto mark =
+          scaledGlyph::scaledBox({glyph->left, glyph->top, glyph->width, glyph->height}, scaleNum, scaleDen);
       const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
-                                                       combiningGlyph->left, combiningGlyph->width);
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, combiningX, yPos - raiseBy, black, style);
+      const int raiseBy = combiningMark::raiseAboveBase(anchor, mark.top, mark.height, lastBase.top);
+      const int combiningX =
+          combiningMark::anchorOver(anchor, lastBaseX, lastBase.left, lastBase.width, mark.left, mark.width);
+      if (scaleNum != scaleDen) {
+        renderCharScaled(*this, renderMode, markFont, cp, combiningX, yPos - raiseBy, black, style, scaleNum, scaleDen);
+      } else {
+        renderCharImpl<TextRotation::None>(*this, renderMode, markFont, cp, combiningX, yPos - raiseBy, black, style);
+      }
       continue;
     }
 
@@ -871,9 +876,17 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
 
-    lastBaseLeft = glyph ? glyph->left : 0;
-    lastBaseWidth = glyph ? glyph->width : 0;
-    lastBaseTop = glyph ? glyph->top : 0;
+    scaleNum = scaleDen = 1;
+    if (isSupSub) {
+      scaleNum = scaledGlyph::SUP_SUB_SCALE_NUM;
+      scaleDen = scaledGlyph::SUP_SUB_SCALE_DEN;
+    } else if (isSmallCap && !fromSmallFont) {
+      scaleNum = scaledGlyph::SMALL_CAPS_SCALE_NUM;
+      scaleDen = scaledGlyph::SMALL_CAPS_SCALE_DEN;
+    }
+    lastBase = glyph
+                   ? scaledGlyph::scaledBox({glyph->left, glyph->top, glyph->width, glyph->height}, scaleNum, scaleDen)
+                   : scaledGlyph::Box{};
     // 12.4 fixed-point, scaled with a scaled glyph so the cursor moves by the space it occupies.
     prevAdvanceFP =
         scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
@@ -884,12 +897,10 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     if (isSupSub) {
       dx /= 2;
       dy /= 2;
-      // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
-                       scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
-    } else if (isSmallCap && !fromSmallFont) {
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, scaledGlyph::SMALL_CAPS_SCALE_NUM,
-                       scaledGlyph::SMALL_CAPS_SCALE_DEN);
+    }
+    if (scaleNum != scaleDen) {
+      // For SUP/SUB, yPos already carries the vertical offset applied by TextBlock::render().
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, scaleNum, scaleDen);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
