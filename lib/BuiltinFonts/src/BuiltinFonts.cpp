@@ -130,7 +130,7 @@ struct Cache {
   bool usedOnPage = false;
   bool resident = false;  // Holds glyphs of an earlier page
   bool full = false;
-  bool keep = false;  // Holds Han, which is slow to draw
+  bool keep = false;  // Holds Han or another font's glyphs, which are slow to draw
 
   static unsigned bucket(const unsigned key) { return (key * 2654435761u) >> 25; }
 
@@ -248,8 +248,7 @@ static_assert(noto::maxPixels < 64);  // Two flags above the size in the cache v
 static_assert(noto::glyphNumbering == 1,
               "FreeInkNoto renumbered its glyphs. Update Tables.h, MarkLayout.h and ScriptLayout.cpp");
 
-constexpr size_t CANVAS_BYTES = Cache::MAX_GLYPH;
-bool onPage = false;  // A page of a book: its letters are kept
+bool onPage = false;  // A page of a book: its letters are kept with those of other fonts
 FontScratch* scratch = nullptr;
 std::unique_ptr<Cache> cache;
 bool cacheWanted = false;
@@ -303,7 +302,7 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   const auto& face = *static_cast<const Face*>(context);
   const unsigned index = glyph->dataOffset, size = glyph->dataLength;
   static BandWorkspace<1> slowBands;
-  static uint8_t pixels[CANVAS_BYTES];
+  auto* const pixels = canvas();
   auto* bands = scratch ? scratch->raster() : nullptr;
   auto paint = [&](uint8_t* out, const size_t capacity) -> const uint8_t* {
     const int drawn = bands ? noto::draw(face.font, index, *glyph, hanRegion, *bands, out, capacity)
@@ -361,6 +360,27 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   return paint(pixels, CANVAS_BYTES);
 }
 
+}  // namespace
+
+const uint8_t* drawCached(const uint32_t key, const EpdGlyph& glyph, const void* font, const DrawGlyph draw) {
+  auto* const pixels = canvas();
+  auto* bands = scratch ? scratch->raster() : nullptr;
+  if (!bands) return nullptr;
+  if (cacheWanted) makeCache();
+  // A few wide letters need the cache's memory as a canvas.
+  if (!cache && glyph.dataLength > CANVAS_BYTES) cache = makeUniqueNoThrow<Cache>();
+  if (cache) {
+    cache->usedOnPage = true;
+    cache->keep = true;
+    const auto* image = cache->glyph(key, glyph.dataLength, [&](uint8_t* out, const size_t capacity) {
+      return draw(font, glyph, *bands, out, capacity);
+    });
+    if (image) return image;
+  }
+  return draw(font, glyph, *bands, pixels, CANVAS_BYTES) == int(glyph.dataLength) ? pixels : nullptr;
+}
+
+namespace {
 bool isDrawn(const unsigned index) {
   return index < noto::han::first || index >= noto::hangul::first || noto::han::find(index, hanRegion);
 }
@@ -504,6 +524,11 @@ EpdFontFamily scaledUiFamily(const bool serif, const uint8_t pointSize) {
 }
 
 void setScratch(FontScratch* memory) { scratch = memory; }
+uint8_t* canvas() {
+  static uint8_t bytes[CANVAS_BYTES];
+  return bytes;
+}
+freeink::inktype::Workspace* raster() { return scratch ? scratch->raster() : nullptr; }
 
 void beginPage(const size_t reserve) {
   cacheReserve = reserve;

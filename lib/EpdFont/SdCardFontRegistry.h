@@ -38,7 +38,8 @@ struct SdCardFontFamilyInfo {
   // one entry per style role, each with its filename in `name` and pointSize 0
   // (size-free). false = a directory of pre-rasterized .cpfont files.
   bool vector = false;
-  bool loose = false;  // vector file directly under `root`, no family directory
+  bool outline = false;  // one <name>.inkfont that draws every size (InkFont); `files` lists the sizes
+  bool loose = false;    // vector file directly under `root`, no family directory
 
   // Writes the file's SD path, e.g. "/.fonts/NotoSansCJK/NotoSansCJK_14.cpfont".
   // Returns false when `outSize` is too small; `out` is then truncated.

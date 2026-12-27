@@ -14,6 +14,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <InkFont.h>
 #include <InkRank.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -2245,7 +2246,11 @@ void EpubReaderActivity::renderBook() {
   }
 
   // Glyphs of a damaged font file draw as blanks; say why, once per loaded font.
-  if (SdCardFont::takeCorruptGlyphNotice()) {
+  bool fontDamaged = InkFont::takeDamageNotice();
+#if CROSSPOINT_CPFONT
+  fontDamaged |= SdCardFont::takeCorruptGlyphNotice();
+#endif
+  if (fontDamaged) {
     showFontDamagedMessage = true;
     fontDamagedMessageTime = millis();
   }
@@ -2921,7 +2926,10 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
   };
   auto scope = fcm->createPrewarmScope();
   p->render(renderer, pageFontId, pageMarginLeft, pageMarginTop);
-  if (!scope.endScanAndPrewarm()) return false;
+  {
+    const InkFont::Stop stopLetters([](void* ask) { return (*static_cast<decltype(stop)*>(ask))(); }, &stop);
+    if (!scope.endScanAndPrewarm()) return false;
+  }
   if (stop()) return false;
   const auto band = mayGrow(rowBytes * ROWS) ? makeUniqueNoThrow<uint8_t[]>(rowBytes * ROWS) : nullptr;
   if (!band) return true;

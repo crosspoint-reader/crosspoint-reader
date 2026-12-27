@@ -104,6 +104,7 @@ add_subdirectory(png_to_bmp)
 add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
+add_subdirectory(ink_font)
 add_subdirectory(packed_plane)
 add_subdirectory(sd_font_registry)
 add_subdirectory(clipping_preview)

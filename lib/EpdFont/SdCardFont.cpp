@@ -1,5 +1,5 @@
-#include "SdCardFont.h"
-
+#include "SdCardFontMap.h"
+#if CROSSPOINT_CPFONT
 #include <Fnv1a.h>
 #include <FontPsram.h>  // PSRAM-preferring resident buffers (font memory lift)
 #include <HalStorage.h>
@@ -15,6 +15,7 @@
 #include "ComplexShaper.h"
 #include "EpdFontFamily.h"
 #include "FlashBlobCache.h"
+#include "SdCardFont.h"
 #include "ShapingTokens.h"
 
 // Resident SD-font buffers (glyph/kern arenas, interval + advance tables, the
@@ -2145,3 +2146,5 @@ const uint8_t* SdCardFont::getOverflowBitmap(const EpdGlyph* glyph) const {
 }
 
 SdCardFont* SdCardFont::fromMissCtx(void* ctx) { return static_cast<OverflowContext*>(ctx)->self; }
+
+#endif

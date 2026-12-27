@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a fonts.json manifest from a directory of .cpfont files.
+"""Generate a fonts.json manifest from a directory of .cpfont or .inkfont files.
 
 Scans the input directory (flat or nested by family) for .cpfont files, reads
 their binary headers to extract style metadata, and produces a JSON manifest
@@ -28,7 +28,7 @@ from pathlib import Path
 
 # Import canonical version constants from the shared file in lib/EpdFont/scripts/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib" / "EpdFont" / "scripts"))
-from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION
+from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION, INKFONT_VERSION
 
 # --- .cpfont binary format constants ---
 # Global header: 8s magic, H version, H flags, B styleCount, 19x reserved
@@ -151,6 +151,17 @@ def parse_filename(filename: str) -> tuple[str, str] | None:
     return family, size_str
 
 
+def read_inkfont_styles(filepath: Path) -> list[str]:
+    """Read style names from the header of an .inkfont (see lib/EpdFont/scripts/inkfont.py)."""
+    with open(filepath, "rb") as f:
+        header = f.read(116)
+    if len(header) < 116 or header[:8] != b"INKFONT" + bytes([INKFONT_VERSION]):
+        print(f"  WARNING: {filepath.name} is not an .inkfont of version {INKFONT_VERSION}, skipping", file=sys.stderr)
+        return []
+    faces = struct.unpack_from("<8I", header, 68)
+    return [name for style, name in STYLE_NAMES.items() if faces[2 * style + 1]]
+
+
 def compute_crc32(filepath: Path) -> int:
     """Compute CRC32 of a file, matching esp_rom_crc32_le(0xFFFFFFFF, ...) ^ 0xFFFFFFFF."""
     crc = 0
@@ -177,6 +188,11 @@ def scan_cpfont_files(input_dir: Path) -> dict[str, list[Path]]:
         family_name = parsed[0]
         families.setdefault(family_name, []).append(path)
 
+    # One file per family, which replaces its .cpfont files.
+    for path in sorted(input_dir.rglob("*.inkfont")):
+        if path.is_file():
+            families[path.stem] = [path]
+
     return families
 
 
@@ -192,7 +208,8 @@ def build_manifest(
 
         # Read styles from the first file (all files in a family have the
         # same styles since they're generated from the same source fonts).
-        styles = read_cpfont_styles(files[0]) if files else []
+        read_styles = read_inkfont_styles if files[0].suffix == ".inkfont" else read_cpfont_styles
+        styles = read_styles(files[0])
 
         # Get description
         description = FAMILY_DESCRIPTIONS.get(family_name)
@@ -297,7 +314,7 @@ def main():
     families = scan_cpfont_files(input_dir)
 
     if not families:
-        print("ERROR: no .cpfont files found", file=sys.stderr)
+        print("ERROR: no font files found", file=sys.stderr)
         sys.exit(1)
 
     print(f"Found {len(families)} font families:")

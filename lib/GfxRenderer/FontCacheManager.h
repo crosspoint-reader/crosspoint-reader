@@ -3,6 +3,7 @@
 #include <EpdFontFamily.h>
 #include <FontScratch.h>
 #include <PackedPlane.h>
+#include <SdCardFontMap.h>
 
 #include <cstdint>
 #include <map>
@@ -12,7 +13,7 @@ class TtfEpdFont;
 
 class FontCacheManager {
  public:
-  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const std::map<int, SdCardFont*>& sdCardFonts,
+  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const SdCardFontMap& sdCardFonts,
                    const std::map<int, TtfEpdFont*>& ttfFonts);
 
   void clearCache();
@@ -66,7 +67,7 @@ class FontCacheManager {
   ReleaseCallback releaseCb_ = nullptr;
   void* releaseCtx_ = nullptr;
   const std::map<int, EpdFontFamily>& fontMap_;
-  const std::map<int, SdCardFont*>& sdCardFonts_;
+  const SdCardFontMap& sdCardFonts_;
   // Read only when CROSSPOINT_VECTOR_FONTS is on (PSRAM boards).
   [[maybe_unused]] const std::map<int, TtfEpdFont*>& ttfFonts_;
 

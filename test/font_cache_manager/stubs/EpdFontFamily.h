@@ -4,6 +4,9 @@
 
 struct EpdFontData {
   const void* groups = nullptr;
+  void* glyphMissCtx = nullptr;
+  void (*prewarmHandler)(void* ctx, const char* text) = nullptr;
+  void (*metricsHandler)() = [] {};  // Only whether it is set matters here
 };
 
 class EpdFontFamily {

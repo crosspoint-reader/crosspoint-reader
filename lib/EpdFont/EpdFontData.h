@@ -277,8 +277,11 @@ struct EpdFontData {
   /// width but only a box to show, so another font that has them is used when there is one.
   bool (*drawnHandler)(unsigned index) = nullptr;
   /// The advance alone, for a font whose outlines are on the SD card: laying out a chapter must not
-  /// read one for every letter. Takes a codepoint, and returns 0xFFFF when only the glyph can tell.
-  uint16_t (*advanceHandler)(void* ctx, unsigned codepoint) = nullptr;
+  /// read one for every letter. Takes a glyph index, or a codepoint in a font without intervals, and
+  /// returns 0xFFFF when only the glyph can tell.
+  uint16_t (*advanceHandler)(void* ctx, unsigned index) = nullptr;
+  /// Reads the glyphs of `text` from the SD card in one pass. Null for fonts that need no storage.
+  void (*prewarmHandler)(void* ctx, const char* text) = nullptr;
 
   // SD caches identify resident glyphs by their original addresses.
   const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded) const {

@@ -1,5 +1,7 @@
 #include "SdCardFontRegistry.h"
 
+#include "SdCardFontMap.h"
+
 #if CROSSPOINT_VECTOR_FONTS
 #include <FtFont.h>
 #endif
@@ -96,7 +98,9 @@ bool pathFits(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file
 bool SdCardFontFamilyInfo::filePath(const SdCardFontFileInfo& file, char* out, const size_t outSize) const {
   if (!root) return false;
   int n;
-  if (!file.name) {
+  if (outline) {
+    n = snprintf(out, outSize, "%s/%s/%s.inkfont", root, name.c_str(), name.c_str());
+  } else if (!file.name) {
     char tail[CPFONT_TAIL_SIZE];
     cpfontTail(file.pointSize, tail, sizeof(tail));
     n = snprintf(out, outSize, "%s/%s/%s%s", root, name.c_str(), name.c_str(), tail);
@@ -393,6 +397,13 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
     // Skip macOS resource fork files (._*) and other hidden files
     if (nameBuffer[0] == '.' || nameBuffer[0] == '_') continue;
 
+    if (!strncmp(nameBuffer, family.name.c_str(), family.name.size()) &&
+        !strcmp(nameBuffer + family.name.size(), ".inkfont")) {
+      family.outline = true;
+      continue;
+    }
+
+#if CROSSPOINT_CPFONT
     uint8_t size, style;
     if (parseFilename(nameBuffer, size, style)) {
       // .cpfont: reject duplicate (pointSize, style) — style is always 0 in v4,
@@ -422,6 +433,7 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
       cpfontFiles.push_back(std::move(info));
       continue;
     }
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
     size_t baseLen = 0;
@@ -440,6 +452,18 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
       vectorFiles.push_back(std::move(info));
     }
 #endif
+  }
+
+  // An outline font wins over the other kinds.
+  if (family.outline) {
+    cpfontFiles.clear();
+    cpfontFiles.reserve(INKFONT_MAX_POINT_SIZE - INKFONT_MIN_POINT_SIZE + 1);
+    for (uint8_t size = INKFONT_MIN_POINT_SIZE; size <= INKFONT_MAX_POINT_SIZE; ++size) {
+      SdCardFontFileInfo info;
+      info.pointSize = size;
+      info.style = 0;
+      cpfontFiles.push_back(std::move(info));
+    }
   }
 
   if (!cpfontFiles.empty()) {

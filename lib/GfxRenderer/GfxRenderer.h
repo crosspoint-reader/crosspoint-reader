@@ -3,6 +3,7 @@
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 #include <HalMemory.h>
+#include <SdCardFontMap.h>
 
 #include <algorithm>
 #include <cmath>
@@ -123,7 +124,7 @@ class GfxRenderer {
   // that holds a const GfxRenderer&) but triggers SD card reads and heap
   // allocation inside the SdCardFont objects. Same pragmatic compromise as
   // fontCacheManager_ below.
-  mutable std::map<int, SdCardFont*> sdCardFonts_;
+  mutable SdCardFontMap sdCardFonts_;
   // TTF (vector) fonts: rebuilt per page by ensureSdCardFontReady(). Mutable for
   // the same reason as sdCardFonts_ (const layout path triggers a rebuild).
   mutable std::map<int, TtfEpdFont*> ttfFonts_;
@@ -267,8 +268,10 @@ class GfxRenderer {
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
+#if CROSSPOINT_CPFONT
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-  const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
+#endif
+  const SdCardFontMap& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
   // ordinary EpdFontFamily (insertFont), plus tracked here so ensureSdCardFontReady()

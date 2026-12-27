@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EpdFontFamily.h>
+#include <FreeInkType.h>
 #include <noto/Config.h>
 
 #include <cstddef>
@@ -27,7 +28,7 @@ EpdFontFamily uiFamily(bool serif, uint8_t pointSize);
 // The same in grays for a board that draws its menus at 1.5 times the size: 12, 15 or 18 points. 12 has no bold.
 EpdFontFamily scaledUiFamily(bool serif, uint8_t pointSize);
 
-inline bool isBuiltin(const EpdFontData* data) { return data && data->metricsHandler; }
+inline bool isBuiltin(const EpdFontData* data) { return data && data->drawnHandler; }
 
 // Working memory shared with the prewarm scan. Without it glyphs draw slowly and are not cached.
 void setScratch(FontScratch* scratch);
@@ -40,6 +41,17 @@ inline constexpr size_t MENU_RESERVE = 40 * 1024;
 // Without room for it, glyphs are drawn again each time.
 void beginPage(size_t reserve = READER_RESERVE);
 void endPage();
+
+// Draws a glyph of another outline font, or takes it from the page cache. `key` has its top bit set
+// and stands for the font, size and glyph.
+using DrawGlyph = int (*)(const void* font, const EpdGlyph& glyph, freeink::inktype::Workspace& bands, uint8_t* out,
+                          size_t capacity);
+const uint8_t* drawCached(uint32_t key, const EpdGlyph& glyph, const void* font, DrawGlyph draw);
+// Working memory for drawing. Null while a page is scanned.
+freeink::inktype::Workspace* raster();
+// Memory for one letter, used until the next one is drawn.
+inline constexpr size_t CANVAS_BYTES = 1800;
+uint8_t* canvas();
 
 // Around a reader page. Entries survive to the next page while memory allows, which saves drawing
 // most Han and Hangul again.

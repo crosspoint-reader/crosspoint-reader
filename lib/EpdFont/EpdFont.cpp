@@ -341,8 +341,12 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, u
 
 int32_t EpdFont::getAdvance(const uint32_t cp) const {
   if (data->advanceHandler) {
-    const uint16_t advance = data->advanceHandler(data->glyphMissCtx, cp);
-    if (advance != 0xFFFF) return advance;
+    const auto* it = findInterval(data, data->intervals, data->intervals + data->intervalCount, cp);
+    const bool mapped = it != data->intervals && cp <= (--it)->last;
+    if (mapped || !data->intervalCount) {
+      const uint16_t advance = data->advanceHandler(data->glyphMissCtx, mapped ? it->offset + cp - it->first : cp);
+      if (advance != 0xFFFF) return advance;
+    }
   }
   EpdGlyph scratch;
   const EpdGlyph* glyph = getGlyphMetrics(cp, scratch);

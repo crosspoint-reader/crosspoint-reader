@@ -8,6 +8,7 @@ target_include_directories(FontCacheManagerTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/lib/GfxRenderer
   ${REPO_ROOT}/lib/Utf8
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/EpdFont/
 )
 
 target_link_libraries(FontCacheManagerTest PRIVATE

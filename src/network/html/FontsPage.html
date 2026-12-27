@@ -52,11 +52,11 @@
     let allowVector = false;
 
     function fontExtRe() {
-      return allowVector ? /\.(cpfont|ttf|otf)$/i : /\.cpfont$/i;
+      return allowVector ? /\.(inkfont|cpfont|ttf|otf)$/i : /\.(inkfont|cpfont)$/i;
     }
 
     function supportedExts() {
-      return allowVector ? '.cpfont, .ttf or .otf' : '.cpfont';
+      return allowVector ? '.inkfont, .cpfont, .ttf or .otf' : '.inkfont or .cpfont';
     }
 
     async function loadFonts() {
@@ -139,7 +139,9 @@
     // last '-' or '_' (that separator precedes the size suffix for .cpfont,
     // e.g. Bookerly_12.cpfont, or the style token for vector fonts, e.g.
     // Bookerly-Bold.ttf).
+    // An .inkfont holds every size and is named after its family.
     function familyFromFilename(name) {
+      if (/\.inkfont$/i.test(name)) return name.replace(/\.inkfont$/i, '');
       const stem = name.replace(/\.(cpfont|ttf|otf)$/i, '');
       const cut = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'));
       return cut > 0 ? stem.slice(0, cut) : stem;

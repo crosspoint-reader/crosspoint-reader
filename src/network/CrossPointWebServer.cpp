@@ -3140,6 +3140,7 @@ static void addFontFiles(const SdCardFontFamilyInfo& family, JsonArray files) {
       *slash = '\0';
       strcpy(folder, path);
     }
+    if (family.outline) break;  // One file for all sizes
   }
   if (!folder[0]) return;
   HalFile dir = Storage.open(folder);
@@ -3173,7 +3174,7 @@ void CrossPointWebServer::handleFontList() const {
   if (!reply.begin()) return;
   char head[80];
   // Vector (.ttf/.otf) fonts need PSRAM to stay resident; DRAM-only boards
-  // only take pre-rendered .cpfont uploads.
+  // only take converted fonts.
   snprintf(head, sizeof(head), "{\"maxFamilies\":%d,\"vectorFonts\":%s,\"families\":[",
            SdCardFontRegistry::MAX_SD_FAMILIES, HalMemory::getPsramHeap().totalBytes > 0 ? "true" : "false");
   reply.write(head);
@@ -3231,19 +3232,21 @@ void CrossPointWebServer::handleFontUploadData() {
       String filename = upload.filename;
       filename.replace(' ', '_');
       // Validate filename: rejects path traversal (../, /, \) and enforces
-      // a .cpfont/.ttf/.otf basename of alphanumeric + hyphen + underscore.
+      // an .inkfont/.cpfont/.ttf/.otf basename of alphanumeric + hyphen + underscore.
       // Without this an attacker could supply
       // "../../.crosspoint/settings.json" as a "filename" and have it written
       // outside the fonts directory. Vector fonts need PSRAM to stay
-      // resident, so DRAM-only boards only accept .cpfont.
+      // resident, so DRAM-only boards only accept converted fonts.
       const bool psramCapable = HalMemory::getPsramHeap().totalBytes > 0;
       fontUpload.isVector = psramCapable && FontInstaller::isValidVectorFontFilename(filename.c_str());
-      if (!fontUpload.isVector && !FontInstaller::isValidCpfontFilename(filename.c_str())) {
+      if (!fontUpload.isVector && !FontInstaller::isValidFontFilename(filename.c_str())) {
         LOG_ERR("WEB", "Invalid font filename: %s", filename.c_str());
         break;
       }
 
       fontUpload.familyName = family.c_str();
+      // The reader looks for an outline font under the name of its family.
+      if (FontInstaller::isInkFontFilename(filename.c_str())) filename = family + ".inkfont";
 
       // Create a temporary FontInstaller for directory creation
       FontInstaller installer(sdFontSystem.registry());
@@ -3286,7 +3289,8 @@ void CrossPointWebServer::handleFontUploadData() {
           magicOk = memcmp(upload.buf, kTtfMagic, 4) == 0 || memcmp(upload.buf, "OTTO", 4) == 0 ||
                     memcmp(upload.buf, "true", 4) == 0;
         } else {
-          magicOk = memcmp(upload.buf, "CPFONT\0\0", 8) == 0;
+          magicOk = FontInstaller::hasFontMagic(fontUpload.filePath.c_str() + fontUpload.filePath.rfind('/') + 1,
+                                                upload.buf, upload.currentSize);
         }
         if (!magicOk) {
           LOG_ERR("WEB", "Invalid font magic bytes");

@@ -1,6 +1,7 @@
 #include "FontInstaller.h"
 
 #include <HalStorage.h>
+#include <InkFont.h>
 #include <Logging.h>
 
 #include <cctype>
@@ -54,7 +55,16 @@ static bool isValidFontFilenameWithExt(const char* name, const char* ext) {
   return true;
 }
 
-bool FontInstaller::isValidCpfontFilename(const char* name) { return isValidFontFilenameWithExt(name, ".cpfont"); }
+bool FontInstaller::isInkFontFilename(const char* name) { return isValidFontFilenameWithExt(name, ".inkfont"); }
+
+bool FontInstaller::isValidFontFilename(const char* name) {
+  return isInkFontFilename(name) || (CROSSPOINT_CPFONT && isValidFontFilenameWithExt(name, ".cpfont"));
+}
+
+bool FontInstaller::hasFontMagic(const char* name, const uint8_t* header, const size_t length) {
+  if (isInkFontFilename(name)) return InkFont::isInkFont(header, length);
+  return CROSSPOINT_CPFONT && length >= FONT_MAGIC_LEN && memcmp(header, "CPFONT\0\0", FONT_MAGIC_LEN) == 0;
+}
 
 bool FontInstaller::isValidVectorFontFilename(const char* name) {
   return isValidFontFilenameWithExt(name, ".ttf") || isValidFontFilenameWithExt(name, ".otf");
@@ -85,23 +95,24 @@ bool FontInstaller::ensureFamilyDir(const char* familyName) {
   return true;
 }
 
-bool FontInstaller::validateCpfontFile(const char* path) {
+bool FontInstaller::validateFontFile(const char* path) {
   HalFile file;
   if (!Storage.openFileForRead("FONT", path, file)) {
     LOG_ERR("FONT", "Cannot open for validation: %s", path);
     return false;
   }
 
-  uint8_t magic[CPFONT_MAGIC_LEN];
-  size_t bytesRead = file.read(magic, CPFONT_MAGIC_LEN);
+  uint8_t magic[FONT_MAGIC_LEN];
+  size_t bytesRead = file.read(magic, FONT_MAGIC_LEN);
   file.close();
 
-  if (bytesRead < CPFONT_MAGIC_LEN) {
+  if (bytesRead < FONT_MAGIC_LEN) {
     LOG_ERR("FONT", "File too small: %s (%zu bytes)", path, bytesRead);
     return false;
   }
 
-  if (memcmp(magic, "CPFONT\0\0", CPFONT_MAGIC_LEN) != 0) {
+  const char* slash = strrchr(path, '/');
+  if (!hasFontMagic(slash ? slash + 1 : path, magic, bytesRead)) {
     LOG_ERR("FONT", "Bad magic in: %s", path);
     return false;
   }

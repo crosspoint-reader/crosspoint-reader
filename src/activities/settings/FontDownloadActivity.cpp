@@ -414,7 +414,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 
     // Detect updates by comparing manifest file sizes with files on disk.
     // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
-    // A TTF/OTF family only shares the name: the catalog's .cpfont files do not update it.
+    // A TTF/OTF family only shares the name: the catalog's files do not update it.
     if (localFamily && !localFamily->vector) {
       for (uint32_t i = 0; i < family.fileCount; i++) {
         const ManifestFile& file = files_[family.fileStart + i];
@@ -742,8 +742,8 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
     LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, actualCrc);
 
-    if (!fontInstaller_.validateCpfontFile(destPath)) {
-      LOG_ERR("FONT", "Invalid .cpfont: %s", destPath);
+    if (!fontInstaller_.validateFontFile(destPath)) {
+      LOG_ERR("FONT", "Invalid font: %s", destPath);
       fontInstaller_.deleteFamily(str(family.name));
       family.installed = false;
       family.hasUpdate = false;

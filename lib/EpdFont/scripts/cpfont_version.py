@@ -11,5 +11,9 @@
 # .cpfont binary format version. Bump when the on-disk struct layout changes.
 CPFONT_VERSION = 4
 
+# .inkfont container version, the last byte of its signature. Mirrors
+# INKFONT_VERSION in lib/EpdFont/SdCardFontMap.h.
+INKFONT_VERSION = 3
+
 # JSON manifest schema version. Bump when the manifest shape changes.
 FONTS_MANIFEST_VERSION = 1

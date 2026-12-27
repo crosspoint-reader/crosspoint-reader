@@ -60,6 +60,23 @@ TEST_F(SdFontRegistryTest, CanonicalNamesStoreNoFileString) {
   EXPECT_EQ(pathOf(*family, *family->findFile(12)), "/.fonts/Bitter/Bitter_12.cpfont");
 }
 
+TEST_F(SdFontRegistryTest, OutlineFontOffersEverySizeAndReplacesSizedFiles) {
+  fake::add("/.fonts/Libron/Libron_14.cpfont");
+  fake::add("/.fonts/Libron/Libron.inkfont");
+  fake::add("/.fonts/Bitter/Other.inkfont");  // Not named like its folder
+
+  ASSERT_TRUE(registry.discover());
+  EXPECT_EQ(registry.findFamily("Bitter"), nullptr);
+  const auto* family = registry.findFamily("Libron");
+  ASSERT_NE(family, nullptr);
+  EXPECT_TRUE(family->outline);
+  EXPECT_EQ(family->files.size(), 15u);
+  for (const uint8_t size : {8, 13, 22}) {
+    ASSERT_NE(family->findFile(size), nullptr);
+    EXPECT_EQ(pathOf(*family, *family->findFile(size)), "/.fonts/Libron/Libron.inkfont");
+  }
+}
+
 TEST_F(SdFontRegistryTest, OtherStemsAndZeroPaddedSizesKeepTheirFilename) {
   fake::add("/fonts/Bookerly/Bookerly-SD_14.cpfont");
   fake::add("/fonts/Bookerly/Bookerly_016.cpfont");

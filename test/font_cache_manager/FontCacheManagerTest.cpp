@@ -1,8 +1,10 @@
+#include <InkFont.h>
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <map>
 #include <new>
+#include <string>
 
 #include "BuiltinFonts.h"
 #include "FontCacheManager.h"
@@ -164,4 +166,28 @@ TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
   manager.releaseSdFontCaches();
   EXPECT_EQ(1, builtinFonts::cachesFreed);
   builtinFonts::builtin = nullptr;
+}
+
+TEST(FontCacheManagerTest, OutlineFontsReadThePageAheadForEachStyle) {
+  std::string regularText, boldText;
+  const auto note = [](void* out, const char* text) { *static_cast<std::string*>(out) += text; };
+  EpdFontData regular, bold;
+  regular.glyphMissCtx = &regularText;
+  bold.glyphMissCtx = &boldText;
+  regular.prewarmHandler = bold.prewarmHandler = note;
+  const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&regular, &bold, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
+  InkFont::cachesFreed = 0;
+  {
+    auto scope = manager.createPrewarmScope();
+    manager.recordText("ab", 5, EpdFontFamily::REGULAR);
+    manager.recordText("cd", 5, EpdFontFamily::BOLD);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+  }
+  EXPECT_NE(regularText.find('a'), std::string::npos);
+  EXPECT_EQ(regularText.find('c'), std::string::npos);
+  EXPECT_NE(boldText.find('d'), std::string::npos);
+  manager.releaseSdFontCaches();
+  EXPECT_EQ(1, InkFont::cachesFreed);
 }

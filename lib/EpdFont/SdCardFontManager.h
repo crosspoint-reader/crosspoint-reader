@@ -1,18 +1,20 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 class EpdFontFamily;
 class GfxRenderer;
+class InkFont;
 class SdCardFont;
 struct SdCardFontFamilyInfo;
 struct SdCardFontFileInfo;
 
 class SdCardFontManager {
  public:
-  SdCardFontManager() = default;
+  SdCardFontManager();
   ~SdCardFontManager();
   SdCardFontManager(const SdCardFontManager&) = delete;
   SdCardFontManager& operator=(const SdCardFontManager&) = delete;
@@ -55,7 +57,8 @@ class SdCardFontManager {
 
  private:
   struct LoadedFont {
-    SdCardFont* font;  // heap-allocated, owned
+    SdCardFont* font;  // heap-allocated, owned. Null for an outline font
+    std::unique_ptr<InkFont> ink;
     int fontId;
     uint8_t size;
   };

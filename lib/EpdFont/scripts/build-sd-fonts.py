@@ -18,6 +18,9 @@ Usage:
     # Generate only specific families
     python3 build-sd-fonts.py --only Literata,IBMPlexMono
 
+    # Write outline fonts (.inkfont, one file for all sizes) instead of .cpfont
+    python3 build-sd-fonts.py --format inkfont
+
     # Stream child process output for debugging
     python3 build-sd-fonts.py --verbose
 
@@ -43,6 +46,7 @@ import yaml
 
 SCRIPT_DIR = Path(__file__).parent
 FONTCONVERT = SCRIPT_DIR / "fontconvert_sdcard.py"
+INKFONT = SCRIPT_DIR / "inkfont.py"
 EPDFONTS_DIR = SCRIPT_DIR.parent  # lib/EpdFont
 DEFAULT_CONFIG = SCRIPT_DIR / "sd-fonts.yaml"
 DEFAULT_OUTPUT = SCRIPT_DIR / "output"
@@ -200,7 +204,7 @@ def _stream_pipe(pipe, prefix: str, dest: list[str]):
 
 
 def build_family(
-    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600
+    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600, font_format: str = "cpfont"
 ) -> tuple[str, bool, str]:
     """Build a single font family. Returns (name, success, message)."""
     name = family["name"]
@@ -262,6 +266,15 @@ def build_family(
 
     if family.get("force_autohint", False):
         cmd.append("--force-autohint")
+
+    if font_format == "inkfont":
+        # Has no sizes, and is always hinted automatically.
+        cmd = [sys.executable, str(INKFONT), str(output_dir / f"{name}.inkfont"), "--intervals", intervals]
+        # An .inkfont always has a regular style.
+        named = resolved_styles if "regular" in resolved_styles else {"regular": next(iter(resolved_styles.values()))}
+        for style_name, font_path in named.items():
+            cmd.extend([f"--{style_name}", str(font_path)])
+            cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks.get(style_name, DEFAULT_FALLBACK_FONT))])
 
     # Run fontconvert_sdcard.py
     start = time.monotonic()
@@ -352,8 +365,9 @@ def main():
         "--config", default=str(DEFAULT_CONFIG), help="Path to font families YAML config"
     )
     parser.add_argument(
-        "--output-dir", default=str(DEFAULT_OUTPUT), help="Output directory for .cpfont files"
+        "--output-dir", default=str(DEFAULT_OUTPUT), help="Output directory for the font files"
     )
+    parser.add_argument("--format", choices=("cpfont", "inkfont"), default="cpfont", help="Kind of font to write")
     parser.add_argument("--only", help="Comma-separated family names to build (default: all)")
     parser.add_argument("--manifest", action="store_true", help="Also generate fonts.json manifest")
     parser.add_argument("--base-url", default="", help="Base URL for manifest (required with --manifest)")
@@ -448,7 +462,7 @@ def main():
     failed = []
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         futures = {
-            executor.submit(build_family, family, output_base, verbose, timeout): family["name"]
+            executor.submit(build_family, family, output_base, verbose, timeout, args.format): family["name"]
             for family in families
         }
         for future in as_completed(futures):
@@ -456,8 +470,8 @@ def main():
             if success:
                 # Count output files
                 family_dir = output_base / name
-                count = len(list(family_dir.glob("*.cpfont")))
-                size = sum(f.stat().st_size for f in family_dir.glob("*.cpfont"))
+                count = len(list(family_dir.glob(f"*.{args.format}")))
+                size = sum(f.stat().st_size for f in family_dir.glob(f"*.{args.format}"))
                 print(f"  OK: {name} ({count} files, {size / 1024 / 1024:.1f} MB)")
             else:
                 print(f"  FAILED: {name}: {message}", file=sys.stderr)
@@ -465,9 +479,9 @@ def main():
 
     # Summary
     print("\n=== Summary ===\n")
-    total_files = len(list(output_base.rglob("*.cpfont")))
-    total_size = sum(f.stat().st_size for f in output_base.rglob("*.cpfont"))
-    print(f"Total: {total_files} .cpfont files ({total_size / 1024 / 1024:.1f} MB)")
+    total_files = len(list(output_base.rglob(f"*.{args.format}")))
+    total_size = sum(f.stat().st_size for f in output_base.rglob(f"*.{args.format}"))
+    print(f"Total: {total_files} .{args.format} files ({total_size / 1024 / 1024:.1f} MB)")
 
     if failed:
         print(f"\nFailed families: {', '.join(failed)}", file=sys.stderr)

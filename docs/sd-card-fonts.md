@@ -4,8 +4,14 @@ CrossPoint supports loading additional fonts from the SD card, including fonts
 with extended Unicode coverage (CJK, Cyrillic, Greek, etc.).
 
 If CrossPoint enables external RAM on your device, you can load `.ttf`, `.otf`,
-and `.ttc` files directly. Otherwise, convert them to `.cpfont` files first.
-All devices can use `.cpfont` files.
+and `.ttc` files directly. Otherwise, convert them first. All devices can use both kinds of converted font:
+
+| | `.inkfont` | `.cpfont` |
+|---|---|---|
+| Stores | outlines, drawn by the reader | letters drawn in advance |
+| Files | one for the whole family | one for each size |
+| Sizes | every size from 8 to 22 pt | the sizes you convert |
+| Space on the card | two to seven times less | |
 
 In the reader’s Text panel, the font-size popup shows as many sizes as fit on screen.
 Swipe up or down to scroll, then tap a size. Navigation buttons move the selection
@@ -17,7 +23,7 @@ The source notices are in [licenses/fonts.txt](../licenses/fonts.txt).
 
 ## Installing Fonts
 
-There are three ways to install `.cpfont` fonts. On devices with external RAM,
+There are three ways to install converted fonts. On devices with external RAM,
 you can copy TTF, OTF, and TTC files to the SD card. You can also upload TTF and
 OTF files through File Transfer.
 
@@ -33,7 +39,7 @@ OTF files through File Transfer.
 1. Start **File Transfer** and connect through **Join Network** or **Create Hotspot**
 2. Open the web interface URL shown on the reader
 3. Navigate to the **Fonts** tab
-4. Upload `.cpfont` files, or upload `.ttf` and `.otf` files on a device with external RAM
+4. Upload `.inkfont` or `.cpfont` files, or upload `.ttf` and `.otf` files on a device with external RAM
 
 ### Option 3: Manual SD card copy
 
@@ -54,6 +60,8 @@ OTF files through File Transfer.
 
        SD Card Root/
        ├── .fonts/                     ← Hidden root (preferred)
+       │   ├── Libron/
+       │   │   └── Libron.inkfont      ← Named like its folder
        │   └── Literata/
        │       ├── Literata_12.cpfont
        │       ├── Literata_14.cpfont
@@ -82,13 +90,13 @@ name becomes the family name. For example:
     /fonts/Bookerly/Bookerly-BoldItalic.ttf
 
 The reader selects regular, bold, italic, and bold italic faces from the font
-files. One regular file is enough; the reader derives missing styles. A `.cpfont`
-file in the same family folder takes priority over TTF/OTF/TTC files, so keep
-the two formats in separate folders. If both font roots contain the same family
+files. One regular file is enough; the reader derives missing styles. In one family
+folder, an `.inkfont` takes priority over `.cpfont` files, and those over TTF/OTF/TTC
+files, so keep the formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
 **Manage Fonts** shows a direct font family as installed when its name matches a
-downloadable family. It does not offer to update it with `.cpfont` files, or to
+downloadable family. It does not offer to update it with converted files, or to
 delete a loose font file.
 
 Direct fonts offer every whole point size from 8 pt up to a device-dependent
@@ -96,13 +104,13 @@ maximum. The maximum is 22 pt at the standard UI scale and increases on boards
 with a larger UI scale.
 
 On devices with external RAM, the **Fonts** tab in File Transfer accepts `.ttf`
-and `.otf` uploads as well as `.cpfont` files. To remove a loose font file, delete
+and `.otf` uploads as well as converted fonts. To remove a loose font file, delete
 that file from the SD card. The Fonts page can delete families stored in subfolders.
 
 ## Menu Fonts
 
 Choose a font under **Settings > Display > UI Font**, below **UI Theme**.
-A `.cpfont` family appears in the picker if it includes 8, 10, and 12 pt files.
+An `.inkfont` family always appears in the picker. A `.cpfont` family does if it includes 8, 10, and 12 pt files.
 These sizes match the three menu font sizes. If an older install is missing
 a size, update the family in **Manage Fonts** or add the missing files manually.
 On devices that support vector fonts, installed TTF, OTF, and TTC families also
@@ -133,7 +141,7 @@ as the Latin text around them. A `.cpfont` family must contain files at sizes
 **8, 10 and 12** for this UI fallback (in addition to the reader sizes 12–18) —
 **missing these is the most common reason non-Latin UI text still shows
 replacement boxes even though the book itself renders fine.** Any missing UI
-size keeps showing boxes for that script at that size. Direct TTF/OTF/TTC
+size keeps showing boxes for that script at that size. `.inkfont` and direct TTF/OTF/TTC
 families use the same file at all three UI sizes.
 
 These UI sizes only take effect if the reader-size font also matches one of
@@ -205,6 +213,8 @@ device:
 - **Language.** Text is shaped in the book's language (its `dc:language`), so
   fonts that draw a script differently per language get it right: Marathi and
   Nepali use their own Devanagari letterforms and digits.
+- **Your own `.inkfont`.** Convert with the script's preset and a Latin fallback, as shown under
+  [Outline fonts](#outline-fonts-inkfont). All sizes are included.
 - **Your own `.cpfont`.** Converting with a script's preset embeds the shaping
   data automatically when the font has an OpenType `GSUB` table. Indic fonts
   rarely include Latin letters, so add a Latin fallback, and build the UI
@@ -251,11 +261,39 @@ The current list of pre-built fonts is maintained in the
 
 ## Converting Custom Fonts
 
-To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
+Convert your TrueType/OpenType fonts to use them on any device.
 
 ### Prerequisites
 
     pip install freetype-py fonttools
+
+### Outline fonts (.inkfont)
+
+One file holds all styles and sizes:
+
+    python3 lib/EpdFont/scripts/inkfont.py MyFont.inkfont \
+      --regular MyFont-Regular.ttf \
+      --bold MyFont-Bold.ttf \
+      --italic MyFont-Italic.ttf \
+      --bolditalic MyFont-BoldItalic.ttf \
+      --intervals latin-ext
+
+Only `--regular` is required. Name the file like its folder: `/.fonts/MyFont/MyFont.inkfont`. The
+[presets](#available-unicode-interval-presets) are those of `.cpfont` files. For an Indic script, add a font for
+the Latin letters:
+
+    python3 lib/EpdFont/scripts/inkfont.py MyHindi.inkfont \
+      --regular MyHindi-Regular.ttf --fallback-regular NotoSans-Regular.ttf \
+      --intervals devanagari,latin-ext,punctuation
+
+- A variable font can be given as `FILE@wght=700`.
+- The converter names characters that are too complex to store, such as ▩. They are left out.
+- Letters of Latin, Greek and Cyrillic are hinted by the reader. Other scripts are not, so horizontal strokes of
+  Chinese and Japanese can look a little heavier than in a `.cpfont`.
+- On the X3 and X4, the font's index (at most 128 KB) is copied once to the "spiffs" flash partition. A device
+  without that partition, or with less than 384 KB there, cannot use `.inkfont` files.
+
+The rest of this section is about `.cpfont` files.
 
 ### Single font (one style)
 

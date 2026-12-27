@@ -3,16 +3,20 @@
 #include <EpdFontFamily.h>
 #include <Fnv1a.h>
 #include <GfxRenderer.h>
+#include <InkFont.h>
 #include <Logging.h>
 #include <SdCardFont.h>
 #include <SdCardFontRegistry.h>
 
 #include <cstring>
 
+SdCardFontManager::SdCardFontManager() = default;
 SdCardFontManager::~SdCardFontManager() {
+#if CROSSPOINT_CPFONT
   for (auto& lf : loaded_) {
     delete lf.font;
   }
+#endif
 }
 
 // FNV-1a continuation: seeds with contentHash, then hashes family name + point size.
@@ -33,6 +37,24 @@ int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCard
     return 0;
   }
 
+  if (family.outline) {
+    std::unique_ptr<InkFont> ink(new (std::nothrow) InkFont());
+    if (!ink || !ink->load(path, file.pointSize)) return 0;
+    const int id =
+        fontIdOverride != 0 ? fontIdOverride : computeFontId(ink->contentHash(), family.name.c_str(), file.pointSize);
+    if (renderer.getFontMap().count(id) != 0) {
+      LOG_ERR("SDMGR", "Font ID %d collides with existing font, skipping %s", id, path);
+      return 0;
+    }
+    EpdFontFamily fonts(file.pointSize, ink->font(0), ink->font(1), ink->font(2), ink->font(3));
+    fonts.setGlyphFallback(glyphFallback);
+    renderer.insertFont(id, fonts);
+    loaded_.push_back({nullptr, std::move(ink), id, file.pointSize});
+    LOG_DBG("SDMGR", "Loaded %s size=%u id=%d", path, file.pointSize, id);
+    return id;
+  }
+
+#if CROSSPOINT_CPFONT
   auto* font = new (std::nothrow) SdCardFont();
   if (!font) {
     LOG_ERR("SDMGR", "Failed to allocate SdCardFont for %s", path);
@@ -55,7 +77,7 @@ int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCard
     return 0;
   }
   renderer.registerSdCardFont(fontId, font);
-  loaded_.push_back({font, fontId, file.pointSize});
+  loaded_.push_back({font, nullptr, fontId, file.pointSize});
 
   LOG_DBG("SDMGR", "Loaded %s size=%u id=%d styles=%u", path, file.pointSize, fontId, font->styleCount());
 
@@ -64,6 +86,9 @@ int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCard
   fontFamily.setGlyphFallback(glyphFallback);
   renderer.insertFont(fontId, fontFamily);
   return fontId;
+#else
+  return 0;
+#endif
 }
 
 bool SdCardFontManager::loadFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize) {
@@ -110,7 +135,9 @@ void SdCardFontManager::unloadFont(GfxRenderer& renderer, const int fontId) {
   for (auto it = loaded_.begin(); it != loaded_.end(); ++it) {
     if (it->fontId != fontId) continue;
     renderer.removeFont(fontId);
+#if CROSSPOINT_CPFONT
     delete it->font;
+#endif
     loaded_.erase(it);
     return;
   }
@@ -119,7 +146,9 @@ void SdCardFontManager::unloadFont(GfxRenderer& renderer, const int fontId) {
 void SdCardFontManager::unloadAll(GfxRenderer& renderer) {
   for (auto& lf : loaded_) {
     renderer.removeFont(lf.fontId);
+#if CROSSPOINT_CPFONT
     delete lf.font;
+#endif
   }
   loaded_.clear();
   loadedFamilyName_.clear();

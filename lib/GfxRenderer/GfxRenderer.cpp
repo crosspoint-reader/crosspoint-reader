@@ -146,12 +146,14 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
   //   - nullptr for overflow glyphs without bitmap data (e.g. space: width=0, height=0)
   //   - nullptr for non-overflow glyphs (normal prewarmed path)
   // We distinguish overflow-with-no-bitmap from non-overflow by checking isOverflowGlyph().
+#if CROSSPOINT_CPFONT
   if (fontData->glyphMissCtx) {
     auto* sdFont = SdCardFont::fromMissCtx(fontData->glyphMissCtx);
     if (sdFont->isOverflowGlyph(glyph)) {
       return sdFont->getOverflowBitmap(glyph);  // may be nullptr for zero-width glyphs
     }
   }
+#endif
   if (!fontData->bitmap) return nullptr;
   return &fontData->bitmap[glyph->dataOffset];
 }
@@ -383,6 +385,11 @@ void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter,
 
 void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style style,
                                          const bool metadataOnly) const {
+  if (!metadataOnly) {
+    const auto it = fontMap.find(fontId);
+    const auto* data = it != fontMap.end() ? it->second.getData(style) : nullptr;
+    if (data && data->prewarmHandler) data->prewarmHandler(data->glyphMissCtx, text);
+  }
   const auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt == sdCardFonts_.end()) {
     return;

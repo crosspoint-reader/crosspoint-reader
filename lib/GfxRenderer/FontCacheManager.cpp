@@ -1,6 +1,7 @@
 #include "FontCacheManager.h"
 
 #include <BuiltinFonts.h>
+#include <InkFont.h>
 #include <Logging.h>
 #include <SdCardFont.h>
 #include <ShapingTokens.h>
@@ -10,8 +11,7 @@
 #include <algorithm>
 #include <cstring>
 
-FontCacheManager::FontCacheManager(const std::map<int, EpdFontFamily>& fontMap,
-                                   const std::map<int, SdCardFont*>& sdCardFonts,
+FontCacheManager::FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const SdCardFontMap& sdCardFonts,
                                    const std::map<int, TtfEpdFont*>& ttfFonts)
     : fontMap_(fontMap), sdCardFonts_(sdCardFonts), ttfFonts_(ttfFonts) {}
 
@@ -35,6 +35,7 @@ void FontCacheManager::releaseSdFontCaches() {
   if (releaseCb_) releaseCb_(releaseCtx_);
   builtinFonts::endPage();
   builtinFonts::releaseLetters();
+  InkFont::releaseCaches();
   nextPage_.clear();
   for (auto& [id, font] : sdCardFonts_) {
     font->releaseResidentCaches();
@@ -80,9 +81,17 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
   const auto builtin = fontMap_.find(fontId);
   if (builtin == fontMap_.end()) return true;
   const auto* data = builtin->second.getData(EpdFontFamily::REGULAR);
-  if (!builtinFonts::isBuiltin(data)) return true;
+  if (!data || !data->metricsHandler) return true;
   builtinFonts::beginPage();
-  if (!accumulate && styleMask == 1) builtinFonts::reservePage(data, utf8Text);
+  if (data->prewarmHandler) {
+    for (uint8_t style = 0; style < 4; ++style) {
+      if (!(styleMask & 1 << style)) continue;
+      const auto* face = builtin->second.getData(static_cast<EpdFontFamily::Style>(style));
+      face->prewarmHandler(face->glyphMissCtx, utf8Text);
+    }
+    return true;
+  }
+  if (!accumulate && styleMask == 1 && builtinFonts::isBuiltin(data)) builtinFonts::reservePage(data, utf8Text);
   return true;
 }
 
@@ -217,6 +226,7 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   manager_->scanFontCount_ = 0;
   memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
   manager_->scratch_.finish();
+  InkFont::drawPending();
   return ok;
 }
 
