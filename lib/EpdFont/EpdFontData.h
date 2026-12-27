@@ -57,6 +57,7 @@ enum class Anchor : uint8_t {
   CenterNative,  ///< centered over the base at font-native height
   RightNative,   ///< right edges aligned, font-native height
   LeftNative,    ///< left edges aligned, font-native height
+  Joining,       ///< centered on the right edge of the base, clear of tall letters
 };
 
 constexpr Anchor anchorFor(const uint32_t cp) {
@@ -69,6 +70,14 @@ constexpr Anchor anchorFor(const uint32_t cp) {
     case 0x05B9:  // holam: above the letter's left corner
     case 0x05C2:  // sin dot: over the letter's left arm
       return Anchor::LeftNative;
+    case 0x035C:  // U+035C-0362 join two letters, as in t͡ʃ. They follow the first one.
+    case 0x035D:
+    case 0x035E:
+    case 0x035F:
+    case 0x0360:
+    case 0x0361:
+    case 0x0362:
+      return Anchor::Joining;
     default:
       return Anchor::CenterRaised;
   }
@@ -82,6 +91,8 @@ constexpr int anchorShift(const Anchor anchor, const int baseWidth, const int ma
       return 0;
     case Anchor::RightNative:
       return baseWidth - markWidth;
+    case Anchor::Joining:
+      return baseWidth - markWidth / 2;
     default:
       return baseWidth / 2 - markWidth / 2;
   }
@@ -107,10 +118,12 @@ constexpr int anchorOverRotated90CW(const Anchor anchor, const int baseCursorPos
 /// edge and the top of the base glyph.  Returns 0 for marks that extend to or
 /// below the baseline (e.g. cedilla, dot-below, ogonek) and for anchors that
 /// keep the font-native height (dagesh must stay inside the letter, the
-/// shin/sin dots touch its arms).
-constexpr int raiseAboveBase(const Anchor anchor, const int markTop, const int markHeight, const int baseTop) {
-  if (anchor != Anchor::CenterRaised) return 0;
+/// shin/sin dots touch its arms). A joining mark clears tall letters, since the
+/// second letter is not known yet: they reach about nine tenths of its height.
+constexpr int raiseAboveBase(const Anchor anchor, const int markTop, const int markHeight, int baseTop) {
+  if (anchor != Anchor::CenterRaised && anchor != Anchor::Joining) return 0;
   if (markTop - markHeight <= 0) return 0;
+  if (anchor == Anchor::Joining && baseTop < markTop * 9 / 10) baseTop = markTop * 9 / 10;
   const int gap = markTop - markHeight - baseTop;
   return (gap < MIN_GAP_PX) ? (MIN_GAP_PX - gap) : 0;
 }

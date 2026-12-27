@@ -47,10 +47,23 @@ TEST(AnchorOver, HorizontalPlacementPerAnchor) {
 // The rotated coordinate system inverts every left/width term, so the mark's
 // offset from the base cursor must be the exact mirror of the unrotated one.
 TEST(AnchorOverRotated90CW, MirrorsUnrotatedOffsets) {
-  for (const Anchor anchor : {Anchor::CenterRaised, Anchor::CenterNative, Anchor::LeftNative, Anchor::RightNative}) {
+  for (const Anchor anchor : {Anchor::CenterRaised, Anchor::CenterNative, Anchor::LeftNative, Anchor::RightNative,
+                              Anchor::Joining}) {
     const int offset = anchorOver(anchor, 100, 1, 12, 2, 4) - 100;
     EXPECT_EQ(anchorOverRotated90CW(anchor, 100, 1, 12, 2, 4), 100 - offset);
   }
+}
+
+TEST(JoiningMarks, SpanBothLetters) {
+  EXPECT_EQ(anchorFor(0x0361), Anchor::Joining);  // tie bar
+  EXPECT_EQ(anchorFor(0x035C), Anchor::Joining);  // tie bar below
+  EXPECT_EQ(anchorFor(0x0363), Anchor::CenterRaised);
+  // Half of the mark is left of the base's right edge (100 + 1 + 12).
+  EXPECT_EQ(anchorOver(Anchor::Joining, 100, 1, 12, -10, 20), 103 + 10);
+  // Over a low letter it still clears a tall second one: 26 * 9 / 10 + 1 - 20.
+  EXPECT_EQ(raiseAboveBase(Anchor::Joining, 26, 6, 15), 4);
+  EXPECT_EQ(raiseAboveBase(Anchor::Joining, 26, 6, 24), 5);
+  EXPECT_EQ(raiseAboveBase(Anchor::Joining, -1, 6, 15), 0);
 }
 
 TEST(RaiseAboveBase, NativeAnchorsKeepFontDesignedHeight) {
