@@ -1,6 +1,7 @@
 #include <BuiltinFonts.h>
 #include <EpdFont.h>
 #include <FontScratch.h>
+#include <GfxRenderer/FallbackChoice.h>
 #include <HalMemory.h>
 #include <gtest/gtest.h>
 
@@ -200,5 +201,32 @@ TEST_F(BuiltinFontsTest, ScaledMenuFontsAreGrayAndHalfAsTallAgain) {
       }
     }
   }
+}
+
+TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
+  const auto menu = builtinFonts::uiFamily(false, 10);
+  const auto drawsWith = [&](const std::vector<EpdUnicodeInterval>& installed, const char* title) {
+    EpdFontData data{};
+    data.intervals = installed.data();
+    data.intervalCount = installed.size();
+    const EpdFont font(&data);
+    return useFallbackFont(menu, EpdFontFamily(10, &font), title, EpdFontFamily::REGULAR);
+  };
+  const EpdUnicodeInterval latin{0x20, 0x17F, 0}, marks{0x3000, 0x303F, 0}, kana{0x3040, 0x30FF, 0};
+  const EpdUnicodeInterval han{0x4E00, 0x9FFF, 0}, hangul{0xAC00, 0xD7A3, 0};
+  ASSERT_TRUE(menu.hasCodepoint(0x4E2D));
+  ASSERT_FALSE(menu.hasCodepoint(0x9F98));
+
+  // Common and rare characters alike, so a list keeps one typeface.
+  EXPECT_TRUE(drawsWith({latin, marks, kana, han}, "\u4E2D\u6587"));
+  EXPECT_TRUE(drawsWith({latin, marks, kana, han}, "\u4E2D\u9F98"));
+  EXPECT_TRUE(drawsWith({latin, marks, kana, han}, "\u65E5\u672C\u306E"));
+  EXPECT_TRUE(drawsWith({latin, hangul}, "1. \uD55C\uAD6D\uC5B4"));
+  // Other text stays with the menu font.
+  EXPECT_FALSE(drawsWith({latin, marks, kana, han}, "Caf\u00E9"));
+  // So does a title that the installed font would leave holes in.
+  EXPECT_FALSE(drawsWith({latin, hangul}, "\u4E2D\u6587"));
+  EXPECT_FALSE(drawsWith({latin, marks}, "\u300A\u4E2D\u6587\u300B"));
+  EXPECT_FALSE(drawsWith({latin, hangul}, "\u4E2D \uD55C\uAD6D"));
 }
 }  // namespace

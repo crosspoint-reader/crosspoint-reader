@@ -189,20 +189,17 @@ class GfxRenderer {
   mutable int clipRight_ = 32767;
   mutable int clipBottom_ = 32767;
 
-  // CJK UI font fallback map: primary (built-in, Latin-only) UI font id -> a
-  // size-matched SD-card font id that carries CJK glyphs. When a string drawn
-  // or measured with a mapped primary font contains a CJK codepoint the primary
-  // cannot render, the whole string is routed to the mapped fallback so it
-  // appears at the same point size as the surrounding UI text. Populated by the
+  // UI font fallback map: built-in UI font id -> a size-matched SD-card font id.
+  // Strings the SD font should draw (useFallbackFont) are routed to it whole, at
+  // the same point size as the surrounding UI text. Populated by the
   // app-level SD font setup when an SD family is loaded. See resolveTextFontId().
   std::map<int, int> fallbackFontMap_;
   std::map<int, int> glyphFallbackIds_;  // see setGlyphFallbackFont
   void relinkGlyphFallbacks();
   FontVariantProvider fontVariantProvider_;
 
-  // If `text` contains a CJK codepoint that `fontId` cannot render and `fontId`
-  // has a registered fallback, returns the fallback id; otherwise returns
-  // fontId unchanged. The whole string is routed as a unit so each draw/measure
+  // Returns the fallback registered for `fontId` if it should draw `text`
+  // (useFallbackFont), otherwise fontId. The whole string is routed as a unit so each draw/measure
   // call stays single-font (consistent bit depth, metrics, wrapping).
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
 
