@@ -374,8 +374,7 @@ int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
 
 void EpubReaderActivity::openReaderMenu() {
   pendingManualTurn = 0;
-  // The End of book screen has no page for the toolbar to paint over.
-  if (usesToolbarMenu() && !isAtEndOfBook()) {
+  if (usesToolbarMenu()) {
     // Reached from a child activity's result handler (footnotes, bookmarks,
     // go-to-percent... cancelled back to the menu), so the framebuffer holds
     // that screen, not the page: re-render the page and let renderBook() put
@@ -3023,7 +3022,8 @@ constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
 bool EpubReaderActivity::usesToolbarMenu() const {
   // Both board classes drive the same chrome: touch through the FreeInkUI tap
   // targets, buttons through the focused-tool pill and the panel cursor.
-  return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR;
+  // The End of book screen has no page for it to paint over, so the list menu opens there.
+  return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR && !isAtEndOfBook();
 }
 
 std::string EpubReaderActivity::currentChapterTitle() const {
