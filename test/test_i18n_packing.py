@@ -28,7 +28,9 @@ class PackingTest(unittest.TestCase):
             generate_strings_cpp(list(rows), list(rows), packed, str(output))
             blobs = compiled_blobs(output.read_text(encoding="utf-8"))
         for code, texts in rows.items():
-            for text, offset in zip(texts, packed[code][1], strict=True):
+            offsets = packed[code][1]
+            self.assertEqual(len(offsets), len(texts))
+            for text, offset in zip(texts, offsets):
                 blob = blobs["EN" if offset & 0x8000 else code]
                 start = offset & 0x7FFF
                 self.assertEqual(blob[start : blob.index(b"\0", start)].decode("utf-8"), text)

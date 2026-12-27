@@ -171,7 +171,7 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 ### Prerequisites
 
 - [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.8+
+- Python 3.10+ (CI uses 3.13)
 - `clang-format` 21
 - USB-C cable supporting data transfer
 
