@@ -47,8 +47,8 @@ TEST(AnchorOver, HorizontalPlacementPerAnchor) {
 // The rotated coordinate system inverts every left/width term, so the mark's
 // offset from the base cursor must be the exact mirror of the unrotated one.
 TEST(AnchorOverRotated90CW, MirrorsUnrotatedOffsets) {
-  for (const Anchor anchor : {Anchor::CenterRaised, Anchor::CenterNative, Anchor::LeftNative, Anchor::RightNative,
-                              Anchor::Joining}) {
+  for (const Anchor anchor :
+       {Anchor::CenterRaised, Anchor::CenterNative, Anchor::LeftNative, Anchor::RightNative, Anchor::Joining}) {
     const int offset = anchorOver(anchor, 100, 1, 12, 2, 4) - 100;
     EXPECT_EQ(anchorOverRotated90CW(anchor, 100, 1, 12, 2, 4), 100 - offset);
   }

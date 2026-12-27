@@ -396,12 +396,11 @@ constexpr auto FONTS = makeFonts(std::make_index_sequence<FACE_COUNT>());
 
 // Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
 // black and white menu fonts, which such a board does not use.
-constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {
-    {{25, 30, 24, -7}, noto::Style::Regular, palette12Regular, nullptr},
-    {{31, 38, 30, -9}, noto::Style::Regular, palette15Regular, nullptr},
-    {{31, 38, 30, -9}, noto::Style::Bold, palette15Bold, nullptr},
-    {{38, 45, 36, -10}, noto::Style::Regular, palette18Regular, nullptr},
-    {{38, 45, 36, -10}, noto::Style::Bold, palette18Bold, nullptr}};
+constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular, palette12Regular, nullptr},
+                                                   {{31, 38, 30, -9}, noto::Style::Regular, palette15Regular, nullptr},
+                                                   {{31, 38, 30, -9}, noto::Style::Bold, palette15Bold, nullptr},
+                                                   {{38, 45, 36, -10}, noto::Style::Regular, palette18Regular, nullptr},
+                                                   {{38, 45, 36, -10}, noto::Style::Bold, palette18Bold, nullptr}};
 
 constexpr Face makeScaledUiFace(const unsigned index) {
   Face face = FACES[UI_FIRST + index];
