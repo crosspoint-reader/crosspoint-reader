@@ -328,6 +328,7 @@
 
   // The selected dictionary decides whether Hold on text > Look Up is listed.
   // Only that row is refreshed, so edits made while saving are kept.
+  // Returns false when the row could not be refreshed.
   async function refreshLookUpRow() {
     const key = 'longPressLookupAction';
     try {
@@ -339,16 +340,18 @@
         if (row) row.remove();
         allSettings = allSettings.filter(function(s) { return s.key !== key; });
         delete originalValues[key];
-        return;
+        return true;
       }
-      if (row) return;
+      if (row) return true;
       const clipRow = document.getElementById('row-setting-longPressClipAction');
-      if (!clipRow) return;
+      if (!clipRow) return false;
       clipRow.insertAdjacentHTML('beforebegin', renderSettingRow(setting));
       allSettings.push(setting);
       originalValues[key] = setting.value;
+      return true;
     } catch (e) {
       console.error(e);
+      return false;
     }
   }
 
@@ -390,9 +393,10 @@
         originalValues[key] = changes[key];
         findSetting(key).value = changes[key];
       }
-      if ('dictionaryName' in changes) await refreshLookUpRow();
+      const rowsCurrent = !('dictionaryName' in changes) || await refreshLookUpRow();
 
-      showWebToast('Settings saved successfully!', false);
+      if (rowsCurrent) showWebToast('Settings saved successfully!', false);
+      else showWebToast('Settings saved, but the Look Up option could not be updated. Reload this page.', true);
       btn.textContent = 'Save Settings';
       return true;
     } catch (e) {

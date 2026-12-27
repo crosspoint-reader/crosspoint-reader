@@ -1507,7 +1507,7 @@ void CrossPointWebServer::handleGetSettings() const {
   // One entry at a time: building the whole list first can exhaust the heap
   // right after a plugin relay.
   forEachSetting(&sdFontSystem.registry(), &dictionaries, wants, [&](const SettingInfo& s) {
-    if (s.webHidden) return;
+    if (s.webHidden || isHiddenWithoutDictionary(s, dictionaries)) return;
 
     doc.clear();
     doc["key"] = s.key;

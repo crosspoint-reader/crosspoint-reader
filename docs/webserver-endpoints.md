@@ -264,6 +264,8 @@ Example item:
 group, such as the OPDS download options, which the page shows in its OPDS
 section instead. Settings for hardware the board lacks, such as the frontlight
 on an X4, are left out of both the list and `POST /api/settings`.
+`longPressLookupAction` is left out of the list while the selected dictionary is
+not installed, but `POST` still saves it.
 
 `value` is always an index into `options`, never the option's text. The
 `fontSize` options depend on the selected family. A `.cpfont` family installed

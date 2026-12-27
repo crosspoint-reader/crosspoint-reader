@@ -378,20 +378,24 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
   }
 }
 
-// Visits the settings shown on this device in list order, one at a time, for
-// callers that need not hold the whole list in memory. Entries whose key
+// Hold on text > Look Up is shown only while the selected dictionary is installed. Only screens that list
+// settings check this: a save must keep the value even when the row is hidden.
+inline bool isHiddenWithoutDictionary(const SettingInfo& s, const std::vector<DictionaryEntry>& dictionaries) {
+  return s.valuePtr == &CrossPointSettings::longPressLookupAction &&
+         std::none_of(dictionaries.begin(), dictionaries.end(),
+                      [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
+}
+
+// Visits the settings this device supports in list order, one at a time, for
+// callers that need not hold the whole list in memory. Callers that list them
+// also check isHiddenWithoutDictionary(). Entries whose key
 // wants(key) rejects are skipped before their options are built; wants gets
 // nullptr for entries without a key (actions). The visited entry is valid only
 // during the callback; move from it to keep it.
 template <typename Wants, typename Visit>
 void forEachSetting(const SdCardFontRegistry* registry, const std::vector<DictionaryEntry>* dictionaries, Wants wants,
                     Visit visit) {
-  const bool hasDictionaries = dictionaries && !dictionaries->empty();
-  // Hold on text > Look Up needs the selected dictionary installed.
-  const bool selectedDictionaryInstalled =
-      hasDictionaries && std::any_of(dictionaries->begin(), dictionaries->end(),
-                                     [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
-  bool dictionaryPending = hasDictionaries;
+  bool dictionaryPending = dictionaries && !dictionaries->empty();
   const auto visitDictionary = [&] {
     dictionaryPending = false;
     if (!wants(DICTIONARY_SETTING_KEY)) return;
@@ -404,7 +408,6 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
       if (!dictionaryPending) return;
       visitDictionary();
     }
-    if (s.valuePtr == &CrossPointSettings::longPressLookupAction && !selectedDictionaryInstalled) return;
     if (dictionaryPending && s.category == StrId::STR_CAT_CONTROLS) visitDictionary();
     if (!wants(s.key)) return;
     buildFontOptions(s, registry);

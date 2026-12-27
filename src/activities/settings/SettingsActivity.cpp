@@ -129,8 +129,9 @@ void SettingsActivity::rebuildSettings() {
 
   auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
 
-  const auto include = [this](const SettingInfo& setting) {
+  const auto include = [this, &dictionaries](const SettingInfo& setting) {
     return sectionFor(setting) == section && showOnDevice(setting) &&
+           !isHiddenWithoutDictionary(setting, dictionaries) &&
            (section != SettingsSection::Controls || belongsToControlsGroup(setting, controlsGroup));
   };
   const size_t count = std::count_if(all.begin(), all.end(), include);
