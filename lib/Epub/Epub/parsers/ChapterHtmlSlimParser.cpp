@@ -3261,10 +3261,15 @@ bool ChapterHtmlSlimParser::finishParse() {
       LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
       return false;
     }
-    setCurrentPageVisibleOffset(visibleTextOffset);
-    flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
-    emitCurrentPage();
-    completedPageCount++;
+    if (completedPageCount > 0 && currentPage && currentPage->elements.empty()) {
+      // Only trimmed blank lines were left; anchors fall back to the last real page.
+      flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount - 1));
+    } else {
+      setCurrentPageVisibleOffset(visibleTextOffset);
+      flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
+      emitCurrentPage();
+      completedPageCount++;
+    }
     currentPage.reset();
     currentTextBlock.reset();
   } else {
@@ -3460,6 +3465,12 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     const size_t carry = linesToCarry(paragraphLines);
     breakPageCarryingLines(carry, paragraphLines, visibleOffset);
     if (stopRequested) return;
+  }
+  if (currentPage->elements.empty() && line->isBlank()) {
+    // A blank line never opens a page, like a <br> gap. The page offset stays at its first visible line.
+    wordsExtractedInBlock += line->wordCount();
+    currentPageNextY = 0;
+    return;
   }
   setCurrentPageVisibleOffset(visibleOffset);
 

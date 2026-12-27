@@ -152,6 +152,9 @@ class TextBlock final : public Block {
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }
   uint16_t wordCount() const { return numWords; }
+  // True when the line has no words, or only blank characters (spaces, tabs, no-break and
+  // other Unicode spaces, zero-width characters) and carries no ruby annotation.
+  bool isBlank() const;
   // NUL-terminated by construction; safe to pass to C APIs directly.
   const char* wordText(const uint16_t i) const { return textArr + textOffArr[i]; }
   // The form layout measured word i in (GfxRenderer::resolveForDisplay), or
