@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -207,6 +208,34 @@ class AtkinsonDitherer {
     errorRow2[x + 2] += error;  // Two rows down
 
     return quantized;
+  }
+
+  // Turns a row of grays into levels in place, as processPixel() does, but quick on white paper. Only for a valid
+  // ditherer made with originalThresholds.
+  void processPanelRow(uint8_t* pixels, const int width) {
+    const uint8_t* levels = g_panelGrayLevels;
+    const int limits[3] = {levels[0] + levels[1], levels[1] + levels[2], levels[2] + levels[3]};
+    const int16_t* here = errorRow0 + 2;
+    int16_t* below = errorRow1 + 1;
+    int16_t* twoBelow = errorRow2 + 2;
+    int next = 0;       // error for the next pixel
+    int afterNext = 0;  // and for the one after it
+    for (int x = 0; x < width; x++) {
+      const int adjusted = std::clamp(pixels[x] + here[x] + next, 0, 255);
+      next = afterNext;
+      afterNext = 0;
+      const int twice = adjusted * 2;
+      const uint8_t level = twice >= limits[2] ? 3 : twice >= limits[1] ? 2 : twice >= limits[0] ? 1 : 0;
+      pixels[x] = level;
+      const int error = (adjusted - levels[level]) >> 3;
+      if (error == 0) continue;
+      next += error;
+      afterNext = error;
+      below[x] += error;
+      below[x + 1] += error;
+      below[x + 2] += error;
+      twoBelow[x] += error;
+    }
   }
 
   void nextRow() {

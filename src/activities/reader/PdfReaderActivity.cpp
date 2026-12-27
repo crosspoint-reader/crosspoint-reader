@@ -461,7 +461,10 @@ bool PdfReaderActivity::layOut(const uint32_t page, Layout& out) {
   if (out.page == page) return true;
   out = {};
   CpmPageInfo info;
+  const uint32_t start = millis();
   if (pdf->pageInfo(page, info) != BookModule::Error::None) return false;
+  LOG_DBG(TAG, "Page %lu: measured in %lu ms", static_cast<unsigned long>(page + 1),
+          static_cast<unsigned long>(millis() - start));
   if (progress.keepMargins) {
     info.contentX = info.contentY = 0;
     info.contentWidth = info.width;
@@ -534,6 +537,11 @@ Rect PdfReaderActivity::viewArea(const Layout& layout, const Rect& screen, const
               std::min(layout.width, screen.width), std::min(layout.height, screen.height)};
 }
 
+Rect PdfReaderActivity::imageArea(const Layout& layout, const Rect& view) {
+  const bool whole = layout.width <= MAX_IMAGE_BYTES / layout.height;
+  return whole ? Rect{layout.left, layout.top, layout.width, layout.height} : view;
+}
+
 bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, PageImage& image) {
   if (image.page == layout.page && image.scale == layout.scale && view.x >= image.area.x && view.y >= image.area.y &&
       view.x + view.width <= image.area.x + image.area.width &&
@@ -541,8 +549,7 @@ bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, Pag
     return true;
   }
   image.reset();
-  const bool whole = layout.width <= MAX_IMAGE_BYTES / layout.height;
-  const Rect area = whole ? Rect{layout.left, layout.top, layout.width, layout.height} : view;
+  const Rect area = imageArea(layout, view);
   image.levels = HalMemory::allocatePsram(size_t(area.width) * area.height);
   if (!image.levels) {
     LOG_ERR(TAG, "OOM: %dx%d page image", area.width, area.height);
@@ -567,10 +574,14 @@ bool PdfReaderActivity::prepareImage(const Layout& layout, const Rect& view, Pag
   // The unused one gets no width and so no memory.
   AtkinsonDitherer levels(gray ? area.width : 0, true);
   Atkinson1BitDitherer mono(gray ? 0 : area.width);
-  uint8_t* pixel = image.levels.get();
-  for (int y = 0; y < area.height; y++) {
-    for (int x = 0; x < area.width; x++, pixel++) {
-      *pixel = gray ? levels.processPixel(*pixel, x) : mono.processPixel(*pixel, x) * WHITE;
+  uint8_t* row = image.levels.get();
+  for (int y = 0; y < area.height; y++, row += area.width) {
+    if (gray && levels.isValid()) {
+      levels.processPanelRow(row, area.width);
+    } else {
+      for (int x = 0; x < area.width; x++) {
+        row[x] = gray ? levels.processPixel(row[x], x) : mono.processPixel(row[x], x) * WHITE;
+      }
     }
     levels.nextRow();
     mono.nextRow();
@@ -588,10 +599,14 @@ void PdfReaderActivity::prepareNextPage() {
   const bool more = zoomed() ? viewTop + pageArea().height / (layout.height * zoomOf(layout)) < 1 - VIEW_EDGE
                              : progress.view + 1 < layout.views();
   if (more || progress.page + 1 >= pdf->getPageCount()) return;
-  if (HalMemory::getPsramHeap().freeBytes < PSRAM_RESERVE + MAX_IMAGE_BYTES) return;
-  if (!layOut(progress.page + 1, nextLayout)) return;
+  // Taken before the module keeps the next scan, which is part of the reserve.
+  const size_t freeBytes = HalMemory::getPsramHeap().freeBytes;
+  if (freeBytes < PSRAM_RESERVE || !layOut(progress.page + 1, nextLayout)) return;
   const Layout drawn = scaled(nextLayout);
-  prepareImage(drawn, viewArea(drawn, pageArea(), 0, 0), next);
+  const Rect view = viewArea(drawn, pageArea(), 0, 0);
+  const Rect area = imageArea(drawn, view);
+  if (freeBytes < PSRAM_RESERVE + size_t(area.width) * area.height) return;
+  prepareImage(drawn, view, next);
 }
 
 void PdfReaderActivity::drawLevels(const PageImage& image, const Rect& view, const Rect& screen,
@@ -714,7 +729,10 @@ void PdfReaderActivity::renderBook() {
     progress.view = 0;
   }
   if (ready) {
+    const uint32_t start = millis();
     display(shown, view, screen);
+    LOG_DBG(TAG, "Page %lu: displayed in %lu ms", static_cast<unsigned long>(progress.page + 1),
+            static_cast<unsigned long>(millis() - start));
   } else {
     renderer.clearScreen();
     renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR), true,

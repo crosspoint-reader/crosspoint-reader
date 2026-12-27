@@ -16,7 +16,7 @@ Modules need an ESP32-S3 or ESP32-S31 with PSRAM.
 - ESP32-S3: Xteink X4 Pro and X4 Classic, Sticky, Waveshare 3.97, Metalio E-Ink4, Paper Mono, EEGO Reader A4, Picco,
   LilyGo T5 S3 and M5Stack PaperS3. An earlier version was tested on an EEGO Reader A4 (PDF only). All formats, and
   zoom, links and bookmarks in a PDF, were tested on an emulated X4 Pro. The others are not tested.
-- ESP32-S31: Metalio E-Ink4-Plus. Not tested on the device; its modules have only run in an emulator.
+- ESP32-S31: Metalio E-Ink4-Plus. PDF was tested on the device; the other modules have only run in an emulator.
 
 Other targets, such as the X3, X4, M5Paper v1.1 and OnePage, do not contain the loader: `CROSSPOINT_BOOK_MODULES` in `lib/BookModule/BookModuleSupport.h` is 0 there.
 

@@ -98,6 +98,8 @@ class PdfReaderActivity final : public ReaderActivity {
   Rect viewArea(const Layout& scaled, const Rect& screen, int view, float top) const;
   // Turns a point on the screen into `layout` pixels. False when it is beside the page.
   bool pageOffset(int x, int y, float& left, float& top) const;
+  // What prepareImage() renders to show `view`.
+  static Rect imageArea(const Layout& layout, const Rect& view);
   bool prepareImage(const Layout& layout, const Rect& view, PageImage& image);
   void prepareNextPage();
   void drawLevels(const PageImage& image, const Rect& view, const Rect& screen, GfxRenderer::RenderMode mode) const;
