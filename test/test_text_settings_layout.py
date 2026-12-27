@@ -73,6 +73,7 @@ using UiScreen = fui::Screen<32>;
 struct GfxRenderer {
 """ + orientation + r"""
   Orientation orientation = Portrait;
+  int8_t viewableShiftX = 0, viewableShiftY = 0;
   int panelWidth = 800, panelHeight = 480;
   // UI scale stays off here; the copied renderer methods only need the names.
   mutable bool uiScaleActive_ = false;

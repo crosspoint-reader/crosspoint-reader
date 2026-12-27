@@ -1189,6 +1189,7 @@ void loop() {
   }
 
   renderer.setFadingFix(SETTINGS.fadingFix && CrossPointSettings::fadingFixSupported());
+  UITheme::applyScreenShift(renderer);
 
 #if FREEINK_DEVICE_PAPERS3
   noteRunState(activityManager.isReaderActivity() ? RunState::Reading : RunState::Running);

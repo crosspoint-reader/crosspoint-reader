@@ -101,6 +101,11 @@ Rect UITheme::getContentArea(const GfxRenderer& renderer) {
               renderer.getScreenHeight() - viTop - viBottom};
 }
 
+void UITheme::applyScreenShift(GfxRenderer& renderer) {
+  renderer.setViewableShift(SETTINGS.screenShiftX - CrossPointSettings::SCREEN_SHIFT_MAX,
+                            SETTINGS.screenShiftY - CrossPointSettings::SCREEN_SHIFT_MAX);
+}
+
 // Content area excluding the button hints.
 Rect UITheme::getScreenSafeArea(const GfxRenderer& renderer, bool hasFrontButtonHints, bool hasSideButtonHints) {
   auto orientation = renderer.getOrientation();

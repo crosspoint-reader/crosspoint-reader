@@ -248,6 +248,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Book Bar Only" - Show book progress (as bar)
   - "Full w/ Chapter Bar" - Show status bar with chapter progress (as bar)
 
+- **Centre the Screen**: Panels do not sit in exactly the same place in every case. Move the frame with the direction buttons (or by tapping near an edge) until the white outside it is the same on opposite sides, then press Done. It applies everywhere, in every reading orientation.
+
 - **Hide Battery %**: Configure where to suppress the battery percentage display in the status bar; the battery icon will still be shown:
   
   - "Never" (default) - Always show battery percentage

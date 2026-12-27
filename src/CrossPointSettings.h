@@ -251,6 +251,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t statusBarTitle = CHAPTER_TITLE;
   uint8_t statusBarBattery = 1;
   uint8_t xtcStatusBarMode = XTC_STATUS_BAR_HIDE;
+  // Pixels the content moves right and down (portrait) to match how the panel sits in the case, biased by
+  // SCREEN_SHIFT_MAX so 0 px is stored as SCREEN_SHIFT_MAX.
+  static constexpr uint8_t SCREEN_SHIFT_MAX = 5;
+  uint8_t screenShiftX = SCREEN_SHIFT_MAX;
+  uint8_t screenShiftY = SCREEN_SHIFT_MAX;
   // Clock display in status bar (any board whose RTC probe succeeds)
   uint8_t statusBarClock = STATUS_BAR_CLOCK_HIDE;
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48

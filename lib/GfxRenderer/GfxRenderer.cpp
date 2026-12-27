@@ -3378,6 +3378,12 @@ void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
   }
 }
 
+void GfxRenderer::setViewableShift(const int right, const int down) {
+  const BoardConfig::ViewableInsets& vi = BoardConfig::ACTIVE.viewableInsets;
+  viewableShiftX = static_cast<int8_t>(std::clamp<int>(right, -vi.left, vi.right));
+  viewableShiftY = static_cast<int8_t>(std::clamp<int>(down, -vi.top, vi.bottom));
+}
+
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
@@ -3388,8 +3394,13 @@ void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBo
     return;
   }
   // Board truth: the bezel insets live in the active profile (panel-native
-  // portrait frame); this only rotates them into the current orientation.
-  const BoardConfig::ViewableInsets& vi = BoardConfig::ACTIVE.viewableInsets;
+  // portrait frame); this only shifts them for this unit and rotates them into
+  // the current orientation.
+  BoardConfig::ViewableInsets vi = BoardConfig::ACTIVE.viewableInsets;
+  vi.left += viewableShiftX;
+  vi.right -= viewableShiftX;
+  vi.top += viewableShiftY;
+  vi.bottom -= viewableShiftY;
   switch (orientation) {
     case Portrait:
       *outTop = vi.top;

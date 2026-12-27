@@ -108,6 +108,8 @@ class GfxRenderer {
   bool ditherImagesInBw = false;
   Orientation orientation;
   bool fadingFix;
+  int8_t viewableShiftX = 0;
+  int8_t viewableShiftY = 0;
   uint8_t* frameBuffer = nullptr;
   uint32_t frameBufferLoans = 0;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
@@ -315,6 +317,11 @@ class GfxRenderer {
 
   // Fading fix control
   void setFadingFix(const bool enabled) { fadingFix = enabled; }
+
+  // Move the content to match how this unit's panel sits in its case: pixels right and down in the panel's portrait
+  // frame. Limited to the board's viewable insets, so what one edge loses the opposite one gains and text never
+  // reflows.
+  void setViewableShift(int right, int down);
 
   // Screen ops
   int getScreenWidth() const;
