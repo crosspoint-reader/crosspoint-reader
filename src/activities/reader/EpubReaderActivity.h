@@ -76,6 +76,7 @@ class EpubReaderActivity final : public ReaderActivity {
     size_t planeBytes = 0;
     bool valid = false;
     int page = -1;
+    bool packed = false;     // In FontCacheManager::nextPage(), on boards without room for the whole page
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
   };
   PagePrerender pagePrerender;
@@ -87,6 +88,20 @@ class EpubReaderActivity final : public ReaderActivity {
   // chapter, so only a turn inside the chapter can use the prerendered page.
   int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
+  // Pages kept on the card after they were shown, by the lowest bit of their number.
+  struct ShownPage {
+    int page = -1;
+    uint16_t pageCount = 0;
+  };
+  ShownPage shownPages[2];
+  void saveShownPage();
+  bool loadShownPage();
+  void forgetReadyPages();
+  // Gets a page ready: draws its letters and, if memory allows, packs it into FontCacheManager::nextPage().
+  // False if there was too little memory for that, a button was pressed
+  // or `limitMs` passed.
+  bool packPage(int target, size_t reserve, unsigned long limitMs);
+  int pageFontId = 0, pageMarginLeft = 0, pageMarginTop = 0;  // Of the last render
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
