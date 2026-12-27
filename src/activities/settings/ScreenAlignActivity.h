@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CrossPointSettings.h"
 #include "activities/Activity.h"
 
 // Full-screen version of the screen shift: a frame on the edge of the content area, moved with the direction buttons
@@ -15,8 +16,8 @@ class ScreenAlignActivity final : public Activity {
 
  private:
   // Previewed values: SETTINGS gets them only on Done. Written under RenderLock.
-  uint8_t shiftX = 0;
-  uint8_t shiftY = 0;
+  uint8_t shiftX = SETTINGS.screenShiftX;
+  uint8_t shiftY = SETTINGS.screenShiftY;
 
   void move(int right, int down);
 };

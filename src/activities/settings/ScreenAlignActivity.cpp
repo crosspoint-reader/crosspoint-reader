@@ -6,7 +6,7 @@
 #include <I18n.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <string>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -69,8 +69,6 @@ void drawRaisedSideHints(const GfxRenderer& renderer, const char* up, const char
 
 void ScreenAlignActivity::onEnter() {
   Activity::onEnter();
-  shiftX = SETTINGS.screenShiftX;
-  shiftY = SETTINGS.screenShiftY;
   requestUpdate();
 }
 
@@ -131,15 +129,20 @@ void ScreenAlignActivity::render(RenderLock&&) {
   // The text stays still while the frame moves, so it is clear what moved.
   const int width = renderer.getScreenWidth();
   int y = renderer.getScreenHeight() / 2 - 80;
-  const auto drawValue = [&](const char* name, const uint8_t setting) {
-    char text[64];
+  const auto drawValue = [&](const char* name, const uint8_t setting, const int insetBefore, const int insetAfter) {
     const int shift = setting - CrossPointSettings::SCREEN_SHIFT_MAX;
-    snprintf(text, sizeof(text), shift == 0 ? "%s: %d" : "%s: %+d", name, shift);
-    renderer.drawCenteredText(UI_12_FONT_ID, y, text);
+    std::string text = std::string(name) + (shift > 0 ? ": +" : ": ") + std::to_string(shift);
+    // The insets can differ from side to side, so say why the next press does nothing.
+    if (shifted(setting, -1, insetBefore, insetAfter) == setting ||
+        shifted(setting, 1, insetBefore, insetAfter) == setting) {
+      text += std::string(" (") + tr(STR_SCREEN_ALIGN_LIMIT) + ")";
+    }
+    renderer.drawCenteredText(UI_12_FONT_ID, y, text.c_str());
     y += renderer.getLineHeight(UI_12_FONT_ID) + 6;
   };
-  drawValue(tr(STR_HORIZONTAL), shiftX);
-  drawValue(tr(STR_VERTICAL), shiftY);
+  const auto& insets = BoardConfig::ACTIVE.viewableInsets;
+  drawValue(tr(STR_HORIZONTAL), shiftX, insets.left, insets.right);
+  drawValue(tr(STR_VERTICAL), shiftY, insets.top, insets.bottom);
   UITheme::drawCenteredWrappedText(renderer, Rect{width / 6, y + 20, width * 2 / 3, 160}, UI_10_FONT_ID,
                                    mappedInput.hasTouch() ? tr(STR_SCREEN_ALIGN_HELP_TOUCH) : tr(STR_SCREEN_ALIGN_HELP),
                                    6, true, EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::TOP);
