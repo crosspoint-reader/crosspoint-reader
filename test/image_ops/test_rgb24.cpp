@@ -5,7 +5,7 @@
 
 #include "ImageOps.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
 namespace Rgb24Model {
 extern size_t pixels, bgrPixels;
 }
@@ -33,7 +33,7 @@ void check(size_t count, size_t in, size_t out, Convert convert, bool bgr) {
 
 void testOrder(bool bgr) {
   const Convert convert = bgr ? imageops::bgr24ToGraySpan : imageops::rgb24ToGraySpan;
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   const size_t beforeRgb = Rgb24Model::pixels, beforeBgr = Rgb24Model::bgrPixels;
 #endif
   convert(nullptr, nullptr, 0);
@@ -75,7 +75,7 @@ void testOrder(bool bgr) {
       }
     }
   }
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   assert(bgr ? Rgb24Model::bgrPixels > beforeBgr : Rgb24Model::pixels > beforeRgb);
   assert(bgr ? Rgb24Model::pixels == beforeRgb : Rgb24Model::bgrPixels == beforeBgr);
 #endif

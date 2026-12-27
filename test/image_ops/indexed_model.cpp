@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "vector_memory.h"
+
 namespace IndexedModel {
 size_t pixels[3] = {};
 }
@@ -9,6 +11,8 @@ size_t pixels[3] = {};
 namespace {
 void unpack(const uint8_t* input, uint8_t* output, size_t blocks, const uint8_t* mask, unsigned bits) {
   assert(blocks > 0);
+  assertVectorMemory(input);
+  assertVectorMemory(output);
   assert(
       ((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output) | reinterpret_cast<uintptr_t>(mask)) &
        15) == 0);
@@ -22,12 +26,12 @@ void unpack(const uint8_t* input, uint8_t* output, size_t blocks, const uint8_t*
 }
 }  // namespace
 
-extern "C" void imageOpsUnpackIndex1S3(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
+extern "C" void imageOpsUnpackIndex1(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
   unpack(p, q, n, m, 1);
 }
-extern "C" void imageOpsUnpackIndex2S3(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
+extern "C" void imageOpsUnpackIndex2(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
   unpack(p, q, n, m, 2);
 }
-extern "C" void imageOpsUnpackIndex4S3(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
+extern "C" void imageOpsUnpackIndex4(const uint8_t* p, uint8_t* q, size_t n, const uint8_t* m) {
   unpack(p, q, n, m, 4);
 }

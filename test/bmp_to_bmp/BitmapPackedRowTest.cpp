@@ -15,7 +15,7 @@ static_assert(CROSSPOINT_ACCELERATED_IMAGES == 1);
 static_assert(CROSSPOINT_ACCELERATED_IMAGES == 0);
 #endif
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
 namespace IndexedModel {
 extern size_t pixels[3];
 }
@@ -249,19 +249,19 @@ TEST_F(BitmapPackedRowTest, ShortReadDoesNotAdvanceDithering) {
 
 #else
 TEST_F(BitmapPackedRowTest, NativeAndFallbackRowsWithTailsAndRewind) {
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   const auto before1 = IndexedModel::pixels[0], before2 = IndexedModel::pixels[1];
 #endif
   check(1, 257, 3, false, {90, 180}, true);
   check(2, 257, 3, true, {0, 85, 170, 255}, true);
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   EXPECT_EQ(IndexedModel::pixels[0], before1);
   EXPECT_EQ(IndexedModel::pixels[1], before2);
   const auto before4 = IndexedModel::pixels[2];
 #endif
   check(2, 257, 3, false, {255, 170, 85, 0}, true);
   checkProcessed(4, 129, true, true, false, 1);
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   EXPECT_GT(IndexedModel::pixels[1], before2);
   EXPECT_GT(IndexedModel::pixels[2], before4);
 #endif

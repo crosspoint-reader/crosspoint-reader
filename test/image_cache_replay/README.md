@@ -34,4 +34,5 @@ production row sink in both BMP row orders. They check partial-byte batches,
 cropped columns, negative placement, strip/top/bottom clipping, transparency,
 planes, immediate buffer reuse, repeated flushes, short-read destruction, and
 allocation-failure fallback. They test the sink lifecycle, not the full
-`GfxRenderer::drawBitmap()` setup. Host tests do not execute S3 assembly.
+`GfxRenderer::drawBitmap()` setup. They use the portable
+kernels, not the PIE assembly.

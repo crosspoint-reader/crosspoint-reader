@@ -5,10 +5,14 @@
 
 #include "ImageOps.h"
 
-#if USE_SIMD_S3_PIE
-extern "C" void imageOpsRgb24GrayS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int16_t* weights);
+#if IMAGE_OPS_USE_SIMD
+#include "KernelAccess.h"
+
+extern "C" void imageOpsRgb24GrayBlocks(const uint8_t* input, uint8_t* output, size_t blocks, const int16_t* weights);
 
 namespace {
+// Green's weight is 150 - 256: the signed kernel adds green itself afterwards. Its low byte
+// is 150 again, so a kernel with unsigned bytes can use the same table.
 alignas(16) constexpr int16_t RGB_WEIGHTS[] = {77,   77,   77,   77,   77,   77, 77, 77, -106, -106, -106,
                                                -106, -106, -106, -106, -106, 29, 29, 29, 29,   29,   29,
                                                29,   29,   1,    1,    1,    1,  1,  1,  1,    1};
@@ -16,20 +20,32 @@ alignas(16) constexpr int16_t BGR_WEIGHTS[] = {29,   29,   29,   29,   29,   29,
                                                -106, -106, -106, -106, -106, 77, 77, 77, 77,   77,   77,
                                                77,   77,   1,    1,    1,    1,  1,  1,  1,    1};
 
-// count is a positive multiple of eight pixels.
+// What the chip's kernel needs: buffer alignment in bytes and pixels per block.
+#if CONFIG_IDF_TARGET_ESP32S3
+constexpr size_t INPUT_ALIGNMENT = 4, OUTPUT_ALIGNMENT = 4, BLOCK_PIXELS = 8;
+#elif CONFIG_IDF_TARGET_ESP32S31
+constexpr size_t INPUT_ALIGNMENT = 1, OUTPUT_ALIGNMENT = 16, BLOCK_PIXELS = 16;
+#endif
+
+// count is a positive multiple of BLOCK_PIXELS. Copies only the side the kernels cannot use in place.
 void convertBlocks(const uint8_t* input, uint8_t* output, size_t count, const int16_t* weights) {
-  if (((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output)) & 3) == 0) {
-    imageOpsRgb24GrayS3Blocks(input, output, count / 8, weights);
-  } else {
-    alignas(16) uint8_t packed[48];
-    alignas(16) uint8_t gray[16];
-    for (size_t x = 0; x < count;) {
-      const size_t pixels = count - x < sizeof(gray) ? count - x : sizeof(gray);
-      memcpy(packed, input + x * 3, pixels * 3);
-      imageOpsRgb24GrayS3Blocks(packed, gray, pixels / 8, weights);
-      memcpy(output + x, gray, pixels);
-      x += pixels;
-    }
+  constexpr size_t CHUNK_PIXELS = 64;
+  const bool inputReady = imageops::kernelCanAccess(input, INPUT_ALIGNMENT);
+  const bool outputReady = imageops::kernelCanAccess(output, OUTPUT_ALIGNMENT);
+  if (inputReady && outputReady) {
+    imageOpsRgb24GrayBlocks(input, output, count / BLOCK_PIXELS, weights);
+    return;
+  }
+  alignas(16) uint8_t packed[CHUNK_PIXELS * 3];
+  alignas(16) uint8_t gray[CHUNK_PIXELS];
+  for (size_t x = 0; x < count;) {
+    const size_t pixels = count - x < CHUNK_PIXELS ? count - x : CHUNK_PIXELS;
+    const uint8_t* source = input + x * 3;
+    if (!inputReady) source = static_cast<const uint8_t*>(memcpy(packed, source, pixels * 3));
+    uint8_t* target = outputReady ? output + x : gray;
+    imageOpsRgb24GrayBlocks(source, target, pixels / BLOCK_PIXELS, weights);
+    if (!outputReady) memcpy(output + x, gray, pixels);
+    x += pixels;
   }
 }
 }  // namespace
@@ -39,8 +55,8 @@ namespace imageops {
 
 void rgb24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
   if (count == 0) return;
-#if USE_SIMD_S3_PIE
-  const size_t vectorCount = count & ~size_t{7};
+#if IMAGE_OPS_USE_SIMD
+  const size_t vectorCount = count & ~(BLOCK_PIXELS - 1);
   if (vectorCount) convertBlocks(input, output, vectorCount, RGB_WEIGHTS);
   input += vectorCount * 3;
   output += vectorCount;
@@ -53,8 +69,8 @@ void rgb24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
 
 void bgr24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
   if (count == 0) return;
-#if USE_SIMD_S3_PIE
-  const size_t vectorCount = count & ~size_t{7};
+#if IMAGE_OPS_USE_SIMD
+  const size_t vectorCount = count & ~(BLOCK_PIXELS - 1);
   if (vectorCount) convertBlocks(input, output, vectorCount, BGR_WEIGHTS);
   input += vectorCount * 3;
   output += vectorCount;

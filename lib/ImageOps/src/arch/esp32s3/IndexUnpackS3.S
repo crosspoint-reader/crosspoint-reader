@@ -4,7 +4,7 @@
 
 #include "ImageOpsConfig.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD && CONFIG_IDF_TARGET_ESP32S3
     .text
 
 // All inputs/output/masks are aligned to 16 bytes. a4 counts 16-byte packed blocks.
@@ -22,9 +22,9 @@
     .endm
 
     .align 4
-    .global imageOpsUnpackIndex4S3
-    .type imageOpsUnpackIndex4S3, @function
-imageOpsUnpackIndex4S3:
+    .global imageOpsUnpackIndex4
+    .type imageOpsUnpackIndex4, @function
+imageOpsUnpackIndex4:
     entry a1, 16
     ee.vld.128.ip q7, a5, 0
     movi a6, 4
@@ -39,12 +39,12 @@ imageOpsUnpackIndex4S3:
         ee.vst.128.ip q1, a3, 16
 .Lindex4End:
     retw.n
-    .size imageOpsUnpackIndex4S3, .-imageOpsUnpackIndex4S3
+    .size imageOpsUnpackIndex4, .-imageOpsUnpackIndex4
 
     .align 4
-    .global imageOpsUnpackIndex2S3
-    .type imageOpsUnpackIndex2S3, @function
-imageOpsUnpackIndex2S3:
+    .global imageOpsUnpackIndex2
+    .type imageOpsUnpackIndex2, @function
+imageOpsUnpackIndex2:
     entry a1, 16
     ee.vld.128.ip q7, a5, 0
     loopnez a4, .Lindex2End
@@ -60,12 +60,12 @@ imageOpsUnpackIndex2S3:
         storeIndices q3
 .Lindex2End:
     retw.n
-    .size imageOpsUnpackIndex2S3, .-imageOpsUnpackIndex2S3
+    .size imageOpsUnpackIndex2, .-imageOpsUnpackIndex2
 
     .align 4
-    .global imageOpsUnpackIndex1S3
-    .type imageOpsUnpackIndex1S3, @function
-imageOpsUnpackIndex1S3:
+    .global imageOpsUnpackIndex1
+    .type imageOpsUnpackIndex1, @function
+imageOpsUnpackIndex1:
     entry a1, 16
     ee.vld.128.ip q7, a5, 0
     loopnez a4, .Lindex1End
@@ -90,5 +90,5 @@ imageOpsUnpackIndex1S3:
         storeIndices q3
 .Lindex1End:
     retw.n
-    .size imageOpsUnpackIndex1S3, .-imageOpsUnpackIndex1S3
+    .size imageOpsUnpackIndex1, .-imageOpsUnpackIndex1
 #endif

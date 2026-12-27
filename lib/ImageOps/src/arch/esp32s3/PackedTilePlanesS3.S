@@ -4,15 +4,15 @@
 
 #include "ImageOpsConfig.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD && CONFIG_IDF_TARGET_ESP32S3
     .text
     .align 4
-    .global imageOpsPackedTilePlanesS3
-    .type imageOpsPackedTilePlanesS3, @function
+    .global imageOpsPackedTilePlanes
+    .type imageOpsPackedTilePlanes, @function
 
 // a2=16 aligned packed bytes, a3=16 aligned plane bytes, a4=five aligned masks.
 // QR registers and SAR are caller-saved.
-imageOpsPackedTilePlanesS3:
+imageOpsPackedTilePlanes:
     entry a1, 16
     ee.vld.128.ip q0, a2, 0
     ee.vld.128.ip q3, a4, 16
@@ -61,5 +61,5 @@ imageOpsPackedTilePlanesS3:
     ee.orq q0, q0, q2
     ee.vst.128.ip q0, a3, 0
     retw.n
-    .size imageOpsPackedTilePlanesS3, .-imageOpsPackedTilePlanesS3
+    .size imageOpsPackedTilePlanes, .-imageOpsPackedTilePlanes
 #endif

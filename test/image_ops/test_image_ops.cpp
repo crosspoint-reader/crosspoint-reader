@@ -50,11 +50,17 @@ void check(size_t count, size_t inputOffset, size_t outputOffset, int x, int y) 
 void testTilePlanes();
 void testRgb24();
 void testIndexed();
+#if CONFIG_IDF_TARGET_ESP32S31
+void testLpRam();
+#endif
 
 int main() {
   testTilePlanes();
   testRgb24();
   testIndexed();
+#if CONFIG_IDF_TARGET_ESP32S31
+  testLpRam();
+#endif
   imageops::ditherBayer4LevelSpan(nullptr, nullptr, 0, INT_MIN, INT_MAX);
   imageops::ditherBayer4LevelSpan(input, nullptr, 0, 0, 0);
   imageops::ditherBayer4LevelSpan(nullptr, output, 0, 0, 0);

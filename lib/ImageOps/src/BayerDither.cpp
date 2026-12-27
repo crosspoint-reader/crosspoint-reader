@@ -5,7 +5,9 @@
 
 #include "ImageOps.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
+#include "KernelAccess.h"
+
 namespace {
 
 #define REPEAT_FOUR(a, b, c, d) {a, b, c, d, a, b, c, d, a, b, c, d, a, b, c, d}
@@ -25,8 +27,8 @@ alignas(16) constexpr uint8_t CONSTANTS[32] = {128, 128, 128, 128, 128, 128, 128
 
 }  // namespace
 
-extern "C" void imageOpsBayerSpanS3Blocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
-                                          const uint8_t* constants);
+extern "C" void imageOpsBayerSpanBlocks(const uint8_t* input, uint8_t* output, size_t blocks, const int8_t* offsets,
+                                        const uint8_t* constants);
 #endif
 
 namespace imageops {
@@ -48,19 +50,19 @@ void scalarSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int 
 
 void ditherBayer4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y) {
   if (count == 0) return;
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   const auto* offsets = OFFSETS[static_cast<unsigned>(y) & 3][static_cast<unsigned>(x) & 3];
   const size_t vectorCount = count & ~size_t{15};
-  if (((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output)) & 15) == 0) {
-    if (vectorCount != 0) imageOpsBayerSpanS3Blocks(input, output, vectorCount / 16, offsets, CONSTANTS);
+  if (kernelCanAccess(input) && kernelCanAccess(output)) {
+    if (vectorCount != 0) imageOpsBayerSpanBlocks(input, output, vectorCount / 16, offsets, CONSTANTS);
   } else {
-    // PIE vector addresses round down; stage only bytes within the valid span.
+    // Stage only bytes within the valid span.
     alignas(16) uint8_t inputBlock[64];
     alignas(16) uint8_t outputBlock[64];
     for (size_t i = 0; i < vectorCount;) {
       const size_t bytes = vectorCount - i < sizeof(inputBlock) ? vectorCount - i : sizeof(inputBlock);
       memcpy(inputBlock, input + i, bytes);
-      imageOpsBayerSpanS3Blocks(inputBlock, outputBlock, bytes / 16, offsets, CONSTANTS);
+      imageOpsBayerSpanBlocks(inputBlock, outputBlock, bytes / 16, offsets, CONSTANTS);
       memcpy(output + i, outputBlock, bytes);
       i += bytes;
     }

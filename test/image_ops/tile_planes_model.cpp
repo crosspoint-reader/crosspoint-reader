@@ -3,9 +3,14 @@
 #include <cstdint>
 #include <cstring>
 
+#include "vector_memory.h"
+
 namespace {
 
-void aligned(const void* pointer) { assert((reinterpret_cast<uintptr_t>(pointer) & 15) == 0); }
+void aligned(const void* pointer) {
+  assertVectorMemory(pointer);
+  assert((reinterpret_cast<uintptr_t>(pointer) & 15) == 0);
+}
 
 void transpose(uint8_t* tile) {
   uint8_t registers[4][16];
@@ -31,7 +36,7 @@ void transpose(uint8_t* tile) {
 }  // namespace
 
 // Linked host models of the retained ZIP/shift/mask kernels, not target execution.
-extern "C" void imageOpsLevelTilePlanesS3(const uint8_t* input, uint8_t* planes, const uint32_t* masks) {
+extern "C" void imageOpsLevelTilePlanes(const uint8_t* input, uint8_t* planes, const uint32_t* masks) {
   aligned(input);
   aligned(planes);
   aligned(masks);
@@ -74,7 +79,7 @@ extern "C" void imageOpsLevelTilePlanesS3(const uint8_t* input, uint8_t* planes,
   for (int i = 0; i < 16; ++i) planes[i] = fragments[i * 2];
 }
 
-extern "C" void imageOpsPackedTilePlanesS3(const uint8_t* input, uint8_t* planes, const uint32_t* masks) {
+extern "C" void imageOpsPackedTilePlanes(const uint8_t* input, uint8_t* planes, const uint32_t* masks) {
   aligned(input);
   aligned(planes);
   aligned(masks);
