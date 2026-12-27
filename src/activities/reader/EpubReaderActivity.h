@@ -59,6 +59,9 @@ class EpubReaderActivity final : public ReaderActivity {
   bool showClippingMessage = false;
   StrId clippingMessage = StrId::STR_CLIPPING_SAVED;
   unsigned long clippingMessageTime = 0UL;
+  // Page STR_NO_FOOTNOTES was raised on; it must not carry over to another one.
+  int noFootnotesSpineIndex = -1;
+  int noFootnotesPage = -1;
   bool currentPageBookmarked = false;
   int idlePrewarmSpine = -1;
   int idlePrewarmPage = -1;
