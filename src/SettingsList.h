@@ -227,7 +227,10 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
     options.push_back({StrId::STR_KOSYNC, CrossPointSettings::PWR_SYNC});
     options.push_back({StrId::STR_READER_MENU, CrossPointSettings::PWR_READER_MENU});
   }
-  options.push_back({StrId::STR_DICTIONARY, CrossPointSettings::PWR_DICTIONARY});
+  // Where the power button is also Confirm, a short click stays a Confirm click.
+  if (CrossPointSettings::hasPowerDoubleClick()) {
+    options.push_back({StrId::STR_DICTIONARY, CrossPointSettings::PWR_DICTIONARY});
+  }
   return options;
 }
 

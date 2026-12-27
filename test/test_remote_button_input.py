@@ -150,7 +150,10 @@ int main() {
   const auto doubleAction = SETTINGS.doublePwrBtn;
   SETTINGS.doublePwrBtn = SETTINGS.IGNORE;
   gpio.button = HalGPIO::BTN_POWER;
-  for (int action : {SETTINGS.PWR_BOOKMARK, SETTINGS.PWR_SYNC, SETTINGS.PWR_READER_MENU, SETTINGS.PWR_DICTIONARY}) {
+  for (const auto& [action, expected] : {std::pair{SETTINGS.PWR_BOOKMARK, HomeButtonAction::Bookmark},
+                                         std::pair{SETTINGS.PWR_SYNC, HomeButtonAction::Sync},
+                                         std::pair{SETTINGS.PWR_READER_MENU, HomeButtonAction::ReaderMenu},
+                                         std::pair{SETTINGS.PWR_DICTIONARY, HomeButtonAction::Dictionary}}) {
     SETTINGS.shortPwrBtn = action;
     for (bool restartHold : {false, true}) {
       input.beginPowerInput(false, restartHold);
@@ -158,10 +161,10 @@ int main() {
       input.update();
       gpio.held = false; gpio.released = true; gpio.physicalPowerHeld = true;
       input.update(true);
-      assert((input.homeButtonAction() != HomeButtonAction::Ignore) == !restartHold);
+      assert(input.homeButtonAction() == (restartHold ? HomeButtonAction::Ignore : expected));
       gpio.released = false; gpio.physicalPowerHeld = false;
       input.update();
-      assert((input.homeButtonAction() != HomeButtonAction::Ignore) == !restartHold);
+      assert(input.homeButtonAction() == (restartHold ? HomeButtonAction::Ignore : expected));
       input.update();
       assert(input.homeButtonAction() == HomeButtonAction::Ignore);
     }
