@@ -46,6 +46,25 @@ TEST(BmpHeader, MatchesReferenceBytes) {
   EXPECT_EQ(output.bytes, twoBitTopDown);
 }
 
+// Gray-UI boards store covers and sleep images with one byte per pixel.
+TEST(BmpHeader, WritesEightBitGrayPalette) {
+  VectorPrint output;
+  ASSERT_TRUE(writeBmpHeader(output, 9, 3, 8, BmpRowOrder::TopDown));
+  ASSERT_EQ(output.bytes.size(), 54 + 256 * 4);
+  EXPECT_EQ(read32(output.bytes, 2), 54 + 256 * 4 + 12 * 3);
+  EXPECT_EQ(read32(output.bytes, 10), 54 + 256 * 4);
+  EXPECT_EQ(output.bytes[28], 8);
+  EXPECT_EQ(read32(output.bytes, 34), 12 * 3);
+  EXPECT_EQ(read32(output.bytes, 46), 256);
+  for (uint32_t i = 0; i < 256; ++i) EXPECT_EQ(read32(output.bytes, 54 + i * 4), i * 0x010101);
+}
+
+TEST(BmpHeader, RejectsOtherDepths) {
+  VectorPrint output;
+  EXPECT_FALSE(writeBmpHeader(output, 9, 3, 4, BmpRowOrder::TopDown));
+  EXPECT_TRUE(output.bytes.empty());
+}
+
 TEST(BmpStreamWriter, WritesTwoBitTopDownBitmap) {
   VectorPrint output;
   BmpStreamWriter writer;

@@ -55,6 +55,10 @@ class Activity {
   virtual bool isHomeActivity() const { return false; }
   // True for Home and for a plugin app in its place.
   virtual bool isHomeScreen() const { return isHomeActivity(); }
+  // Every screen's frames go out as a 16-level image on panels
+  // that take one (see GfxRenderer::beginGrayFrame). Book pages and screens
+  // that run their own grayscale passes over a full-screen image opt out.
+  virtual bool wantsGrayFrame() const { return !isReaderActivity(); }
   virtual bool handleHomeGesture() { return false; }
   // True when a book opens as this activity ends; nothing is stacked over it.
   virtual bool opensBookNext() const { return false; }

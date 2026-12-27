@@ -118,7 +118,7 @@ class ActivityManager {
   // Opens a book the reader was only away from (a sync, a restart for heap), so it
   // does not count as opened ("reader.opening").
   bool returnToReader(std::string path, bool allowFastInitialRefresh = false);
-  void goToSleep(bool fromTimeout = false);
+  bool goToSleep(bool fromTimeout = false);
   void goToBoot();
   void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);
   void goToCrashReport();

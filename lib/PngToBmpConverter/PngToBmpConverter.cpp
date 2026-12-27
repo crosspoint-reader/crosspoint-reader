@@ -312,7 +312,15 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
 }
 
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds,
+                                                   bool gray8Requested) {
+  // 8-bit output is used only for the gray copies stored after sleep covers, on gray-UI builds.
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   // Verify PNG signature
@@ -496,7 +504,7 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
           targetHeight);
 
   BmpStreamWriter output;
-  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds)) return false;
+  if (!output.begin(bmpOut, outWidth, outHeight, oneBit, originalThresholds, gray8)) return false;
 
   GrayRowScaler scaler;
   if (!scaler.begin(width, height, output)) return false;
@@ -544,4 +552,11 @@ bool PngToBmpConverter::pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool
 bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                        int targetMaxHeight) {
   return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+}
+
+// The 8-bit grayscale twin of pngFileToBmpStream: same size and crop
+bool PngToBmpConverter::pngFileToGray8BmpStream(HalFile& pngFile, Print& bmpOut, bool crop) {
+  const int targetWidth = display.getDisplayHeight();
+  const int targetHeight = display.getDisplayWidth();
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetWidth, targetHeight, false, crop, false, true);
 }
