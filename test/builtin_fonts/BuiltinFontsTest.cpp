@@ -228,5 +228,6 @@ TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
   EXPECT_FALSE(drawsWith({latin, hangul}, "\u4E2D\u6587"));
   EXPECT_FALSE(drawsWith({latin, marks}, "\u300A\u4E2D\u6587\u300B"));
   EXPECT_FALSE(drawsWith({latin, hangul}, "\u4E2D \uD55C\uAD6D"));
+  EXPECT_FALSE(drawsWith({latin, marks, kana, han}, "\u4E2D\u03A9"));
 }
 }  // namespace

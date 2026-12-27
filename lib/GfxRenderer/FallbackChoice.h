@@ -13,10 +13,12 @@ inline bool useFallbackFont(const EpdFontFamily& primary, const EpdFontFamily& f
     if (!primary.hasCodepoint(cp, style)) {
       // The string would have holes. Not worth it for characters that both lack.
       if (fallback.hasCodepoint(cp, style)) return true;
+    } else if (!fallback.hasCodepoint(cp, style)) {
+      incomplete = true;
     } else if (utf8IsCjkBreakable(cp)) {
       // The built-in fonts have only common Han, so titles in a list would differ in typeface.
-      // An installed font that covers the string's Chinese, Japanese and Korean draws them all.
-      (fallback.hasCodepoint(cp, style) ? preferred : incomplete) = true;
+      // An installed font that covers the whole string draws its Chinese, Japanese and Korean.
+      preferred = true;
     }
   }
   return preferred && !incomplete;

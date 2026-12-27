@@ -112,8 +112,8 @@ For non-PSRAM dictionary memory and `.dict.dz`, consult [dictionary.md](../../do
 Built-ins are registered in `src/main.cpp`; inspect
 `lib/BuiltinFonts/include/BuiltinFonts.h` and `src/fontIds.h` for the current set.
 Their outlines are static flash data from the SDK's FreeInkNoto; drawn glyphs are cached in DRAM.
-The reader keeps that cache for the next page after a page with Han, Hangul or Indic text, if memory
-allows; menus free it after each draw. SD/vector fonts have separate runtime ownership.
+The reader keeps that cache for the next page after a page with Han text, if memory allows;
+menus free it after each draw. SD/vector fonts have separate runtime ownership.
 
 ### Runtime fonts and cache ownership
 
