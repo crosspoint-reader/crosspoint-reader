@@ -106,9 +106,10 @@ bool recoverInterruptedInstall() {
 
   // Both names exist when power was lost after the new index became live but
   // before backup cleanup. Validate them one at a time (SdFat has one reader)
-  // before deciding which copy is stale.
+  // before deciding which copy is stale. An old fold version is accepted in both:
+  // the rebuild still reads arrival history from it.
   LibraryIndexFile candidate;
-  if (candidate.open(INDEX_PATH)) {
+  if (candidate.openForReconciliation(INDEX_PATH)) {
     candidate.close();
     if (Storage.remove(BACKUP_PATH)) return true;
     LOG_ERR("LIBIDX", "cannot remove stale backup; rebuild deferred");
@@ -120,7 +121,7 @@ bool recoverInterruptedInstall() {
   }
   candidate.close();
 
-  if (candidate.open(BACKUP_PATH)) {
+  if (candidate.openForReconciliation(BACKUP_PATH)) {
     candidate.close();
     if (!Storage.remove(INDEX_PATH) || !Storage.rename(BACKUP_PATH, INDEX_PATH)) {
       LOG_ERR("LIBIDX", "validated backup could not replace an invalid live index");

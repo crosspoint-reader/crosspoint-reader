@@ -17,6 +17,7 @@ using namespace library;
 namespace {
 
 constexpr char INDEX[] = "/.crosspoint/library.idx";
+constexpr char BACKUP[] = "/.crosspoint/library.bak";
 
 std::string numbered(const char* prefix, const unsigned value) {
   char text[32];
@@ -379,6 +380,47 @@ TEST_F(LibraryBuilderTest, StaleFoldVersionReplacesAnEmptyIndex) {
   LibraryIndexFile index;
   EXPECT_TRUE(index.open(INDEX));
   EXPECT_EQ(index.bookCount(), 0u);
+}
+
+TEST_F(LibraryBuilderTest, StaleFoldBackupRestoresArrivalOrderOverATruncatedIndex) {
+  fake::files.erase("/a.epub");
+  initial();
+  fake::add("/a.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  auto& live = fake::files[INDEX]->bytes;
+  live[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add(BACKUP);
+  fake::files[BACKUP]->bytes = live;
+  live.resize(live.size() / 2);
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(stats.added, 0);
+  EXPECT_FALSE(Storage.exists(BACKUP));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::RecentAsc, 0), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::RecentAsc, 1), "/a.epub");
+}
+
+TEST_F(LibraryBuilderTest, IntactStaleFoldIndexWinsOverAnOlderBackup) {
+  fake::files.erase("/a.epub");
+  initial();
+  auto older = fake::files[INDEX]->bytes;
+  older[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add("/a.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  fake::files[INDEX]->bytes[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add(BACKUP);
+  fake::files[BACKUP]->bytes = older;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(stats.added, 0);
+  EXPECT_FALSE(Storage.exists(BACKUP));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(index.bookCount(), 2u);
 }
 
 TEST_F(LibraryBuilderTest, FolderHeavyUnchangedReconciliationIoScalesLinearly) {
