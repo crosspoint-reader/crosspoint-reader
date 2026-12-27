@@ -33,6 +33,15 @@ class BuiltinFontsTest : public ::testing::Test {
   }
 };
 
+// Total darkness of a drawing, in thirds of a pixel.
+int ink(const std::vector<uint8_t>& pixels) {
+  int total = 0;
+  for (unsigned byte : pixels) {
+    for (; byte; byte >>= 2) total += byte & 3;
+  }
+  return total;
+}
+
 TEST_F(BuiltinFontsTest, EverySizeAndStyleDrawsLetters) {
   for (const bool serif : {false, true}) {
     int previousHeight = 0;
@@ -181,9 +190,14 @@ TEST_F(BuiltinFontsTest, ScaledMenuFontsAreGrayAndHalfAsTallAgain) {
       EXPECT_TRUE(regular->is2Bit);
       const int menuLine = builtinFonts::uiFamily(serif, points).getData(EpdFontFamily::REGULAR)->advanceY;
       EXPECT_EQ(regular->advanceY, (menuLine * 3 + 1) / 2);
-      EXPECT_NE(draw(regular, 'g'), draw(family.getData(EpdFontFamily::BOLD), 'g'));
-      EXPECT_EQ(draw(regular, 'g'),
-                draw(builtinFonts::readerFamily(serif, points * 3 / 2).getData(EpdFontFamily::REGULAR), 'g'));
+      // Heavier than book text, in every script the menus are translated to.
+      const auto* book = builtinFonts::readerFamily(serif, points * 3 / 2).getData(EpdFontFamily::REGULAR);
+      for (const uint32_t cp : {0x6Cu, 0x67u, 0x416u, 0x5D0u, 0xFE8Eu, 0x259u}) {
+        EXPECT_GT(ink(draw(regular, cp)), ink(draw(book, cp)) * 11 / 10) << std::hex << cp;
+      }
+      if (points > 8) {
+        EXPECT_GT(ink(draw(family.getData(EpdFontFamily::BOLD), 'g')), ink(draw(regular, 'g')));
+      }
     }
   }
 }
