@@ -19,7 +19,8 @@ inline int builtinReaderFontVariant(const int fontId, const float scale) {
   constexpr float MIN = BUILTIN_READER_POINT_SIZES[0];
   constexpr float MAX = BUILTIN_READER_POINT_SIZES[std::size(BUILTIN_READER_POINT_SIZES) - 1];
   for (const bool serif : {false, true}) {
-    const int points = fontId - readerFontId(serif, 0);
+    if ((fontId & ~0xFF) != readerFontId(serif, 0)) continue;
+    const int points = fontId & 0xFF;
     if (points < MIN || points > MAX) continue;
     const float target = points * scale;
     // Shrinking rounds down; growing takes the nearest size, the smaller of two equally near.

@@ -2566,6 +2566,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         renderer.beginRankTarget(rank);
         renderGrayscalePass();
         renderer.endStripTarget();
+        renderer.setRenderMode(GfxRenderer::BW);
       }
       if (!rank.valid) {
         internalLsb.reset();
