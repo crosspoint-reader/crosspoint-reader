@@ -17,7 +17,7 @@ end_of_book = between("bool EpubReaderActivity::isAtEndOfBook()", "void EpubRead
 toolbar = between("bool EpubReaderActivity::usesToolbarMenu()", "std::string EpubReaderActivity::currentChapterTitle()")
 mark_case = source.split("case EpubReaderMenuActivity::MenuAction::MARK_FINISHED: {", 1)[1]
 mark = "        {\n          RenderLock lock;" + mark_case.split("        {\n          RenderLock lock;", 1)[1].split(
-    "        requestUpdate();", 1
+    "        requestUpdate();\n      });", 1
 )[0]
 place = between("    if (pendingPageJump.has_value()) {", "    if (offsetJump.has_value()) {")
 
@@ -72,9 +72,13 @@ struct EpubReaderActivity {
   std::optional<uint32_t> pendingOffsetJump;
   std::string pendingAnchor;
   std::optional<uint16_t> pendingPageJump;
+  bool saveFails = false;
   int savedSpine = -1;
+  int lastSavedSpineIndex = -1;
   void clearDeferredReposition() {}
+  void requestUpdate() {}
   bool saveProgress(int spine, int, int) {
+    if (saveFails) return false;
     savedSpine = spine;
     return true;
   }
@@ -150,6 +154,21 @@ int main() {
   replaced.openAt(2, 2);
   replaced.section.reset();
   assert(!replaced.isPositionAtBookEnd());
+
+  // A failed save reports the error and leaves the book where it was, with or without a plugin.
+  for (const bool replacer : {false, true}) {
+    pluginevents::replacer = replacer;
+    EpubReaderActivity failed;
+    failed.openAt(0, 4);
+    failed.lastSavedSpineIndex = 0;
+    failed.saveFails = true;
+    failed.markFinished();
+    assert(failed.lastSavedSpineIndex == -1);  // the redraw saves this page again
+    assert(failed.pendingSyncSaveError && failed.at(0, 4) && !failed.bookFinished && !failed.isPositionAtBookEnd());
+    failed.saveFails = false;
+    failed.markFinished();
+    assert(failed.savedSpine == 3 && failed.isPositionAtBookEnd());
+  }
 }
 """
 

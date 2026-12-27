@@ -1476,6 +1476,14 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         }
         {
           RenderLock lock;
+          // Saved first: finished-book settings and plugins must not act on a finish that is not stored.
+          if (!saveProgress(epub->getSpineItemsCount(), 0, 0)) {
+            pendingSyncSaveError = true;
+            // A failed write can remove the old file, so the redraw must save this page again.
+            lastSavedSpineIndex = -1;
+            requestUpdate();
+            return;
+          }
           clearDeferredReposition();
           // A jump left by a failed chapter build would override the last page on the way back.
           pendingPercentJump = false;
@@ -1486,8 +1494,6 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           currentSpineIndex = epub->getSpineItemsCount();
           // Frees a chapter build still in progress.
           section.reset();
-          // Drawing the End of book screen also saves, but a plugin can replace that screen first.
-          if (!saveProgress(currentSpineIndex, 0, 0)) pendingSyncSaveError = true;
           // As in pageTurnLocked(): hand over before the firmware menu is drawn.
           if (pluginevents::anyEndOfBookReplacer()) handleEndOfBookReached();
         }
@@ -1933,6 +1939,8 @@ void EpubReaderActivity::renderBook() {
     renderer.clearScreen();
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    // Both popups use the same place; the build error comes back on the next redraw.
+    if (std::exchange(pendingSyncSaveError, false)) message = tr(STR_SAVE_PROGRESS_FAILED);
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
   };
