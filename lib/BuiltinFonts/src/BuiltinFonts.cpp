@@ -10,11 +10,14 @@
 #include <cstring>
 #include <utility>
 
+#include "DrawnLetters.h"
 #include "FontScratch.h"
 #include "FreeInkNoto.h"
 #include "ScriptLayout.h"
 #include "Tables.h"
 #include "noto/Sunuwar.h"
+
+DrawnLetters drawnLetters;
 
 namespace builtinFonts {
 namespace {
@@ -113,11 +116,11 @@ void metrics(void* context, const unsigned index, EpdGlyph& out) {
 // Han, Hangul and Indic glyphs are packed (blank bytes left out) from the end.
 struct Cache {
   struct Slot {
-    uint16_t key, offset;
+    uint32_t key;
+    uint16_t offset;
   };
   static constexpr unsigned SLOTS = 128;
   static constexpr unsigned PACKED = 0x8000;
-  static constexpr unsigned OFFSET_MASK = 8191;
   static constexpr unsigned MAX_GLYPH = 900;
 
   Slot slots[SLOTS]{};
@@ -127,7 +130,7 @@ struct Cache {
   bool usedOnPage = false;
   bool resident = false;  // Holds glyphs of an earlier page
   bool full = false;
-  bool hanUsed = false;
+  bool keep = false;  // Holds Han, which is slow to draw
 
   static unsigned bucket(const unsigned key) { return (key * 2654435761u) >> 25; }
 
@@ -198,59 +201,55 @@ struct Cache {
     pixels[--cursor] = begin / 8;
     pixels[--cursor] = variant;
     floor = cursor;
-    slots[i] = {uint16_t(key), uint16_t(cursor | PACKED)};
+    slots[i] = {key, uint16_t(cursor | PACKED)};
     return true;
   }
 
-  struct Place {
-    unsigned slot, bucket, key, bank;
-  };
+  // Slot of a plain glyph, or the free slot it would take.
+  unsigned find(const uint32_t key) const {
+    unsigned i = bucket(key);
+    for (unsigned tries = 0; tries < SLOTS; ++tries, i = (i + 1) % SLOTS) {
+      if (holds(i, key) || !slots[i].key) break;
+    }
+    return i;
+  }
 
-  // Slot of a plain glyph, or the free slot it would take. Slots keep 16 bits of the key and two
-  // more above the 13 offset bits.
-  Place find(const Face& face, const unsigned glyph) const {
+  bool holds(const unsigned i, const uint32_t key) const { return slots[i].key == key && !(slots[i].offset & PACKED); }
+
+  static uint32_t keyOf(const Face& face, const unsigned glyph) {
     constexpr unsigned MARKS_FIRST_KEY = 1 + (SIZE_COUNT * STYLE_COUNT + UI_FACE_COUNT) * KEYS_PER_FACE;
     constexpr unsigned MARKS_PER_SIZE = 640;
-    static_assert(MARKS_FIRST_KEY + (noto::maxPixels - 16) * MARKS_PER_SIZE <= 4u * 65535u);
     static_assert(std::size(noto::marks::widths) <= MARKS_PER_SIZE);
-    static_assert(sizeof(pixels) <= OFFSET_MASK + 1);
-    const unsigned id = glyph >= noto::marksFirst
-                            ? MARKS_FIRST_KEY + (face.font.size - 17) * MARKS_PER_SIZE + (glyph - noto::marksFirst)
-                            : glyph + (glyph < noto::extensionFirst ? face.letterKey : face.firstKey);
-    Place place{bucket(id), bucket(id), 1 + (id - 1) % 65535u, ((id - 1) / 65535u) << 13};
-    for (unsigned tries = 0; tries < SLOTS; ++tries, place.slot = (place.slot + 1) % SLOTS) {
-      if (holds(place) || !slots[place.slot].key) break;
+    if (glyph >= noto::marksFirst) {
+      return MARKS_FIRST_KEY + (face.font.size - 17) * MARKS_PER_SIZE + (glyph - noto::marksFirst);
     }
-    return place;
+    return glyph + (glyph < noto::extensionFirst ? face.letterKey : face.firstKey);
   }
 
-  bool holds(const Place& place) const {
-    const auto slot = slots[place.slot];
-    return slot.key == place.key && (slot.offset & ~OFFSET_MASK) == place.bank;
-  }
-
-  const uint8_t* glyph(const Face& face, const EpdGlyph& glyph, FontScratch::Bands& bands) {
-    auto place = find(face, glyph.dataOffset);
-    if (holds(place)) return pixels + (slots[place.slot].offset & OFFSET_MASK);
-    if (slots[place.slot].key || used + glyph.dataLength > floor) {
+  template <class Draw>
+  const uint8_t* glyph(const uint32_t key, const unsigned length, Draw&& draw) {
+    unsigned i = find(key);
+    if (holds(i, key)) return pixels + slots[i].offset;
+    if (slots[i].key || used + length > floor) {
       if (floor < sizeof(pixels)) return nullptr;
       clear();
-      place.slot = place.bucket;
+      i = bucket(key);
     }
-    const int size = noto::draw(face.font, glyph.dataOffset, glyph, noto::HanRegion::Simplified, bands, pixels + used,
-                                sizeof(pixels) - used);
-    if (size != glyph.dataLength) return nullptr;
-    slots[place.slot] = {uint16_t(place.key), uint16_t(used | place.bank)};
+    if (length > floor - used) return nullptr;
+    const int size = draw(pixels + used, sizeof(pixels) - used);
+    if (size != int(length)) return nullptr;
+    slots[i] = {key, uint16_t(used)};
     used += size;
     return pixels + used - size;
   }
 };
-static_assert(sizeof(Cache::Slot) == 4);
 static_assert(FREEINK_NOTO_IPA, "Tables.h has the phonetic letters");
 static_assert(noto::maxPixels < 64);  // Two flags above the size in the cache variant of a phonetic letter
 static_assert(noto::glyphNumbering == 1,
               "FreeInkNoto renumbered its glyphs. Update Tables.h, MarkLayout.h and ScriptLayout.cpp");
 
+constexpr size_t CANVAS_BYTES = Cache::MAX_GLYPH;
+bool onPage = false;  // A page of a book: its letters are kept
 FontScratch* scratch = nullptr;
 std::unique_ptr<Cache> cache;
 bool cacheWanted = false;
@@ -282,12 +281,29 @@ const uint8_t* missingGlyph(const EpdGlyph& glyph, uint8_t* pixels) {
   return pixels;
 }
 
+// Keeps a letter for the rest of the page and the pages after it. False when there is no room: the
+// small cache then takes the rest of the page.
+bool keepLetter(const uint32_t key, const EpdGlyph& glyph, const uint8_t* pixels) {
+  if (!drawnLetters.hasRoom(glyph.dataLength)) {
+    if (drawnLetters.addedOnThisPage()) return false;
+    drawnLetters.clear();
+    if (!drawnLetters.hasRoom(glyph.dataLength)) return false;
+  }
+  drawnLetters.addingNow();
+  freeink::inktype::Metrics box{};
+  box.width = glyph.width;
+  box.height = glyph.height;
+  box.left = glyph.left;
+  box.top = glyph.top;
+  return drawnLetters.add(key, box, pixels, glyph.dataLength, false);
+}
+
 const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   if (!glyph->width || !glyph->height) return nullptr;
   const auto& face = *static_cast<const Face*>(context);
   const unsigned index = glyph->dataOffset, size = glyph->dataLength;
   static BandWorkspace<1> slowBands;
-  static uint8_t pixels[Cache::MAX_GLYPH];
+  static uint8_t pixels[CANVAS_BYTES];
   auto* bands = scratch ? scratch->raster() : nullptr;
   auto paint = [&](uint8_t* out, const size_t capacity) -> const uint8_t* {
     const int drawn = bands ? noto::draw(face.font, index, *glyph, hanRegion, *bands, out, capacity)
@@ -298,7 +314,7 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   if (index >= noto::han::first) {
     if (cacheWanted) makeCache();
     const bool han = index < noto::hangul::first;
-    if (size > sizeof(pixels)) {
+    if (size > CANVAS_BYTES) {
       // A few wide Indic ligatures. They use the cache's memory as a canvas.
       if (!cache) cache = makeUniqueNoThrow<Cache>();
       if (!cache || size > sizeof(cache->pixels)) {
@@ -313,24 +329,36 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
     const uint8_t* image;
     if (cache && bands) {
       cache->usedOnPage = true;
-      if (han) cache->hanUsed = true;
+      if (han) cache->keep = true;
       unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
       if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | (face.font.hint.boldX != 0) << 6;
-      image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, sizeof(pixels)); });
+      image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, CANVAS_BYTES); });
     } else {
-      image = paint(pixels, sizeof(pixels));
+      image = paint(pixels, CANVAS_BYTES);
     }
     return image || !han ? image : missingGlyph(*glyph, pixels);
   }
 
-  if (face.font.isReady(index)) return noto::ready::draw(*face.font.ready, index, size, pixels);
-  if (const auto* image = noto::ready::drawFrequent(face.font.ready, index, size, pixels)) return image;
+  const uint32_t key = Cache::keyOf(face, index);
+  if (onPage) {
+    if (const auto* known = drawnLetters.find(key)) return drawnLetters.pixels(*known, pixels);
+  }
+  const auto* image = face.font.isReady(index) ? noto::ready::draw(*face.font.ready, index, size, pixels)
+                                               : noto::ready::drawFrequent(face.font.ready, index, size, pixels);
+  if (onPage && bands) {
+    if (!image) image = paint(pixels, CANVAS_BYTES);
+    if (image) onPage = keepLetter(key, *glyph, image);
+  }
+  if (image) return image;
   if (cacheWanted) makeCache();
   if (cache && bands) {
     cache->usedOnPage = true;
-    if (const auto* image = cache->glyph(face, *glyph, *bands)) return image;
+    image = cache->glyph(key, size, [&](uint8_t* out, const size_t capacity) {
+      return noto::draw(face.font, index, *glyph, noto::HanRegion::Simplified, *bands, out, capacity);
+    });
+    if (image) return image;
   }
-  return paint(pixels, sizeof(pixels));
+  return paint(pixels, CANVAS_BYTES);
 }
 
 bool isDrawn(const unsigned index) {
@@ -450,7 +478,7 @@ void keepCache(const bool useful) {
     cache.reset();
     return;
   }
-  cache->hanUsed = false;
+  cache->keep = false;
   cache->resident = true;
   cache->usedOnPage = false;
 }
@@ -487,9 +515,18 @@ void endPage() {
   cache.reset();
 }
 
-void enterPage() { keepCache(cache && cache->resident); }
+void releaseLetters() { drawnLetters.clear(); }
 
-void leavePage() { keepCache(cache && cache->usedOnPage && cache->hanUsed); }
+void enterPage() {
+  onPage = true;
+  drawnLetters.nextPage();
+  keepCache(cache && cache->resident);
+}
+
+void leavePage() {
+  onPage = false;
+  keepCache(cache && cache->usedOnPage && cache->keep);
+}
 
 void reservePage(const EpdFontData* data, const char* text) {
   if (!cache || !cache->resident || !cache->used || cache->floor != sizeof(cache->pixels)) return;
@@ -501,7 +538,11 @@ void reservePage(const EpdFontData* data, const char* text) {
     EpdGlyph decoded{};
     const auto* glyph = font.getGlyph(cp, decoded);
     if (!glyph || !glyph->dataLength || glyph->dataOffset >= noto::han::first) continue;
-    if (face.font.isReady(glyph->dataOffset) || cache->holds(cache->find(face, glyph->dataOffset))) continue;
+    if (face.font.isReady(glyph->dataOffset) || [&] {
+          const auto key = Cache::keyOf(face, glyph->dataOffset);
+          return cache->holds(cache->find(key), key);
+        }())
+      continue;
     if (glyph->dataLength > remaining) {
       cache->clear();
       return;

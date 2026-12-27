@@ -9,6 +9,7 @@ inline int pagesBegun = 0, pagesReserved = 0, pagesEntered = 0, pagesLeft = 0, c
 inline bool isBuiltin(const EpdFontData* data) { return data && data == builtin; }
 inline void beginPage() { ++pagesBegun; }
 inline void endPage() { ++cachesFreed; }
+inline void releaseLetters() {}
 inline void enterPage() { ++pagesEntered; }
 inline void leavePage() { ++pagesLeft; }
 inline void reservePage(const EpdFontData*, const char*) { ++pagesReserved; }

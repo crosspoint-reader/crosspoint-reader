@@ -44,6 +44,8 @@ void endPage();
 // Around a reader page. Entries survive to the next page while memory allows, which saves drawing
 // most Han and Hangul again.
 void enterPage();
+// Frees the letters that were kept for the next pages.
+void releaseLetters();
 void leavePage();
 
 // Empties the cache now if the characters of `text` do not fit, instead of halfway through a page.

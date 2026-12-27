@@ -34,6 +34,7 @@ void FontCacheManager::clearOtherCaches() {
 void FontCacheManager::releaseSdFontCaches() {
   if (releaseCb_) releaseCb_(releaseCtx_);
   builtinFonts::endPage();
+  builtinFonts::releaseLetters();
   for (auto& [id, font] : sdCardFonts_) {
     font->releaseResidentCaches();
   }
