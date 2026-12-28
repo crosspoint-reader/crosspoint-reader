@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more
+characters have a drawing. Both change text widths, so completed and partial layouts are rebuilt.
+
 ### Version 85
 
 Binary layout unchanged. Built-in fonts are drawn from outlines: new font ids, more sizes for

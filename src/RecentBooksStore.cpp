@@ -13,7 +13,8 @@ void RecentBooksStore::toJson(JsonDocument& doc) const {
     obj["title"] = book.title;
     obj["author"] = book.author;
     obj["coverBmpPath"] = book.coverBmpPath;
-    obj["language"] = book.language;
+    // Left out while it still has to be read
+    if (!languagesMissing || !book.language.empty()) obj["language"] = book.language;
   }
 }
 
@@ -80,12 +81,12 @@ void RecentBooksStore::updateBook(const std::string& path, const std::string& ti
   }
 }
 
-void RecentBooksStore::setLanguages(std::vector<std::string> languages) {
+void RecentBooksStore::setLanguages(std::vector<std::string> languages, const bool allRead) {
   for (size_t i = 0; i < recentBooks.size() && i < languages.size(); ++i) {
     recentBooks[i].language = std::move(languages[i]);
   }
-  languagesMissing = false;
-  saveToFile();
+  languagesMissing = !allRead;
+  if (allRead) saveToFile();
 }
 
 bool RecentBooksStore::removeByPath(const std::string& path) {
