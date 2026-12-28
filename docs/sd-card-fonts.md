@@ -124,6 +124,8 @@ the book text.
 When **UI Font** is set to **FreeInk Sans**, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
+Chinese, Japanese and Korean titles also use the SD card font when it has every
+character in the title, including Latin letters and digits.
 
 The fallback is **size-matched**. The built-in UI fonts render at 8 pt
 (small/author lines), 10 pt (list rows) and 12 pt (book-cover titles, headers),
@@ -152,11 +154,14 @@ When converting your own font, include the UI sizes:
 
     python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
       MyCJKFont-Regular.otf \
-      --intervals cjk \
+      --intervals latin-ext,cjk \
       --sizes 8,10,12,14,16,18 \
       --style regular \
       --name MyCJKFont \
       --output-dir ./MyCJKFont/
+
+Keep `latin-ext`: without it, Latin letters and digits can be missing from titles.
+If the source font has none, add a font that does with `--fallback-regular`.
 
 With a built-in **UI Font**:
 
@@ -165,9 +170,9 @@ With a built-in **UI Font**:
   `.cpfont` under [Converting Custom Fonts](#converting-custom-fonts)). That
   single selection drives both book content *and* size-matched fallback in
   the UI.
-- Pure-Latin UI strings keep the crisp built-in font; only strings that
-  actually contain a character the built-in font lacks are routed to the SD
-  font.
+- Pure-Latin UI strings keep the crisp built-in font. Strings use the SD font if
+  they contain a character that only the SD font has, or if they contain Chinese,
+  Japanese or Korean and the SD font has every character.
 - The fallback is per *string*, not per glyph: a mixed title such as
   `हिन्दी Vol.1` renders entirely in the SD font (including the Latin part). If
   that SD font is a `Mono` family, the Latin portion will appear half/full

@@ -88,8 +88,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // chapter, so only a turn inside the chapter can use the prerendered page.
   int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
-  // Draws a page and packs it into FontCacheManager::nextPage(). False if there was too little memory
-  // for that, a button was pressed or `limitMs` passed: the glyphs of an SD font are then not kept.
+  // Draws a page and packs it into FontCacheManager::nextPage(). False if it was not packed, for example
+  // because memory was low, a button was pressed or `limitMs` passed. Does not keep the glyphs of SD fonts.
   bool packPage(int target, size_t reserve, unsigned long limitMs);
   int pageFontId = 0, pageMarginLeft = 0, pageMarginTop = 0;  // Of the last render
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
