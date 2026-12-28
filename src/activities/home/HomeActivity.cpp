@@ -46,8 +46,9 @@ static void readRecentLanguages() {
   std::vector<std::string> languages;
   languages.reserve(RECENT_BOOKS.getBooks().size());
   for (const auto& book : RECENT_BOOKS.getBooks()) {
-    std::string title, author, language = book.language;
+    std::string language = book.language;
     if (language.empty() && FsHelpers::hasEpubExtension(book.path)) {
+      std::string title, author;
       Epub(book.path, "/.crosspoint").loadMetadata(title, author, language);
     }
     languages.push_back(std::move(language));

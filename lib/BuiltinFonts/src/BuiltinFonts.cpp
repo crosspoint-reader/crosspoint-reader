@@ -306,19 +306,14 @@ const uint8_t* missingGlyph(const EpdGlyph& glyph, uint8_t* pixels) {
 
 // Keeps a letter for the rest of the page and the pages after it. False when there is no room: the
 // small cache then takes the rest of the page.
-bool keepLetter(const uint32_t key, const EpdGlyph& glyph, const uint8_t* pixels) {
-  if (!drawnLetters.hasRoom(glyph.dataLength)) {
+bool keepLetter(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
+  if (!drawnLetters.hasRoom(bytes)) {
     if (drawnLetters.addedOnThisPage()) return false;
     drawnLetters.clear();
-    if (!drawnLetters.hasRoom(glyph.dataLength)) return false;
+    if (!drawnLetters.hasRoom(bytes)) return false;
   }
   drawnLetters.addingNow();
-  freeink::inktype::Metrics box{};
-  box.width = glyph.width;
-  box.height = glyph.height;
-  box.left = glyph.left;
-  box.top = glyph.top;
-  return drawnLetters.add(key, box, pixels, glyph.dataLength, false);
+  return drawnLetters.add(key, pixels, bytes);
 }
 
 const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
@@ -364,13 +359,13 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
 
   const uint32_t key = Cache::keyOf(face, index);
   if (onPage) {
-    if (const auto* known = drawnLetters.find(key)) return drawnLetters.pixels(*known, pixels);
+    if (const auto* known = drawnLetters.find(key)) return drawnLetters.pixels(*known);
   }
   const auto* image = face.font.isReady(index) ? noto::ready::draw(*face.font.ready, index, size, pixels)
                                                : noto::ready::drawFrequent(face.font.ready, index, size, pixels);
   if (onPage && bands) {
     if (!image) image = paint(pixels, CANVAS_BYTES);
-    if (image) onPage = keepLetter(key, *glyph, image);
+    if (image) onPage = keepLetter(key, image, size);
   }
   if (image) return image;
   if (cacheWanted) makeCache();

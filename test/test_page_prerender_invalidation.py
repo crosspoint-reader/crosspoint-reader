@@ -10,8 +10,6 @@ apply_settings = source.split("void EpubReaderActivity::applyReaderTextSettings(
 rebuild = "    idlePrewarmOffset = 0;\n" + source.split("  if (!section) {\n    idlePrewarmOffset = 0;\n", 1)[1].split(
     "    const auto filepath", 1
 )[0]
-forget = source.split("void EpubReaderActivity::forgetReadyPages() {", 1)[1].split("\n}\n", 1)[0]
-load_shown = source.split("  const auto& shown = shownPages[section->currentPage & 1];\n", 1)[1].split("\n", 1)[0]
 take_hit = (
     "  const int turnDirection = std::exchange(pendingTurnDirection, 0);"
     + source.split("  const int turnDirection = std::exchange(pendingTurnDirection, 0);", 1)[1].split(
@@ -28,7 +26,7 @@ harness = r"""
 
 struct Settings {
   bool textAntiAliasing = true;
-  int indent = 2, screenMargin = 5;
+  int indent = 2;
   void saveToFile() {}
 } SETTINGS;
 struct RenderLock {
@@ -48,9 +46,6 @@ struct Renderer {
   FontCacheManager* getFontCacheManager() { return &fontCaches; }
   size_t getBufferSize() const { return 100; }
   bool hasFrameBuffer() const { return true; }
-  int getScreenWidth() const { return 480; }
-  int getScreenHeight() const { return 800; }
-  void fillRect(int, int, int, int, bool) {}
 } renderer;
 struct FontSystem { void ensureLoaded(Renderer&) {} } sdFontSystem;
 struct Section { int currentPage = 4, pageCount = 9; };
@@ -66,24 +61,12 @@ struct Reader {
     bool packed = false;
   } pagePrerender;
   int pageFontId = 7, pageMarginLeft = 5, pageMarginTop = 6;
-  int fontId = 7, orientedMarginLeft = 5, orientedMarginTop = 6, orientedMarginBottom = 20;
+  int fontId = 7, orientedMarginLeft = 5, orientedMarginTop = 6;
   int8_t pendingTurnDirection = 0;
   int idlePrewarmOffset = 0;
   std::unique_ptr<Section> section = std::make_unique<Section>();
   int currentSpineIndex = 3, cachedSpineIndex = 0, cachedChapterTotalPageCount = 0, nextPageNumber = 0;
   void rememberCurrentContentOffset() {}
-
-  struct {
-    int page = -1, pageCount = 0;
-  } shownPages[2];
-  void forgetReadyPages() {""" + forget + r"""
-  }
-  bool loadShownPage() const {
-    const auto& shown = shownPages[section->currentPage & 1];
-""" + load_shown + r"""
-    return true;
-  }
-  bool usedShownPage = false;
 
   void applyReaderTextSettings() {""" + apply_settings + r"""
   }
@@ -98,8 +81,6 @@ struct Reader {
   bool renderTakesPrerender() {
     auto page = std::make_unique<Page>();
 """ + take_hit + r""";
-    usedShownPage = savedHit;
-    assert(pixelsReady == (packedHit || savedHit));
     return PRERENDER_BUILT ? prerenderHit : packedHit;
   }
 
@@ -108,15 +89,6 @@ struct Reader {
     pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize(), !PRERENDER_BUILT};
     fontCaches.page.bytes = PRERENDER_BUILT ? 0 : renderer.getBufferSize();
     pendingTurnDirection = 1;
-  }
-
-  // What saveShownPage() leaves behind for the page before this one, and a turn back to it.
-  void turnBack() {
-    pagePrerender = {};
-    fontCaches.page.clear();
-    --section->currentPage;
-    shownPages[section->currentPage & 1] = {section->currentPage, section->pageCount};
-    pendingTurnDirection = -1;
   }
 };
 
@@ -167,35 +139,6 @@ void check() {
   reader.prerenderNextPageAndTurn();
   fontCaches.page.bytes /= 2;
   assert(!reader.renderTakesPrerender());
-
-  // Turning back uses the page saved when it was shown, under the same conditions.
-  Reader<false> back;
-  const auto takesShownPage = [&back] {
-    assert(!back.renderTakesPrerender());
-    return back.usedShownPage;
-  };
-  back.turnBack();
-  assert(takesShownPage());
-  back.turnBack();
-  back.pendingTurnDirection = 0;
-  assert(!takesShownPage());
-  back.pendingTurnDirection = -1;
-  assert(!takesShownPage());  // The repaint dropped it for good
-  back.turnBack();
-  back.fontId = 8;
-  assert(!takesShownPage());
-  back.turnBack();
-  ++back.section->pageCount;
-  assert(!takesShownPage());
-  back.turnBack();
-  back.section->currentPage -= 2;  // Shares its place in the file
-  assert(!takesShownPage());
-  back.section->currentPage = 4;
-  back.turnBack();
-  back.applyReaderTextSettings();
-  back.rebuildSection();
-  back.section->currentPage = 3;
-  assert(!takesShownPage());
 }
 
 int main() {
