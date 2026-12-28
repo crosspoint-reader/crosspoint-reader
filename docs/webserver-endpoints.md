@@ -271,11 +271,10 @@ section instead. Settings for hardware the board lacks, such as the frontlight
 on an X4, are left out of both the list and `POST /api/settings`.
 
 `value` is always an index into `options`, never the option's text. The
-`fontSize` options depend on the selected family. A `.cpfont` family installed
-at 10/12/14 pt offers those three sizes. Built-in fonts and TTF/OTF/TTC families
-offer every size from 8 to 22 pt. Older firmware listed only 12/14/16/18 pt for
-built-in fonts, so look the index up in `options` before you send one. The `fontFamily` and `dictionaryName` options
-also depend on the SD card contents.
+`fontSize` options depend on the selected family. Built-in and `.inkfont` families
+offer every whole size from 8 to 22 pt. TTF/OTF/TTC limits depend on the device.
+Look up each index in `options` before sending a selection. The `fontFamily` and
+`dictionaryName` options also depend on the SD card contents.
 
 Types:
 
@@ -309,7 +308,8 @@ Applied 2 setting(s)
 
 ### `GET /api/fonts`
 
-Lists installed SD-card font families. On devices that load TTF/OTF/TTC files,
+Lists installed SD-card font families. `uploadHint` describes the allowed uploads in
+the device language, with English as the fallback. On devices that load TTF/OTF/TTC files,
 these families appear with `sizes: [0]`. The `0` means the font supports every whole
 point size in the reader’s selectable range, from 8 pt up to a device-dependent
 maximum.
@@ -324,12 +324,13 @@ Response:
 {
   "maxFamilies": 128,
   "vectorFonts": false,
+  "uploadHint": "Choose one .inkfont file for all sizes.",
   "families": [
     {
       "name": "Literata",
-      "sizes": [12, 14, 16, 18],
+      "sizes": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
       "files": [
-        {"name": "Literata_12.cpfont", "size": 123456}
+        {"name": "Literata.inkfont", "size": 123456}
       ]
     }
   ]
@@ -338,19 +339,22 @@ Response:
 
 ### `POST /api/fonts/upload`
 
-Uploads one font file into a family folder: `.cpfont`, or `.ttf`/`.otf` on devices
-with external RAM (`vectorFonts: true` in `GET /api/fonts`).
+Upload one file per request. Send the `family` field first, then an `.inkfont`
+file. When `GET /api/fonts` returns `vectorFonts: true`, the endpoint also accepts
+`.ttf` and `.otf` files.
 
 ```bash
 curl -X POST \
   -F "family=Literata" \
-  -F "file=@Literata_12.cpfont" \
+  -F "file=@Literata.inkfont" \
   http://crosspoint.local/api/fonts/upload
 ```
 
-The handler validates the family name, filename extension, and magic bytes
-(`CPFONT`, or a TrueType/OpenType header for `.ttf`/`.otf`) before accepting the
-file.
+The handler checks the family name, filename extension, completed byte count and
+file header. For `.inkfont` files it checks the face bounds and any companion
+directory before replacing `<family>/<family>.inkfont`. A failed check returns
+HTTP 400 and leaves the installed file in place. The reader checks the indexes
+when it opens the family and reads individual glyphs as it draws text.
 
 Successful response:
 

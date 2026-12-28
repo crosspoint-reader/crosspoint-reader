@@ -12,13 +12,14 @@ class ConfirmationActivity : public Activity {
   std::string body;
   std::string cancelLabel;
   std::string confirmLabel;
+  std::string bodyLanguage;
 
   OptionPopup confirmPopup;
 
  public:
   ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& heading,
                        const std::string& body, const std::string& cancelLabel = {},
-                       const std::string& confirmLabel = {});
+                       const std::string& confirmLabel = {}, const std::string& bodyLanguage = {});
 
   void onEnter() override;
   void loop() override;

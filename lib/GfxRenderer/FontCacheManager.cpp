@@ -21,9 +21,11 @@ void FontCacheManager::clearCache() {
 }
 
 void FontCacheManager::clearOtherCaches() {
+#if CROSSPOINT_CPFONT
   for (auto& [id, font] : sdCardFonts_) {
     font->clearCache();
   }
+#endif
 #if CROSSPOINT_VECTOR_FONTS
   for (auto& [id, font] : ttfFonts_) {
     if (font) font->clearCache();
@@ -37,9 +39,11 @@ void FontCacheManager::releaseSdFontCaches() {
   builtinFonts::releaseLetters();
   InkFont::releaseCaches();
   nextPage_.clear();
+#if CROSSPOINT_CPFONT
   for (auto& [id, font] : sdCardFonts_) {
     font->releaseResidentCaches();
   }
+#endif
 #if CROSSPOINT_VECTOR_FONTS
   for (auto& [id, font] : ttfFonts_) {
     if (font) font->releaseResidentCaches();
@@ -67,6 +71,7 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
   }
 #endif
 
+#if CROSSPOINT_CPFONT
   // SD card font prewarm path: prewarm all requested styles in one call
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
@@ -76,6 +81,7 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     }
     return true;
   }
+#endif
 
   // Built-in fonts draw on demand. Only the page cache needs preparing.
   const auto builtin = fontMap_.find(fontId);
@@ -109,8 +115,10 @@ bool FontCacheManager::isScanning() const { return scratch_.scanning(); }
 uint8_t FontCacheManager::resolveScanStyle(int fontId, EpdFontFamily::Style style) const {
   const uint8_t baseStyle = static_cast<uint8_t>(style) & 0x03;
 
+#if CROSSPOINT_CPFONT
   const auto sdFont = sdCardFonts_.find(fontId);
   if (sdFont != sdCardFonts_.end()) return sdFont->second->resolveStyle(baseStyle);
+#endif
 
   const auto font = fontMap_.find(fontId);
   if (font == fontMap_.end()) return baseStyle;

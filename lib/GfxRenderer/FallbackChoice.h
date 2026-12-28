@@ -9,9 +9,10 @@ inline bool useFallbackFont(const EpdFontFamily& primary, const EpdFontFamily& f
   bool preferred = false, incomplete = false;
   const auto* cursor = reinterpret_cast<const uint8_t*>(text);
   while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
-    if (cp < 0x80) continue;  // Every font has ASCII
+    if (cp < 0x80) continue;  // The built-in fonts have ASCII
     if (!primary.hasCodepoint(cp, style)) {
-      // The string would have holes. Not worth it for characters that both lack.
+      // The string would have holes. Not worth it for characters that both lack. An installed font
+      // without ASCII is used too: it may be the only one with the script of the title.
       if (fallback.hasCodepoint(cp, style)) return true;
     } else if (!fallback.hasCodepoint(cp, style)) {
       incomplete = true;
@@ -21,5 +22,9 @@ inline bool useFallbackFont(const EpdFontFamily& primary, const EpdFontFamily& f
       preferred = true;
     }
   }
-  return preferred && !incomplete;
+  if (!preferred || incomplete) return false;
+  for (cursor = reinterpret_cast<const uint8_t*>(text); *cursor; ++cursor) {
+    if (*cursor >= ' ' && *cursor < 0x7F && !fallback.hasCodepoint(*cursor, style)) return false;
+  }
+  return true;
 }

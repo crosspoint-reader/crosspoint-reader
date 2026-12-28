@@ -955,8 +955,8 @@ bool ComplexShaper::takeGroupFailure() {
 }
 
 bool ComplexShaper::shapeGroup(const uint32_t scale26_6, const char* utf8, std::string& out,
-                               GlyphRange (*prepare)(unsigned, ComplexShaper&)) {
-  if (!containsComplexScript(utf8)) return false;
+                               GlyphRange (*prepare)(unsigned, ComplexShaper&), const ScriptFace* faces) {
+  if ((!faces && !prepare) || !containsComplexScript(utf8)) return false;
   std::lock_guard<std::recursive_mutex> lock(shaperMutex());
   out.clear();
   bool shaped = false;
@@ -975,16 +975,20 @@ bool ComplexShaper::shapeGroup(const uint32_t scale26_6, const char* utf8, std::
       continue;
     }
     const unsigned script = indic::indexOf(*run.script);
-    auto*& shaper = gScriptShapers[script];
+    if (faces && !faces[script].shaper) {
+      out.append(text, p - start);
+      continue;
+    }
+    auto* shaper = faces ? faces[script].shaper : gScriptShapers[script];
     if (!shaper) {
       void* memory = budgetedMalloc(sizeof(ComplexShaper));
       if (!memory) {
         groupFailed = true;
         return false;
       }
-      shaper = new (memory) ComplexShaper;
+      shaper = gScriptShapers[script] = new (memory) ComplexShaper;
     }
-    const auto range = prepare(script, *shaper);
+    const auto range = faces ? faces[script].range : prepare(script, *shaper);
     shaper->setScale(scale26_6);
     if (shaper->coverage(*run.script) != Coverage::Covered ||
         !shaper->appendShapedRun(text, p - start, *run.script, out, range)) {

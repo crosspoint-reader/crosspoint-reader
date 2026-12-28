@@ -31,7 +31,7 @@ inline int builtinReaderFontVariant(const int fontId, const float scale) {
 }
 
 // Point sizes selectable for the active reader font, ascending: the vector set
-// or installed .cpfont sizes for a known SD family, otherwise the built-in set.
+// or available sizes for a known SD family, otherwise the built-in set.
 // Never returns empty.
 std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, const char* sdFamilyName);
 

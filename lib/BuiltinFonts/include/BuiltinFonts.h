@@ -63,8 +63,20 @@ void leavePage();
 // Empties the cache now if the characters of `text` do not fit, instead of halfway through a page.
 void reservePage(const EpdFontData* data, const char* text);
 
-// Some Han characters are drawn differently in Chinese and Japanese books.
+// Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
+// stand at the middle of the line in both.
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
+// Use the SD font's default form when a book has no language.
+unsigned hanForm(unsigned defaultForm);
+
+// For a book title in a menu, while no book is open. Measure and draw it in the same scope.
+class LanguageScope {
+ public:
+  explicit LanguageScope(const std::string_view language) { setLanguage(language); }
+  ~LanguageScope() { setLanguage({}); }
+  LanguageScope(const LanguageScope&) = delete;
+  LanguageScope& operator=(const LanguageScope&) = delete;
+};
 
 }  // namespace builtinFonts

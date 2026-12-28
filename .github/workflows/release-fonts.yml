@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Firmware downloads .cpfont files unless it was built with CROSSPOINT_CPFONT=0.
+        # Current readers use .inkfont. Keep the separate .cpfont catalog for released readers.
         format: [cpfont, inkfont]
 
     steps:
@@ -75,6 +75,7 @@ jobs:
         run: |
           python3 scripts/generate-font-manifest.py \
             --input dist \
+            --format ${{ matrix.format }} \
             --base-url "https://github.com/${{ env.FONTS_REPO }}/releases/download/${{ steps.tags.outputs.base }}/" \
             --output dist/fonts.json \
             --descriptions-from lib/EpdFont/scripts/sd-fonts.yaml
@@ -91,7 +92,7 @@ jobs:
             --title "$TITLE" \
             --notes "Pre-built \`.${{ matrix.format }}\` font files for CrossPoint Reader.
 
-          Download individual files or use **Settings > System > Manage Fonts** on the device.
+          Download individual files or use **Settings > Reader > Manage Fonts** on the device.
 
           See [SD Card Fonts documentation](https://github.com/${{ github.repository }}/blob/main/docs/sd-card-fonts.md) for details."
 
@@ -111,4 +112,4 @@ jobs:
 
           This is revision **${{ steps.tags.outputs.revision }}** — see [\`${{ steps.tags.outputs.versioned }}\`](https://github.com/${{ env.FONTS_REPO }}/releases/tag/${{ steps.tags.outputs.versioned }}) for the immutable copy.
 
-          Download individual files or use **Settings > System > Manage fonts** on the device."
+          Download individual files or use **Settings > Reader > Manage Fonts** on the device."

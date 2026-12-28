@@ -277,7 +277,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "FreeInk Sans" (default) - based on Google's Noto Sans
   - Installed SD card families
 
-- **Reader Font Size**: Choose a point size. The built-in font offers every size from 8 to 22 pt. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
+- **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in and `.inkfont` families. Direct TTF/OTF/TTC fonts start at 8 pt and have a device-dependent maximum.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -658,19 +658,17 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 Noto Serif and OpenDyslexic are optional SD card fonts. On upgrade, an existing Noto
 Serif selection uses the `NotoSerif` family if installed; otherwise, the reader switches
 to FreeInk Sans. Select a font in
-**Settings → Reader → Font Family**.
+**Settings → Reader → Text Settings → Font**.
 
-CrossPoint loads additional fonts from the SD card. Custom fonts can add other styles, Indic scripts, and the rarer Chinese and Japanese characters that the built-in font lacks. If your device have external RAM, you can copy `.ttf`, `.otf`, and `.ttc` files directly. Otherwise, use `.cpfont` files made from those fonts.
+One `.inkfont` file adds a font family, including its styles and sizes. The built-in fonts work without it. Older `.cpfont` files are ignored. Download the family again or convert it from the original font.
 
-There are three ways to install fonts:
+1. On Wi-Fi, open **Settings → Reader → Manage Fonts** and choose a family.
+2. To upload a font, start **File Transfer** and choose one `.inkfont` in the browser’s **Fonts** tab. Devices with external RAM also accept one family’s `.ttf` or `.otf` files.
+3. To install by hand, copy the file to `/.fonts/Example/Example.inkfont` or `/fonts/Example/Example.inkfont`. Use the same name for the folder and file. Devices with external RAM can also read TTF, OTF and TTC files directly from either font directory.
 
-1. **Download from device (recommended):** Go to **Settings -> Reader -> Manage Fonts**, browse the available font families, and select one to download over Wi-Fi.
-2. **Upload via web interface:** While in **File Transfer** mode, open the web UI and use the **Fonts** tab to upload `.cpfont` files. If your device has external RAM, the Fonts tab also accepts `.ttf` and `.otf` files. Choose the folder that contains the font family's files; the picker selects folders, not single files. The Fonts tab does not accept `.ttc` files; on devices with external RAM, copy those to the SD card instead (see item 3).
-3. **Manual SD card copy:** Copy `.cpfont` families from the [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts) to `/.fonts/` or `/fonts/`. If your device have external RAM, you can also copy TTF/OTF/TTC files there without conversion.
+Once installed, custom fonts appear in **Settings → Reader → Text Settings → Font** alongside the built-in fonts.
 
-Once installed, custom fonts appear in **Settings → Reader → Font Family** alongside the built-in fonts.
-
-If the reader shows **Damaged font file**, a `.cpfont` file on the SD card is broken (for example, from an interrupted copy). The affected characters are drawn blank. Delete the font family's folder and install it again.
+If the reader shows **Damaged font file**, it could not read some glyphs. Reinstall the affected `.inkfont` file and check the SD card if the problem persists.
 
 See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation details and SD card folder structure.
 
@@ -739,7 +737,7 @@ CrossPoint renders text using the following Unicode character blocks, enabling s
 * **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
 * **Greek and Vietnamese.**
 * **Korean:** All modern syllables.
-* **Chinese and Japanese:** Kana and about 4,500 common characters. Rarer ones show a box or `�` unless you read with an SD card font that has them.
+* **Chinese and Japanese** use a set of 10,292 Han characters. Another 555 entries include kana, Bopomofo, Korean jamo and punctuation. The built-in font uses regional forms for Simplified Chinese, Traditional Chinese and Japanese. For characters the built-in font cannot display, choose an SD card font that includes them.
 * **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
 * **Indic scripts:** Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam, Sinhala, and others, fully shaped (conjuncts, reph, and vowel-sign placement). These need an [SD card font](docs/sd-card-fonts.md) and show `�` without one.
 

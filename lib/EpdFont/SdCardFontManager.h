@@ -19,20 +19,17 @@ class SdCardFontManager {
   SdCardFontManager(const SdCardFontManager&) = delete;
   SdCardFontManager& operator=(const SdCardFontManager&) = delete;
 
-  // Load the family's .cpfont at `pointSize`, or the nearest size it ships if
-  // that exact size is not installed. Only one .cpfont file is loaded; other
-  // sizes remain on disk. This keeps resident interval + kern/ligature tables to
-  // one size's worth of memory. Returns true on success.
+  // Load the reader size. All sizes of one .inkfont share the same file index.
   bool loadFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize);
 
-  // Additively load the .cpfont of `family` at the exact physical `pointSize`
+  // Load an additional size at the exact physical `pointSize`
   // (used for size-matched CJK UI fallback alongside the reader-size font).
   // Does not unload anything. If a font of that size is already loaded its id
   // is reused; otherwise register it under fontId. Returns the font id, or 0
   // if the family has no file at that size or loading failed.
   int loadFamilyExtraSize(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize, int fontId);
 
-  // Additively load the family's .cpfont at exactly `pointSize`, registered under `fontId`
+  // Register the requested point size under `fontId`
   // (a sized variant of the reader font). Returns false when the size is not installed or
   // loading failed.
   bool loadFamilyVariant(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize, int fontId,
@@ -64,7 +61,7 @@ class SdCardFontManager {
   };
   static int computeFontId(uint32_t contentHash, const char* familyName, uint8_t pointSize);
 
-  // Load+register one .cpfont of `family` and append it to loaded_.
+  // Load and register one size of `family` and append it to loaded_.
   // Returns the font id, or 0 on failure (allocation, read, or id collision).
   int loadFile(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file, GfxRenderer& renderer,
                int fontIdOverride = 0, const EpdFontFamily* glyphFallback = nullptr);

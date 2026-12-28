@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate a fonts.json manifest from a directory of .cpfont or .inkfont files.
 
-Scans the input directory (flat or nested by family) for .cpfont files, reads
+Scans the input directory (flat or nested by family) for font files, reads
 their binary headers to extract style metadata, and produces a JSON manifest
 suitable for device-initiated font downloads.
 
@@ -11,9 +11,8 @@ Usage:
         --base-url "https://example.com/fonts/" \
         --output dist/fonts.json
 
-The input directory may be flat (all .cpfont files in one dir) or nested
-(family subdirectories). Family names are derived from filenames using the
-convention <FamilyName>_<size>.cpfont.
+The current catalog uses <FamilyName>.inkfont. Separate legacy releases
+for older firmware use <FamilyName>_<size>.cpfont.
 """
 
 from __future__ import annotations
@@ -151,14 +150,79 @@ def parse_filename(filename: str) -> tuple[str, str] | None:
     return family, size_str
 
 
+def check_companions(filepath: Path, offset: int, end: int) -> None:
+    """Check IKX1 and all spans before listing a collection in the release."""
+    offset = (offset + 7) & ~7
+    with filepath.open("rb") as f:
+        f.seek(offset)
+        directory = f.read(16 + 40 * 32)
+    error = ValueError(f"{filepath.name}: invalid companion directory")
+    if len(directory) < 16 or directory[:4] != b"IKX1":
+        raise error
+    size, count, stored = struct.unpack_from("<3I", directory, 4)
+    if not 1 <= count <= 32 or size != 40 * count or 16 + size > len(directory):
+        raise error
+    checksum = 2166136261
+    for b in directory[16:16 + size]:
+        checksum = (checksum ^ b) * 16777619 & 0xFFFFFFFF
+    if (checksum | 1) != stored:
+        raise error
+    cursor = offset + 16 + size
+    next_region = 0
+    seen = set()
+    for row in struct.iter_unpack("<10I", directory[16:16 + size]):
+        kind = row[9]
+        if kind > 4 or ((kind >= 3 or next_region) and kind != next_region):
+            raise error
+        if kind and kind in seen:
+            raise error
+        seen.add(kind)
+        next_region = kind + 1 if kind in (2, 3) else 0
+        if not row[1] or row[1] > (8 * 1024 * 1024 if kind == 1 else 128 * 1024):
+            raise error
+        if kind == 1 and (not row[4] or row[7]):
+            raise error
+        for i in (0, 3, 6):
+            start, length, digest = row[i:i + 3]
+            if not length:
+                if start or digest:
+                    raise error
+                continue
+            if not digest or start != ((cursor + 7) & ~7) or start + length > end:
+                raise error
+            cursor = start + length
+    if next_region or cursor != end:
+        raise error
+
+
 def read_inkfont_styles(filepath: Path) -> list[str]:
-    """Read style names from the header of an .inkfont (see lib/EpdFont/scripts/inkfont.py)."""
-    with open(filepath, "rb") as f:
-        header = f.read(116)
-    if len(header) < 116 or header[:8] != b"INKFONT" + bytes([INKFONT_VERSION]):
-        print(f"  WARNING: {filepath.name} is not an .inkfont of version {INKFONT_VERSION}, skipping", file=sys.stderr)
-        return []
+    """Read the style directory shared by ordinary and regional families."""
+    with filepath.open("rb") as f:
+        header = f.read(144)
+    if len(header) < 116 or header[:7] != b"INKFONT":
+        raise ValueError(f"{filepath.name}: missing .inkfont header")
+    version = header[7]
+    if version in (4, 0x84):
+        if len(header) != 144:
+            raise ValueError(f"{filepath.name}: short regional header")
+        start, length, index_hash, payload, size, data_hash, flags = struct.unpack_from("<7I", header, 116)
+        end = filepath.stat().st_size
+        if (start < 144 or start % 4 or not 0 < length <= 8 * 1024 * 1024 or not index_hash
+                or payload < start + length or payload % 4 or not 0 < size <= 1 << 24 or not data_hash
+                or payload + size > end or flags & 0xFF > 2 or flags >= 512
+                or (not flags & 256 and payload + size != end)):
+            raise ValueError(f"{filepath.name}: invalid regional directory")
+        if flags & 256:
+            check_companions(filepath, payload + size, end)
+        if version == 4:
+            if any(header[8:116]):
+                raise ValueError(f"{filepath.name}: unexpected ordinary face")
+            return ["regular"]
+    elif version != INKFONT_VERSION:
+        raise ValueError(f"{filepath.name}: unsupported .inkfont version {version}")
     faces = struct.unpack_from("<8I", header, 68)
+    if not faces[1] or not struct.unpack_from("<I", header, 12)[0]:
+        raise ValueError(f"{filepath.name}: missing regular face")
     return [name for style, name in STYLE_NAMES.items() if faces[2 * style + 1]]
 
 
@@ -171,15 +235,15 @@ def compute_crc32(filepath: Path) -> int:
     return crc & 0xFFFFFFFF
 
 
-def scan_cpfont_files(input_dir: Path) -> dict[str, list[Path]]:
-    """Scan input directory for .cpfont files, grouped by family name.
-
-    Handles both flat and nested directory layouts.
-    """
+def scan_font_files(input_dir: Path, font_format: str) -> dict[str, list[Path]]:
+    """Collect just the requested format, even after incremental builds."""
     families: dict[str, list[Path]] = {}
 
-    for path in sorted(input_dir.rglob("*.cpfont")):
+    for path in sorted(input_dir.rglob(f"*.{font_format}")):
         if not path.is_file():
+            continue
+        if font_format == "inkfont":
+            families[path.stem] = [path]
             continue
         parsed = parse_filename(path.name)
         if parsed is None:
@@ -187,11 +251,6 @@ def scan_cpfont_files(input_dir: Path) -> dict[str, list[Path]]:
             continue
         family_name = parsed[0]
         families.setdefault(family_name, []).append(path)
-
-    # One file per family, which replaces its .cpfont files.
-    for path in sorted(input_dir.rglob("*.inkfont")):
-        if path.is_file():
-            families[path.stem] = [path]
 
     return families
 
@@ -263,12 +322,14 @@ def build_manifest(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate fonts.json manifest from .cpfont files"
+        description="Generate fonts.json from .inkfont or legacy .cpfont families"
     )
+    parser.add_argument("--format", choices=("inkfont", "cpfont"), default="inkfont",
+                        help="File type for this catalog (default: inkfont)")
     parser.add_argument(
         "--input",
         required=True,
-        help="Directory containing .cpfont files (flat or nested by family)",
+        help="Directory containing font files (flat or nested by family)",
     )
     parser.add_argument(
         "--base-url",
@@ -310,8 +371,8 @@ def main():
         else:
             print(f"WARNING: {desc_path} not found, using family names as descriptions", file=sys.stderr)
 
-    print(f"Scanning {input_dir} for .cpfont files...")
-    families = scan_cpfont_files(input_dir)
+    print(f"Scanning {input_dir} for font files...")
+    families = scan_font_files(input_dir, args.format)
 
     if not families:
         print("ERROR: no font files found", file=sys.stderr)

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
@@ -352,6 +353,36 @@ TEST_F(LibraryBuilderTest, XtcTitleAndAuthorComeFromTheFile) {
   EXPECT_TRUE(sawXtch);
 }
 
+TEST_F(LibraryBuilderTest, KeepsTheLanguageOfABook) {
+  fake::add("/Books/ja.epub");
+  bookMetadata["/Books/ja.epub"] = {"Title", "Author", true, "ja"};
+  const auto language = [] {
+    LibraryIndexFile index;
+    EXPECT_TRUE(index.open(INDEX));
+    std::string found = "none";
+    for (uint16_t ordinal = 0; ordinal < index.header().bookCount; ordinal++) {
+      ClixRecord record{};
+      std::string path, tag;
+      EXPECT_TRUE(index.readRecord(ordinal, record) && index.readPath(record, path));
+      EXPECT_TRUE(index.readLanguage(record, tag));
+      if (path == "/Books/ja.epub")
+        found = tag;
+      else
+        EXPECT_EQ(tag, "");
+    }
+    return found;
+  };
+  initial();
+  EXPECT_EQ(language(), "ja");
+
+  // Also when the book is not read again.
+  fake::parses = 0;
+  fake::add("/Books/new.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 1u);
+  EXPECT_EQ(language(), "ja");
+}
+
 TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex) {
   initial();
   const auto old = fake::files[INDEX]->bytes;
@@ -364,6 +395,15 @@ TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex)
   EXPECT_EQ(stats.metadataReused, 2);
   EXPECT_FALSE(stats.indexReplaced);
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
+}
+
+TEST_F(LibraryBuilderTest, ReplacesAnOutdatedEmptyIndex) {
+  fake::reset();
+  initial();
+  fake::files[INDEX]->bytes[offsetof(ClixHeader, foldVersion)]--;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  LibraryIndexFile index;
+  EXPECT_TRUE(index.open(INDEX));
 }
 
 TEST_F(LibraryBuilderTest, FolderHeavyUnchangedReconciliationIoScalesLinearly) {

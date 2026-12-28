@@ -14,8 +14,8 @@
 #include "FontScratch.h"
 #include "FreeInkNoto.h"
 #include "ScriptLayout.h"
-#include "Tables.h"
 #include "noto/Sunuwar.h"
+#include "noto/Text.h"
 
 DrawnLetters drawnLetters;
 
@@ -50,15 +50,41 @@ constexpr Size SIZES[SIZE_COUNT] = {{17, 23, 19, -5},  {19, 26, 21, -6},  {21, 2
 struct UiSize {
   Size size;
   noto::Style style;
-  const int8_t* palette;
   const noto::ready::Set* ready;
 };
-constexpr UiSize UI_SIZES[UI_FACE_COUNT] = {
-    {{17, 20, 16, -5}, noto::Style::Regular, uiPalette8Regular, &noto::ready::set20},
-    {{21, 25, 20, -6}, noto::Style::Regular, uiPalette10Regular, &noto::ready::set17},
-    {{21, 25, 20, -6}, noto::Style::Bold, uiPalette10Bold, &noto::ready::set16},
-    {{25, 30, 24, -7}, noto::Style::Regular, uiPalette12Regular, &noto::ready::set19},
-    {{25, 30, 24, -7}, noto::Style::Bold, uiPalette12Bold, &noto::ready::set18}};
+constexpr UiSize UI_SIZES[UI_FACE_COUNT] = {{{17, 20, 16, -5}, noto::Style::Regular, &noto::ready::set20},
+                                            {{21, 25, 20, -6}, noto::Style::Regular, &noto::ready::set17},
+                                            {{21, 25, 20, -6}, noto::Style::Bold, &noto::ready::set16},
+                                            {{25, 30, 24, -7}, noto::Style::Regular, &noto::ready::set19},
+                                            {{25, 30, 24, -7}, noto::Style::Bold, &noto::ready::set18}};
+
+// The tables of FreeInkNoto in the structures of EpdFont. Kerning is in sixteenths of a pixel.
+constexpr auto INTERVALS = [] {
+  std::array<EpdUnicodeInterval, std::size(noto::characters)> out{};
+  for (size_t i = 0; i < out.size(); ++i) {
+    out[i] = {noto::characters[i].first, noto::characters[i].last, noto::characters[i].index};
+  }
+  return out;
+}();
+constexpr auto LIGATURES = [] {
+  std::array<EpdLigaturePair, std::size(noto::ligatures)> out{};
+  for (size_t i = 0; i < out.size(); ++i) {
+    const auto& pair = noto::ligatures[i];
+    out[i] = {uint32_t(pair.left) << 16 | pair.right, pair.ligature};
+  }
+  return out;
+}();
+using KerningScale = std::array<int8_t, noto::kerning::unitCount>;
+constexpr auto KERNING = [] {
+  std::array<KerningScale, SIZE_COUNT> out{};
+  for (unsigned i = 0; i < SIZE_COUNT; ++i) out[i] = noto::kerning::scale((MIN_POINT_SIZE + i) * 150, 72);
+  return out;
+}();
+constexpr auto UI_KERNING = [] {
+  std::array<KerningScale, UI_FACE_COUNT> out{};
+  for (unsigned i = 0; i < UI_FACE_COUNT; ++i) out[i] = noto::kerning::scale(UI_SIZES[i].size.pixels);
+  return out;
+}();
 
 constexpr unsigned faceIndex(const bool serif, const unsigned size, const unsigned style) {
   return (serif * SIZE_COUNT + size) * STYLE_COUNT + style;
@@ -108,7 +134,30 @@ constexpr std::array<Face, sizeof...(I)> makeFaces(std::index_sequence<I...>) {
 }
 constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 
-void metrics(void* context, const unsigned index, EpdGlyph& out) {
+#if FREEINK_NOTO_CJK
+bool cjkPunctuation = false;
+constexpr unsigned DASHES = 898, DOTS = 915;  // Latin glyphs of U+2014, U+2015 and of U+2025, U+2026
+
+constexpr unsigned symbolGlyph(const uint32_t codepoint) {
+  for (const auto& range : noto::symbols::ranges) {
+    if (codepoint >= range.first && codepoint <= range.last) {
+      return noto::symbols::first + range.index + codepoint - range.first;
+    }
+  }
+  return 0;
+}
+constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025);
+static_assert(CJK_DASHES && CJK_DOTS && symbolGlyph(0x20B9F) == noto::symbols::first + noto::symbols::bank.glyphs - 1,
+              "FreeInkNoto has other symbols");
+#endif
+
+void metrics(void* context, unsigned index, EpdGlyph& out) {
+#if FREEINK_NOTO_CJK
+  if (cjkPunctuation) {
+    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
+    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
+  }
+#endif
   noto::metrics(static_cast<const Face*>(context)->font, index, out);
 }
 
@@ -243,10 +292,9 @@ struct Cache {
     return pixels + used - size;
   }
 };
-static_assert(FREEINK_NOTO_IPA, "Tables.h has the phonetic letters");
+static_assert(FREEINK_NOTO_IPA, "The cache has a range of keys for the phonetic letters");
 static_assert(noto::maxPixels < 64);  // Two flags above the size in the cache variant of a phonetic letter
-static_assert(noto::glyphNumbering == 1,
-              "FreeInkNoto renumbered its glyphs. Update Tables.h, MarkLayout.h and ScriptLayout.cpp");
+static_assert(noto::glyphNumbering == 1, "FreeInkNoto renumbered its glyphs. Update MarkLayout.h and ScriptLayout.cpp");
 
 bool onPage = false;  // A page of a book: its letters are kept with those of other fonts
 FontScratch* scratch = nullptr;
@@ -254,6 +302,7 @@ std::unique_ptr<Cache> cache;
 bool cacheWanted = false;
 size_t cacheReserve = READER_RESERVE;
 noto::HanRegion hanRegion = noto::HanRegion::Simplified;
+bool hasLanguage = false;
 
 bool memoryLeft(const size_t bytes, const size_t reserve) {
   const auto heap = HalMemory::getInternalHeap();
@@ -282,19 +331,14 @@ const uint8_t* missingGlyph(const EpdGlyph& glyph, uint8_t* pixels) {
 
 // Keeps a letter for the rest of the page and the pages after it. False when there is no room: the
 // small cache then takes the rest of the page.
-bool keepLetter(const uint32_t key, const EpdGlyph& glyph, const uint8_t* pixels) {
-  if (!drawnLetters.hasRoom(glyph.dataLength)) {
+bool keepLetter(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
+  if (!drawnLetters.hasRoom(bytes)) {
     if (drawnLetters.addedOnThisPage()) return false;
     drawnLetters.clear();
-    if (!drawnLetters.hasRoom(glyph.dataLength)) return false;
+    if (!drawnLetters.hasRoom(bytes)) return false;
   }
   drawnLetters.addingNow();
-  freeink::inktype::Metrics box{};
-  box.width = glyph.width;
-  box.height = glyph.height;
-  box.left = glyph.left;
-  box.top = glyph.top;
-  return drawnLetters.add(key, box, pixels, glyph.dataLength, false);
+  return drawnLetters.add(key, pixels, bytes);
 }
 
 const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
@@ -340,13 +384,13 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
 
   const uint32_t key = Cache::keyOf(face, index);
   if (onPage) {
-    if (const auto* known = drawnLetters.find(key)) return drawnLetters.pixels(*known, pixels);
+    if (const auto* known = drawnLetters.find(key)) return known;
   }
   const auto* image = face.font.isReady(index) ? noto::ready::draw(*face.font.ready, index, size, pixels)
                                                : noto::ready::drawFrequent(face.font.ready, index, size, pixels);
   if (onPage && bands) {
     if (!image) image = paint(pixels, CANVAS_BYTES);
-    if (image) onPage = keepLetter(key, *glyph, image);
+    if (image) onPage = keepLetter(key, image, size);
   }
   if (image) return image;
   if (cacheWanted) makeCache();
@@ -382,6 +426,7 @@ const uint8_t* drawCached(const uint32_t key, const EpdGlyph& glyph, const void*
 
 namespace {
 bool isDrawn(const unsigned index) {
+  if (index >= noto::symbols::first) return FREEINK_NOTO_CJK;
   return index < noto::han::first || index >= noto::hangul::first || noto::han::find(index, hanRegion);
 }
 
@@ -399,28 +444,28 @@ constexpr EpdFontData makeData(const unsigned index) {
   const auto& uiSize = UI_SIZES[ui ? (index - UI_FIRST) % UI_FACE_COUNT : 0];
   const auto& size = ui ? uiSize.size : SIZES[row];
   const unsigned style = ui ? unsigned(uiSize.style) : index % STYLE_COUNT;
-  const auto& kern = KERNING[style];
+  const auto& kern = noto::kerning::faces[style];
   EpdFontData data{};
-  data.intervals = INTERVALS;
-  data.intervalCount = std::size(INTERVALS);
+  data.intervals = INTERVALS.data();
+  data.intervalCount = INTERVALS.size();
   data.advanceY = size.advanceY;
   data.ascender = size.ascender;
   data.descender = size.descender;
   data.is2Bit = true;
-  data.kernLeftCodepoints = kern.leftCodepoints;
+  data.kernLeftCodepoints = kern.left;
   data.kernLeftClassIds = kern.leftClasses;
-  data.kernRightCodepoints = kern.rightCodepoints;
+  data.kernRightCodepoints = kern.right;
   data.kernRightClassIds = kern.rightClasses;
-  data.kernMatrix = ui ? uiSize.palette : PALETTES[row][style];
-  data.kernRowOffsets = kern.rowOffsets;
+  data.kernMatrix = (ui ? UI_KERNING[(index - UI_FIRST) % UI_FACE_COUNT] : KERNING[row]).data();
+  data.kernRowOffsets = kern.rows;
   data.kernSparseCols = kern.columns;
   data.kernSparseValues = kern.values;
   data.kernLeftEntryCount = kern.leftCount;
   data.kernRightEntryCount = kern.rightCount;
   data.kernLeftClassCount = kern.leftClassCount;
   data.kernRightClassCount = kern.rightClassCount;
-  data.ligaturePairs = LIGATURES;
-  data.ligaturePairCount = std::size(LIGATURES);
+  data.ligaturePairs = LIGATURES.data();
+  data.ligaturePairCount = LIGATURES.size();
   data.glyphMissCtx = const_cast<Face*>(&FACES[index]);
   data.vectorBitmapHandler = bitmap;
   data.kernHandler = sunuwarKerning;
@@ -444,11 +489,12 @@ constexpr auto FONTS = makeFonts(std::make_index_sequence<FACE_COUNT>());
 
 // Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
 // black and white menu fonts, which such a board does not use.
-constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular, palette12Regular, nullptr},
-                                                   {{31, 38, 30, -9}, noto::Style::Regular, palette15Regular, nullptr},
-                                                   {{31, 38, 30, -9}, noto::Style::Bold, palette15Bold, nullptr},
-                                                   {{38, 45, 36, -10}, noto::Style::Regular, palette18Regular, nullptr},
-                                                   {{38, 45, 36, -10}, noto::Style::Bold, palette18Bold, nullptr}};
+constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular, nullptr},
+                                                   {{31, 38, 30, -9}, noto::Style::Regular, nullptr},
+                                                   {{31, 38, 30, -9}, noto::Style::Bold, nullptr},
+                                                   {{38, 45, 36, -10}, noto::Style::Regular, nullptr},
+                                                   {{38, 45, 36, -10}, noto::Style::Bold, nullptr}};
+constexpr uint8_t SCALED_UI_POINTS[UI_FACE_COUNT] = {12, 15, 15, 18, 18};  // Reader sizes with the same kerning
 
 constexpr Face makeScaledUiFace(const unsigned index) {
   Face face = FACES[UI_FIRST + index];
@@ -470,7 +516,7 @@ constexpr EpdFontData makeScaledUiData(const unsigned index) {
   data.advanceY = ui.size.advanceY;
   data.ascender = ui.size.ascender;
   data.descender = ui.size.descender;
-  data.kernMatrix = ui.palette;
+  data.kernMatrix = KERNING[SCALED_UI_POINTS[index % UI_FACE_COUNT] - MIN_POINT_SIZE].data();
   data.glyphMissCtx = const_cast<Face*>(&SCALED_UI_FACES[index]);
   return data;
 }
@@ -576,6 +622,17 @@ void reservePage(const EpdFontData* data, const char* text) {
   }
 }
 
-void setLanguage(const std::string_view language) { hanRegion = noto::han::region(language); }
+unsigned hanForm(const unsigned defaultForm) { return hasLanguage ? unsigned(hanRegion) : defaultForm; }
+
+void setLanguage(const std::string_view language) {
+  hasLanguage = !language.empty();
+  hanRegion = noto::han::region(language);
+#if FREEINK_NOTO_CJK
+  const auto end = language.find_first_of("-_");
+  const auto primary = language.substr(0, end);
+  cjkPunctuation = false;
+  for (const std::string_view tag : {"ja", "zh", "cmn", "yue"}) cjkPunctuation |= noto::han::same(primary, tag);
+#endif
+}
 
 }  // namespace builtinFonts

@@ -139,19 +139,9 @@ See [Development quick start](#development-quick-start) below.
 
 ## Custom SD-card fonts
 
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
+Install one `.inkfont` file per family from **Settings > Reader > Manage Fonts**. It contains the styles and outlines for every reader size from 8 to 22 pt. To install one manually, copy it to `/fonts/YourFont/YourFont.inkfont` and select it in **Settings > Reader > Text Settings > Font**.
 
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
-
-To make `.cpfont` files:
-
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
-
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
+Readers with external RAM also support `.ttf`, `.otf` and `.ttc` files. If you used `.cpfont` files, download the family again or convert the original outlines. See the [SD card font guide](./docs/sd-card-fonts.md) for coverage, sizes and conversion instructions.
 
 ---
 

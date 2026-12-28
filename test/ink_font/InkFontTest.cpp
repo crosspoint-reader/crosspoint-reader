@@ -3,7 +3,9 @@
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <InkFont.h>
+#include <InkFontFile.h>
 #include <gtest/gtest.h>
+#include <noto/InkFamily.h>
 
 #include <fstream>
 #include <iterator>
@@ -24,10 +26,17 @@ class InkFontTest : public ::testing::Test {
     builtinFonts::setScratch(&scratch);
   }
   void TearDown() override {
+    builtinFonts::setLanguage({});
+    InkFont::releaseCaches();
     builtinFonts::endPage();
     builtinFonts::setScratch(nullptr);
     HalMemory::internalHeap = {};
     HalMemory::psramHeap = {};
+  }
+  static void select(const char* name) {
+    std::ifstream file(std::string(INK_CARD_FIXTURES) + name + ".inkfont", std::ios::binary);
+    ASSERT_TRUE(file);
+    testCard::files[PATH].assign(std::istreambuf_iterator<char>(file), {});
   }
   static std::vector<uint8_t> draw(const EpdFont& font, const uint32_t codepoint) {
     EpdGlyph decoded{};
@@ -37,7 +46,153 @@ class InkFontTest : public ::testing::Test {
     return pixels ? std::vector<uint8_t>(pixels, pixels + glyph->dataLength) : std::vector<uint8_t>{};
   }
   static void prewarm(const EpdFont& font) { font.data->prewarmHandler(font.data->glyphMissCtx, LETTERS); }
+  static bool supported() {
+    HalFile file;
+    return Storage.openFileForRead("TEST", PATH, file) && InkFont::supports(file);
+  }
 };
+
+TEST_F(InkFontTest, InstallerChecksOrdinaryRecordEndsAndCompanionDirectoryBeforeReplacement) {
+  namespace card = freeink::noto::card;
+  for (auto name : {"latin", "han", "shared", "collection"}) {
+    if (std::string(name) != "latin") select(name);
+    auto& file = testCard::files[PATH];
+    const auto good = file;
+    ASSERT_TRUE(supported()) << name;
+    for (size_t removed : {1u, 8u, 16u}) {
+      file.resize(good.size() - removed);
+      EXPECT_FALSE(supported()) << name << " minus " << removed;
+    }
+    file = good;
+    if (std::string(name) == "collection") {
+      const unsigned at = (card::readU32(file.data() + 128) + card::readU32(file.data() + 132) + 7) & ~7u;
+      for (unsigned extra : {0u, 8u, 16u, 32u}) {
+        file.resize(at + extra);
+        EXPECT_FALSE(supported()) << extra;
+        file = good;
+      }
+      for (unsigned pos : {0u, 4u, 8u, 12u, 16u}) {
+        file[at + pos] ^= 0x08;
+        EXPECT_FALSE(supported()) << pos;
+        file = good;
+      }
+      file.push_back(0);
+      EXPECT_FALSE(supported());
+    }
+  }
+}
+
+TEST_F(InkFontTest, LongLigaturesNeedNoHeapAndShortOnesRespectTheReserve) {
+  using namespace freeink::inktype;
+  std::vector<uint16_t> words;
+  for (unsigned i = 0; i < 4096; ++i) words.insert(words.end(), {0, 4, 1, 1, 1, 2});
+  const Range ranges[] = {{'a', 'c', 0}};
+  Ligatures table{words.data(), static_cast<uint16_t>(words.size())};
+  Face face{};
+  face.ranges = ranges;
+  face.rangeCount = 1;
+  face.ligatures = &table;
+  HalMemory::internalHeap.freeBytes = builtinFonts::READER_RESERVE;
+  inkFile::Ligatures skipped;
+  ASSERT_TRUE(skipped.open(face));
+  EXPECT_EQ(skipped.count, 0u);
+  EXPECT_FALSE(skipped.pairs);
+  words.clear();
+  for (unsigned i = 0; i < 4096; ++i) words.insert(words.end(), {0, 3, 1, 1, 2});
+  table = {words.data(), static_cast<uint16_t>(words.size())};
+  inkFile::Ligatures missingPrefix;
+  ASSERT_TRUE(missingPrefix.open(face));
+  EXPECT_FALSE(missingPrefix.pairs);
+  // A pair with the same starter but a different second letter cannot form these triples.
+  words.insert(words.end(), {0, 2, 0, 2});
+  table = {words.data(), static_cast<uint16_t>(words.size())};
+  HalMemory::internalHeap.freeBytes += sizeof(EpdLigaturePair);
+  inkFile::Ligatures onePair;
+  ASSERT_TRUE(onePair.open(face));
+  EXPECT_EQ(onePair.count, 1u);
+  HalMemory::internalHeap.freeBytes = builtinFonts::READER_RESERVE;
+  const uint16_t shortRecord[] = {0, 2, 1, 2};
+  table = {shortRecord, 4};
+  inkFile::Ligatures kept;
+  EXPECT_FALSE(kept.open(face));
+  HalMemory::internalHeap.freeBytes += sizeof(EpdLigaturePair);
+  ASSERT_TRUE(kept.open(face));
+  EXPECT_EQ(kept.count, 1u);
+  const uint16_t joined[] = {0, 3, 1, 0, 2, 0, 2, 1, 2};
+  table = {joined, 9};
+  HalMemory::internalHeap.freeBytes += sizeof(EpdLigaturePair);
+  inkFile::Ligatures both;
+  ASSERT_TRUE(both.open(face));
+  ASSERT_EQ(both.count, 2u);
+  EXPECT_EQ(both.pairs[0].pair, ('a' << 16) | 'b');
+  EXPECT_EQ(both.pairs[1].pair, ('c' << 16) | 'a');
+}
+
+TEST_F(InkFontTest, UncachedRegionalMetricsNeverReadTheCard) {
+  select("han");
+  InkFont ink;
+  ASSERT_TRUE(ink.load(PATH, 14));
+  const auto& font = *ink.font(0);
+  HalMemory::internalHeap.freeBytes = 10000;
+  InkFont::releaseCaches();
+  InkFont::takeDamageNotice();
+  testCard::reads = testCard::opened = 0;
+  testCard::readsLeft = 0;
+  for (int pass = 0; pass < 24; ++pass) {
+    EpdGlyph out{};
+    const auto* metrics = font.getGlyphMetrics(U'骨', out);
+    ASSERT_NE(metrics, nullptr);
+    EXPECT_NE(metrics->dataLength, 0u);
+    EXPECT_EQ(font.getAdvance(U'骨'), metrics->advanceX);
+  }
+  EXPECT_EQ(testCard::reads, 0);
+  EXPECT_EQ(testCard::opened, 0);
+  EXPECT_FALSE(InkFont::takeDamageNotice());
+  EXPECT_TRUE(draw(font, U'骨').empty());
+  EXPECT_TRUE(InkFont::takeDamageNotice());
+  EXPECT_FALSE(InkFont::takeDamageNotice());
+  testCard::readsLeft = -1;
+  EXPECT_FALSE(draw(font, U'骨').empty());
+}
+
+TEST_F(InkFontTest, DroppingAQueuedFontDoesNotLeaveDanglingPrewarmWork) {
+  for (bool release : {false, true}) {
+    builtinFonts::setScratch(nullptr);
+    auto ink = std::make_unique<InkFont>();
+    ASSERT_TRUE(ink->load(PATH, 14));
+    prewarm(*ink->font(0));
+    if (release)
+      InkFont::releaseCaches();
+    else
+      ink.reset();
+    testCard::reads = 0;
+    builtinFonts::setScratch(&scratch);
+    InkFont::drawPending();
+    EXPECT_EQ(testCard::reads, 0);
+  }
+}
+
+TEST_F(InkFontTest, FileSlotReuseDoesNotAliasAnOpenFontOrItsPreviousResident) {
+  constexpr char other[] = "/.fonts/Second/Second.inkfont";
+  testCard::files[other] = testCard::files[PATH];
+  InkFont pinned;
+  ASSERT_TRUE(pinned.load(other, 14));
+  const auto regular = draw(*pinned.font(0), 'A');
+  const auto bold = draw(*pinned.font(1), 'A');
+  ASSERT_FALSE(regular.empty());
+  ASSERT_NE(regular, bold);
+  select("shared");  // Its second style is an exact copy of regular.
+  const auto shared = testCard::files[PATH];
+  for (unsigned i = 0; i < 36; ++i) {
+    // The same cache slot and style number will mean a different drawing after each wrap.
+    const bool duplicate = i / 16 % 2;
+    testCard::files[PATH] = duplicate ? shared : testCard::files[other];
+    InkFont next;
+    ASSERT_TRUE(next.load(PATH, 14));
+    EXPECT_EQ(duplicate ? regular : bold, draw(*next.font(1), 'A'));
+    EXPECT_EQ(bold, draw(*pinned.font(1), 'A'));
+  }
+}
 
 TEST_F(InkFontTest, DrawsEverySizeFromOneFile) {
   int height = 0;
@@ -132,6 +287,148 @@ TEST_F(InkFontTest, RecoversWhenTheCardFails) {
   EXPECT_FALSE(InkFont::takeDamageNotice());
   testCard::readsLeft = -1;
   EXPECT_EQ(draw(*again.font(0), 'g'), expected);
+}
+
+TEST_F(InkFontTest, StandaloneHanMeasuresFromIndexAndSelectsRegionalForms) {
+  select("han");
+  for (unsigned size = 8; size <= 22; ++size) {
+    InkFont ink;
+    ASSERT_TRUE(ink.load(PATH, size));
+    ASSERT_FALSE(ink.font(1));
+    const auto& font = *ink.font(0);
+    testCard::reads = testCard::opened = 0;
+    EXPECT_TRUE(font.hasCodepoint(U'骨'));
+    EXPECT_TRUE(font.hasCodepoint(U'あ'));
+    EXPECT_FALSE(font.hasCodepoint('a'));
+    EXPECT_FALSE(font.hasCodepoint(0x9FFF));
+    EXPECT_EQ(font.getAdvance(U'骨'), int((size * 150 + 36) / 72 * 16));
+    EXPECT_TRUE(font.hasCodepoint(0x3000));
+    EXPECT_TRUE(font.hasCodepoint(0x3164));
+    EXPECT_EQ(font.getAdvance(0x3000), font.getAdvance(U'骨'));
+    EXPECT_EQ(font.getAdvance(0x3164), font.getAdvance(0x3131));
+    EXPECT_TRUE(draw(font, 0x3000).empty());
+    EXPECT_TRUE(draw(font, 0x3164).empty());
+    EXPECT_LT(font.getAdvance('a'), 0);
+    EXPECT_EQ(testCard::opened, 0);
+    EXPECT_EQ(testCard::reads, 0);
+
+    builtinFonts::setLanguage("zh-Hans");
+    const auto sc = draw(font, U'骨');
+    ASSERT_FALSE(sc.empty());
+    builtinFonts::setLanguage("zh-Hant");
+    const auto tc = draw(font, U'骨');
+    ASSERT_FALSE(tc.empty());
+    builtinFonts::setLanguage("ja-JP");
+    const auto jp = draw(font, U'骨');
+    ASSERT_FALSE(jp.empty());
+    EXPECT_NE(sc, tc);
+    EXPECT_NE(sc, jp);
+    EXPECT_NE(tc, jp);
+    builtinFonts::setLanguage({});
+    EXPECT_EQ(draw(font, U'骨'), sc);
+  }
+}
+
+TEST_F(InkFontTest, CompanionAndSharedStylesUseCachedGlyphs) {
+  select("collection");
+  InkFont ink;
+  ASSERT_TRUE(ink.load(PATH, 14));
+  ASSERT_TRUE(ink.font(1));
+  ASSERT_FALSE(ink.font(2));
+  auto expected = draw(*ink.font(0), 'A');
+  ASSERT_FALSE(expected.empty());
+  for (unsigned style : {0, 1}) {
+    const auto& font = *ink.font(style);
+    ASSERT_TRUE(font.hasCodepoint(0xE041));
+    EXPECT_EQ(font.getAdvance(0xE041), font.getAdvance('A'));
+    InkFont::releaseCaches();
+    builtinFonts::enterPage();
+    font.data->prewarmHandler(font.data->glyphMissCtx, "A骨あ\uE041");
+    testCard::opened = testCard::reads = 0;
+    EXPECT_EQ(draw(font, 'A'), expected);
+    EXPECT_EQ(draw(font, 0xE041), expected);
+    EXPECT_FALSE(draw(font, U'骨').empty());
+    EXPECT_FALSE(draw(font, U'あ').empty());
+    EXPECT_EQ(testCard::reads, 0);
+    EXPECT_EQ(testCard::opened, 0);
+    builtinFonts::leavePage();
+  }
+}
+
+TEST_F(InkFontTest, NewEditionAtSamePathDoesNotReuseStaleIndexes) {
+  select("shared");
+  InkFont first, second, third;
+  ASSERT_TRUE(first.load(PATH, 12));
+  ASSERT_FALSE(first.font(0)->hasCodepoint(0xE041));
+  select("collection");
+  ASSERT_TRUE(second.load(PATH, 12));
+  EXPECT_NE(first.contentHash(), second.contentHash());
+  EXPECT_TRUE(second.font(0)->hasCodepoint(0xE041));
+  testCard::files[PATH][140] = 2;
+  ASSERT_TRUE(third.load(PATH, 12));
+  EXPECT_NE(second.contentHash(), third.contentHash());
+  const auto jp = draw(*third.font(0), U'骨');
+  EXPECT_NE(jp, draw(*second.font(0), U'骨'));
+  builtinFonts::setLanguage("ja");
+  EXPECT_EQ(jp, draw(*second.font(0), U'骨'));
+}
+
+TEST_F(InkFontTest, RejectsMalformedCollectionsAndTruncatedIndexes) {
+  namespace card = freeink::noto::card;
+  select("collection");
+  auto& file = testCard::files[PATH];
+  const auto good = file;
+  const unsigned directory = (card::readU32(good.data() + 128) + card::readU32(good.data() + 132) + 7) & ~7u;
+  for (unsigned pos : {7u, 16u, 100u, 124u, 140u, directory, directory + 12, directory + 16}) {
+    file = good;
+    file[pos] ^= 0x80;
+    InkFont bad;
+    EXPECT_FALSE(bad.load(PATH, 14)) << pos;
+  }
+  for (unsigned length : {0u, 116u, 143u, directory + 8, directory + 16, unsigned(good.size() - 1)}) {
+    file = good;
+    file.resize(length);
+    InkFont bad;
+    EXPECT_FALSE(bad.load(PATH, 14)) << length;
+  }
+  file = good;
+  InkFont valid;
+  EXPECT_TRUE(valid.load(PATH, 14));
+}
+
+TEST_F(InkFontTest, RejectsInvalidOrChainedReferencesAndRetriesAfterCardRecovery) {
+  namespace card = freeink::noto::card;
+  select("shared");
+  auto& file = testCard::files[PATH];
+  const auto good = file;
+  const auto base = good.data();
+  freeink::inktype::CardFace face;
+  ASSERT_TRUE(face.open(base + card::readU32(base + 8) + card::readU32(base + 76), card::readU32(base + 80)));
+  uint32_t at;
+  unsigned n;
+  ASSERT_TRUE(face.place(freeink::inktype::lookup(face.face, 'A'), at, n));
+  at += card::readU32(base + 104);
+  const auto link = at;
+  ASSERT_TRUE(card::resolveReference(base + at, at, n));
+  InkFont ink;
+  ASSERT_TRUE(ink.load(PATH, 14));
+  const auto expected = draw(*ink.font(0), 'A');
+  ASSERT_FALSE(expected.empty());
+  InkFont::takeDamageNotice();
+  for (bool chain : {false, true}) {
+    InkFont::releaseCaches();
+    file = good;
+    if (chain) {
+      std::memcpy(file.data() + at, "REF1", 4);
+    } else {
+      std::memset(file.data() + link + 4, 0, 4);
+    }
+    EXPECT_TRUE(draw(*ink.font(1), 'A').empty());
+    EXPECT_EQ(InkFont::takeDamageNotice(), !chain);
+  }
+  file = good;
+  InkFont::releaseCaches();
+  EXPECT_EQ(draw(*ink.font(1), 'A'), expected);
 }
 
 TEST_F(InkFontTest, RejectsOtherFilesAndSurvivesDamage) {

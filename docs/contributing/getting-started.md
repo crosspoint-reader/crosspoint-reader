@@ -88,7 +88,7 @@ python -m pip install --upgrade 'https://github.com/pioarduino/platformio-core/a
 pio --version
 ```
 
-On Windows, create the environment with `py -3.13 -m venv .venv` and activate
+On Windows, create the environment with `py -3 -m venv .venv` and activate
 `.venv/Scripts/activate` in Git Bash, or `.venv\Scripts\Activate.ps1` in PowerShell.
 Use this core in the IDE too; installing the IDE alone does not verify its core
 version. CI also lists the Python dependencies needed for a fresh platform setup.

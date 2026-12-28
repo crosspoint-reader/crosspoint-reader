@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "SdCardFontMap.h"
 #include "VectorFontSupport.h"
 
 struct SdCardFontFileInfo {
@@ -15,8 +17,8 @@ struct SdCardFontFileInfo {
   // for the canonical name, so downloaded families keep no per-file heap strings
   // and the entry is two pointers wide (8 bytes on the ESP32-C3).
   std::unique_ptr<char[]> name;
-  uint8_t pointSize;      // parsed from filename: 14 (0 for size-free vector fonts)
-  uint8_t style;          // .cpfont: always 0 (all 4 styles bundled in one file).
+  uint8_t pointSize = 0;  // Zero for direct TTF/OTF files.
+  uint8_t style = 0;      // Converted families keep all styles in the same file.
                           // Vector family: resolved role (0=regular, 1=bold,
                           // 2=italic, 3=bold-italic). A loose file is always role 0.
   uint16_t weight = 400;  // Vector metadata weight (unused for .cpfont).
@@ -36,15 +38,16 @@ struct SdCardFontFamilyInfo {
   // true for TrueType/OpenType files (.ttf/.otf/.ttc) rendered at any size via
   // the FreeInkFont engine (see TtfEpdFont / SdCardFontSystem): `files` holds
   // one entry per style role, each with its filename in `name` and pointSize 0
-  // (size-free). false = a directory of pre-rasterized .cpfont files.
+  // (size-free).
   bool vector = false;
-  bool outline = false;  // one <name>.inkfont that draws every size (InkFont); `files` lists the sizes
+  bool outline = false;  // One <name>.inkfont supplies all sizes. Its path needs no per-file storage.
   bool loose = false;    // vector file directly under `root`, no family directory
 
-  // Writes the file's SD path, e.g. "/.fonts/NotoSansCJK/NotoSansCJK_14.cpfont".
+  // Writes the file's SD path, e.g. "/.fonts/Libron/Libron.inkfont".
   // Returns false when `outSize` is too small; `out` is then truncated.
   bool filePath(const SdCardFontFileInfo& file, char* out, size_t outSize) const;
 
+  std::span<const SdCardFontFileInfo> variants() const;
   const SdCardFontFileInfo* findFile(uint8_t size, uint8_t style = 0) const;
   // Installed file closest to `pointSize` (ties → smaller). nullptr when the
   // family ships nothing in `style`.
@@ -105,10 +108,12 @@ class SdCardFontRegistry {
  private:
   std::vector<SdCardFontFamilyInfo> families_;  // sorted alphabetically
 
+#if CROSSPOINT_CPFONT
   static bool parseFilename(const char* filename, uint8_t& size, uint8_t& style);
   // True when `filename` is exactly "<family>_<size>.cpfont", the name
   // filePath() rebuilds without a stored string.
   static bool isCanonicalCpfontName(const char* filename, const std::string& family, uint8_t size);
+#endif
 #if CROSSPOINT_VECTOR_FONTS
   uint32_t scanGeneration_ = 0;
   // Match a loose vector font filename (.ttf/.otf/.ttc, case-insensitive) and

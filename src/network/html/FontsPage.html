@@ -31,9 +31,9 @@
 
     <div class="card">
       <h2>Upload Font</h2>
-      <p class="family-meta" style="margin: 0 0 12px;">Choose the folder that contains one font family. The picker selects folders, not single files.</p>
+      <p class="family-meta" id="fontHint" style="margin: 0 0 12px;">.inkfont</p>
       <form class="font-upload-form" id="uploadForm">
-        <input type="file" id="fontFiles" webkitdirectory directory multiple required />
+        <input type="file" id="fontFiles" accept=".inkfont" required />
         <button type="submit" class="btn btn-primary">Upload</button>
       </form>
       <p id="pickedInfo" class="family-meta" style="margin: 8px 0 0;"></p>
@@ -51,13 +51,7 @@
     // PSRAM boards also accept vector (.ttf/.otf) uploads; set from /api/fonts.
     let allowVector = false;
 
-    function fontExtRe() {
-      return allowVector ? /\.(inkfont|cpfont|ttf|otf)$/i : /\.(inkfont|cpfont)$/i;
-    }
-
-    function supportedExts() {
-      return allowVector ? '.inkfont, .cpfont, .ttf or .otf' : '.inkfont or .cpfont';
-    }
+    const fontHint = document.getElementById('fontHint');
 
     async function loadFonts() {
       const el = document.getElementById('families');
@@ -67,6 +61,10 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         allowVector = !!data.vectorFonts;
+        const picker = document.getElementById('fontFiles');
+        picker.accept = allowVector ? '.inkfont,.ttf,.otf' : '.inkfont';
+        picker.multiple = allowVector;
+        fontHint.textContent = data.uploadHint || picker.accept;
         // Build rows with DOM APIs and textContent so on-device family names
         // (which can contain arbitrary characters) cannot break markup or
         // execute script via innerHTML / inline onclick interpolation.
@@ -135,14 +133,10 @@
       await loadFonts();
     }
 
-    // Derive family name from a font filename: take everything before the
-    // last '-' or '_' (that separator precedes the size suffix for .cpfont,
-    // e.g. Bookerly_12.cpfont, or the style token for vector fonts, e.g.
-    // Bookerly-Bold.ttf).
-    // An .inkfont holds every size and is named after its family.
+    // Only vector filenames have a separate style suffix, e.g. Bookerly-Bold.ttf.
     function familyFromFilename(name) {
       if (/\.inkfont$/i.test(name)) return name.replace(/\.inkfont$/i, '');
-      const stem = name.replace(/\.(cpfont|ttf|otf)$/i, '');
+      const stem = name.replace(/\.(ttf|otf)$/i, '');
       const cut = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'));
       return cut > 0 ? stem.slice(0, cut) : stem;
     }
@@ -153,14 +147,15 @@
     }
 
     function supportedFontFilesOnly(fileList) {
-      return Array.from(fileList).filter(f => fontExtRe().test(f.name));
+      const ext = allowVector ? /\.(inkfont|ttf|otf)$/i : /\.inkfont$/i;
+      return Array.from(fileList).filter(f => ext.test(f.name));
     }
 
     document.getElementById('fontFiles').addEventListener('change', function() {
       const info = document.getElementById('pickedInfo');
       const files = supportedFontFilesOnly(this.files);
       if (files.length === 0) {
-        info.textContent = 'No ' + supportedExts() + ' files found in the selected folder.';
+        info.textContent = fontHint.textContent;
         return;
       }
       const family = sanitizeFamily(familyFromFilename(files[0].name));
@@ -171,17 +166,13 @@
     document.getElementById('uploadForm').addEventListener('submit', async function(e) {
       e.preventDefault();
       const files = supportedFontFilesOnly(document.getElementById('fontFiles').files);
-      if (files.length === 0) {
-        showWebToast('No ' + supportedExts() + ' files selected.', true);
+      if (files.length === 0 || (files.length > 1 && files.some(f => (/\.inkfont$/i).test(f.name)))) {
+        showWebToast(fontHint.textContent, true);
         return;
       }
-
-      // A directory picker may include files from multiple family subfolders.
-      // Reject that up front — otherwise files[0]'s family is silently reused
-      // for every upload, corrupting the install layout.
       const families = [...new Set(files.map(f => sanitizeFamily(familyFromFilename(f.name))))];
       if (families.length !== 1) {
-        showWebToast('Please select files from a single font family.', true);
+        showWebToast(fontHint.textContent, true);
         return;
       }
       const family = families[0];

@@ -10,6 +10,7 @@ target_include_directories(SdFontRegistryTest PRIVATE
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/library_builder/stubs
 )
+target_compile_definitions(SdFontRegistryTest PRIVATE CROSSPOINT_CPFONT=1)
 target_link_libraries(SdFontRegistryTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(SdFontRegistryTest)
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <SdCardFontMap.h>
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,16 +17,13 @@
 #define FONTS_MANIFEST_VERSION 1
 
 #ifndef FONT_MANIFEST_URL
-// Firmware without .cpfont support needs the catalog of outline fonts.
+// Select the catalog that matches the enabled card reader.
 #if CROSSPOINT_CPFONT
 #define FONT_MANIFEST_FORMAT "b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION)
 #else
 #define FONT_MANIFEST_FORMAT "ink" FONT_MANIFEST_URL_STRINGIFY(INKFONT_VERSION)
 #endif
-// Manifest + .cpfont assets are published by .github/workflows/release-fonts.yml
-// to the crosspoint-fonts repo under the "sd-fonts-m<META>-b<BIN>" tag. The tag
-// pattern must stay in sync with the workflow; it derives its version numbers
-// from lib/EpdFont/scripts/cpfont_version.py.
+// Keep the stable tag in sync with .github/workflows/release-fonts.yml.
 #define FONT_MANIFEST_URL_STRINGIFY_INNER(x) #x
 #define FONT_MANIFEST_URL_STRINGIFY(x) FONT_MANIFEST_URL_STRINGIFY_INNER(x)
 #define FONT_MANIFEST_URL                                                                                           \

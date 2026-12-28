@@ -18,8 +18,8 @@ Usage:
     # Generate only specific families
     python3 build-sd-fonts.py --only Literata,IBMPlexMono
 
-    # Write outline fonts (.inkfont, one file for all sizes) instead of .cpfont
-    python3 build-sd-fonts.py --format inkfont
+    # Legacy bitmap files for earlier readers
+    python3 build-sd-fonts.py --format cpfont
 
     # Stream child process output for debugging
     python3 build-sd-fonts.py --verbose
@@ -41,8 +41,6 @@ import socket
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-
-import yaml
 
 SCRIPT_DIR = Path(__file__).parent
 FONTCONVERT = SCRIPT_DIR / "fontconvert_sdcard.py"
@@ -204,7 +202,7 @@ def _stream_pipe(pipe, prefix: str, dest: list[str]):
 
 
 def build_family(
-    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600, font_format: str = "cpfont"
+    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600, font_format: str = "inkfont"
 ) -> tuple[str, bool, str]:
     """Build a single font family. Returns (name, success, message)."""
     name = family["name"]
@@ -328,7 +326,7 @@ def build_family(
 
 
 def generate_manifest(
-    config_path: Path, output_base: Path, base_url: str, manifest_path: Path
+    config_path: Path, output_base: Path, base_url: str, manifest_path: Path, font_format: str
 ):
     """Generate fonts.json manifest from config + built output.
 
@@ -343,6 +341,7 @@ def generate_manifest(
     cmd = [
         sys.executable, str(manifest_script),
         "--input", str(output_base),
+        "--format", font_format,
         "--base-url", base_url,
         "--output", str(manifest_path),
     ]
@@ -354,12 +353,14 @@ def generate_manifest(
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"ERROR: Manifest generation failed:\n{result.stderr}", file=sys.stderr)
-        return
+        sys.exit(1)
     print(result.stdout, end="")
     print(f"Manifest written: {manifest_path}")
 
 
 def main():
+    import yaml
+
     parser = argparse.ArgumentParser(description="Build SD card fonts from YAML config")
     parser.add_argument(
         "--config", default=str(DEFAULT_CONFIG), help="Path to font families YAML config"
@@ -367,7 +368,7 @@ def main():
     parser.add_argument(
         "--output-dir", default=str(DEFAULT_OUTPUT), help="Output directory for the font files"
     )
-    parser.add_argument("--format", choices=("cpfont", "inkfont"), default="cpfont", help="Kind of font to write")
+    parser.add_argument("--format", choices=("inkfont", "cpfont"), default="inkfont", help="Kind of font to write")
     parser.add_argument("--only", help="Comma-separated family names to build (default: all)")
     parser.add_argument("--manifest", action="store_true", help="Also generate fonts.json manifest")
     parser.add_argument("--base-url", default="", help="Base URL for manifest (required with --manifest)")
@@ -489,7 +490,7 @@ def main():
     # Manifest
     if args.manifest:
         manifest_path = Path(args.manifest_output) if args.manifest_output else output_base / "fonts.json"
-        generate_manifest(config_path, output_base, args.base_url, manifest_path)
+        generate_manifest(config_path, output_base, args.base_url, manifest_path, args.format)
 
     if failed:
         sys.exit(1)

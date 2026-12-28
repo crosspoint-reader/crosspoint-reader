@@ -134,11 +134,9 @@ class CrossPointWebServer {
   // Font upload state
   struct FontUploadState {
     HalFile file;
-    std::string familyName;
+    std::string temporary;
     std::string filePath;
     bool valid = false;
-    bool magicChecked = false;
-    bool isVector = false;  // .ttf/.otf upload (PSRAM boards only) vs .cpfont
     size_t bytesWritten = 0;
     static constexpr size_t BUFFER_SIZE = 4096;
     std::unique_ptr<uint8_t[]> buffer;

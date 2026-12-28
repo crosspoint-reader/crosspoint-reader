@@ -121,13 +121,12 @@ not returned by the API.
 
 ### Fonts
 
-The Fonts page lists installed SD-card font families and lets you upload
-`.cpfont` files, plus `.ttf` and `.otf` files on devices with external RAM.
-Choose the folder that contains one font family; the picker selects folders,
-not single files. The server validates the font family name, filename, and
-font magic bytes before accepting the upload.
+The Fonts page lists installed SD card families. Choose a single `.inkfont` file.
+On devices with external RAM you can also select one family’s `.ttf` or `.otf`
+files. The server checks the family name, filename and file header before
+replacing an installed file. A failed header check leaves the previous file in place.
 
-Installed fonts appear in **Settings > Reader > Font Family** after the font
+Installed fonts appear in **Settings > Reader > Text Settings > Font** after the font
 registry refreshes.
 
 On devices with external RAM enabled in CrossPoint, you can use TTF/OTF/TTC

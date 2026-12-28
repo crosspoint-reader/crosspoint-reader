@@ -47,6 +47,7 @@ constexpr int trackingBetween(const uint32_t leftCp, const uint32_t rightCp, con
   return leftCp == 0 || isSpace(leftCp) || isSpace(rightCp) ? 0 : tracking;
 }
 
+#if CROSSPOINT_CPFONT
 /**
  * Resolves the requested style to the best available style in the given SD card font.
  * Falls back gracefully when the font lacks the requested variant.
@@ -67,6 +68,7 @@ uint16_t getSdCardSpaceAdvance(SdCardFont& font, const EpdFontFamily::Style styl
   const EpdGlyph* glyph = epdFont ? epdFont->getGlyph(' ', scratch) : nullptr;
   return glyph ? glyph->advanceX : 0;
 }
+#endif
 }  // namespace
 
 namespace {
@@ -101,6 +103,7 @@ int trackingUnlessShaped(const uint32_t leftCp, const uint32_t rightCp, const in
   return trackingBetween(leftCp, rightCp, tracking);
 }
 
+#if CROSSPOINT_CPFONT
 // Appends the shaped visual form of every RTL token in `text` to `shapedOut`.
 // getTextAdvanceX() measures the bidi-reordered, Arabic-shaped codepoint stream,
 // so the SD advance table must be warmed with the presentation forms as well as
@@ -130,6 +133,7 @@ void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
     }
   }
 }
+#endif
 }  // namespace
 
 const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, const EpdGlyph* glyph) const {
@@ -159,6 +163,7 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
 }
 
 void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask) const {
+#if CROSSPOINT_CPFONT
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
     std::string shaped;
@@ -173,11 +178,13 @@ void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_
   // (glyphMissHandler), and the page's set is batch-warmed by the render scan's
   // prewarmCache(). Pre-faulting a whole chapter's text during layout would just
   // thrash the page-bounded cache, so it is intentionally omitted.
+#endif
 }
 
 void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* segments, const size_t* segmentLens,
                                         const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
                                         const uint8_t styleMask, const bool includeSmallCaps) const {
+#if CROSSPOINT_CPFONT
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
     // Augment the persistent advance-only table for layout measurement.
@@ -202,6 +209,7 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
   }
   // TTF (vector) fonts: nothing to do — glyphs fault in on demand at getGlyph
   // and the page is batch-warmed by the render scan (see the other overload).
+#endif
 }
 
 void GfxRenderer::begin() {
@@ -234,6 +242,7 @@ void GfxRenderer::begin() {
   // run cache) rebuilds from the font file on the next run that needs it.
   // Released last: a rebuild costs an SD read of the layout tables.
   memoryManager.registerSink({"gfx.complexShaping", 80, [](size_t) -> size_t { return ComplexShaper::releaseAll(); }});
+#if CROSSPOINT_CPFONT
   memoryManager.registerSink({"gfx.sdFontMini", 60, [this](size_t) -> size_t {
                                 const size_t before = freeink::MemoryManager::instance().freeBytes();
                                 for (auto& entry : sdCardFonts_) {
@@ -242,6 +251,7 @@ void GfxRenderer::begin() {
                                 const size_t after = freeink::MemoryManager::instance().freeBytes();
                                 return after > before ? after - before : 0;
                               }});
+#endif
 #if CROSSPOINT_VECTOR_FONTS
   // TTF glyph arenas are safe to shed mid-layout, unlike the SD-font advance
   // table: metrics re-fault through FreeType with identical values, so layout
@@ -346,6 +356,7 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
 
 void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
                                       const uint32_t textCount, const EpdFontFamily::Style style) const {
+#if CROSSPOINT_CPFONT
   if (getter == nullptr || textCount == 0) {
     return;
   }
@@ -381,6 +392,7 @@ void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter,
   // loadKernLig=false: see ensureSdGlyphsResident below.
   sdIt->second->prewarm(withEllipsis, &wrap, textCount + 1, styleMask, /*metadataOnly=*/false,
                         /*loadKernLig=*/false);
+#endif
 }
 
 void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style style,
@@ -390,6 +402,7 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
     const auto* data = it != fontMap.end() ? it->second.getData(style) : nullptr;
     if (data && data->prewarmHandler) data->prewarmHandler(data->glyphMissCtx, text);
   }
+#if CROSSPOINT_CPFONT
   const auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt == sdCardFonts_.end()) {
     return;
@@ -404,6 +417,7 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   // matrix up in prewarmStyle without re-reading glyphs.
   const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
   sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
+#endif
 }
 
 // Output of screenRectToAlignedMemRect: a rectangle in panel-memory
@@ -2796,11 +2810,13 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
     const PhysicalScope off(*this);
     return lp(getSpaceWidth(fontId, style));
   }
+#if CROSSPOINT_CPFONT
   // Advance table fast-path for SD card fonts during layout
   auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
   }
+#endif
 
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
@@ -2818,6 +2834,7 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
     const PhysicalScope off(*this);
     return lp(getSpaceAdvance(fontId, leftCp, rightCp, style));
   }
+#if CROSSPOINT_CPFONT
   // Advance table fast-path for SD card fonts during layout.
   // Kern data is not loaded during layout (consistent with previous metadataOnly behavior),
   // so we return just the space advance without kerning.
@@ -2825,6 +2842,7 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
   }
+#endif
 
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
@@ -2885,6 +2903,7 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
                                    const EpdFontFamily::Style style, const int8_t tracking,
                                    const TextMeasureMode mode) const {
+#if CROSSPOINT_CPFONT
   // Advance table fast-path for SD card fonts during layout.
   // Snap each advance like drawText. Kerning/ligature data is not resident
   // during layout, so kerned-pair steps can still differ.
@@ -2952,6 +2971,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
     return widthPx;
   }
+#endif
 
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {

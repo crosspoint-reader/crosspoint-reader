@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
 
 // A font from the SD card stored as outlines: one .inkfont file with up to four styles that draws
 // at any size. An index (character map, widths, kerning) is read from memory-mapped flash, or from
@@ -30,7 +29,8 @@ class InkFont {
   const EpdFont* font(uint8_t style) const { return styles_[style].file ? &styles_[style].font : nullptr; }
   uint32_t contentHash() const { return hash_; }
 
-  static bool isInkFont(const uint8_t* header, size_t length);
+  // Check the header and board limits without loading any indexes.
+  static bool supports(HalFile& file);
   // Draws the letters that prewarmHandler was given while the raster's memory was in use.
   static void drawPending();
   // While set, drawPending() asks before each letter whether to stop. What it leaves is drawn by the
@@ -57,25 +57,29 @@ class InkFont {
     uint8_t pixels = 0, number = 0;
     EpdFontData data{};
     EpdFont font{&data};
-    std::vector<EpdLigaturePair> ligatures;
     // Tables that join and reorder the letters of an Indic script. Null if the file has none.
     std::unique_ptr<ComplexShaper> shaper;
-    uint32_t tablesOffset = 0, tablesLength = 0, tablesKey = 0;
     const freeink::inktype::CardFace& card() const;
+    uint32_t key(unsigned index) const;
+    uint16_t width(unsigned index) const;
+    EpdGlyph current{};
 
     enum class Result : uint8_t { Kept, NoRoom, Damaged };
     // Reads `ahead` bytes if that is more than the letter: its neighbours are then there without reading.
     bool readOutline(HalFile& file, bool& open, unsigned index, unsigned ahead = 0) const;
     Result keep(unsigned index, freeink::inktype::Metrics& box) const;
+    void reportDamage(unsigned index) const;
+    int draw(unsigned index, freeink::inktype::Metrics& box, freeink::inktype::Workspace* bands, uint8_t* dest,
+             size_t capacity, bool prewarm) const;
   };
   static void metrics(void* context, unsigned index, EpdGlyph& out);
-  static uint16_t advance(void* context, unsigned index);
+  static const EpdGlyph* glyph(void* context, uint32_t cp);
+  static bool contains(void* context, uint32_t cp);
+  static uint16_t advance(void* context, unsigned codepoint);
   static void prewarm(void* context, const char* text);
   static const uint8_t* bitmap(void* context, const EpdGlyph* glyph);
   static int8_t kerning(void* context, uint32_t left, uint32_t right);
   static bool shape(void* context, const char* text, std::string* out);
-  static bool loadTables(void* context, ComplexShaper::Blob* out);
-  static void findLigatures(Style& style);
 
   static inline std::atomic<bool> damageNotice_{false};
   static inline Stop* stop_ = nullptr;

@@ -1,21 +1,17 @@
 # SD Card Fonts
 
-CrossPoint supports loading additional fonts from the SD card, including fonts
-with extended Unicode coverage (CJK, Cyrillic, Greek, etc.).
+The built-in fonts work without files on the SD card. For another typeface or
+script, install one `.inkfont` per family. The reader draws the outlines at
+every whole size from 8 to 22 pt. The file can include regular, bold, italic
+and bold italic faces. Devices with external RAM can also use TTF, OTF and TTC.
 
-If CrossPoint enables external RAM on your device, you can load `.ttf`, `.otf`,
-and `.ttc` files directly. Otherwise, convert them first. All devices can use both kinds of converted font:
+**Upgrading from bitmap fonts** — This firmware ignores `.cpfont` files.
+Download the family again through **Manage Fonts** or convert the original
+font. Renaming a bitmap file will not convert it. Your existing files stay on
+the card until you remove them.
 
-| | `.inkfont` | `.cpfont` |
-|---|---|---|
-| Stores | outlines, drawn by the reader | letters drawn in advance |
-| Files | one for the whole family | one for each size |
-| Sizes | every size from 8 to 22 pt | the sizes you convert |
-| Space on the card | two to seven times less | |
-
-In the reader’s Text panel, the font-size popup shows as many sizes as fit on screen.
-Swipe up or down to scroll, then tap a size. Navigation buttons move the selection
-and scroll it into view; Select applies it.
+Use the reader’s **Text** panel to change size. Swipe or use the navigation
+buttons to reach other sizes, then tap the size or press Select.
 
 The font releases include a `LICENSE` file with the original font notices.
 If you distribute font copies, keep the applicable notices with those copies.
@@ -32,54 +28,49 @@ OTF files through File Transfer.
 1. Connect your CrossPoint reader to Wi-Fi
 2. Go to **Settings > Reader > Manage Fonts**
 3. Browse available font families and tap to download
-4. Downloaded fonts appear immediately in **Settings > Reader > Font Family**
+4. Downloaded fonts appear immediately in **Settings > Reader > Text Settings > Font**
 
 ### Option 2: Upload via web browser
 
 1. Start **File Transfer** and connect through **Join Network** or **Create Hotspot**
 2. Open the web interface URL shown on the reader
 3. Navigate to the **Fonts** tab
-4. Upload `.inkfont` or `.cpfont` files, or upload `.ttf` and `.otf` files on a device with external RAM
+4. Choose one `.inkfont` file. On devices with external RAM you can also select the `.ttf` or `.otf` files of one family.
 
 ### Option 3: Manual SD card copy
 
-1. Download font files from the
-   [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts)
-2. Copy font family folders to one of two locations on your SD card:
+1. Get an `.inkfont` file from the [font catalog](https://github.com/crosspoint-reader/crosspoint-fonts/releases/tag/sd-fonts-m1-ink3) or convert your own.
+2. Put the file in a folder with the same name and case. Use the lowercase extension `.inkfont`. For example, install `Libron.inkfont` at `/.fonts/Libron/Libron.inkfont`.
+3. Insert the card, start the reader and open **Settings > Reader > Text Settings > Font**.
 
-   - `/.fonts/` — hidden directory (preferred; keeps the SD root tidy
-     when mounted on a desktop)
-   - `/fonts/` — visible directory (use this if your OS hides dot-files
-     and you'd rather see the folder in your file manager)
+Both `/.fonts/` and `/fonts/` are scanned. The hidden folder wins when both
+contain the same family. A matching `.inkfont` takes precedence over TTF, OTF
+and TTC files in the same folder. Keep different versions in separate folders.
 
-   Both roots are always scanned at boot and the results are merged: a
-   family installed in `/fonts/` shows up even when `/.fonts/` also
-   exists, and vice versa. The two roots only collide if the same family
-   name appears in both — in that case the copy in `/.fonts/` wins and
-   the duplicate in `/fonts/` is ignored.
+### Regional collections
 
-       SD Card Root/
-       ├── .fonts/                     ← Hidden root (preferred)
-       │   ├── Libron/
-       │   │   └── Libron.inkfont      ← Named like its folder
-       │   └── Literata/
-       │       ├── Literata_12.cpfont
-       │       ├── Literata_14.cpfont
-       │       ├── Literata_16.cpfont
-       │       └── Literata_18.cpfont
-       └── fonts/                      ← Visible root (equally valid)
-           └── Merriweather/
-               ├── Merriweather_12.cpfont
-               └── ...
+The SDK can add regional Han drawings to a family. When a book has no language
+tag, the reader uses the file’s default form. Japanese and Korean tags select
+the Japanese form. Chinese tags can select Traditional or Simplified forms by
+script or region. Cantonese defaults to Traditional. Other tags default to
+Simplified. The Han-only file has no Latin face. Use a combined family for
+mixed text.
 
-3. Insert the SD card and power on your CrossPoint reader
+On readers without external RAM the firmware caches indexes in the existing
+`spiffs` flash partition. It needs at least 384 KiB and each index must fit in
+128 KiB. A combined file uses one slot for the ordinary faces and another for
+the regional bank. FreeInk Han and FreeInk Sans fit. The full FreeInk Serif
+collection includes a larger regional index, Korean syllables and additional
+script faces, so it needs external RAM. The File Transfer page rejects a
+collection that exceeds the board’s supported format. For the file layout see
+[SD card font formats](./file-formats.md#inkfont-families).
 
 ### Direct TTF/OTF/TTC fonts
 
 If CrossPoint enables external RAM on your device, copy a `.ttf`, `.otf`, or
 `.ttc` file directly into `/fonts/` or `/.fonts/`. The filename without its
 extension becomes the family name. For example, `/fonts/Bookerly.ttf` appears as
-`Bookerly` in **Settings > Reader > Font Family**.
+`Bookerly` in **Settings > Reader > Text Settings > Font**.
 
 For a family with separate styles, put its files in one subfolder. The folder
 name becomes the family name. For example:
@@ -89,11 +80,8 @@ name becomes the family name. For example:
     /fonts/Bookerly/Bookerly-Italic.ttf
     /fonts/Bookerly/Bookerly-BoldItalic.ttf
 
-The reader selects regular, bold, italic, and bold italic faces from the font
-files. One regular file is enough; the reader derives missing styles. In one family
-folder, an `.inkfont` takes priority over `.cpfont` files, and those over TTF/OTF/TTC
-files, so keep the formats in separate folders. If both font roots contain the same family
-name, the copy in `/.fonts/` takes priority.
+The reader selects regular, bold, italic and bold italic faces from the files.
+With one regular file the reader can derive missing styles.
 
 **Manage Fonts** shows a direct font family as installed when its name matches a
 downloadable family. It does not offer to update it with converted files, or to
@@ -110,11 +98,8 @@ that file from the SD card. The Fonts page can delete families stored in subfold
 ## Menu Fonts
 
 Choose a font under **Settings > Display > UI Font**, below **UI Theme**.
-An `.inkfont` family always appears in the picker. A `.cpfont` family does if it includes 8, 10, and 12 pt files.
-These sizes match the three menu font sizes. If an older install is missing
-a size, update the family in **Manage Fonts** or add the missing files manually.
-On devices that support vector fonts, installed TTF, OTF, and TTC families also
-appear in the picker.
+An installed `.inkfont` supplies the menu sizes from the same file. On devices
+with external RAM, installed TTF, OTF and TTC families also appear in the picker.
 
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
@@ -124,75 +109,31 @@ File Transfer switches to built-in fonts when the web server starts.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI fonts cover Korean and about 4,500 common Chinese and Japanese
-characters. Indic scripts and rarer Chinese and Japanese characters can show as
+The built-in UI font covers all 11,172 modern Korean syllables, 10,292 Han
+characters and 555 other entries, including kana, Bopomofo, Korean jamo and
+punctuation. Indic scripts and other Han characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 
 When **UI Font** is set to **FreeInk Sans**, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
+Chinese, Japanese and Korean titles also use the SD card font when it has every
+character in the title, including Latin letters and digits.
 
-The fallback is **size-matched**. The built-in UI fonts render at 8 pt
-(small/author lines), 10 pt (list rows) and 12 pt (book-cover titles, headers),
-so CrossPoint loads your SD family at those sizes too and maps each UI font to
-its same-size SD font. Non-Latin book names therefore appear at the same size
-as the Latin text around them. A `.cpfont` family must contain files at sizes
-**8, 10 and 12** for this UI fallback (in addition to the reader sizes 12–18) —
-**missing these is the most common reason non-Latin UI text still shows
-replacement boxes even though the book itself renders fine.** Any missing UI
-size keeps showing boxes for that script at that size. `.inkfont` and direct TTF/OTF/TTC
-families use the same file at all three UI sizes.
+The reader matches the menu size for each title. The SD family must cover a
+script the reader probes for fallback. See `kFallbackProbes` in
+`src/SdCardFontSystem.cpp` and the probes in `indic::SCRIPTS`. Include Latin
+letters and digits for mixed titles such as `हिन्दी Vol.1`. Add a Latin
+fallback during conversion if the source font lacks them.
 
-These UI sizes only take effect if the reader-size font also matches one of
-CrossPoint's built-in fallback-detection codepoints — see `kFallbackProbes` in
-`src/SdCardFontSystem.cpp` for the current list, plus one probe per Indic
-script (`indic::SCRIPTS`). A script outside those gets no UI fallback even with
-the correct `.cpfont` sizes present.
-
-For `.cpfont` families, **Settings > Reader > Font Size** lists every size the family ships,
-so a family built at 8,10,12,14,16,18 offers all six as reading sizes — the UI
-sizes are not hidden from the list. Reading at 8 pt is your call; if you would
-rather not see the small sizes there, convert two families (one with the UI
-sizes for fallback, one with only the reading sizes you want).
-
-When converting your own font, include the UI sizes:
-
-    python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
-      MyCJKFont-Regular.otf \
-      --intervals cjk \
-      --sizes 8,10,12,14,16,18 \
-      --style regular \
-      --name MyCJKFont \
-      --output-dir ./MyCJKFont/
-
-With a built-in **UI Font**:
-
-- Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
-  (see [Installing Fonts](#installing-fonts) and the interval presets for
-  `.cpfont` under [Converting Custom Fonts](#converting-custom-fonts)). That
-  single selection drives both book content *and* size-matched fallback in
-  the UI.
-- Pure-Latin UI strings keep the crisp built-in font; only strings that
-  actually contain a character the built-in font lacks are routed to the SD
-  font.
-- The fallback is per *string*, not per glyph: a mixed title such as
-  `हिन्दी Vol.1` renders entirely in the SD font (including the Latin part). If
-  that SD font is a `Mono` family, the Latin portion will appear half/full
-  width.
-- If no SD font is selected (a built-in reading font is active), there is no
-  fallback. The UI then shows a box or `�` for characters the built-in font
-  lacks, such as Indic scripts and rarer Chinese and Japanese characters.
+If the active reader font is built in, no SD font is available for this fallback.
 
 ## Indic scripts
 
-Indic scripts need shaping: vowel signs move around their consonants,
-consonant clusters join into conjuncts (क्ष, ক্ষ, ஸ்ரீ), ra + virama becomes
-a reph above the next letter, and marks sit where the font places them.
-CrossPoint shapes these scripts with its own OpenType shaper (`lib/OtShaper`),
-which follows HarfBuzz's Indic and Universal Shaping Engine rules and is tested
-to produce identical glyphs, using the font's own OpenType tables, on every
-device:
+Indic scripts use vowel reordering, marks and conjuncts such as क्ष, ক্ষ and ஸ்ரீ.
+CrossPoint uses the font's shaping tables with its OpenType shaper in `lib/OtShaper`.
+The following families include both shaping tables and Latin letters.
 
 | Script | Languages (examples) | Preset | Download families |
 |---|---|---|---|
@@ -209,50 +150,25 @@ device:
 
 - **Fonts.** The families above are on the font download page and already
   carry shaping data and Latin letters. Select one under
-  **Settings > Reader > Font Family**.
+  **Settings > Reader > Text Settings > Font**.
 - **Language.** Text is shaped in the book's language (its `dc:language`), so
   fonts that draw a script differently per language get it right: Marathi and
   Nepali use their own Devanagari letterforms and digits.
 - **Your own `.inkfont`.** Convert with the script's preset and a Latin fallback, as shown under
   [Outline fonts](#outline-fonts-inkfont). All sizes are included.
-- **Your own `.cpfont`.** Converting with a script's preset embeds the shaping
-  data automatically when the font has an OpenType `GSUB` table. Indic fonts
-  rarely include Latin letters, so add a Latin fallback, and build the UI
-  sizes as well:
-
-      python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
-        --regular MyHindi-Regular.ttf --bold MyHindi-Bold.ttf \
-        --fallback-regular NotoSans-Regular.ttf --fallback-bold NotoSans-Bold.ttf \
-        --intervals devanagari,latin-ext,punctuation \
-        --sizes 8,10,12,14,16,18 \
-        --name MyHindi --output-dir ./MyHindi/
-
-  A font that covers several scripts can combine presets
-  (`--intervals devanagari,bengali,latin-ext`); its shaping data then covers
-  all of them. Pass `--no-shaping` to leave the shaping data out. Older
-  firmware ignores it, so the same files work everywhere.
+  To cover several scripts in one source, combine presets such as
+  `--intervals devanagari,bengali,latin-ext`. The `--no-shaping` option
+  omits shaping tables.
 - **Direct TTF/OTF/TTC fonts** (devices with external RAM) shape straight from
   the font file.
 - **Fonts without shaping data** still get their vowel signs in the right
   order, but conjuncts show a visible virama (प्‌र, প্‌র).
 
-With a built-in **UI Font**, book titles and other interface text in
-these scripts can use the selected reader family as a size-matched fallback.
-That is why these families include 8 and 10 pt files.
-
-On the X3 and X4, the first time an Indic font is used its shaping tables
-(5-80 KB per style, depending on the script) are copied once into a reserved
-area of the device's internal flash and read from there, keeping the reader's
-RAM free. The converter warns when a font's tables exceed the 128 KB that
-area holds per font; such a font may not be shaped on those devices. That area
-is the "spiffs" flash partition: on a device whose partition is missing or
-smaller than 384 KB, only fonts whose tables are 16 KB or less (Tamil,
-Gurmukhi, Malayalam, Sinhala Sans) are shaped. Opening
-a chapter for the first time takes longer than a Latin one, because every
-word is shaped while the chapter is laid out. Page turns do no shaping: the
-shaped words are stored with the chapter's cached layout. If the device runs
-short of memory while a chapter is laid out, some of its words may stay
-unshaped; **Delete Book Cache** lays the chapter out again.
+The reader caches shaping tables in internal flash on smaller devices. The
+128 KiB limit applies to each table set. A first chapter layout can take
+longer while the reader shapes the words. Reopening the cached chapter reuses
+that layout. If a chapter was laid out under memory pressure and some words
+remain unshaped, use **Delete Book Cache** and reopen it.
 
 ## Available Pre-Built Fonts
 
@@ -278,9 +194,8 @@ One file holds all styles and sizes:
       --bolditalic MyFont-BoldItalic.ttf \
       --intervals latin-ext
 
-Only `--regular` is required. Name the file like its folder: `/.fonts/MyFont/MyFont.inkfont`. The
-[presets](#available-unicode-interval-presets) are those of `.cpfont` files. For an Indic script, add a font for
-the Latin letters:
+Only `--regular` is required. For an Indic script, include a Latin face so
+that the same file can also draw mixed titles.
 
     python3 lib/EpdFont/scripts/inkfont.py MyHindi.inkfont \
       --regular MyHindi-Regular.ttf --fallback-regular NotoSans-Regular.ttf \
@@ -288,40 +203,9 @@ the Latin letters:
 
 - A variable font can be given as `FILE@wght=700`.
 - The converter names characters that are too complex to store, such as ▩. They are left out.
-- Letters of Latin, Greek and Cyrillic are hinted by the reader. Other scripts are not, so horizontal strokes of
-  Chinese and Japanese can look a little heavier than in a `.cpfont`.
-- On the X3 and X4, the font's index (at most 128 KB) is copied once to the "spiffs" flash partition. A device
-  without that partition, or with less than 384 KB there, cannot use `.inkfont` files.
-
-The rest of this section is about `.cpfont` files.
-
-### Single font (one style)
-
-    python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
-      MyFont-Regular.ttf \
-      --intervals latin-ext \
-      --sizes 12,14,16,18 \
-      --style regular \
-      --name MyFont \
-      --output-dir ./MyFont/
-
-### Multi-style font
-
-    python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
-      --regular MyFont-Regular.ttf \
-      --bold MyFont-Bold.ttf \
-      --italic MyFont-Italic.ttf \
-      --bolditalic MyFont-BoldItalic.ttf \
-      --intervals latin-ext \
-      --sizes 12,14,16,18 \
-      --name MyFont \
-      --output-dir ./MyFont/
-
-> **Using this font for non-Latin UI fallback too?** The examples above only
-> include the reader sizes (12–18). To also get fallback for this font's
-> script in the library, headers, and file browser (see
-> [Non-Latin Scripts Fallback in the User Interface](#non-latin-scripts-fallback-in-the-user-interface)),
-> add the UI sizes: `--sizes 8,10,12,14,16,18`.
+- A version 3 family uses a single index of at most 128 KiB. If it is too large,
+  reduce the selected ranges or the number of styles.
+- To add a regional bank, follow the [SDK instructions](../freeink-sdk/libs/font/FreeInkNoto/CARD-FONTS.md).
 
 ### Available Unicode interval presets
 
@@ -357,11 +241,3 @@ You can also specify arbitrary Unicode ranges directly:
 To list all presets with codepoint counts:
 
     python3 lib/EpdFont/scripts/fontconvert_sdcard.py --list-presets
-
-### Additional options
-
-`--force-autohint` — force FreeType's auto-hinter instead of the font's native hinting (useful when a font's built-in hints produce poor results at small sizes).
-
-`--fallback-regular`, `--fallback-bold`, `--fallback-italic`, `--fallback-bolditalic` — a second font that fills the code points the style's font lacks. In `sd-fonts.yaml`, set this per family with `fallback:`. The device loads at most 4096 intervals per style, and each gap of missing code points between two supported code points adds one interval. A CJK font that covers only part of the kanji block can exceed that limit; a fuller fallback such as Noto Sans/Serif CJK closes the gaps. The converted font includes the fallback's glyphs, so for a catalog font the fallback's license notice must also be in `licenses/fonts.txt`.
-
-Install custom fonts via the web interface or manual SD card copy.

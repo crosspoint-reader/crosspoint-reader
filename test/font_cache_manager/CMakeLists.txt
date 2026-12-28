@@ -11,6 +11,7 @@ target_include_directories(FontCacheManagerTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/EpdFont/
 )
 
+target_compile_definitions(FontCacheManagerTest PRIVATE CROSSPOINT_CPFONT=1)
 target_link_libraries(FontCacheManagerTest PRIVATE
   crosspoint_test_common
   GTest::gtest_main

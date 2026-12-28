@@ -364,7 +364,8 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
       return false;
     }
     ManifestFamily family;
-    if (!internString(fObj["name"] | "", family.name) || !internString(fObj["description"] | "", family.description)) {
+    if (!internString(fObj["name"] | "", family.name) || !FontInstaller::isValidFamilyName(str(family.name)) ||
+        !internString(fObj["description"] | "", family.description)) {
       errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
       return false;
     }
@@ -385,9 +386,17 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     family.fileStart = fileEntryCount_;
     for (JsonObject fileObj : fObj["files"].as<JsonArray>()) {
       ManifestFile file;
-      if (!internString(fileObj["name"] | "", file.name)) {
+      if (!internString(fileObj["name"] | "", file.name) || !FontInstaller::isValidFontFilename(str(file.name))) {
         errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
         return false;
+      }
+      if (FontInstaller::isInkFontFilename(str(file.name))) {
+        const auto familyLength = std::strlen(str(family.name));
+        if (fObj["files"].size() != 1 || std::strncmp(str(file.name), str(family.name), familyLength) ||
+            std::strcmp(str(file.name) + familyLength, ".inkfont")) {
+          errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+          return false;
+        }
       }
       file.size = fileObj["size"] | 0u;
 
@@ -418,8 +427,11 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     if (localFamily && !localFamily->vector) {
       for (uint32_t i = 0; i < family.fileCount; i++) {
         const ManifestFile& file = files_[family.fileStart + i];
-        char path[128];
-        FontInstaller::buildFontPath(str(family.name), str(file.name), path, sizeof(path));
+        char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+        if (!FontInstaller::buildFontPath(str(family.name), str(file.name), path, sizeof(path))) {
+          errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+          return false;
+        }
         HalFile f;
         if (Storage.openFileForRead("FONT", path, f)) {
           size_t actual = f.fileSize();
@@ -658,13 +670,21 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
     requestUpdateAndWait();
 
-    char destPath[128];
-    FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath));
+    char destPath[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+    if (!FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath))) {
+      RenderLock lock(*this);
+      state_ = ERROR;
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return;
+    }
+    // A failed or cancelled update must leave the installed family in place.
+    char temporary[sizeof(destPath) + sizeof(".part")];
+    snprintf(temporary, sizeof(temporary), "%s.part", destPath);
 
     downloadUrl_.assign(baseUrl_).append(str(file.name));
 
     auto result = HttpDownloader::downloadToFile(
-        downloadUrl_, destPath,
+        downloadUrl_, temporary,
         [this](size_t downloaded, size_t total) {
           fileProgress_ = downloaded;
           fileTotal_ = total;
@@ -693,9 +713,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/true);
 
     if (result == HttpDownloader::ABORTED) {
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      Storage.remove(temporary);
       if (goHomeRequested_) {
         onGoHome();
         return;
@@ -703,16 +721,14 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // installed/hasUpdate just changed above
+        rowsDirty_ = true;
       }
       return;
     }
 
     if (result != HttpDownloader::OK) {
       LOG_ERR("FONT", "Download failed: %s (%d)", str(file.name), result);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      Storage.remove(temporary);
       RenderLock lock(*this);
       state_ = ERROR;
       errorMessage_ = std::string("Download failed: ") + str(file.name);
@@ -720,11 +736,9 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
 
     uint32_t actualCrc = 0;
-    if (!computeFileCrc32(destPath, actualCrc)) {
+    if (!computeFileCrc32(temporary, actualCrc)) {
       LOG_ERR("FONT", "Failed to open file for CRC check: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      Storage.remove(temporary);
       RenderLock lock(*this);
       state_ = ERROR;
       errorMessage_ = std::string("Failed to compute checksum: ") + str(file.name);
@@ -732,9 +746,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
     if (actualCrc != file.crc32) {
       LOG_ERR("FONT", "CRC32 mismatch for %s: got %08x expected %08x", str(file.name), actualCrc, file.crc32);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      Storage.remove(temporary);
       RenderLock lock(*this);
       state_ = ERROR;
       errorMessage_ = std::string("Checksum mismatch: ") + str(file.name);
@@ -742,14 +754,12 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
     LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, actualCrc);
 
-    if (!fontInstaller_.validateFontFile(destPath)) {
-      LOG_ERR("FONT", "Invalid font: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+    if (!FontInstaller::installFile(temporary, destPath)) {
+      LOG_ERR("FONT", "Cannot install font: %s", destPath);
+      Storage.remove(temporary);
       RenderLock lock(*this);
       state_ = ERROR;
-      errorMessage_ = std::string("Invalid font file: ") + str(file.name);
+      errorMessage_ = str(file.name);
       return;
     }
     currentFileIndex_++;

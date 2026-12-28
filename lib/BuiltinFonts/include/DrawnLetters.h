@@ -1,6 +1,5 @@
 #pragma once
 
-#include <FreeInkType.h>
 #include <HalMemory.h>
 
 #include <cstdint>
@@ -13,14 +12,6 @@
 // page draws each of them several times.
 class DrawnLetters {
  public:
-  struct Entry {
-    uint32_t key;
-    uint8_t width, height;
-    int16_t left, top;
-    uint16_t at;  // PACKED, chunk, then the offset in UNITs
-  };
-  static constexpr unsigned PACKED = 0x8000;
-
   ~DrawnLetters() { clear(); }
 
   void clear() {
@@ -29,60 +20,31 @@ class DrawnLetters {
     while (chunkCount_) free(chunks_[--chunkCount_]);
   }
 
-  const Entry* find(const uint32_t key) const {
+  const uint8_t* find(const uint32_t key) const {
     if (!count_) return nullptr;
     const auto& e = entries_[place(entries_.get(), capacity_, key)];
-    return e.key ? &e : nullptr;
-  }
-  // The letter as it was drawn. `canvas` holds it when it was packed.
-  const uint8_t* pixels(const Entry& e, uint8_t* canvas) const {
-    const unsigned at = e.at & ~PACKED;
-    const uint8_t* in = chunks_[at / UNITS] + at % UNITS * UNIT;
-    if (!(e.at & PACKED)) return in;
-    const unsigned size = (e.width * e.height + 3) / 4;
-    for (unsigned i = 0; i < size; i += 8) {
-      const unsigned mask = *in++;
-      for (unsigned bit = 0; bit < 8 && i + bit < size; ++bit) canvas[i + bit] = mask >> bit & 1 ? *in++ : 0;
-    }
-    return canvas;
-  }
-  // Leaves out blank bytes. Returns the new size, or 0 if that saves little.
-  static unsigned pack(const uint8_t* in, const unsigned size, uint8_t* out) {
-    const unsigned limit = size - size / 8;
-    unsigned used = 0;
-    for (unsigned i = 0; i < size; i += 8) {
-      if (used + 9 > limit) return 0;
-      unsigned mask = 0;
-      const unsigned at = used++;
-      for (unsigned bit = 0; bit < 8 && i + bit < size; ++bit) {
-        if (!in[i + bit]) continue;
-        mask |= 1u << bit;
-        out[used++] = in[i + bit];
-      }
-      out[at] = static_cast<uint8_t>(mask);
-    }
-    return used;
+    return e.key ? chunks_[e.at / UNITS] + e.at % UNITS * UNIT : nullptr;
   }
 
-  // Keeps one more letter. False when enough memory is in use already.
-  bool add(const uint32_t key, const freeink::inktype::Metrics& box, const uint8_t* pixels, const unsigned bytes,
-           const bool packed) {
-    if (bytes > CHUNK || (count_ >= capacity_ / 4 * 3 && !grow())) return false;
+  // Reserve one letter. Card fonts put the measured bounds before their pixels.
+  uint8_t* reserve(const uint32_t key, const unsigned bytes) {
+    if (!bytes || bytes > CHUNK || (count_ >= capacity_ / 4 * 3 && !grow())) return nullptr;
     if (!chunkCount_ || CHUNK - used_ < bytes) {
-      if (chunkCount_ == CHUNKS || !(chunks_[chunkCount_] = static_cast<uint8_t*>(allocate(CHUNK)))) return false;
+      if (chunkCount_ == CHUNKS || !(chunks_[chunkCount_] = static_cast<uint8_t*>(allocate(CHUNK)))) return nullptr;
       ++chunkCount_;
       used_ = 0;
     }
-    entries_[place(entries_.get(), capacity_, key)] = {
-        key,
-        static_cast<uint8_t>(box.width),
-        static_cast<uint8_t>(box.height),
-        static_cast<int16_t>(box.left),
-        static_cast<int16_t>(box.top),
-        static_cast<uint16_t>((packed ? PACKED : 0) | ((chunkCount_ - 1) * UNITS + used_ / UNIT))};
+    entries_[place(entries_.get(), capacity_, key)] = {key,
+                                                       static_cast<uint16_t>((chunkCount_ - 1) * UNITS + used_ / UNIT)};
     ++count_;
-    memcpy(chunks_[chunkCount_ - 1] + used_, pixels, bytes);
+    auto* dest = chunks_[chunkCount_ - 1] + used_;
     used_ += (bytes + UNIT - 1) / UNIT * UNIT;
+    return dest;
+  }
+  bool add(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
+    auto* dest = reserve(key, bytes);
+    if (!dest) return false;
+    memcpy(dest, pixels, bytes);
     return true;
   }
 
@@ -99,9 +61,13 @@ class DrawnLetters {
   bool addedOnThisPage() const { return page_ == now_; }
   void addingNow() { page_ = now_; }
   void forgetPage() { page_ = 0; }
-  static inline size_t borrowed = 0;  // Memory in use that is freed when the letters are drawn
+  static inline size_t borrowed = 0;  // Temporary raster released before the display pass
 
  private:
+  struct Entry {
+    uint32_t key;
+    uint16_t at;  // Chunk, then the offset in UNITs
+  };
   static constexpr unsigned CHUNK = 4096, UNIT = 4, UNITS = CHUNK / UNIT, CHUNKS = 32;
   static constexpr unsigned COMFORTABLE = 28 * 1024;  // Enough for most pages of Han
   // For the gray planes and whatever else runs.

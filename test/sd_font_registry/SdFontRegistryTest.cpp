@@ -70,7 +70,8 @@ TEST_F(SdFontRegistryTest, OutlineFontOffersEverySizeAndReplacesSizedFiles) {
   const auto* family = registry.findFamily("Libron");
   ASSERT_NE(family, nullptr);
   EXPECT_TRUE(family->outline);
-  EXPECT_EQ(family->files.size(), 15u);
+  EXPECT_TRUE(family->files.empty());
+  EXPECT_EQ(family->variants().size(), 15u);
   for (const uint8_t size : {8, 13, 22}) {
     ASSERT_NE(family->findFile(size), nullptr);
     EXPECT_EQ(pathOf(*family, *family->findFile(size)), "/.fonts/Libron/Libron.inkfont");

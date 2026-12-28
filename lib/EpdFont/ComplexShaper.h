@@ -80,11 +80,15 @@ class ComplexShaper {
   // draws `utf8` as is.
   bool shape(const char* utf8, std::string& out);
 
-  // shape() for the built-in fonts, which have one layout font for each script. `prepare` sets the
-  // source of a script's shaper (index in indic::SCRIPTS) and returns the place of its glyphs.
-  // The shapers are shared by all sizes and freed by releaseAll().
+  // One layout font per script, indexed by indic::SCRIPTS. Built-in fonts use the shared shapers
+  // through prepare. A card collection owns its shapers and assigns each a separate range of tokens.
+  struct ScriptFace {
+    ComplexShaper* shaper = nullptr;
+    GlyphRange range;
+  };
   static bool shapeGroup(uint32_t scale26_6, const char* utf8, std::string& out,
-                         GlyphRange (*prepare)(unsigned script, ComplexShaper& shaper));
+                         GlyphRange (*prepare)(unsigned script, ComplexShaper& shaper),
+                         const ScriptFace* faces = nullptr);
   // Whether shapeGroup() has failed on this task since the last call. The text was then left
   // unshaped with the wrong width, so a layout made from it must not be cached.
   static bool takeGroupFailure();

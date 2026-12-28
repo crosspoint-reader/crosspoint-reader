@@ -3,6 +3,8 @@
 #include <HalStorage.h>
 #include <InkFont.h>
 #include <Logging.h>
+#include <SdCardFontMap.h>
+#include <VectorFontSupport.h>
 
 #include <cctype>
 #include <cstring>
@@ -61,11 +63,6 @@ bool FontInstaller::isValidFontFilename(const char* name) {
   return isInkFontFilename(name) || (CROSSPOINT_CPFONT && isValidFontFilenameWithExt(name, ".cpfont"));
 }
 
-bool FontInstaller::hasFontMagic(const char* name, const uint8_t* header, const size_t length) {
-  if (isInkFontFilename(name)) return InkFont::isInkFont(header, length);
-  return CROSSPOINT_CPFONT && length >= FONT_MAGIC_LEN && memcmp(header, "CPFONT\0\0", FONT_MAGIC_LEN) == 0;
-}
-
 bool FontInstaller::isValidVectorFontFilename(const char* name) {
   return isValidFontFilenameWithExt(name, ".ttf") || isValidFontFilenameWithExt(name, ".otf");
 }
@@ -95,37 +92,39 @@ bool FontInstaller::ensureFamilyDir(const char* familyName) {
   return true;
 }
 
-bool FontInstaller::validateFontFile(const char* path) {
+bool FontInstaller::installFile(const char* temporary, const char* destination) {
+  const char* slash = strrchr(destination, '/');
+  const char* name = slash ? slash + 1 : destination;
   HalFile file;
-  if (!Storage.openFileForRead("FONT", path, file)) {
-    LOG_ERR("FONT", "Cannot open for validation: %s", path);
-    return false;
+  if (!Storage.openFileForRead("FONT", temporary, file)) return false;
+  bool supported = false;
+  if (isInkFontFilename(name)) {
+    supported = InkFont::supports(file);
   }
-
-  uint8_t magic[FONT_MAGIC_LEN];
-  size_t bytesRead = file.read(magic, FONT_MAGIC_LEN);
+#if CROSSPOINT_VECTOR_FONTS
+  else if (isValidVectorFontFilename(name)) {
+    uint8_t magic[8];
+    supported = file.read(magic, sizeof(magic)) == sizeof(magic) &&
+                (!memcmp(magic, "\0\1\0\0", 4) || !memcmp(magic, "OTTO", 4) || !memcmp(magic, "true", 4));
+  }
+#endif
+#if CROSSPOINT_CPFONT
+  else if (isValidFontFilename(name)) {
+    uint8_t magic[8];
+    supported = file.read(magic, sizeof(magic)) == sizeof(magic) && !memcmp(magic, "CPFONT\0\0", 8);
+  }
+#endif
   file.close();
-
-  if (bytesRead < FONT_MAGIC_LEN) {
-    LOG_ERR("FONT", "File too small: %s (%zu bytes)", path, bytesRead);
-    return false;
-  }
-
-  const char* slash = strrchr(path, '/');
-  if (!hasFontMagic(slash ? slash + 1 : path, magic, bytesRead)) {
-    LOG_ERR("FONT", "Bad magic in: %s", path);
-    return false;
-  }
-
-  return true;
+  return supported && Storage.replaceFile(temporary, destination);
 }
 
-void FontInstaller::buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize) {
+bool FontInstaller::buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize) {
   // Use the same root selection as ensureFamilyDir: existing install dir wins,
   // otherwise the default-write root.
   const char* root = SdCardFontRegistry::findFamilyRoot(family);
   if (!root) root = SdCardFontRegistry::defaultWriteRoot();
-  snprintf(outBuf, outBufSize, "%s/%s/%s", root, family, filename);
+  const int length = snprintf(outBuf, outBufSize, "%s/%s/%s", root, family, filename);
+  return length > 0 && static_cast<size_t>(length) < outBufSize;
 }
 
 FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {

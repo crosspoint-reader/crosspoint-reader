@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more
+characters have a drawing. Both change text widths, so completed and partial layouts are rebuilt.
+
 ### Version 85
 
 Binary layout unchanged. Built-in fonts are drawn from outlines: new font ids, more sizes for
@@ -852,7 +857,25 @@ make a real book disappear.
 `selfSize` is the expected file size. Comparing it against the real one is a free
 truncation guard: a build cut short by a power failure cannot pass.
 
-## `.cpfont` shaping section
+## `.inkfont` families
+
+A file starts with `INKFONT` and a format byte. Integers are little-endian.
+The version 3 header is 116 bytes. It describes a common index, four optional
+layout tables, four faces and the starts of their glyph records. Each face
+uses an `IKC1` index to look up Unicode ranges, widths and record lengths.
+The reader shares these tables between sizes and reads outlines on demand.
+
+Version 4 uses a 144-byte header. A standalone bank (`0x04`) has no ordinary
+faces. A combined file (`0x84`) also holds ordinary faces, which may share
+outline data through one backward `REF1` record. An offset, length and
+checksum at bytes 116 and 128 locate the regional index and its payload.
+The last word stores the default form and flags an optional `IKX1` directory
+for extra script faces. See the [SDK format notes](../freeink-sdk/libs/font/FreeInkNoto/CARD-FONTS.md).
+
+## Legacy `.cpfont` shaping section
+
+The following layout applies to bitmap files for older firmware. Current
+reader builds ignore these files.
 
 A style that shapes an Indic script carries a shaping section after every
 style's bitmap data. Its absolute file offset is the style TOC's last `u32`

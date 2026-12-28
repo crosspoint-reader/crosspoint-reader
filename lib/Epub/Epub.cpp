@@ -760,9 +760,10 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   return true;
 }
 
-bool Epub::loadMetadata(std::string& title, std::string& author) {
+bool Epub::loadMetadata(std::string& title, std::string& author, std::string& language) {
   title.clear();
   author.clear();
+  language.clear();
 
   if (Txt::isTxtOrMd(filepath)) {
     title = utf8ComposeNfc(FsHelpers::getFileNameWithoutExtension(filepath));
@@ -773,6 +774,7 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
   if (metadataCache && metadataCache->load()) {
     title = metadataCache->coreMetadata.title;
     author = metadataCache->coreMetadata.author;
+    language = metadataCache->coreMetadata.language;
     return true;
   }
   if (!metadataCache) {
@@ -793,6 +795,7 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
 
   title = std::move(metadata.title);
   author = std::move(metadata.author);
+  language = std::move(metadata.language);
   return true;
 }
 

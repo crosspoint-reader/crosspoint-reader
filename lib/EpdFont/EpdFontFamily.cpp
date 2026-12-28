@@ -75,11 +75,11 @@ const EpdGlyph* EpdFontFamily::getGlyphMetrics(const uint32_t cp, EpdGlyph& scra
 }
 
 int32_t EpdFontFamily::getAdvance(const uint32_t cp, const Style style) const {
+  const auto read = [cp](const EpdFont* font) { return font ? font->getAdvance(cp) : -1; };
   const auto* font = glyphFont(cp, style);
-  if (font && font->data->advanceHandler) return font->getAdvance(cp);
-  EpdGlyph scratch;
-  const auto* glyph = getGlyphMetrics(cp, scratch, style);
-  return glyph ? glyph->advanceX : -1;
+  const int32_t advance = read(font);
+  // If reading the font failed just now, measure what will be drawn instead.
+  return useFallbackOnly() && font != fallbackFont(style) ? read(glyphFont(cp, style)) : advance;
 }
 
 const EpdGlyph* EpdFontFamily::lookup(const uint32_t cp, EpdGlyph& scratch, const Style style,
