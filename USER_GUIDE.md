@@ -741,7 +741,7 @@ CrossPoint renders text using the following Unicode character blocks, enabling s
 * **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
 * **Greek and Vietnamese.**
 * **Korean:** All modern syllables.
-* **Chinese and Japanese** use a set of 10,292 Han characters. Another 555 entries include kana, Bopomofo, Korean jamo and punctuation. The built-in font uses regional forms for Simplified Chinese, Traditional Chinese and Japanese. For characters the built-in font cannot display, choose an SD card font that includes them.
+* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives “ and ” a full character cell. For other characters, choose an SD card font that includes them.
 * **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
 * **Indic scripts:** Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam, Sinhala, and others, fully shaped (conjuncts, reph, and vowel-sign placement). These need an [SD card font](docs/sd-card-fonts.md) and show `�` without one.
 

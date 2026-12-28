@@ -91,6 +91,13 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 93
+
+Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
+numbers and additional Cantonese characters also have drawings. The reader rebuilds complete
+and partial sections to account for changed widths. Sync and link lookups ignore indexes
+from older versions while a section awaits rebuilding. The binary layout is unchanged.
+
 ### Version 92
 
 The binary layout is unchanged. The reader now measures capital letters from outlines at every
@@ -506,15 +513,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 92 only and
-rejects partial Sections marked `0xBE`.
+ImHex pattern for completed Sections. This pattern accepts version 93 only and
+rejects partial Sections marked `0xBD`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 92
+#define EXPECTED_VERSION 93
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

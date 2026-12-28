@@ -48,6 +48,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "ComplexShaper.h"
 #include "EpdFont.h"
@@ -175,7 +176,7 @@ class TtfEpdFont {
   static const uint8_t* bitmapThunk(void* ctx, const EpdGlyph* glyph);
   static uint16_t widthThunk(void* ctx, unsigned codepoint);
   static bool coverageThunk(void* ctx, uint32_t codepoint);
-  static int8_t kernThunk(void* ctx, uint32_t leftCp, uint32_t rightCp);
+  static std::optional<int8_t> kernThunk(void* ctx, uint32_t leftCp, uint32_t rightCp);
   static bool shapeThunk(void* ctx, const char* utf8, std::string* out);
   // ComplexShaper::AdvanceSource over a Face (ctx = Face*).
   static int32_t advanceThunk(void* ctx, uint32_t glyph);

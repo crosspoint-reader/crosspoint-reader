@@ -133,9 +133,9 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
   if (utf8IsCjkBreakable(leftCp) || utf8IsCjkBreakable(rightCp)) {
     return 0;
   }
-  // The class tables hold 16-bit codepoints, so fonts that have them use the handler only for Sunuwar.
-  if (data->kernHandler && (!data->kernRowOffsets || leftCp - 0x11BC0u < 58)) {
-    return data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
+  if (data->kernHandler) {
+    const auto adjustment = data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
+    if (adjustment) return *adjustment;
   }
   if (!data->kernMatrix && !data->kernRowOffsets) {
     return 0;

@@ -102,7 +102,8 @@ namespace {
 // v90: Built-in fonts are drawn from outlines. Sizes, headings, kerning and more scripts have new widths.
 // v91: Chinese and Japanese books have full-width dashes and ellipses, and more signs have a drawing.
 // v92: Measuring capitals from outlines changes the scale and wrap width of drop caps.
-constexpr uint8_t SECTION_FILE_VERSION = 92;
+// v93: Chinese double quotes and newly drawn list numbers can change line breaks.
+constexpr uint8_t SECTION_FILE_VERSION = 93;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -125,6 +126,15 @@ constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) +
                                  sizeof(uint8_t) + sizeof(bool) + sizeof(uint32_t) + sizeof(uint32_t) +
                                  sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(int8_t) +
                                  sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint8_t);
+
+// Sync and link targets can be queried before the section is opened and rebuilt.
+bool openSectionIndex(const std::string& path, HalFile& file, bool* partial = nullptr) {
+  if (!Storage.openFileForRead("SCT", path, file) || file.size() < HEADER_SIZE) return false;
+  const int version = file.read();
+  if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) return false;
+  if (partial) *partial = version == SECTION_FILE_PARTIAL_VERSION;
+  return true;
+}
 }  // namespace
 
 // Out-of-line so the unique_ptr<ChapterHtmlSlimParser> in BuildContext can be
@@ -999,23 +1009,9 @@ std::string Section::getTextFromSectionFile() {
 
 std::optional<uint16_t> Section::getCachedPageCount() const {
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f)) {
-    return std::nullopt;
-  }
-
-  const uint32_t fileSize = f.size();
-  if (fileSize < HEADER_SIZE) {
-    return std::nullopt;
-  }
-
-  // Only a finalized section's count is the chapter total; a partial's count is just the
-  // suspended build's watermark, which would skew progress mapping. Callers fall back to
-  // their own estimates.
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION) {
-    return std::nullopt;
-  }
+  bool partial;
+  // Only finished sections have a chapter total for progress mapping.
+  if (!openSectionIndex(filePath, f, &partial) || partial) return std::nullopt;
 
   f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t));
   uint16_t count;
@@ -1024,7 +1020,7 @@ std::optional<uint16_t> Section::getCachedPageCount() const {
 }
 
 bool Section::openAnchorMap(HalFile& f, uint16_t& count) const {
-  if (!Storage.openFileForRead("SCT", filePath, f)) {
+  if (!openSectionIndex(filePath, f)) {
     return false;
   }
 
@@ -1060,7 +1056,7 @@ std::optional<uint16_t> Section::getPageForAnchor(const std::string& anchor) con
 
 std::optional<uint16_t> Section::getPageForParagraphIndex(const uint16_t pIndex) const {
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f)) {
+  if (!openSectionIndex(filePath, f)) {
     return std::nullopt;
   }
 
@@ -1099,7 +1095,7 @@ std::optional<uint16_t> Section::getPageForParagraphIndex(const uint16_t pIndex)
 
 std::optional<uint16_t> Section::getParagraphIndexForPage(const uint16_t page) const {
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f)) {
+  if (!openSectionIndex(filePath, f)) {
     return std::nullopt;
   }
 
@@ -1131,7 +1127,7 @@ std::optional<uint16_t> Section::getParagraphIndexForPage(const uint16_t page) c
 
 std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex) const {
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f)) {
+  if (!openSectionIndex(filePath, f)) {
     return std::nullopt;
   }
 
@@ -1183,15 +1179,7 @@ std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page
   }
 
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f) || f.size() < HEADER_SIZE) {
-    return std::nullopt;
-  }
-
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
-    return std::nullopt;
-  }
+  if (!openSectionIndex(filePath, f)) return std::nullopt;
 
   f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t));
   uint16_t count;
@@ -1239,16 +1227,8 @@ std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offs
   }
 
   HalFile f;
-  if (!Storage.openFileForRead("SCT", filePath, f) || f.size() < HEADER_SIZE) {
-    return std::nullopt;
-  }
-
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
-    return std::nullopt;
-  }
-  const bool partial = version == SECTION_FILE_PARTIAL_VERSION;
+  bool partial;
+  if (!openSectionIndex(filePath, f, &partial)) return std::nullopt;
 
   f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t));
   uint16_t count;
