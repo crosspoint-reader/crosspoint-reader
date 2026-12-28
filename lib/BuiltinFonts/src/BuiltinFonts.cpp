@@ -108,7 +108,30 @@ constexpr std::array<Face, sizeof...(I)> makeFaces(std::index_sequence<I...>) {
 }
 constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 
-void metrics(void* context, const unsigned index, EpdGlyph& out) {
+#if FREEINK_NOTO_CJK
+bool cjkPunctuation = false;
+constexpr unsigned DASHES = 898, DOTS = 915;  // Latin glyphs of U+2014, U+2015 and of U+2025, U+2026
+
+constexpr unsigned symbolGlyph(const uint32_t codepoint) {
+  for (const auto& range : noto::symbols::ranges) {
+    if (codepoint >= range.first && codepoint <= range.last) {
+      return noto::symbols::first + range.index + codepoint - range.first;
+    }
+  }
+  return 0;
+}
+constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025);
+static_assert(CJK_DASHES && CJK_DOTS && symbolGlyph(0x20B9F) == noto::symbols::first + noto::symbols::bank.glyphs - 1,
+              "FreeInkNoto has other symbols. Update Tables.h");
+#endif
+
+void metrics(void* context, unsigned index, EpdGlyph& out) {
+#if FREEINK_NOTO_CJK
+  if (cjkPunctuation) {
+    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
+    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
+  }
+#endif
   noto::metrics(static_cast<const Face*>(context)->font, index, out);
 }
 
@@ -362,6 +385,7 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
 }
 
 bool isDrawn(const unsigned index) {
+  if (index >= noto::symbols::first) return FREEINK_NOTO_CJK;
   return index < noto::han::first || index >= noto::hangul::first || noto::han::find(index, hanRegion);
 }
 
@@ -551,6 +575,14 @@ void reservePage(const EpdFontData* data, const char* text) {
   }
 }
 
-void setLanguage(const std::string_view language) { hanRegion = noto::han::region(language); }
+void setLanguage(const std::string_view language) {
+  hanRegion = noto::han::region(language);
+#if FREEINK_NOTO_CJK
+  const auto end = language.find_first_of("-_");
+  const auto primary = language.substr(0, end);
+  cjkPunctuation = false;
+  for (const std::string_view tag : {"ja", "zh", "cmn", "yue"}) cjkPunctuation |= noto::han::same(primary, tag);
+#endif
+}
 
 }  // namespace builtinFonts

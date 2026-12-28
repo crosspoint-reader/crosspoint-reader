@@ -126,6 +126,8 @@ TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   builtinFonts::setLanguage("ja-JP");
   const auto japanese = draw(data, 0x76F4);
   EXPECT_NE(simplified, japanese);
+  builtinFonts::setLanguage("ko");
+  EXPECT_EQ(draw(data, 0x76F4), japanese);
   builtinFonts::setLanguage({});
   EXPECT_EQ(draw(data, 0x76F4), simplified);
 }
@@ -139,6 +141,44 @@ TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
       EXPECT_NE(draw(data, cp), simplified) << std::hex << cp;
     }
     EXPECT_EQ(draw(data, cp), simplified) << std::hex << cp;
+  }
+}
+
+TEST_F(BuiltinFontsTest, DrawsTheSignsOfJapanesePrint) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
+  const EpdFont font(data);
+  for (const uint32_t cp : {0x5861u, 0x9830u, 0x20B9Fu, 0x2606u, 0x2605u, 0x25CBu, 0x25CFu, 0x25CEu, 0x2460u, 0x2473u,
+                            0x2161u, 0x2170u, 0x2103u, 0x3231u, 0x3349u, 0x266Au, 0xFFE5u}) {
+    EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+    EXPECT_FALSE(draw(data, cp).empty()) << std::hex << cp;
+    EXPECT_NE(draw(data, cp), draw(data, 0xFFFD)) << std::hex << cp;
+  }
+  // The neighbors of the added kanji keep their own drawings.
+  for (const uint32_t cp : {0x585Eu, 0x586Bu, 0x982Du, 0x9838u}) EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+}
+
+TEST_F(BuiltinFontsTest, CjkBooksHaveFullWidthDashesAndEllipses) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
+  const EpdFont font(data);
+  const auto glyph = [&](const uint32_t cp) {
+    EpdGlyph decoded{};
+    return *font.getGlyph(cp, decoded);
+  };
+  const auto latinDash = glyph(0x2014), latinDots = glyph(0x2026), kanji = glyph(0x4E00);
+  for (const char* language : {"ja", "ja-JP", "zh-Hant", "yue"}) {
+    const builtinFonts::LanguageScope scope(language);
+    const auto dash = glyph(0x2014), dots = glyph(0x2026);
+    EXPECT_EQ(dash.advanceX, kanji.advanceX);
+    EXPECT_EQ(dots.advanceX, kanji.advanceX);
+    // Edge to edge, so two join.
+    EXPECT_EQ(dash.left, 0);
+    EXPECT_EQ(dash.width, kanji.advanceX / 16);
+    EXPECT_GT(dots.top, latinDots.top * 2);
+    EXPECT_FALSE(draw(data, 0x2014).empty());
+  }
+  for (const char* language : {"", "en", "ko", "jam"}) {
+    const builtinFonts::LanguageScope scope(language);
+    EXPECT_EQ(glyph(0x2014).advanceX, latinDash.advanceX) << language;
   }
 }
 
