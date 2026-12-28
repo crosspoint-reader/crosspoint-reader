@@ -50,7 +50,7 @@ struct BlockStyle {
   CssTextAlign proseAlignment = CssTextAlign::None;
 
   [[nodiscard]] CssTextAlign resolvedParagraphAlignment() const {
-    if (proseAlignment == CssTextAlign::None) return alignment;
+    if (isHeading || proseAlignment == CssTextAlign::None) return alignment;
     const auto start = isRtl ? CssTextAlign::Right : CssTextAlign::Left;
     if (textAlignDefined && alignment != start && alignment != CssTextAlign::Justify) return alignment;
     return proseAlignment == CssTextAlign::PreferJustify ? CssTextAlign::Justify : start;

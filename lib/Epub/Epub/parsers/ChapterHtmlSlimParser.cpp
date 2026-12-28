@@ -908,10 +908,10 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
   if (effectivePreserveWhitespace) {
     currentTextBlock->suppressFirstLineIndent();
     auto& style = currentTextBlock->getBlockStyle();
-    if (style.proseAlignment == CssTextAlign::PreferJustify) {
+    if (style.isHeading || style.proseAlignment == CssTextAlign::None) {
+      if (style.alignment == CssTextAlign::Justify) style.alignment = CssTextAlign::Left;
+    } else if (style.proseAlignment == CssTextAlign::PreferJustify) {
       style.proseAlignment = CssTextAlign::PreferRagged;
-    } else if (style.proseAlignment == CssTextAlign::None && style.alignment == CssTextAlign::Justify) {
-      style.alignment = CssTextAlign::Left;
     }
   }
 

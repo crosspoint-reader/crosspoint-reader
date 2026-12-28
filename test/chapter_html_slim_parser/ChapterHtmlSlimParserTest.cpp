@@ -853,6 +853,32 @@ TEST_F(ChapterBlockDecorationTest, PreferredAlignmentOnlyChangesProse) {
   }
 }
 
+TEST_F(ChapterBlockDecorationTest, NestedHeadingBlocksKeepHeadingAlignment) {
+  const auto check = [&](CssTextAlign preference, const char* style, CssTextAlign expected) {
+    parser.paragraphAlignment = static_cast<uint8_t>(preference);
+    open("h1", style);
+    open("div", nullptr);
+    text("Title");
+    EXPECT_EQ(parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment(), expected);
+    close("div");
+    close("h1");
+  };
+  check(CssTextAlign::PreferJustify, "text-align: left", CssTextAlign::Left);
+  check(CssTextAlign::PreferRagged, "text-align: justify", CssTextAlign::Justify);
+}
+
+TEST_F(ChapterBlockDecorationTest, PreWrapDisablesJustificationInNestedHeadingBlocks) {
+  for (const auto preference : {CssTextAlign::PreferJustify, CssTextAlign::PreferRagged}) {
+    parser.paragraphAlignment = static_cast<uint8_t>(preference);
+    open("h1", "text-align: justify");
+    open("div", "white-space: pre-wrap");
+    text("Title  words");
+    EXPECT_EQ(parser.currentTextBlock->getBlockStyle().resolvedParagraphAlignment(), CssTextAlign::Left);
+    close("div");
+    close("h1");
+  }
+}
+
 TEST_F(ChapterBlockDecorationTest, PreferredRaggedProseFollowsDirection) {
   parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::PreferRagged);
   const char* word = "שלום";
