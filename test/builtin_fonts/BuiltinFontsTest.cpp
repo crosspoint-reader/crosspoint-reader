@@ -132,7 +132,7 @@ TEST_F(BuiltinFontsTest, SerifFiguresAndSharedScriptsSurviveFamilySwitches) {
 
 TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {
   const auto* data = builtinFonts::readerFamily(false, 15).getData(EpdFontFamily::REGULAR);
-  for (const uint32_t cp : {0x51u, 0x6587u, 0xAC01u, 0x915u, 0x623u}) {
+  for (const uint32_t cp : {0x51u, 0x6587u, 0xAC01u, 0x915u, 0x623u, 0x2474u, 0x3220u, 0x282E2u}) {
     builtinFonts::setScratch(&scratch);
     builtinFonts::beginPage();
     const auto drawn = draw(data, cp);
@@ -220,6 +220,61 @@ TEST_F(BuiltinFontsTest, DrawsTheSignsOfJapanesePrint) {
   for (const uint32_t cp : {0x585Eu, 0x586Bu, 0x982Du, 0x9838u}) EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
 }
 
+TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
+  constexpr auto sample =
+      U"佢哋喺嘅咗祂啲嘢冇嚟咁啱嗰瞓攞搵喎啫啩噉嘥噃嗱嘜噏冚冧嗮攰掹餸摷揼孭諗靚噚唞搣揾嚿燶咇奀㗎𠵱𨋢㖞𠺘㨃𥄫";
+  for (const char* language : {"yue-HK", "zh-Hant", "zh-CN"}) {
+    const builtinFonts::LanguageScope scope(language);
+    for (const auto* data : {builtinFonts::readerFamily(false, 14).getData(Style::REGULAR),
+                             builtinFonts::uiFamily(true, 10).getData(Style::BOLD)}) {
+      const EpdFont font(data);
+      const auto replacement = draw(data, 0xFFFD);
+      const auto check = [&](uint32_t cp) {
+        ASSERT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+        EXPECT_EQ(font.getAdvance(cp), font.getAdvance(U'中')) << std::hex << cp;
+        const auto pixels = draw(data, cp);
+        EXPECT_GT(ink(pixels), 0) << std::hex << cp;
+        EXPECT_NE(pixels, replacement) << std::hex << cp;
+      };
+      for (auto p = sample; *p; ++p) check(*p);
+      for (unsigned cp = 0x2474; cp <= 0x2487; ++cp) check(cp);
+      for (unsigned cp = 0x3220; cp <= 0x3229; ++cp) check(cp);
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
+  builtinFonts::beginPage();
+  for (const bool serif : {false, true}) {
+    for (const Style style : {Style::REGULAR, Style::BOLD, Style::ITALIC, Style::BOLD_ITALIC}) {
+      const EpdFont font(builtinFonts::readerFamily(serif, 14).getData(style));
+      const auto width = font.getAdvance(U'中');
+      const auto latin = font.getAdvance(U'“');
+      const auto single = font.getAdvance(U'’');
+      const auto kern = font.getKerning(U'“', 'A');
+      EXPECT_LT(latin, width);
+      for (const char* language : {"zh", "zh-Hans", "ZH_hANT", "cmn-TW", "yue-HK"}) {
+        const builtinFonts::LanguageScope scope(language);
+        EXPECT_EQ(font.getAdvance(U'“'), width) << language;
+        EXPECT_EQ(font.getAdvance(U'”'), width) << language;
+        EXPECT_EQ(font.getAdvance(U'’'), single);
+        EXPECT_EQ(font.getKerning(U'“', 'A'), 0);
+        EXPECT_EQ(font.getKerning('A', U'”'), 0);
+        const auto opening = draw(font.data, U'“');
+        const auto closing = draw(font.data, U'”');
+        EXPECT_GT(ink(opening), 0);
+        EXPECT_GT(ink(closing), 0);
+        EXPECT_NE(opening, closing);
+      }
+      for (const char* language : {"", "en", "ja", "ko-KR", "zho"}) {
+        const builtinFonts::LanguageScope scope(language);
+        EXPECT_EQ(font.getAdvance(U'“'), latin) << language;
+        EXPECT_EQ(font.getKerning(U'“', 'A'), kern) << language;
+      }
+    }
+  }
+}
+
 TEST_F(BuiltinFontsTest, CjkBooksHaveFullWidthDashesAndEllipses) {
   const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
   const EpdFont font(data);
@@ -284,6 +339,28 @@ TEST_F(BuiltinFontsTest, ShapesComplexScripts) {
   }
 }
 
+TEST_F(BuiltinFontsTest, MonochromeMenuKerningMovesLettersAfterRounding) {
+  for (const bool serif : {false, true}) {
+    for (const uint8_t points : {8, 10, 12}) {
+      const auto menu = builtinFonts::uiFamily(serif, points);
+      for (const Style style : {Style::REGULAR, Style::BOLD}) {
+        const EpdFont font(menu.getData(style));
+        const auto step = [&](uint32_t a, uint32_t b) {
+          return fp4::toPixel(font.getAdvance(a) + menu.getKerning(a, b, style));
+        };
+        EXPECT_LT(step('A', 'V'), fp4::toPixel(font.getAdvance('A')));
+        EXPECT_LT(step('T', 'o'), fp4::toPixel(font.getAdvance('T')));
+        if (serif && builtinFonts::HAS_SERIF) EXPECT_GT(step('l', 'l'), fp4::toPixel(font.getAdvance('l')));
+        EXPECT_EQ(step('1', '1'), step('4', '4'));
+        EXPECT_EQ(step('0', '0'), step('9', '9'));
+        EXPECT_EQ(font.getKerning('A', U'中'), 0);
+        const EpdFont book(builtinFonts::readerFamily(serif, points).getData(style));
+        EXPECT_EQ(book.getKerning('l', 'l'), 0);
+      }
+    }
+  }
+}
+
 TEST_F(BuiltinFontsTest, MenuFontsShareLineMetrics) {
   for (const bool serif : {false, true}) {
     EXPECT_EQ(builtinFonts::uiFamily(serif, 8).getData(EpdFontFamily::REGULAR)->advanceY, 20);
@@ -304,6 +381,9 @@ TEST_F(BuiltinFontsTest, ScaledMenuFontsAreGrayAndHalfAsTallAgain) {
       const auto family = builtinFonts::scaledUiFamily(serif, points * 3 / 2);
       const auto* regular = family.getData(EpdFontFamily::REGULAR);
       EXPECT_TRUE(regular->is2Bit);
+      const auto bookSize = builtinFonts::readerFamily(serif, points * 3 / 2);
+      EXPECT_EQ(family.getKerning('A', 'V'), bookSize.getKerning('A', 'V'));
+      EXPECT_EQ(family.getKerning('l', 'l'), bookSize.getKerning('l', 'l'));
       const int menuLine = builtinFonts::uiFamily(serif, points).getData(EpdFontFamily::REGULAR)->advanceY;
       EXPECT_EQ(regular->advanceY, (menuLine * 3 + 1) / 2);
       // Heavier than book text, in every script the menus are translated to.

@@ -4,6 +4,7 @@
 
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 
 // fontconvert_sdcard.py and the vector loader rasterize point sizes at this DPI.
@@ -255,13 +256,9 @@ struct EpdFontData {
   /// so the SD/built-in bitmap paths are unaffected (all fonts zero-init this).
   const uint8_t* (*vectorBitmapHandler)(void* ctx, const EpdGlyph* glyph);
 
-  /// Dynamic kerning for handler-backed fonts (TTF via FreeInkFont): returns
-  /// the 4.4 fixed-point pixel adjustment for the pair, 0 when none. Checked
-  /// by getKerning() before the static class tables (handler fonts carry
-  /// none). Shares glyphMissCtx. nullptr for SD fonts, whose kerning is in
-  /// the tables above. Built-in fonts have both: tables for the BMP and the
-  /// handler for Sunuwar (all fonts zero-init this).
-  int8_t (*kernHandler)(void* ctx, uint32_t leftCp, uint32_t rightCp);
+  /// Returns a 4.4 pixel adjustment, including zero to suppress table kerning.
+  /// Returning nullopt leaves the pair to the static tables. Shares glyphMissCtx.
+  std::optional<int8_t> (*kernHandler)(void* ctx, uint32_t leftCp, uint32_t rightCp);
 
   /// Complex-script shaping (ComplexShaper). When non-null, the renderer hands
   /// it any text containing a complex-script run and draws the ShapingTokens.h

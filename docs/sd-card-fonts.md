@@ -120,15 +120,17 @@ files on the card.
 
 FreeInk Serif includes Latin letters and accents, digits, common punctuation
 and ligatures. Books can use regular, bold, italic and bold italic. The two
-families share spacing, so switching between them at the same size keeps
-line breaks in place. Characters outside the Serif set use the existing Sans
+families use the same spacing in books, so changing the family at the same
+size keeps line breaks in place. Black and white menus adjust the spacing
+for each face. Characters outside the Serif set use the existing Sans
 drawings, including Chinese, Japanese and Korean.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI font covers all 11,172 modern Korean syllables, 10,292 Han
-characters and 555 other entries, including kana, Bopomofo, Korean jamo and
-punctuation. Indic scripts and other Han characters can show as
+The built-in UI font covers all 11,172 modern Korean syllables and over
+10,300 Han characters, including common written Cantonese. It also covers
+kana, Bopomofo, Korean jamo and punctuation. Indic scripts and other Han
+characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 

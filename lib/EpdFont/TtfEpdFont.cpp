@@ -675,7 +675,7 @@ const EpdGlyph* TtfEpdFont::missThunk(void* ctx, const uint32_t codepoint) {
   Face* f = static_cast<Face*>(ctx);
   return f->owner->faultGlyph(*f, codepoint);
 }
-int8_t TtfEpdFont::kernThunk(void* ctx, const uint32_t leftCp, const uint32_t rightCp) {
+std::optional<int8_t> TtfEpdFont::kernThunk(void* ctx, const uint32_t leftCp, const uint32_t rightCp) {
   Face* f = static_cast<Face*>(ctx);
   return f->owner->faultKern(*f, leftCp, rightCp);
 }

@@ -91,6 +91,13 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 88
+
+Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
+numbers and additional Cantonese characters also have drawings. The reader rebuilds complete
+and partial sections to account for changed widths. Sync and link lookups ignore indexes
+from older versions while a section awaits rebuilding. The binary layout is unchanged.
+
 ### Version 87
 
 The binary layout is unchanged. The reader now measures capital letters from outlines at every
