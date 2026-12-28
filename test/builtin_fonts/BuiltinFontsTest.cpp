@@ -130,6 +130,18 @@ TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   EXPECT_EQ(draw(data, 0x76F4), simplified);
 }
 
+TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
+  const auto* data = builtinFonts::uiFamily(false, 12).getData(EpdFontFamily::REGULAR);
+  for (const uint32_t cp : {0x76F4u, 0x9AA8u, 0x4EE4u}) {
+    const auto simplified = draw(data, cp);
+    {
+      const builtinFonts::LanguageScope language("ja");
+      EXPECT_NE(draw(data, cp), simplified) << std::hex << cp;
+    }
+    EXPECT_EQ(draw(data, cp), simplified) << std::hex << cp;
+  }
+}
+
 TEST_F(BuiltinFontsTest, HanWithoutADrawingLeavesTheCharacterToOtherFonts) {
   const EpdFont font(builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR));
   EXPECT_TRUE(font.hasCodepoint(0x4E00));

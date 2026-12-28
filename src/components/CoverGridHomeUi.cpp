@@ -1,6 +1,7 @@
 #include "CoverGridHomeUi.h"
 
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -232,7 +233,10 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   card.coverPainter = [](fui::DrawTarget& target, fui::Rect cover, const fui::BookCardProps&, void* user) {
     return static_cast<CoverGridHomeUi*>(user)->paintFramedCover(target, cover, 0);
   };
-  fui::bookCard(screen.frame(), rect, card);
+  {
+    const builtinFonts::LanguageScope language(book.language);
+    fui::bookCard(screen.frame(), rect, card);
+  }
 
   if (selected == 0 && !BoardConfig::hasTouch()) {
     // Button boards only: a vertical accent bar left of the card, cover-height
