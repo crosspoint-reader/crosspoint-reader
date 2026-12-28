@@ -55,4 +55,13 @@ void reservePage(const EpdFontData* data, const char* text);
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
 
+// For a book title in a menu, while no book is open. Measure and draw it in the same scope.
+class LanguageScope {
+ public:
+  explicit LanguageScope(const std::string_view language) { setLanguage(language); }
+  ~LanguageScope() { setLanguage({}); }
+  LanguageScope(const LanguageScope&) = delete;
+  LanguageScope& operator=(const LanguageScope&) = delete;
+};
+
 }  // namespace builtinFonts
