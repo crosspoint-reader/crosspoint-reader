@@ -263,7 +263,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
 
-- **UI Font**: Choose the font used for menus, library titles, and other interface text: "FreeInk Sans" (default) or an installed font. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+- **UI Font** lets you choose FreeInk Sans (default), FreeInk Serif or an installed font for menus and library titles. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   
@@ -272,9 +272,10 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 #### 3.6.2 Reader
 
-- **Reader Font Family**: Choose the font used for reading:
+- In **Text Settings → Font**, choose the font for books.
   
   - "FreeInk Sans" (default) - based on Google's Noto Sans
+  - "FreeInk Serif" - built-in Latin letters, digits and punctuation with regular, bold, italic and bold italic styles. Other characters use the same drawings as FreeInk Sans.
   - Installed SD card families
 
 - **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in and `.inkfont` families. Direct TTF/OTF/TTC fonts start at 8 pt and have a device-dependent maximum.
@@ -655,9 +656,9 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 
 ### 3.8 Custom Fonts (SD Card)
 
-Noto Serif and OpenDyslexic are optional SD card fonts. On upgrade, an existing Noto
-Serif selection uses the `NotoSerif` family if installed; otherwise, the reader switches
-to FreeInk Sans. Select a font in
+FreeInk Serif works without an SD card font. Noto Serif and OpenDyslexic are
+separate, optional SD card fonts. On upgrade, an existing Noto Serif selection
+uses the `NotoSerif` family if installed and FreeInk Sans otherwise. Select a font in
 **Settings → Reader → Text Settings → Font**.
 
 One `.inkfont` file adds a font family, including its styles and sizes. The built-in fonts work without it. Older `.cpfont` files are ignored. Download the family again or convert it from the original font.

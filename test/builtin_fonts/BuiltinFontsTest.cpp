@@ -1,4 +1,5 @@
 #include <BuiltinFonts.h>
+#include <DrawnLetters.h>
 #include <EpdFont.h>
 #include <FontScratch.h>
 #include <GfxRenderer/FallbackChoice.h>
@@ -43,12 +44,66 @@ int ink(const std::vector<uint8_t>& pixels) {
   return total;
 }
 
+TEST_F(BuiltinFontsTest, LetterBoundsSurviveGrowthAndClearWithThePixels) {
+  DrawnLetters cache;
+  DrawnLetters::Bounds box{};
+  const uint8_t pixels[] = {0xa3, 0x5c};
+  ASSERT_TRUE(cache.add(DrawnLetters::MAX_KEY, pixels, sizeof(pixels), {127, 127, -128, 127}));
+  for (unsigned key = 1; key <= 128; ++key) ASSERT_TRUE(cache.add(key, pixels, sizeof(pixels), {3, 2, -1, 2}));
+  ASSERT_TRUE(cache.bounds(DrawnLetters::MAX_KEY, box));
+  EXPECT_EQ(box.width, 127);
+  EXPECT_EQ(box.height, 127);
+  EXPECT_EQ(box.left, -128);
+  EXPECT_EQ(box.top, 127);
+  ASSERT_TRUE(cache.bounds(7, box));
+  EXPECT_EQ(box.left, -1);
+  EXPECT_EQ(box.top, 2);
+  ASSERT_TRUE(cache.add(129, pixels, sizeof(pixels), {128, 1, 0, 0}));
+  EXPECT_FALSE(cache.bounds(129, box));
+  ASSERT_NE(cache.find(129), nullptr);
+  EXPECT_EQ(cache.find(129)[0], pixels[0]);
+  EXPECT_FALSE(cache.add(DrawnLetters::MAX_KEY + 1, pixels, sizeof(pixels), {}));
+  cache.clear();
+  EXPECT_FALSE(cache.bounds(7, box));
+  EXPECT_EQ(cache.find(DrawnLetters::MAX_KEY), nullptr);
+}
+
+TEST_F(BuiltinFontsTest, CardKeysAndBuiltinBoundsStayDistinctAcrossGrowth) {
+  DrawnLetters cache;
+  DrawnLetters::Bounds box{};
+  const uint8_t pixels[] = {0x71, 0x23};
+  // These bounds fill every dimension bit, giving the same packed value as the last card key.
+  ASSERT_TRUE(cache.add(DrawnLetters::MAX_KEY, pixels, sizeof(pixels), {127, 127, -128, 127}));
+  const uint32_t cards[] = {0x80000000u, 0x8003ffffu, 0x8007ffffu, 0x8013ffffu, 0x8103ffffu, 0xffffffffu};
+  for (unsigned i = 0; i < std::size(cards); ++i) {
+    auto* dest = cache.reserveCard(cards[i], 4);
+    ASSERT_NE(dest, nullptr);
+    dest[0] = uint8_t(i);
+  }
+  for (unsigned k = 1; k <= 256; ++k) ASSERT_TRUE(cache.add(k, pixels, sizeof(pixels), {3, 2, -1, 2}));
+  for (unsigned i = 0; i < std::size(cards); ++i) {
+    ASSERT_NE(cache.find(cards[i]), nullptr);
+    EXPECT_EQ(cache.find(cards[i])[0], i);
+    EXPECT_FALSE(cache.bounds(cards[i], box));
+  }
+  ASSERT_NE(cache.find(DrawnLetters::MAX_KEY), nullptr);
+  EXPECT_EQ(cache.find(DrawnLetters::MAX_KEY)[0], pixels[0]);
+  ASSERT_TRUE(cache.bounds(DrawnLetters::MAX_KEY, box));
+  EXPECT_EQ(box.height, 127);
+  EXPECT_EQ(cache.reserveCard(1, 4), nullptr);
+  EXPECT_EQ(cache.reserveCard(cards[0], 0), nullptr);
+  EXPECT_FALSE(cache.add(cards[0], pixels, sizeof(pixels), {}));
+  cache.clear();
+  for (const auto key : cards) EXPECT_EQ(cache.find(key), nullptr);
+}
+
 TEST_F(BuiltinFontsTest, EverySizeAndStyleDrawsLetters) {
   for (const bool serif : {false, true}) {
     int previousHeight = 0;
     for (uint8_t points = builtinFonts::MIN_POINT_SIZE; points <= builtinFonts::MAX_POINT_SIZE; ++points) {
       const auto family = builtinFonts::readerFamily(serif, points);
-      for (const Style style : {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC}) {
+      for (const Style style :
+           {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC, EpdFontFamily::BOLD_ITALIC}) {
         const auto* data = family.getData(style);
         ASSERT_TRUE(builtinFonts::isBuiltin(data));
         for (const uint32_t cp : {0x41u, 0x67u, 0xE9u, 0x416u, 0x3A9u}) {
@@ -65,6 +120,43 @@ TEST_F(BuiltinFontsTest, EverySizeAndStyleDrawsLetters) {
   EXPECT_EQ(draw(builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR), 'g') !=
                 draw(builtinFonts::readerFamily(true, 14).getData(EpdFontFamily::REGULAR), 'g'),
             builtinFonts::HAS_SERIF);
+}
+
+TEST_F(BuiltinFontsTest, SerifFiguresAndSharedScriptsSurviveFamilySwitches) {
+  const auto check = [](const EpdFontFamily& sans, const EpdFontFamily& serif, const Style style) {
+    const auto* a = sans.getData(style);
+    const auto* b = serif.getData(style);
+    ASSERT_EQ(a != b, builtinFonts::HAS_SERIF);
+    for (unsigned cp = ' '; cp <= '~'; ++cp) {
+      ASSERT_EQ(EpdFont(a).getAdvance(cp), EpdFont(b).getAdvance(cp)) << cp;
+      if (cp != ' ') ASSERT_GT(ink(draw(b, cp)), 0) << cp;
+    }
+    for (unsigned cp = '0'; cp <= '9'; ++cp) {
+      const auto first = draw(b, cp);
+      EXPECT_EQ(first != draw(a, cp), builtinFonts::HAS_SERIF) << cp;
+      EXPECT_EQ(draw(b, cp), first) << cp;
+    }
+    for (const unsigned cp : {0xC5u, 0xE9u, 0xF1u, 0x141u, 0x17Eu, 0x18Fu, 0x219u, 0x259u, 0x1EA5u, 0x1EEAu}) {
+      const auto letter = draw(b, cp);
+      EXPECT_GT(ink(letter), 0) << cp;
+      EXPECT_EQ(letter != draw(a, cp), builtinFonts::HAS_SERIF) << cp;
+      EXPECT_EQ(EpdFont(a).getAdvance(cp), EpdFont(b).getAdvance(cp)) << cp;
+    }
+    for (const unsigned cp : {0x5D0u, 0xFE8Eu, 0x3042u, 0x9AA8u, 0xAC00u, 0xD7A3u}) {
+      const auto first = draw(a, cp);
+      ASSERT_FALSE(first.empty()) << cp;
+      EXPECT_EQ(draw(b, cp), first) << cp;
+    }
+  };
+  builtinFonts::beginPage();
+  for (const Style style :
+       {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC, EpdFontFamily::BOLD_ITALIC}) {
+    check(builtinFonts::readerFamily(false, 14), builtinFonts::readerFamily(true, 14), style);
+  }
+  for (const Style style : {EpdFontFamily::REGULAR, EpdFontFamily::BOLD}) {
+    check(builtinFonts::uiFamily(false, 10), builtinFonts::uiFamily(true, 10), style);
+    check(builtinFonts::scaledUiFamily(false, 15), builtinFonts::scaledUiFamily(true, 15), style);
+  }
 }
 
 TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {

@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 87
+
+The binary layout is unchanged. The reader now measures capital letters from outlines at every
+size. This can change the width reserved for a drop cap. The reader rebuilds completed and
+partial sections so the lines beside the letter wrap at the correct position.
+
 ### Version 86
 
 Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more

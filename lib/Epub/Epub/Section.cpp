@@ -98,7 +98,8 @@ namespace {
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
 // v85: Built-in fonts are drawn from outlines. Sizes, headings, kerning and more scripts have new widths.
 // v86: Chinese and Japanese books have full-width dashes and ellipses, and more signs have a drawing.
-constexpr uint8_t SECTION_FILE_VERSION = 86;
+// v87: Measuring capitals from outlines changes the scale and wrap width of drop caps.
+constexpr uint8_t SECTION_FILE_VERSION = 87;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

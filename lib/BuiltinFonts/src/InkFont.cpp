@@ -136,7 +136,7 @@ bool InkFont::load(const char* path, const uint8_t pointSize) {
     const int px = (pointSize * 150 + 36) / 72;
     style.pixels = static_cast<uint8_t>(px);
     // Card flag, file (7), size (4), style (2), region (2), glyph (16).
-    style.cacheKey = 0x80000000u | (uint32_t(opened->cacheId) << 24) |
+    style.cacheKey = DrawnLetters::CARD_KEY | (uint32_t(opened->cacheId) << 24) |
                      (unsigned(pointSize - INKFONT_MIN_POINT_SIZE) << 20) | (i << 18);
     auto& data = style.data;
     static_assert(sizeof(inktype::Range) == sizeof(EpdUnicodeInterval));
@@ -265,7 +265,7 @@ InkFont::Style::Result InkFont::Style::keep(const unsigned index, inktype::Metri
   if (unsigned(drawn) != bytes || bytes > limit) return Result::Damaged;
   auto* const small = canvas + limit;
   const unsigned packed = SavedGlyph::pack(canvas, bytes, small);
-  auto* slot = drawnLetters.reserve(key(index), sizeof(SavedGlyph) + (packed ? packed : bytes));
+  auto* slot = drawnLetters.reserveCard(key(index), sizeof(SavedGlyph) + (packed ? packed : bytes));
   if (!slot) return Result::NoRoom;
   new (slot) SavedGlyph{static_cast<int16_t>(box.left), static_cast<int16_t>(box.top), static_cast<uint8_t>(box.width),
                         static_cast<uint8_t>(box.height), uint8_t(packed != 0)};

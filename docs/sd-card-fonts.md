@@ -103,9 +103,19 @@ with external RAM, installed TTF, OTF and TTC families also appear in the picker
 
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
-font. If neither font covers a character, the reader skips it. Choose
-**FreeInk Sans** (the default) to use the built-in font. USB Drive uses built-in fonts.
-File Transfer switches to built-in fonts when the web server starts.
+font. If neither font covers a character, the reader skips it. USB Drive uses
+built-in fonts. File Transfer switches to built-in fonts when the web server starts.
+
+The standard firmware includes **FreeInk Sans** (the default) and **FreeInk Serif**.
+You can choose either one for menus and a different one for books. Both draw
+letters at the requested size and reuse the results in RAM. Neither requires
+files on the card.
+
+FreeInk Serif includes Latin letters and accents, digits, common punctuation
+and ligatures. Books can use regular, bold, italic and bold italic. The two
+families share spacing, so switching between them at the same size keeps
+line breaks in place. Characters outside the Serif set use the existing Sans
+drawings, including Chinese, Japanese and Korean.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
@@ -115,7 +125,7 @@ punctuation. Indic scripts and other Han characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 
-When **UI Font** is set to **FreeInk Sans**, CrossPoint can reuse the font you
+When **UI Font** is set to either built-in family, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
 Chinese, Japanese and Korean titles also use the SD card font when it has every
