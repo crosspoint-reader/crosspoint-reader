@@ -12,6 +12,14 @@
 // page draws each of them several times.
 class DrawnLetters {
  public:
+  static constexpr unsigned KEY_BITS = 18;
+  static constexpr uint32_t MAX_KEY = (1u << KEY_BITS) - 1;
+
+  struct Bounds {
+    uint8_t width, height;
+    int16_t left, top;
+  };
+
   ~DrawnLetters() { clear(); }
 
   void clear() {
@@ -21,21 +29,36 @@ class DrawnLetters {
   }
 
   const uint8_t* find(const uint32_t key) const {
-    if (!count_) return nullptr;
-    const auto& e = entries_[place(entries_.get(), capacity_, key)];
-    return e.key ? chunks_[e.at / UNITS] + e.at % UNITS * UNIT : nullptr;
+    const auto* entry = lookup(key);
+    return entry ? chunks_[entry->at / UNITS] + entry->at % UNITS * UNIT : nullptr;
+  }
+
+  bool bounds(const uint32_t key, Bounds& box) const {
+    const auto* e = lookup(key);
+    if (!e || !e->width) return false;
+    box = {uint8_t(e->width), uint8_t(e->height), e->left, e->top};
+    return true;
   }
 
   // Keeps one more letter. False when enough memory is in use already.
-  bool add(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
-    if (bytes > CHUNK || (count_ >= capacity_ / 4 * 3 && !grow())) return false;
+  bool add(const uint32_t key, const uint8_t* pixels, const unsigned bytes, const Bounds& box) {
+    if (!key || key > MAX_KEY || bytes > CHUNK || (count_ >= capacity_ / 4 * 3 && !grow())) return false;
     if (!chunkCount_ || CHUNK - used_ < bytes) {
       if (chunkCount_ == CHUNKS || !(chunks_[chunkCount_] = static_cast<uint8_t*>(allocate(CHUNK)))) return false;
       ++chunkCount_;
       used_ = 0;
     }
-    entries_[place(entries_.get(), capacity_, key)] = {key,
-                                                       static_cast<uint16_t>((chunkCount_ - 1) * UNITS + used_ / UNIT)};
+    auto& entry = entries_[place(entries_.get(), capacity_, key)];
+    entry.key = key;
+    entry.at = (chunkCount_ - 1) * UNITS + used_ / UNIT;
+    // A wider box still gets a bitmap. A zero width tells the caller to measure it again.
+    if (box.width < 128 && box.height < 128 && box.left >= -128 && box.left <= 127 && box.top >= -128 &&
+        box.top <= 127) {
+      entry.width = box.width;
+      entry.height = box.height;
+      entry.left = box.left;
+      entry.top = box.top;
+    }
     ++count_;
     memcpy(chunks_[chunkCount_ - 1] + used_, pixels, bytes);
     used_ += (bytes + UNIT - 1) / UNIT * UNIT;
@@ -57,9 +80,20 @@ class DrawnLetters {
 
  private:
   struct Entry {
-    uint32_t key;
+    uint32_t key : KEY_BITS;
+    uint32_t width : 7;
+    uint32_t height : 7;
     uint16_t at;  // Chunk, then the offset in UNITs
+    int8_t left, top;
   };
+  static_assert(sizeof(Entry) == 8);
+
+  const Entry* lookup(const uint32_t key) const {
+    if (!count_) return nullptr;
+    const auto& e = entries_[place(entries_.get(), capacity_, key)];
+    return e.key ? &e : nullptr;
+  }
+
   static constexpr unsigned CHUNK = 4096, UNIT = 4, UNITS = CHUNK / UNIT, CHUNKS = 32;
   static constexpr unsigned COMFORTABLE = 28 * 1024;  // Enough for most pages of Han
   // For the gray planes and whatever else runs.
