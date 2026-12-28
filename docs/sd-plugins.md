@@ -1,7 +1,7 @@
 # SD-card plugins
 
 CrossPoint keeps service integrations off the firmware. A plugin is a folder on
-the SD card; the firmware provides three generic, scheme-neutral surfaces that
+the SD card. The firmware provides generic, scheme-neutral surfaces that
 plugins compose. Adding or updating a plugin never requires a firmware build,
 and the firmware carries no vendor names, URLs, or file-format knowledge.
 
@@ -9,7 +9,7 @@ and the firmware carries no vendor names, URLs, or file-format knowledge.
 <root>/<name>/
     manifest.json     web UI card metadata (optional): title, description, mount
     plugin.js         browser-side plugin (optional)
-    device.json       on-device catalog screen (optional): title, description, ...
+    device.json       on-device catalog, events or app actions (optional)
     README.md         usage instructions, shown on-device (optional)
     ...assets
 ```
@@ -96,7 +96,7 @@ is never sent into the catalog error flow.
 
 The plugin sources and examples live in the separate `sd-plugins` repository,
 which also documents the browser-side `plugin.js` API. This document covers the
-firmware surfaces: the job queue and the `device.json` on-device screens.
+job queue, on-device catalogs, events and selection actions.
 
 ## Surface 1: browser plugins (`plugin.js`)
 
@@ -541,14 +541,64 @@ surface: the event whitelist, handler schema, delivery semantics, and limits.
 The device's plugin list shows, under each plugin, the events it receives, so
 the person using the reader can see what activity a plugin is sent.
 
+## Surface 5: EPUB selection actions
+
+A Dessen app can offer an action on the text selection toolbar. A standalone
+`device.json` needs no catalog or event subscription.
+
+```json
+{
+  "selection_actions": [
+    {"id": "preview", "label": "Preview", "app": "app.bin", "require_meta": "edition"}
+  ]
+}
+```
+
+- Use a short, distinct label (up to 40 bytes), an action ID (32 bytes) and
+  the filename of a binary in this plugin folder (39 bytes, no directory).
+  Use a different ID for each action the app handles. On touch devices,
+  labels matching built-in controls appear in the Plugins picker.
+- Omit `require_meta` for all books. Otherwise supply a key (up to 64 bytes)
+  with a nonempty string or integer value in `<book>.meta.json`. The normal
+  sidecar limit of 2 KiB applies. The value is not part of the launch data.
+- Selection checks one plugin folder at a time in plugin root order. It
+  stops after 16 eligible actions with distinct labels. Scroll the picker
+  when fewer than 16 rows fit on screen.
+  Missing binaries, invalid fields, manifests over 8 KiB and book paths
+  over 511 bytes are skipped. A failed app load returns to selection.
+- See [Clippings and Highlights](../USER_GUIDE.md#53-clippings-and-highlights)
+  for the controls. Only an explicit choice launches the app. Selection
+  creates no event, network request or clipping.
+
+Call `dsn_launch_context(data, capacity)` from the app to read the UTF-8
+JSON held in RAM for this launch. The result is the number of bytes
+written, without a terminating NUL. For example, a selection can return
+
+```json
+{"action":"preview","book":"/Demo.epub","spine":0,"start":7,"end":11,"text":"café"}
+```
+
+`spine` is zero-based. When known, `start` and `end` are visible text
+offsets in that spine in code points, with an exclusive end. Both are
+omitted if the source range is unknown. Allow 10 KiB for the encoded
+object including up to 4096 bytes of text, JSON escapes and metadata.
+A short buffer returns `DSN_ERR_TOO_BIG` without copying or consuming data.
+A complete read consumes it. Later reads and ordinary launches return
+zero. Unread data expires when the app closes. The firmware writes no
+passage to SD. Apps still have normal SD access and can keep a copy.
+Build with the matching Dessen SDK. Older firmware can return a negative
+error for an unknown call.
+
+See the [offline test plugin](../test/selection_actions) to try this path.
+
 ## Ideas to build
 
-The two planes decide *how* you build something, so pick by what the idea needs:
+Choose the surface that fits the idea.
 
-- **On-device (`device.json`)** — standalone on the reader, but only the
-  declarative vocabulary above: an authenticated JSON or XML/OPDS-style catalog,
-  browse, download to SD, optional device-code or password sign-in and per-book
-  sidecar. No arbitrary logic.
+- **Declarative catalogs (`device.json`)** support browsing, downloads to SD,
+  device-code or password sign-in and per-book sidecars.
+- **Dessen apps** can run custom logic on the reader, including handling
+  passages sent through a selection action.
 - **Browser (`plugin.js`)** — anything at all (any protocol, auth, format), but
   it runs in a connected browser/app. Use it when the idea needs request
   signing, HTML→EPUB conversion, multi-file writes, or a real UI. The job queue

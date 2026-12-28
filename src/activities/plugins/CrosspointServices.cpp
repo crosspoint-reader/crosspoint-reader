@@ -269,6 +269,13 @@ int CrosspointServices::locale(char* out, uint32_t cap) {
   return static_cast<int>(n);
 }
 
+int CrosspointServices::launchContext(uint8_t* out, uint32_t capacity) {
+  if (!selection_) return 0;
+  const int result = selection_->read(out, capacity);
+  if (result > 0) selection_.reset();
+  return result;
+}
+
 // ---- storage ----
 // The binding already enforced the path rules. App paths are SD paths as-is:
 // apps are user-installed from the owner's own card (whole-card policy).

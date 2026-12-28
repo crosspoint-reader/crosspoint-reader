@@ -3,6 +3,7 @@
 
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -53,6 +54,15 @@ bool DessenAppActivity::loadApp() {
             static_cast<unsigned>(size), static_cast<unsigned>(MAX_APP_MEMORY));
     return false;
   }
+  if (selection) {
+    // The reader stays on the stack. Keep headroom for services and rendering.
+    constexpr size_t reserve = 50 * 1024;
+    const auto heap = HalMemory::getDefaultHeap();
+    if (heap.largestBlockBytes < memSize || heap.freeBytes < memSize + reserve) {
+      LOG_ERR("DSN", "Insufficient memory for selection app (%u bytes)", static_cast<unsigned>(memSize));
+      return false;
+    }
+  }
   memory = makeUniqueNoThrow<uint8_t[]>(memSize);  // > ~4 KB -> PSRAM on an S3
   if (!memory) {
     LOG_ERR("DSN", "OOM: %u bytes of app memory", static_cast<unsigned>(memSize));
@@ -81,6 +91,7 @@ bool DessenAppActivity::loadApp() {
     LOG_ERR("DSN", "OOM: services");
     return false;
   }
+  services->setSelection(std::move(selection));
   services->setHintContext(&renderer, &mappedInput);
   host.setServices(services.get());
   return true;
@@ -100,6 +111,7 @@ void DessenAppActivity::onEnter() {
       return;
     }
   }
+  if (selection) result.isCancelled = true;
   leaveApp();
 }
 

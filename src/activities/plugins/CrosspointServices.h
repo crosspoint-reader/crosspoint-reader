@@ -3,6 +3,7 @@
 
 #include <freeink/DessenServices.h>
 
+#include "SelectionActions.h"
 #include "components/HeaderBackTapTarget.h"
 
 class GfxRenderer;
@@ -35,6 +36,10 @@ class CrosspointServices : public dessen::Services {
   // `appName` scopes device_id and the key store; `appDir` is the plugin folder.
   CrosspointServices(std::string appName, std::string appDir);
   ~CrosspointServices() override;
+
+  void setSelection(std::unique_ptr<SelectionContext> selection) { selection_ = std::move(selection); }
+
+  int launchContext(uint8_t* out, uint32_t capacity) override;
 
   // ---- core ----
   uint32_t timeNow() override;
@@ -134,6 +139,7 @@ class CrosspointServices : public dessen::Services {
 
   static int resolve(const char* path, uint32_t maxLen = 255);  // validates an app path (already the SD path)
 
+  std::unique_ptr<SelectionContext> selection_;
   std::string appName_, appDir_;
   GfxRenderer* hintRenderer_ = nullptr;
   const MappedInputManager* hintInput_ = nullptr;

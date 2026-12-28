@@ -19,6 +19,7 @@ class DessenAppActivity final : public Activity {
   DessenAppActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string appPath,
                     bool homeLauncher = false);
 
+  void setSelection(std::unique_ptr<SelectionContext> context) { selection = std::move(context); }
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -42,6 +43,7 @@ class DessenAppActivity final : public Activity {
   bool storeOverlayFrame();  // best effort, under RenderLock
   void showFrame();          // the app's frame to the panel, and kept for overlays
 
+  std::unique_ptr<SelectionContext> selection;
   std::string appPath;
   const bool homeLauncher;
   freeink::ui::GfxRendererTarget uiTarget;

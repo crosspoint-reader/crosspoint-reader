@@ -1,0 +1,5 @@
+{
+  "selection_actions": [
+    {"id": "preview", "label": "Preview", "app": "app.bin"}
+  ]
+}

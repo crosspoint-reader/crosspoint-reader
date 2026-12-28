@@ -9,6 +9,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
+#include "components/OptionPopupLimits.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 
@@ -38,14 +39,14 @@ class OptionPopup {
   }
 
   void show(const char* titleStr, const char* const* options, int optionCount, int currentIndex,
-            std::function<void(int)> onSelect) {
+            std::function<void(int)> onSelect, uint8_t maxLabelLines = 1) {
     title = titleStr;
     headline.clear();
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
       ownedStrings[i] = options[i];
     }
-    activate(currentIndex, std::move(onSelect));
+    activate(currentIndex, std::move(onSelect), maxLabelLines);
   }
 
   // As above, plus a subject line inside the dialog (a book or event title).
@@ -239,18 +240,29 @@ class OptionPopup {
     props.styles.focused = props.styles.normal;
     props.styles.active = props.styles.normal;
     props.styles.disabled = props.styles.normal;
-    props.buttonHeight =
-        fui::clampI16(target.lineHeight(fui::GfxRendererTarget::FONT_BODY) + metrics.optionPopupSelectionVPadding * 2);
-
-    // Fixed fraction of the screen, clamped by the theme's side margins. A
-    // button label has one line and is cut off when it is too wide.
+    // Fixed fraction of the screen, clamped by the theme's side margins.
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
                            fui::clampI16(safe.height)};
     const int16_t width =
         fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
-    const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
     const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
+    const fui::Insets buttonPadding = fui::ButtonProps{}.padding;
+    const int labelWidth = width - innerPadding * 2 - buttonPadding.left - buttonPadding.right;
+    const int lineHeight = target.lineHeight(props.buttonText.font);
+    props.buttonHeight = fui::clampI16(lineHeight + metrics.optionPopupSelectionVPadding * 2);
+    if (labelLines > 1 && lineHeight > 0) {
+      // All rows share one height so the viewport stays stable while scrolling.
+      const int spare = std::max(0, maxHeight - fui::optionDialogHeight(target, props, width));
+      props.buttonText.maxLines = std::min<int>(labelLines, 1 + spare / lineHeight);
+      for (const auto& label : ownedStrings) {
+        if (target.measureText(props.buttonText.font, label.c_str(), props.buttonText).width <= labelWidth) continue;
+        const auto size = fui::measureWrappedText(target, label.c_str(), props.buttonText, labelWidth);
+        props.buttonHeight =
+            std::max(props.buttonHeight, fui::clampI16(size.height + metrics.optionPopupSelectionVPadding * 2));
+      }
+    }
+    const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
     const int visibleCount = std::clamp(1 + (maxHeight - singleOptionHeight) / (props.buttonHeight + props.gap), 1,
                                         std::min(count, MAX_VISIBLE_OPTIONS));
     const bool follow = followSelection.exchange(false);
@@ -271,8 +283,6 @@ class OptionPopup {
     if (!message.empty()) {
       // A prompt's answers must stay readable: use the small font when a
       // translation is too wide for the button.
-      const fui::Insets buttonPadding = fui::ButtonProps{}.padding;
-      const int labelWidth = width - innerPadding * 2 - buttonPadding.left - buttonPadding.right;
       for (int row = 0; row < visibleCount; ++row) {
         if (target.measureText(fui::GfxRendererTarget::FONT_BODY, options[row].label, props.buttonText).width >
             labelWidth) {
@@ -318,8 +328,7 @@ class OptionPopup {
   }
 
  private:
-  // The render window and touch table only hold rows visible on screen.
-  static constexpr int MAX_VISIBLE_OPTIONS = 16;
+  static constexpr int MAX_VISIBLE_OPTIONS = OptionPopupLimits::MAX_VISIBLE_OPTIONS;
   static constexpr size_t INTERACTION_CAPACITY = MAX_VISIBLE_OPTIONS + 1;
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
@@ -331,7 +340,8 @@ class OptionPopup {
     if (callback) callback(selectedIndex.load());
   }
 
-  void activate(int currentIndex, std::function<void(int)> onSelect) {
+  void activate(int currentIndex, std::function<void(int)> onSelect, uint8_t maxLabelLines = 1) {
+    labelLines = maxLabelLines;
     const int count = static_cast<int>(ownedStrings.size());
     selectedIndex = currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
     firstOption = 0;
@@ -345,6 +355,7 @@ class OptionPopup {
   }
 
   bool active = false;
+  uint8_t labelLines = 1;
   std::string title;
   std::string headline;
   std::string message;
