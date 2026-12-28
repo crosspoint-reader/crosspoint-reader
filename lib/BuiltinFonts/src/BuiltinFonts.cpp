@@ -50,13 +50,12 @@ constexpr Size SIZES[SIZE_COUNT] = {{17, 23, 19, -5},  {19, 26, 21, -6},  {21, 2
 struct UiSize {
   Size size;
   noto::Style style;
-  const noto::ready::Set* ready;
 };
-constexpr UiSize UI_SIZES[UI_FACE_COUNT] = {{{17, 20, 16, -5}, noto::Style::Regular, &noto::ready::set20},
-                                            {{21, 25, 20, -6}, noto::Style::Regular, &noto::ready::set17},
-                                            {{21, 25, 20, -6}, noto::Style::Bold, &noto::ready::set16},
-                                            {{25, 30, 24, -7}, noto::Style::Regular, &noto::ready::set19},
-                                            {{25, 30, 24, -7}, noto::Style::Bold, &noto::ready::set18}};
+constexpr UiSize UI_SIZES[UI_FACE_COUNT] = {{{17, 20, 16, -5}, noto::Style::Regular},
+                                            {{21, 25, 20, -6}, noto::Style::Regular},
+                                            {{21, 25, 20, -6}, noto::Style::Bold},
+                                            {{25, 30, 24, -7}, noto::Style::Regular},
+                                            {{25, 30, 24, -7}, noto::Style::Bold}};
 
 // The tables of FreeInkNoto in the structures of EpdFont. Kerning is in sixteenths of a pixel.
 constexpr auto INTERVALS = [] {
@@ -90,23 +89,6 @@ constexpr unsigned faceIndex(const bool serif, const unsigned size, const unsign
   return (serif * SIZE_COUNT + size) * STYLE_COUNT + style;
 }
 
-// Only the regular reader faces at 12, 14, 16 and 18 points have ready-drawn letters.
-constexpr const noto::ready::Set* readySet(const bool serif, const unsigned pointSize) {
-  using namespace noto::ready;
-  switch (pointSize) {
-    case 12:
-      return serif ? &other3 : &set3;
-    case 14:
-      return serif ? &other7 : &set7;
-    case 16:
-      return serif ? &other11 : &set11;
-    case 18:
-      return serif ? &other15 : &set15;
-    default:
-      return nullptr;
-  }
-}
-
 // Sans and Serif share the extension glyphs, so they share a range of keys. Serif letters go after them.
 constexpr unsigned SERIF_KEYS = noto::marksFirst;
 constexpr unsigned KEYS_PER_FACE = SERIF_KEYS + noto::extensionFirst + 13;
@@ -117,15 +99,13 @@ constexpr Face makeFace(const unsigned index) {
     const unsigned i = (index - UI_FIRST) % UI_FACE_COUNT;
     const uint32_t firstKey = 1 + (SIZE_COUNT * STYLE_COUNT + i) * KEYS_PER_FACE;
     const auto& ui = UI_SIZES[i];
-    return {noto::font(serif, ui.style, ui.size.pixels, serif ? nullptr : ui.ready, noto::Use::Menu), firstKey,
+    return {noto::font(serif, ui.style, ui.size.pixels, nullptr, noto::Use::Menu), firstKey,
             firstKey + serif * SERIF_KEYS};
   }
   const unsigned style = index % STYLE_COUNT, row = index / STYLE_COUNT, size = row % SIZE_COUNT;
   const bool serif = row >= SIZE_COUNT;
   const uint32_t firstKey = 1 + (size * STYLE_COUNT + style) * KEYS_PER_FACE;
-  return {noto::font(serif, noto::Style(style), SIZES[size].pixels,
-                     style ? nullptr : readySet(serif, MIN_POINT_SIZE + size)),
-          firstKey, firstKey + serif * SERIF_KEYS};
+  return {noto::font(serif, noto::Style(style), SIZES[size].pixels), firstKey, firstKey + serif * SERIF_KEYS};
 }
 
 template <size_t... I>
@@ -150,16 +130,6 @@ constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x20
 static_assert(CJK_DASHES && CJK_DOTS && symbolGlyph(0x20B9F) == noto::symbols::first + noto::symbols::bank.glyphs - 1,
               "FreeInkNoto has other symbols");
 #endif
-
-void metrics(void* context, unsigned index, EpdGlyph& out) {
-#if FREEINK_NOTO_CJK
-  if (cjkPunctuation) {
-    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
-    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
-  }
-#endif
-  noto::metrics(static_cast<const Face*>(context)->font, index, out);
-}
 
 // Drawn glyphs of one page. Latin and other small glyphs are stored as they are from the start.
 // Han, Hangul and Indic glyphs are packed (blank bytes left out) from the end.
@@ -269,6 +239,7 @@ struct Cache {
     constexpr unsigned MARKS_FIRST_KEY = 1 + (SIZE_COUNT * STYLE_COUNT + UI_FACE_COUNT) * KEYS_PER_FACE;
     constexpr unsigned MARKS_PER_SIZE = 640;
     static_assert(std::size(noto::marks::widths) <= MARKS_PER_SIZE);
+    static_assert(MARKS_FIRST_KEY + (noto::maxPixels - 17 + 1) * MARKS_PER_SIZE - 1 <= DrawnLetters::MAX_KEY);
     if (glyph >= noto::marksFirst) {
       return MARKS_FIRST_KEY + (face.font.size - 17) * MARKS_PER_SIZE + (glyph - noto::marksFirst);
     }
@@ -304,6 +275,26 @@ bool cacheWanted = false;
 size_t cacheReserve = READER_RESERVE;
 noto::HanRegion hanRegion = noto::HanRegion::Simplified;
 
+void metrics(void* context, unsigned index, EpdGlyph& out) {
+#if FREEINK_NOTO_CJK
+  if (cjkPunctuation) {
+    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
+    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
+  }
+#endif
+  const auto& face = *static_cast<const Face*>(context);
+  if (onPage && index < noto::han::first) {
+    DrawnLetters::Bounds box;
+    if (drawnLetters.bounds(Cache::keyOf(face, index), box)) {
+      out = {box.width, box.height, face.font.advance(index),
+             box.left,  box.top,    uint16_t((box.width * box.height + 3) / 4),
+             index};
+      return;
+    }
+  }
+  noto::metrics(face.font, index, out);
+}
+
 bool memoryLeft(const size_t bytes, const size_t reserve) {
   const auto heap = HalMemory::getInternalHeap();
   return heap.freeBytes >= bytes + reserve && heap.largestBlockBytes >= bytes + 16 * 1024;
@@ -331,14 +322,15 @@ const uint8_t* missingGlyph(const EpdGlyph& glyph, uint8_t* pixels) {
 
 // Keeps a letter for the rest of the page and the pages after it. False when there is no room: the
 // small cache then takes the rest of the page.
-bool keepLetter(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
+bool keepLetter(const uint32_t key, const uint8_t* pixels, const EpdGlyph& glyph) {
+  const unsigned bytes = glyph.dataLength;
   if (!drawnLetters.hasRoom(bytes)) {
     if (drawnLetters.addedOnThisPage()) return false;
     drawnLetters.clear();
     if (!drawnLetters.hasRoom(bytes)) return false;
   }
   drawnLetters.addingNow();
-  return drawnLetters.add(key, pixels, bytes);
+  return drawnLetters.add(key, pixels, bytes, {glyph.width, glyph.height, glyph.left, glyph.top});
 }
 
 const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
@@ -386,17 +378,15 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   if (onPage) {
     if (const auto* known = drawnLetters.find(key)) return known;
   }
-  const auto* image = face.font.isReady(index) ? noto::ready::draw(*face.font.ready, index, size, pixels)
-                                               : noto::ready::drawFrequent(face.font.ready, index, size, pixels);
   if (onPage && bands) {
-    if (!image) image = paint(pixels, CANVAS_BYTES);
-    if (image) onPage = keepLetter(key, image, size);
+    const auto* image = paint(pixels, CANVAS_BYTES);
+    if (image) onPage = keepLetter(key, image, *glyph);
+    return image;
   }
-  if (image) return image;
   if (cacheWanted) makeCache();
   if (cache && bands) {
     cache->usedOnPage = true;
-    image = cache->glyph(key, size, [&](uint8_t* out, const size_t capacity) {
+    const auto* image = cache->glyph(key, size, [&](uint8_t* out, const size_t capacity) {
       return noto::draw(face.font, index, *glyph, noto::HanRegion::Simplified, *bands, out, capacity);
     });
     if (image) return image;
@@ -468,11 +458,11 @@ constexpr auto FONTS = makeFonts(std::make_index_sequence<FACE_COUNT>());
 
 // Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
 // black and white menu fonts, which such a board does not use.
-constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular, nullptr},
-                                                   {{31, 38, 30, -9}, noto::Style::Regular, nullptr},
-                                                   {{31, 38, 30, -9}, noto::Style::Bold, nullptr},
-                                                   {{38, 45, 36, -10}, noto::Style::Regular, nullptr},
-                                                   {{38, 45, 36, -10}, noto::Style::Bold, nullptr}};
+constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular},
+                                                   {{31, 38, 30, -9}, noto::Style::Regular},
+                                                   {{31, 38, 30, -9}, noto::Style::Bold},
+                                                   {{38, 45, 36, -10}, noto::Style::Regular},
+                                                   {{38, 45, 36, -10}, noto::Style::Bold}};
 constexpr uint8_t SCALED_UI_POINTS[UI_FACE_COUNT] = {12, 15, 15, 18, 18};  // Reader sizes with the same kerning
 
 constexpr Face makeScaledUiFace(const unsigned index) {
@@ -583,11 +573,8 @@ void reservePage(const EpdFontData* data, const char* text) {
     EpdGlyph decoded{};
     const auto* glyph = font.getGlyph(cp, decoded);
     if (!glyph || !glyph->dataLength || glyph->dataOffset >= noto::han::first) continue;
-    if (face.font.isReady(glyph->dataOffset) || [&] {
-          const auto key = Cache::keyOf(face, glyph->dataOffset);
-          return cache->holds(cache->find(key), key);
-        }())
-      continue;
+    const auto key = Cache::keyOf(face, glyph->dataOffset);
+    if (cache->holds(cache->find(key), key)) continue;
     if (glyph->dataLength > remaining) {
       cache->clear();
       return;

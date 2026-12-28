@@ -18,7 +18,7 @@ namespace builtinFonts {
 inline constexpr uint8_t MIN_POINT_SIZE = 8, MAX_POINT_SIZE = 22;
 
 // Whether this firmware has the Serif fonts. Without them `serif` below is ignored.
-inline constexpr bool HAS_SERIF = FREEINK_NOTO_SERIF;
+inline constexpr bool HAS_SERIF = freeink::noto::hasSerif;
 
 // Reader sizes MIN_POINT_SIZE to MAX_POINT_SIZE.
 EpdFontFamily readerFamily(bool serif, uint8_t pointSize);

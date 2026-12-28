@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 92
+
+The binary layout is unchanged. The reader now measures capital letters from outlines at every
+size. This can change the width reserved for a drop cap. The reader rebuilds completed and
+partial sections so the lines beside the letter wrap at the correct position.
+
 ### Version 91
 
 Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more
@@ -500,15 +506,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 91 only and
-rejects partial Sections marked `0xBF`.
+ImHex pattern for completed Sections. This pattern accepts version 92 only and
+rejects partial Sections marked `0xBE`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 91
+#define EXPECTED_VERSION 92
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

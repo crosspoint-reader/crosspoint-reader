@@ -521,20 +521,12 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   }
 }
 
-template <TextRotation rotation = TextRotation::None>
-static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
-                           const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
-                           const bool pixelState, const EpdFontFamily::Style style) {
+template <TextRotation rotation>
+static void renderMeasured(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
+                           const GlyphBitmapSource& source, const EpdGlyph* glyph, int cursorX, int cursorY,
+                           const bool pixelState) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
-  EpdGlyph scratch;
-  GlyphBitmapSource source;
-  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
   const auto* fontData = source.font;
-  if (!glyph) {
-    if (!fontFamily.hasGlyphFallback()) LOG_ERR("GFX", "No glyph for codepoint %d", cp);
-    return;
-  }
-
   const bool is2Bit = fontData->is2Bit;
   const uint8_t width = glyph->width;
   const uint8_t height = glyph->height;
@@ -579,6 +571,21 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
     frame = {cursorX + left, cursorY - top, 1, 0, 0, 1};
   }
   renderer.drawGlyphBitmap(bitmap, width, height, frame, is2Bit, renderMode, pixelState);
+}
+
+template <TextRotation rotation = TextRotation::None>
+static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
+                           const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
+                           const bool pixelState, const EpdFontFamily::Style style) {
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
+  if (!glyph) {
+    if (!fontFamily.hasGlyphFallback()) LOG_ERR("GFX", "No glyph for codepoint %d", cp);
+    return;
+  }
+
+  renderMeasured<rotation>(renderer, renderMode, source, glyph, cursorX, cursorY, pixelState);
 }
 
 // Draw an unscaled glyph placed by a logical frame. Equivalent to calling
@@ -862,7 +869,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
     const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     EpdGlyph scratch;
-    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style);
+    GlyphBitmapSource source;
+    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style, &source);
     // Neither the UI font nor its built-in fallback covers cp.
     if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
@@ -901,6 +909,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     if (scaleNum != scaleDen) {
       // For SUP/SUB, yPos already carries the vertical offset applied by TextBlock::render().
       renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, scaleNum, scaleDen);
+    } else if (glyph == &scratch && builtinFonts::isBuiltin(source.font)) {
+      renderMeasured<TextRotation::None>(*this, renderMode, source, glyph, lastBaseX + dx, yPos + dy, black);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }

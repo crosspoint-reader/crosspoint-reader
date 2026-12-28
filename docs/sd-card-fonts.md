@@ -26,7 +26,7 @@ OTF files through File Transfer.
 1. Connect your CrossPoint reader to Wi-Fi
 2. Go to **Settings > Reader > Manage Fonts**
 3. Browse available font families and tap to download
-4. Downloaded fonts appear immediately in **Settings > Reader > Font Family**
+4. Downloaded fonts appear immediately in **Settings > Reader > Text Settings > Font**
 
 ### Option 2: Upload via web browser
 
@@ -71,7 +71,7 @@ OTF files through File Transfer.
 If CrossPoint enables external RAM on your device, copy a `.ttf`, `.otf`, or
 `.ttc` file directly into `/fonts/` or `/.fonts/`. The filename without its
 extension becomes the family name. For example, `/fonts/Bookerly.ttf` appears as
-`Bookerly` in **Settings > Reader > Font Family**.
+`Bookerly` in **Settings > Reader > Text Settings > Font**.
 
 For a family with separate styles, put its files in one subfolder. The folder
 name becomes the family name. For example:
@@ -110,9 +110,19 @@ appear in the picker.
 
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
-font. If neither font covers a character, the reader skips it. Choose
-**FreeInk Sans** (the default) to use the built-in font. USB Drive uses built-in fonts.
-File Transfer switches to built-in fonts when the web server starts.
+font. If neither font covers a character, the reader skips it. USB Drive uses
+built-in fonts. File Transfer switches to built-in fonts when the web server starts.
+
+The standard firmware includes **FreeInk Sans** (the default) and **FreeInk Serif**.
+You can choose either one for menus and a different one for books. Both draw
+letters at the requested size and reuse the results in RAM. Neither requires
+files on the card.
+
+FreeInk Serif includes Latin letters and accents, digits, common punctuation
+and ligatures. Books can use regular, bold, italic and bold italic. The two
+families share spacing, so switching between them at the same size keeps
+line breaks in place. Characters outside the Serif set use the existing Sans
+drawings, including Chinese, Japanese and Korean.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
@@ -122,7 +132,7 @@ punctuation. Indic scripts and other Han characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 
-When **UI Font** is set to **FreeInk Sans**, CrossPoint can reuse the font you
+When **UI Font** is set to either built-in family, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
 Chinese, Japanese and Korean titles also use the SD card font when it has every
@@ -166,7 +176,7 @@ If the source font has none, add a font that does with `--fallback-regular`.
 
 With a built-in **UI Font**:
 
-- Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
+- Select a non-Latin-capable SD font under **Settings > Reader > Text Settings > Font**
   (see [Installing Fonts](#installing-fonts) and the interval presets for
   `.cpfont` under [Converting Custom Fonts](#converting-custom-fonts)). That
   single selection drives both book content *and* size-matched fallback in
@@ -207,7 +217,7 @@ device:
 
 - **Fonts.** The families above are on the font download page and already
   carry shaping data and Latin letters. Select one under
-  **Settings > Reader > Font Family**.
+  **Settings > Reader > Text Settings > Font**.
 - **Language.** Text is shaped in the book's language (its `dc:language`), so
   fonts that draw a script differently per language get it right: Marathi and
   Nepali use their own Devanagari letterforms and digits.

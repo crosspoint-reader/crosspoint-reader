@@ -28,12 +28,19 @@ function(add_builtin_fonts NAME PARTIAL)
   target_compile_definitions(${NAME} PUBLIC FREEINK_NOTO_PARTIAL=${PARTIAL})
   target_link_libraries(${NAME} PRIVATE crosspoint_test_common)
 endfunction()
-add_builtin_fonts(crosspoint_builtin_fonts 1)       # as in the firmware
+add_builtin_fonts(crosspoint_builtin_fonts 1)  # as in the firmware
+target_compile_definitions(crosspoint_builtin_fonts PUBLIC FREEINK_NOTO_LATIN_SERIF=1)
+add_builtin_fonts(crosspoint_builtin_fonts_sans 1)  # as in env:fonts_sans
+target_compile_definitions(crosspoint_builtin_fonts_sans PUBLIC FREEINK_NOTO_COMPACT=1)
 add_builtin_fonts(crosspoint_builtin_fonts_full 0)  # as in env:fonts_full
 
 add_executable(BuiltinFontsTest BuiltinFontsTest.cpp)
 target_link_libraries(BuiltinFontsTest PRIVATE crosspoint_builtin_fonts crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(BuiltinFontsTest)
+
+add_executable(BuiltinFontsSansTest BuiltinFontsTest.cpp)
+target_link_libraries(BuiltinFontsSansTest PRIVATE crosspoint_builtin_fonts_sans crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(BuiltinFontsSansTest TEST_PREFIX Sans.)
 
 add_executable(BuiltinFontsFullTest BuiltinFontsTest.cpp)
 target_link_libraries(BuiltinFontsFullTest PRIVATE crosspoint_builtin_fonts_full crosspoint_test_common GTest::gtest_main)
