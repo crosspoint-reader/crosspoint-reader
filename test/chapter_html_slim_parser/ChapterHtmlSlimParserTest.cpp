@@ -448,11 +448,11 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front();
+  const FootnoteEntry& footnote = parser.pendingFootnotes.front().entry;
   EXPECT_STREQ(footnote.href, expectedHref);
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
-  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
+  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, parser.currentReference));
 }
 
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
@@ -2310,8 +2310,9 @@ TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
     parser.recentLineCount = 2;
     parser.recentLineOffsets[0] = 0;
     parser.recentLineOffsets[1] = 10;
-    parser.currentPage->addFootnote("1", "#note");
-    parser.currentPage->addFootnote("2", "#other");
+    if (repeated) parser.currentPage->addFootnote("3", "#note", 0);
+    parser.currentPage->addFootnote("2", "#other", 0);
+    parser.currentPage->addFootnote("1", "#note", 16);
     parser.currentPage->addLink("#note", 0, 16, 8, 16);
     parser.currentPage->addLink("#other", 8, 0, 8, 16);
     if (repeated) parser.currentPage->addLink("#note", 0, 0, 8, 16);
@@ -2355,6 +2356,44 @@ TEST_F(ChapterWidowOrphanTest, FootnoteIsOnThePageOfItsReference) {
     if (parser.currentPage) check(*parser.currentPage);
     EXPECT_EQ(found, 1);
   }
+}
+
+// The second line of the first link used to take the entry of the second one.
+TEST_F(ChapterWidowOrphanTest, LinksToTheSameNoteKeepTheirOwnFootnote) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  text(words(12));
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text(words(3));  // on the first two lines
+  close("a");
+  text(" " + words(13 * 6));
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text("2");
+  close("a");
+  text(" " + words(13 * 2));
+  close("p");
+  ASSERT_EQ(pages.size(), 1u);
+  EXPECT_EQ(pages[0]->links.size(), 2u);
+  EXPECT_EQ(parser.currentPage->links.size(), 1u);
+  ASSERT_EQ(pages[0]->footnotes.size(), 1u);
+  EXPECT_STRNE(pages[0]->footnotes[0].number, "2");
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, "2");
+}
+
+// A long link has one entry, on the page where it starts, also when its last lines are carried.
+TEST_F(ChapterWidowOrphanTest, FootnoteStaysWhereItsReferenceStarts) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text(words(13 * 5 + 3));  // six lines: the last one takes the fifth along
+  close("a");
+  close("p");
+  ASSERT_EQ(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 4u);
+  EXPECT_EQ(parser.currentPage->links.size(), 2u);
+  EXPECT_EQ(pages[0]->footnotes.size(), 1u);
+  EXPECT_TRUE(parser.currentPage->footnotes.empty());
 }
 
 TEST_F(ChapterPageBreakTest, TerminalBreakAfterDoesNotCreateEmptyPage) {

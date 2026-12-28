@@ -244,7 +244,12 @@ class ChapterHtmlSlimParser {
   uint8_t currentFootnoteLinkId = 0;
   FootnoteEntry currentFootnote = {};
   int currentFootnoteLinkTextLen = 0;
-  std::vector<FootnoteEntry> pendingFootnotes;  // of the lines still to lay out, in text order
+  uint16_t currentReference = 0;  // counts the internal links, so that two to the same note stay apart
+  struct PendingFootnote {
+    FootnoteEntry entry;
+    uint16_t reference;
+  };
+  std::vector<PendingFootnote> pendingFootnotes;  // of the lines still to lay out, in text order
   int wordsExtractedInBlock = 0;
   // Latched when a ParsedText could not be created (OOM). Together with
   // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Error
