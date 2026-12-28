@@ -116,8 +116,9 @@ File Transfer switches to built-in fonts when the web server starts.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI fonts cover Korean and about 4,500 common Chinese and Japanese
-characters. Indic scripts and rarer Chinese and Japanese characters can show as
+The built-in UI font covers all 11,172 modern Korean syllables, 10,292 Han
+characters and 555 other entries, including kana, Bopomofo, Korean jamo and
+punctuation. Indic scripts and other Han characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 
