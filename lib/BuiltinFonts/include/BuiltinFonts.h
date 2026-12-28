@@ -51,7 +51,8 @@ void leavePage();
 // Empties the cache now if the characters of `text` do not fit, instead of halfway through a page.
 void reservePage(const EpdFontData* data, const char* text);
 
-// Some Han characters are drawn differently in Chinese and Japanese books.
+// Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
+// stand at the middle of the line in both.
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
 
