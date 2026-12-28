@@ -282,5 +282,7 @@ TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
   EXPECT_FALSE(drawsWith({latin, hangul}, "\u4E2D \uD55C\uAD6D"));
   EXPECT_FALSE(drawsWith({latin, marks, kana, han}, "\u4E2D\u03A9"));
   EXPECT_FALSE(drawsWith({marks, kana, han}, "A\u4E2D"));
+  // Both would leave a hole: the font with the rare character is used.
+  EXPECT_TRUE(drawsWith({marks, kana, han}, "A\u9F98"));
 }
 }  // namespace

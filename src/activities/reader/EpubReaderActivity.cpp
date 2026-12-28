@@ -2853,10 +2853,10 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
   const auto mayGrow = [reserve](const size_t bytes) {
     return ESP.getFreeHeap() >= bytes + reserve && ESP.getMaxAllocHeap() >= bytes + BACKGROUND_BUILD_MIN_MAX_ALLOC;
   };
-  // This first replaces the letters of the shown page if there is no room for both.
   auto stop = [&] {
     return buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || millis() - t0 > limitMs;
   };
+  // This first replaces the letters of the shown page if there is no room for both.
   auto scope = fcm->createPrewarmScope();
   p->render(renderer, pageFontId, pageMarginLeft, pageMarginTop);
   if (!scope.endScanAndPrewarm()) return false;

@@ -359,7 +359,7 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
 
   const uint32_t key = Cache::keyOf(face, index);
   if (onPage) {
-    if (const auto* known = drawnLetters.find(key)) return drawnLetters.pixels(*known);
+    if (const auto* known = drawnLetters.find(key)) return known;
   }
   const auto* image = face.font.isReady(index) ? noto::ready::draw(*face.font.ready, index, size, pixels)
                                                : noto::ready::drawFrequent(face.font.ready, index, size, pixels);

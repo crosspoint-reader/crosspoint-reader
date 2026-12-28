@@ -12,11 +12,6 @@
 // page draws each of them several times.
 class DrawnLetters {
  public:
-  struct Entry {
-    uint32_t key;
-    uint16_t at;  // Chunk, then the offset in UNITs
-  };
-
   ~DrawnLetters() { clear(); }
 
   void clear() {
@@ -25,12 +20,11 @@ class DrawnLetters {
     while (chunkCount_) free(chunks_[--chunkCount_]);
   }
 
-  const Entry* find(const uint32_t key) const {
+  const uint8_t* find(const uint32_t key) const {
     if (!count_) return nullptr;
     const auto& e = entries_[place(entries_.get(), capacity_, key)];
-    return e.key ? &e : nullptr;
+    return e.key ? chunks_[e.at / UNITS] + e.at % UNITS * UNIT : nullptr;
   }
-  const uint8_t* pixels(const Entry& e) const { return chunks_[e.at / UNITS] + e.at % UNITS * UNIT; }
 
   // Keeps one more letter. False when enough memory is in use already.
   bool add(const uint32_t key, const uint8_t* pixels, const unsigned bytes) {
@@ -62,6 +56,10 @@ class DrawnLetters {
   void addingNow() { page_ = now_; }
 
  private:
+  struct Entry {
+    uint32_t key;
+    uint16_t at;  // Chunk, then the offset in UNITs
+  };
   static constexpr unsigned CHUNK = 4096, UNIT = 4, UNITS = CHUNK / UNIT, CHUNKS = 32;
   static constexpr unsigned COMFORTABLE = 28 * 1024;  // Enough for most pages of Han
   // For the gray planes and whatever else runs.
