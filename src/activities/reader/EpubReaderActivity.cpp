@@ -150,8 +150,12 @@ struct BookmarkPage {
   bool uniqueStart = false;
 };
 
-BookmarkPage getBookmarkPage(const Section& section, const int spineIndex, const std::optional<uint32_t> start,
-                             const std::vector<BookmarkEntry>& bookmarks) {
+BookmarkPage getBookmarkPage(const Section& section, const int spineIndex, const std::vector<BookmarkEntry>& bookmarks,
+                             std::optional<uint32_t> start = std::nullopt) {
+  // A turn can advance currentPage before the renderer loads the new page.
+  if (!start && section.currentPage >= 0 && section.currentPage < section.pageCount) {
+    start = section.getVisibleTextOffsetForPage(static_cast<uint16_t>(section.currentPage));
+  }
   BookmarkPage result{start, std::nullopt, section.hasProvisionalPageCount()};
   if (!start) return result;
   const int next = section.currentPage + 1;
@@ -2313,7 +2317,7 @@ void EpubReaderActivity::renderBook() {
     pageLoadRetryCount = 0;
 
     currentPageVisibleOffset = p->visibleTextOffset;
-    updateBookmarkFlag();
+    updateBookmarkFlag(p->visibleTextOffset);
     currentPageFootnotes = std::move(p->footnotes);
     currentPageLinks = std::move(p->links);
     currentPageLinkMarginLeft = orientedMarginLeft;
@@ -3992,13 +3996,15 @@ void EpubReaderActivity::addBookmark() {
   CrossPointPosition position;
   bool removing;
   std::string pageText;
-  std::optional<uint32_t> offset;
+  uint32_t offset;
   {
     // The render task can reset section, so check it and read it under one lock.
     RenderLock lock;
     if (!section) return;
     pageCount = section->estimatedTotalPages();
-    const auto bookmarkPage = getBookmarkPage(*section, currentSpineIndex, currentPageVisibleOffset, cachedBookmarks);
+    const auto bookmarkPage = getBookmarkPage(*section, currentSpineIndex, cachedBookmarks);
+    if (!bookmarkPage.start) return;
+    offset = *bookmarkPage.start;
     currentPage = section->currentPage;
     position = getCurrentPosition();
     const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount);
@@ -4010,15 +4016,7 @@ void EpubReaderActivity::addBookmark() {
                                          }),
                           cachedBookmarks.end());
     removing = cachedBookmarks.size() != bookmarkCountBeforeToggle;
-    if (!removing) {
-      if (currentPage >= 0 && currentPage < pageCount) {
-        pageText = section->getTextFromSectionFile();
-      }
-      offset = currentPageVisibleOffset.has_value() ? currentPageVisibleOffset
-               : (currentPage >= 0 && currentPage < section->pageCount)
-                   ? section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage))
-                   : std::nullopt;
-    }
+    if (!removing) pageText = section->getTextFromSectionFile();
   }
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, currentPage);
 
@@ -4034,10 +4032,8 @@ void EpubReaderActivity::addBookmark() {
     entry.computedSpineIndex = currentSpineIndex;
     entry.computedChapterPageCount = pageCount;
     entry.computedChapterProgress = currentPage;
-    if (offset.has_value()) {
-      entry.visibleTextOffset = *offset;
-      entry.hasVisibleTextOffset = true;
-    }
+    entry.visibleTextOffset = offset;
+    entry.hasVisibleTextOffset = true;
     {
       RenderLock lock;  // the render task reads cachedBookmarks
       cachedBookmarks.insert(cachedBookmarks.begin(), std::move(entry));
@@ -4054,14 +4050,14 @@ void EpubReaderActivity::addBookmark() {
   requestUpdate();
 }
 
-void EpubReaderActivity::updateBookmarkFlag() {
+void EpubReaderActivity::updateBookmarkFlag(const std::optional<uint32_t> loadedPageStart) {
   if (!section || !epub || cachedBookmarks.empty()) {
     currentPageBookmarked = false;
     return;
   }
   const int pageCount = section->estimatedTotalPages();
   const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, section->currentPage, pageCount);
-  const auto position = getBookmarkPage(*section, currentSpineIndex, currentPageVisibleOffset, cachedBookmarks);
+  const auto position = getBookmarkPage(*section, currentSpineIndex, cachedBookmarks, loadedPageStart);
   currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(), [&](const BookmarkEntry& b) {
     return bookmarkMatchesProgress(b, currentSpineIndex, section->currentPage, pageCount, pageRange, position);
   });

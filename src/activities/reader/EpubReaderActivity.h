@@ -281,7 +281,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();
   void addBookmark();
-  void updateBookmarkFlag();
+  void updateBookmarkFlag(std::optional<uint32_t> loadedPageStart = std::nullopt);
 
   void navigateToHref(const std::string& href, bool savePosition = false);
   void restoreSavedPosition();
