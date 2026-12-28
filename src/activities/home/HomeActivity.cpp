@@ -45,15 +45,19 @@ int HomeActivity::getMenuItemCount() const {
 static void readRecentLanguages() {
   std::vector<std::string> languages;
   languages.reserve(RECENT_BOOKS.getBooks().size());
+  bool allRead = true;
   for (const auto& book : RECENT_BOOKS.getBooks()) {
     std::string language = book.language;
     if (language.empty() && FsHelpers::hasEpubExtension(book.path)) {
       std::string title, author;
-      Epub(book.path, "/.crosspoint").loadMetadata(title, author, language);
+      if (!Epub(book.path, "/.crosspoint").loadMetadata(title, author, language) &&
+          !RecentBooksStore::isMissing(book)) {
+        allRead = false;
+      }
     }
     languages.push_back(std::move(language));
   }
-  RECENT_BOOKS.setLanguages(std::move(languages));
+  RECENT_BOOKS.setLanguages(std::move(languages), allRead);
 }
 
 void HomeActivity::loadRecentBooks(int maxBooks) {

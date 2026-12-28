@@ -1252,8 +1252,10 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION && st.books == priorCount &&
-      st.reused == priorCount && stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
+  // An empty library has no records to check the version and metadata setting against.
+  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION &&
+      previous.header().metadataEnabled == readMetadata && st.books == priorCount && st.reused == priorCount &&
+      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
