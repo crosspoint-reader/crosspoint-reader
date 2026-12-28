@@ -1,7 +1,8 @@
 # Hypher Binary Tries
 
-CrossPoint embeds the exact binary automata produced by
-[Typst's `hypher`](https://github.com/typst/hypher). 
+The per-language tries produced by [Typst’s `hypher`](https://github.com/typst/hypher)
+are inputs to the hyphenation generator. The firmware reads
+one shared table for all enabled languages.
 
 ## File layout
 
@@ -32,21 +33,18 @@ counts how many UTF-8 bytes we advanced since the previous digit.
 After the optional levels header come the transition labels (one byte per edge)
 followed by the signed target deltas. Targets are stored as relative offsets
 from the current node address. Deltas up to ±128 fit in a single byte, larger
-distances grow to 2 or 3 bytes. The runtime walks the transitions with a simple
-linear scan and materializes the absolute address by adding the decoded delta
-to the current node’s base.
+distances grow to 2 or 3 bytes.
 
-## Embedding blobs into the firmware
+## Building the shared table
 
-The helper script `scripts/generate_hyphenation_trie.py` acts as a thin
-wrapper: it reads the hypher-generated `.bin` files, formats them as `constexpr`
-byte arrays, and emits headers under
-`lib/Epub/Epub/hyphenation/generated/`. Each header defines the raw data plus a
-`SerializedHyphenationPatterns` descriptor so the reader can keep the automaton
-in flash.
+`scripts/generate_hyphenation_trie.py` turns the per-language binary files
+into `hyph-*.trie.h` under `lib/Epub/Epub/hyphenation/generated/`.
+`scripts/share_hyphenation.py` converts the UTF-8 byte paths to character
+symbols, merges equal subtrees and writes `shared-patterns.h`. Only this
+shared header is compiled into the firmware. Its scores use distances in
+characters. See the generator for the exact encoding.
 
-A convenient script `update_hyphenation.sh` is used to update all languages.
-To use it, run:
+Run the following command to refresh the inputs and rebuild the table.
 
 ```sh
 ./scripts/update_hyphenation.sh
