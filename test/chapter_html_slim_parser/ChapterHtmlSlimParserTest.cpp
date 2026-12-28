@@ -2396,6 +2396,87 @@ TEST_F(ChapterWidowOrphanTest, FootnoteStaysWhereItsReferenceStarts) {
   EXPECT_TRUE(parser.currentPage->footnotes.empty());
 }
 
+// A break inside the link lays out its first line before </a>; the entry used to wait for the end of the block.
+TEST_F(ChapterWidowOrphanTest, BreakInsideLinkKeepsFootnoteOnItsPage) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (const char* block : {"p", "h2"}) {
+    for (const bool inside : {true, false}) {
+      for (int count = 1; count < 13 * 12; count += 5) {
+        SCOPED_TRACE(std::string(block) + (inside ? " inside " : " outside ") + std::to_string(count));
+        pages.clear();
+        parser.currentPage.reset();
+        parser.currentPageNextY = 0;
+        open(block, nullptr);
+        text("See ");
+        ChapterHtmlSlimParser::startElement(&parser, "a", link);
+        text("1");
+        if (inside) {
+          open("br", nullptr);
+          close("br");
+        }
+        close("a");
+        if (!inside) {
+          open("br", nullptr);
+          close("br");
+        }
+        text(words(count));
+        close(block);
+        paragraph(1);
+        int found = 0;
+        const auto check = [&found](const Page& page) {
+          ASSERT_EQ(page.footnotes.size(), page.links.size());
+          for (const auto& note : page.footnotes) {
+            EXPECT_STREQ(note.number, "1");
+            EXPECT_EQ(note.y, page.links[0].y);
+            found++;
+          }
+        };
+        for (const auto& page : pages) check(*page);
+        if (parser.currentPage) check(*parser.currentPage);
+        EXPECT_EQ(found, 1);
+      }
+    }
+  }
+}
+
+TEST_F(ChapterWidowOrphanTest, FootnoteAddedBeforeItsLinkClosesGetsTheWholeLabel) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text("1");
+  open("br", nullptr);
+  close("br");
+  text("2");
+  close("a");
+  close("p");
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, "12");
+}
+
+// The same with a block inside the link, and with a link that goes on over the page.
+TEST_F(ChapterWidowOrphanTest, BlockInsideLinkKeepsFootnoteOnItsPage) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (const int count : {1, 13 * 7}) {
+    SCOPED_TRACE(count);
+    pages.clear();
+    parser.currentPage.reset();
+    parser.currentPageNextY = 0;
+    open("p", nullptr);
+    text("See ");
+    ChapterHtmlSlimParser::startElement(&parser, "a", link);
+    open("p", nullptr);
+    text(words(count));
+    close("p");
+    close("a");
+    text(words(13 * 9));
+    close("p");
+    ASSERT_GE(pages.size(), 1u);
+    EXPECT_EQ(pages[0]->footnotes.size(), 1u);
+    for (size_t i = 1; i < pages.size(); ++i) EXPECT_TRUE(pages[i]->footnotes.empty());
+    EXPECT_TRUE(parser.currentPage->footnotes.empty());
+  }
+}
+
 TEST_F(ChapterPageBreakTest, TerminalBreakAfterDoesNotCreateEmptyPage) {
   paragraph("only", "page-break-after: always");
   ASSERT_TRUE(parser.finishParse());

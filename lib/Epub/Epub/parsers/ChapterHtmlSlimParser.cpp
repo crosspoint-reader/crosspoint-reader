@@ -2270,6 +2270,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->insideFootnoteLink = true;
       self->footnoteLinkDepth = self->depth;
       self->currentReference++;
+      self->currentReferencePlaced = false;
       self->currentFootnoteLinkId =
           self->currentTextBlock ? self->currentTextBlock->addLinkTarget(href, self->currentReference) : 0;
       self->currentFootnote.href[0] = '\0';
@@ -2948,7 +2949,14 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
-    if (self->currentFootnote.number[0] != '\0' && self->currentFootnote.href[0] != '\0') {
+    if (self->currentReferencePlaced) {
+      // Its entry has the text up to the first layout: complete it, unless that page is already done.
+      if (self->currentPage) {
+        for (auto& entry : self->currentPage->footnotes) {
+          if (entry.reference == self->currentReference) strcpy(entry.number, self->currentFootnote.number);
+        }
+      }
+    } else if (self->currentFootnote.number[0] != '\0' && self->currentFootnote.href[0] != '\0') {
       FootnoteEntry entry;
       strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
       entry.number[sizeof(entry.number) - 1] = '\0';
@@ -3407,7 +3415,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
         continue;
       }
       if (nextPage->footnotes.empty()) nextPage->footnotes.reserve(footnotes.size());
-      nextPage->addFootnote(it->number, it->href, static_cast<int16_t>(it->y - carriedTop));
+      nextPage->addFootnote(it->number, it->href, static_cast<int16_t>(it->y - carriedTop), it->reference);
       it = footnotes.erase(it);
     }
   }
@@ -3466,13 +3474,19 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
   for (const auto& link : line->takeLinkSpans()) {
+    // A <br/>, a block or a flush inside the link lays out its first line before </a> queues the entry.
+    if (insideFootnoteLink && !currentReferencePlaced && link.reference == currentReference &&
+        currentFootnote.number[0] != '\0') {
+      pendingFootnotes.push_back({currentFootnote, currentReference});
+      currentReferencePlaced = true;
+    }
     // A footnote goes to the page where its reference starts, with any earlier one still waiting.
     const auto footnote =
         std::find_if(pendingFootnotes.begin(), pendingFootnotes.end(),
                      [&link](const PendingFootnote& pending) { return pending.reference == link.reference; });
     if (footnote != pendingFootnotes.end()) {
       for (auto it = pendingFootnotes.begin(); it <= footnote; ++it) {
-        currentPage->addFootnote(it->entry.number, it->entry.href, currentPageNextY);
+        currentPage->addFootnote(it->entry.number, it->entry.href, currentPageNextY, it->reference);
       }
       pendingFootnotes.erase(pendingFootnotes.begin(), footnote + 1);
     }
@@ -3547,7 +3561,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   if (includeLastLine) {
     // Fallback: transfer any remaining pending footnotes to current page.
     // Normally addLineToPage handles this via the link spans, but this catches
-    // a reference laid out before its link was closed.
+    // a reference whose text got no span.
     if (!pendingFootnotes.empty() && currentPage) {
       for (const auto& pending : pendingFootnotes) {
         currentPage->addFootnote(pending.entry.number, pending.entry.href, static_cast<int16_t>(currentPageNextY - 1));

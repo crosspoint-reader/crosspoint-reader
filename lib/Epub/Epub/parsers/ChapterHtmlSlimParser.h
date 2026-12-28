@@ -244,7 +244,8 @@ class ChapterHtmlSlimParser {
   uint8_t currentFootnoteLinkId = 0;
   FootnoteEntry currentFootnote = {};
   int currentFootnoteLinkTextLen = 0;
-  uint16_t currentReference = 0;  // counts the internal links, so that two to the same note stay apart
+  uint16_t currentReference = 0;        // counts the internal links, so that two to the same note stay apart
+  bool currentReferencePlaced = false;  // its first line was laid out while the link was still open
   struct PendingFootnote {
     FootnoteEntry entry;
     uint16_t reference;
