@@ -71,7 +71,6 @@ class HalStorage {
   }
 
   bool openFileForRead(const char*, const std::string& path, HalFile& file) {
-    openCount++;
     if (path != filePath) return false;
     file.data = &fileData;
     file.pos = 0;
@@ -81,11 +80,8 @@ class HalStorage {
   void setFile(const std::string& path, std::vector<uint8_t> bytes) {
     filePath = path;
     fileData = std::move(bytes);
-    openCount = 0;
     HalFile::readOffsets.clear();
   }
-
-  int openCount = 0;
 
  private:
   std::string filePath;

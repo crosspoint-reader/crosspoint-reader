@@ -5,6 +5,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <HalPowerManager.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
@@ -34,6 +35,11 @@
 #include "settings/SettingsListActivity.h"
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "plugins/DessenAppActivity.h"
+#include "util/PluginEvents.h"
+#include "util/PluginLocations.h"
+#endif
 #include "util/FullScreenMessageActivity.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
@@ -53,11 +59,13 @@ void ActivityManager::begin() {
   constexpr BaseType_t renderTaskCore = 0;
 #endif
 #if CROSSPOINT_VECTOR_FONTS
-  // FreeType rasterization runs on this task, and the deepest observed chain
-  // is a glyph fault DURING LAYOUT: expat + parser + line-layout frames
-  // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
-  // stack-resident band pool on top — a measured ~8KB peak that trips the
-  // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
+  // FreeType rasterization and bitmap UI fonts share this task. The bitmap
+  // path peaks at 6.2KB (task high-water, S31). The vector-font chain — a
+  // glyph fault during layout: expat + parser + layout frames plus the scan
+  // converter's 4KB stack-resident FT_RENDER_POOL_SIZE band pool — measured
+  // about 8KB on Xtensa boards and is unmeasured on RISC-V, where frames run
+  // deeper. 16KB keeps headroom over both; measure the vector chain on this
+  // architecture before trimming.
   constexpr uint32_t renderTaskStackBytes = 16384;
 #else
   constexpr uint32_t renderTaskStackBytes = 8192;
@@ -89,7 +97,14 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+#if CROSSPOINT_GRAY_UI
+      // Frames this render shows go out as 16-level images.
+      const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();
+#endif
       currentActivity->render(std::move(lock));
+#if CROSSPOINT_GRAY_UI
+      if (grayFrame) renderer.endGrayFrame();
+#endif
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
@@ -117,6 +132,23 @@ void ActivityManager::loop() {
 #endif
   if (mappedInput.consumeSuppressedRelease()) return;
 
+#if CROSSPOINT_DESSEN_APPS
+  // A launch-mode plugin-event handler asked to open its app (see PluginEvents).
+  // Only when idle between screen changes, so it stacks cleanly over whatever is
+  // on top; the app's queued event(s) wait in its app-events.jsonl to be read.
+  if (pendingAction == PendingAction::None && SETTINGS.pluginsEnabled &&
+      !(currentActivity && currentActivity->requiresExclusiveStorageLoop())) {
+    std::string launch = pluginevents::takePendingLaunch();
+    if (!launch.empty() && Storage.exists(launch.c_str())) {
+      if (auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(launch))) {
+        pushActivity(std::move(app));
+        return;
+      }
+      LOG_ERR("DSN", "OOM: event-launch app");
+    }
+  }
+#endif
+
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
     currentActivity->loop();
     // An exclusive-storage activity must restart rather than navigate away:
@@ -130,6 +162,16 @@ void ActivityManager::loop() {
 
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
   if (currentActivity && pendingAction == PendingAction::None) {
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    // Reading screens only.
+    if (SETTINGS.edgeLightSwipes && mappedInput.hasTouch() && Frontlight.present() &&
+        currentActivity->isReaderActivity()) {
+      edgeLightSlide.update(mappedInput, renderer);
+    } else {
+      edgeLightSlide.cancel(mappedInput);
+    }
+#endif
+
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -162,6 +204,12 @@ void ActivityManager::loop() {
     currentActivity->loop();
   }
 
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // A screen change or sleep ends a slide in progress and saves its level,
+  // including a change the activity requested in this pass.
+  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
+#endif
+
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
@@ -179,17 +227,19 @@ void ActivityManager::loop() {
         continue;
       }
 
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // Destroy the current activity
+      // A missing book can pop the reader before it paints over the A4 splash.
+      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
       if (stackActivities.empty()) {
         LOG_DBG("ACT", "No more activities on stack, going home");
         lock.unlock();  // goHome may acquire its own lock
-        goHome();
+        goHome(HomeMenuItem::NONE, cleanHome);
         continue;  // Will launch goHome immediately
 
       } else {
@@ -236,6 +286,7 @@ void ActivityManager::loop() {
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
@@ -278,6 +329,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
+    mappedInput.discardBufferedTouch();
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }
@@ -314,13 +366,14 @@ void ActivityManager::goToFileBrowser(std::string path) {
   replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
 }
 
-void ActivityManager::goToLibrary() {
+bool ActivityManager::goToLibrary() {
   auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
   if (!activity) {
     LOG_ERR("ACT", "OOM: library activity");
-    return;
+    return false;
   }
   replaceActivity(std::move(activity));
+  return true;
 }
 
 void ActivityManager::goToBrowser() {
@@ -337,32 +390,35 @@ void ActivityManager::goToPlugins() {
   replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
 }
 
-void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
+bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
   if (path.empty()) {
     goToFileBrowser("/");
-    return;
+    return true;
   }
 
   if (FsHelpers::hasImageExtension(path)) {
     auto activity = makeUniqueNoThrow<BmpViewerActivity>(renderer, mappedInput, std::move(path));
     if (!activity) {
       LOG_ERR("ACT", "OOM: bitmap viewer activity");
-      return;
+      return false;
     }
     replaceActivity(std::move(activity));
-    return;
+    return true;
   }
 
   auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
-  if (activity) {
-    replaceActivity(std::move(activity));
-  }
+  if (!activity) return false;
+  replaceActivity(std::move(activity));
+  return true;
 }
 
-void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+bool ActivityManager::goToSleep(bool fromTimeout) {
+  auto sleep = std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout);
+  auto* screen = sleep.get();
+  replaceActivity(std::move(sleep));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
+  return currentActivity.get() == screen && !screen->drewGray16Image;
 }
 
 void ActivityManager::goToBoot() { replaceActivity(std::make_unique<BootActivity>(renderer, mappedInput)); }
@@ -371,7 +427,7 @@ void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::
   replaceActivity(std::make_unique<FullScreenMessageActivity>(renderer, mappedInput, std::move(message), style));
 }
 
-void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
+void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh, bool forceDefaultHome) {
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
     const auto& activityName = currentActivity->name;
     if (activityName == "FileBrowser") {
@@ -388,9 +444,37 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Leaving a book: its anti-aliased greys and the fast page turns before them
+  // leave traces that a changed-pixels-only update keeps, so draw Home clean
+  // (every pixel), as the vendor firmware does on a screen change from greys.
+  if (BoardConfig::isMetalioEInk4Plus() && (isReaderActivity() || initialMenuItem == HomeMenuItem::SETTINGS_MENU)) {
+    cleanInitialRefresh = true;
+  }
+#endif
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+#if CROSSPOINT_DESSEN_APPS
+  if (!forceDefaultHome && SETTINGS.pluginsEnabled && SETTINGS.customHomeApp[0] != '\0') {
+    std::string path = SETTINGS.customHomeApp;
+    const size_t fileSlash = path.find_last_of('/');
+    if (fileSlash != std::string::npos && fileSlash > 0 &&
+        path.compare(fileSlash, std::string::npos, "/app.bin") == 0) {
+      const std::string dir = path.substr(0, fileSlash);
+      const std::string name = dir.substr(dir.find_last_of('/') + 1);
+      if (!name.empty() && name.front() != '.' && PluginLocations::findPluginDir(name.c_str()) == dir &&
+          Storage.exists((dir + "/manifest.json").c_str()) && Storage.exists(path.c_str())) {
+        if (auto launcher =
+                makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(path), /*homeLauncher=*/true)) {
+          replaceActivity(std::move(launcher));
+          return;
+        }
+        LOG_ERR("DSN", "OOM: home launcher");
+      }
+    }
+  }
+#endif
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }

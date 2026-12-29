@@ -93,9 +93,6 @@ struct GlyphInfo {
   bool isHidden() const { return unicodeProps & uprops::HIDDEN; }
 
   uint8_t syllableType() const { return syllable & 0x0F; }
-  static uint8_t packSyllable(const unsigned serial, const unsigned type) {
-    return static_cast<uint8_t>((serial << 4) | type);
-  }
 
   bool isBaseGlyph() const { return glyphProps & props::BASE_GLYPH; }
   bool isLigature() const { return glyphProps & props::LIGATURE; }

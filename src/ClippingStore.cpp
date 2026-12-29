@@ -176,10 +176,11 @@ void ClippingStore::unload() {
   for (auto& block : clippingBlocks) block.reset();
   clippingSize = clippingCapacity = 0;
   loaded = false;
-  bookFilePath.clear();
-  bookTitle.clear();
-  bookAuthor.clear();
-  storeFilePath.clear();
+  // Swap, not clear(): this store is static, and a kept buffer would fragment the heap.
+  std::string().swap(bookFilePath);
+  std::string().swap(bookTitle);
+  std::string().swap(bookAuthor);
+  std::string().swap(storeFilePath);
   dirty = false;
 }
 

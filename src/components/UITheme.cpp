@@ -9,6 +9,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "MappedInputManager.h"
@@ -74,15 +75,16 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
 }
 
 const ThemeMetrics& UITheme::getMetrics() const {
-  // hasTouch() can flip once touch init completes after static construction, so the
-  // cached copy is refreshed when the flag differs instead of copying the struct per call.
-  const bool touch = gpio.hasTouch();
-  if (!metricsValid || touch != metricsForTouch) {
+  // hasTouch() (inside buttonHintsHidden()) can flip once touch init completes after
+  // static construction, so the cached copy is refreshed when the flag differs
+  // instead of copying the struct per call.
+  const bool hintsHidden = BaseTheme::buttonHintsHidden();
+  if (!metricsValid || hintsHidden != metricsForHiddenHints) {
     adjustedMetrics = *currentMetrics;
-    if (touch) {
+    if (hintsHidden) {
       adjustedMetrics.buttonHintsHeight = 0;
     }
-    metricsForTouch = touch;
+    metricsForHiddenHints = hintsHidden;
     metricsValid = true;
   }
   return adjustedMetrics;
@@ -139,10 +141,14 @@ Rect UITheme::getHeaderRect(const GfxRenderer& renderer, bool hasFrontButtonHint
               safe.width + renderer.getScreenWidth() - content.width, metrics.headerHeight};
 }
 
+int UITheme::coverThumbPixels(const int coverHeight) {
+  return static_cast<int>(lroundf(static_cast<float>(coverHeight) * HalDisplay::UI_SCALE));
+}
+
 std::string UITheme::getCoverThumbPath(std::string coverBmpPath, int coverHeight) {
   size_t pos = coverBmpPath.find("[HEIGHT]", 0);
   if (pos != std::string::npos) {
-    coverBmpPath.replace(pos, 8, std::to_string(coverHeight));
+    coverBmpPath.replace(pos, 8, std::to_string(coverThumbPixels(coverHeight)));
   }
   return coverBmpPath;
 }

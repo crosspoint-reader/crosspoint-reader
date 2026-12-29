@@ -143,7 +143,7 @@ Typical persisted areas on SD:
 
 ```text
 /.crosspoint/
-  epub_<hash>/
+  epub_<hash>_<size>_<mtime>/
     book.bin
     css_rules.cache
     progress.bin

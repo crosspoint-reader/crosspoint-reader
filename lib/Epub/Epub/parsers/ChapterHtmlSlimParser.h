@@ -14,6 +14,7 @@
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ParsedText.h"
 #include "Epub/ReaderRenderSpec.h"
+#include "Epub/VisibleTextUtils.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -36,10 +37,8 @@ class ChapterHtmlSlimParser {
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
-  // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
-  // hyphenated: a title split across lines mid-word reads badly.
-  int headingDepth = INT_MAX;
-  bool blockHyphenationEnabled() const { return hyphenationEnabled && headingDepth == INT_MAX; }
+  // Headings are not hyphenated: a title split across lines mid-word reads badly.
+  bool blockHyphenationEnabled() const { return hyphenationEnabled && !blockStyleStack.back().isHeading; }
   // buffer for building up words from characters, will auto break if longer than this
   // leave one char at end for null pointer
   char partWordBuffer[MAX_WORD_SIZE + 1] = {};
@@ -135,6 +134,7 @@ class ChapterHtmlSlimParser {
     bool bold = false;
     bool firstLetterPending = false;  // capture the current block's first letter
     int spanDepth = -1;               // capturing the text of the span at this depth
+    uint32_t visibleOffset = 0;       // source offset of the drop cap's first codepoint
   } dropCap;
 
   // Open elements with a CSS border or background shade. Each emits a PageBorderBox around
@@ -219,7 +219,11 @@ class ChapterHtmlSlimParser {
   // anchors needs ~28 KB contiguous, and a failed allocation aborts).
   int completedPageCount = 0;
   std::deque<std::pair<std::string, uint16_t>> anchorData;
-  std::string pendingAnchorId;          // deferred until after previous text block is flushed
+  bool pendingTocPageBreak = false;  // block-level TOC break deferred until previous block is flushed
+  // Queued anchors (<id, offset of the next visible character>) resolved once the next page starts.
+  // Parallel deques reuse std::deque<std::string> and std::deque<uint32_t> already in the firmware.
+  std::deque<std::string> pendingAnchorIds;
+  std::deque<uint32_t> pendingAnchorOffsets;
   std::vector<std::string> tocAnchors;  // the list of anchors that are TOC chapter boundaries
   uint16_t xpathParagraphIndex = 0;
   uint16_t xpathListItemIndex = 0;
@@ -230,10 +234,9 @@ class ChapterHtmlSlimParser {
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
-  bool insideBody = false;
   bool htmlEnded_ = false;
   bool syntheticCharacterData = false;
-  uint16_t nonVisibleTextDepth = 0;
+  VisibleTextUtils::Scope visibleTextScope;
 
   // Footnote link tracking
   bool insideFootnoteLink = false;
@@ -241,7 +244,13 @@ class ChapterHtmlSlimParser {
   uint8_t currentFootnoteLinkId = 0;
   FootnoteEntry currentFootnote = {};
   int currentFootnoteLinkTextLen = 0;
-  std::vector<std::pair<int, FootnoteEntry>> pendingFootnotes;  // <wordIndex, entry>
+  uint16_t currentReference = 0;        // counts the internal links, so that two to the same note stay apart
+  bool currentReferencePlaced = false;  // its first line was laid out while the link was still open
+  struct PendingFootnote {
+    FootnoteEntry entry;
+    uint16_t reference;
+  };
+  std::vector<PendingFootnote> pendingFootnotes;  // of the lines still to lay out, in text order
   int wordsExtractedInBlock = 0;
   // Latched when a ParsedText could not be created (OOM). Together with
   // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Error
@@ -261,7 +270,9 @@ class ChapterHtmlSlimParser {
 
   void updateEffectiveInlineStyle();
   void startNewTextBlock(const BlockStyle& blockStyle, bool paragraphEnd = true);
-  void flushPendingAnchor();
+  void promoteTocPageBreak();
+  void stampPendingAnchorOffsets(uint32_t offset);
+  void flushPendingAnchorsToPage(uint16_t pageNumber);
   void completeCurrentPage();
   void emitCurrentPage();
   void noteContent(int top, int bottom);
@@ -270,6 +281,8 @@ class ChapterHtmlSlimParser {
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
   void armFirstLetterDropCap(const char* tagName, const std::string& classAttr, const char* idAttr);
+  // Applies the element's ::first-line small caps to the block it starts.
+  void applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr);
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   void layoutCurrentBlock(bool includeLastLine);

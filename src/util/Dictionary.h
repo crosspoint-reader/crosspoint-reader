@@ -234,6 +234,8 @@ class Dictionary {
   static bool sidecarIsStale(const std::string& sourcePath, const std::string& sidecarPath, uint32_t magic);
 
   static void stemVariants(const std::string& word, std::vector<std::string>& out);
+  // The word with Latin, Greek and Cyrillic capitals in lowercase.
+  static std::string lowerCased(const std::string& word);
 
   // Read a null-terminated word from an open file into buf (max bufSize-1
   // chars). Returns the number of characters read (excluding null), or -1 on

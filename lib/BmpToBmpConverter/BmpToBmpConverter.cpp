@@ -14,32 +14,6 @@
 
 namespace {
 
-bool writeLE(Print& out, const uint32_t value, const int bytes) {
-  for (int i = 0; i < bytes; ++i) {
-    if (out.write(static_cast<uint8_t>(value >> (8 * i))) != 1) return false;
-  }
-  return true;
-}
-
-bool writeBmpHeader(Print& out, const int width, const int height, const bool topDown, const int bits,
-                    const uint32_t rowBytes) {
-  const uint32_t colors = 1u << bits;
-  const uint32_t headerSize = 54 + colors * 4;
-  const uint32_t imageSize = rowBytes * height;
-  if (out.write('B') != 1 || out.write('M') != 1 || !writeLE(out, headerSize + imageSize, 4) || !writeLE(out, 0, 4) ||
-      !writeLE(out, headerSize, 4) || !writeLE(out, 40, 4) || !writeLE(out, width, 4) ||
-      !writeLE(out, static_cast<uint32_t>(topDown ? -height : height), 4) || !writeLE(out, 1, 2) ||
-      !writeLE(out, bits, 2) || !writeLE(out, 0, 4) || !writeLE(out, imageSize, 4) || !writeLE(out, 2835, 4) ||
-      !writeLE(out, 2835, 4) || !writeLE(out, colors, 4) || !writeLE(out, colors, 4)) {
-    return false;
-  }
-  for (uint32_t i = 0; i < colors; ++i) {
-    const uint32_t gray = i * 255 / (colors - 1);
-    if (!writeLE(out, gray | gray << 8 | gray << 16, 4)) return false;
-  }
-  return true;
-}
-
 // Source position of output index i in 8.8 fixed point, pixel centers aligned.
 int upscaleSource(const int i, const int dst, const int src) {
   return static_cast<int>(std::max<int64_t>(0, (static_cast<int64_t>(2 * i + 1) * src - dst) * 128 / dst));
@@ -47,8 +21,14 @@ int upscaleSource(const int i, const int dst, const int src) {
 
 }  // namespace
 
-bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, const bool crop,
-                                           const bool originalThresholds) {
+bool BmpToBmpConverter::bmpFileToBmpStreamInternal(HalFile& bmpFile, Print& bmpOut, const bool crop,
+                                                   const bool originalThresholds, const bool gray8Requested) {
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   Bitmap src(bmpFile);
   const BmpReaderError err = src.parseHeaders();
   if (err != BmpReaderError::Ok) {
@@ -68,9 +48,10 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
   const int dstW = layout.width;
   const int dstH = layout.height;
   const bool upscale = dstW > srcW;
-  const bool oneBit = src.is1Bit();
-  const bool directNative = src.hasNativePalette() && srcW == dstW && srcH == dstH;
-  const int bits = oneBit ? 1 : 2;
+  const bool oneBit = !gray8 && src.is1Bit();
+  // gray8 output is written undithered, like a native image.
+  const bool directNative = gray8 || (src.hasNativePalette() && srcW == dstW && srcH == dstH);
+  const int bits = gray8 ? 8 : oneBit ? 1 : 2;
   const uint32_t outRowBytes = (static_cast<uint32_t>(dstW) * bits + 31) / 32 * 4;
 
   const size_t rawBytes = static_cast<size_t>(src.getRowBytes());
@@ -100,7 +81,7 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
 
   // Emit rows in source file order so SD reads stay sequential.
   const bool topDown = src.isTopDown();
-  if (!writeBmpHeader(bmpOut, dstW, dstH, topDown, bits, outRowBytes)) {
+  if (!writeBmpHeader(bmpOut, dstW, dstH, bits, topDown ? BmpRowOrder::TopDown : BmpRowOrder::BottomUp)) {
     LOG_ERR("BMP", "Failed to write BMP header");
     return false;
   }
@@ -160,7 +141,9 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
 
     memset(outRow.get(), 0, outRowBytes);
     for (int x = 0; x < dstW; ++x) {
-      if (oneBit) {
+      if (gray8) {
+        outRow[x] = adjustPixel(accum[x]);
+      } else if (oneBit) {
         const uint8_t level =
             directNative ? (adjustPixel(accum[x]) >= 128 ? 1 : 0) : dither1->processPixel(accum[x], x);
         outRow[x / 8] |= level << (7 - x % 8);
@@ -184,4 +167,13 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
     if ((i & 63) == 63) vTaskDelay(1);
   }
   return true;
+}
+
+bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, const bool crop,
+                                           const bool originalThresholds) {
+  return bmpFileToBmpStreamInternal(bmpFile, bmpOut, crop, originalThresholds, false);
+}
+
+bool BmpToBmpConverter::bmpFileToGray8BmpStream(HalFile& bmpFile, Print& bmpOut, const bool crop) {
+  return bmpFileToBmpStreamInternal(bmpFile, bmpOut, crop, false, true);
 }
