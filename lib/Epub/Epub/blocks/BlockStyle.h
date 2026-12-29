@@ -46,6 +46,15 @@ struct BlockStyle {
   bool pageBreakAfter = false;
   // Text of an HTML h1-h6: its last lines stay on the page with whatever follows, and it gets no reading guidelines.
   bool isHeading = false;
+  // Layout-only; apply after CSS inheritance and text direction detection.
+  CssTextAlign proseAlignment = CssTextAlign::None;
+
+  [[nodiscard]] CssTextAlign resolvedParagraphAlignment() const {
+    if (isHeading || proseAlignment == CssTextAlign::None) return alignment;
+    const auto start = isRtl ? CssTextAlign::Right : CssTextAlign::Left;
+    if (textAlignDefined && alignment != start && alignment != CssTextAlign::Justify) return alignment;
+    return proseAlignment == CssTextAlign::PreferJustify ? CssTextAlign::Justify : start;
+  }
 
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
@@ -125,6 +134,12 @@ struct BlockStyle {
     return result;
   }
 
+  static CssTextAlign defaultAlignment(CssTextAlign preference) {
+    if (preference == CssTextAlign::None || preference == CssTextAlign::PreferJustify) return CssTextAlign::Justify;
+    if (preference == CssTextAlign::PreferRagged) return CssTextAlign::Left;
+    return preference;
+  }
+
   // Create a BlockStyle from CSS style properties, resolving CssLength values to pixels
   // emSize is the current font line height, used for em/rem unit conversion
   // paragraphAlignment is the user's paragraphAlignment setting preference
@@ -151,11 +166,12 @@ struct BlockStyle {
       blockStyle.textIndentDefined = true;
     }
     blockStyle.textAlignDefined = cssStyle.hasTextAlign();
-    // User setting overrides CSS, unless "Book's Style" alignment setting is selected
-    if (paragraphAlignment == CssTextAlign::None) {
-      blockStyle.alignment = blockStyle.textAlignDefined ? cssStyle.textAlign : CssTextAlign::Justify;
-    } else {
-      blockStyle.alignment = paragraphAlignment;
+    blockStyle.alignment = defaultAlignment(paragraphAlignment);
+    const bool preferProse =
+        paragraphAlignment == CssTextAlign::PreferJustify || paragraphAlignment == CssTextAlign::PreferRagged;
+    if (preferProse) blockStyle.proseAlignment = paragraphAlignment;
+    if (blockStyle.textAlignDefined && (paragraphAlignment == CssTextAlign::None || preferProse)) {
+      blockStyle.alignment = cssStyle.textAlign;
     }
     blockStyle.pageBreakBefore = cssStyle.hasPageBreakBefore() && cssStyle.pageBreakBefore;
     blockStyle.pageBreakAfter = cssStyle.hasPageBreakAfter() && cssStyle.pageBreakAfter;
