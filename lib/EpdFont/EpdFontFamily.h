@@ -41,6 +41,8 @@ class EpdFontFamily {
   float getSizeInPixels() const { return sizeInPixels; }
   void getTextDimensions(const char* string, int* w, int* h, Style style = REGULAR) const;
   const EpdFontData* getData(Style style = REGULAR) const;
+  // The font that draws `cp`, which can be the fallback. Null when neither has it.
+  const EpdFontData* getDataFor(uint32_t cp, Style style) const;
   std::optional<EpdGlyph> getGlyph(uint32_t cp, Style style = REGULAR) const;
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,

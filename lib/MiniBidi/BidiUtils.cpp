@@ -105,7 +105,7 @@ bool isTransparentMark(const uint32_t cp) {
   return cp >= 0x0591 && bidi_class(cp) == NSM;
 }
 
-bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel, bool supplement) {
+bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel, bool builtinFont) {
   if (!utf8 || !*utf8) return false;
   const std::lock_guard<std::mutex> lock(bidiMutex);
 
@@ -153,7 +153,7 @@ bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel, boo
   // order, then do_shape() — contextual forms are resolved from *visual*
   // adjacency, and shaping presentation forms must never be reordered.
   do_bidi(autodir, level, line, count);
-  do_shape_for_font(line, shaped, count, supplement);
+  do_shape_for_font(line, shaped, count, builtinFont);
 
   out.clear();
   out.reserve(std::strlen(utf8));
@@ -186,6 +186,7 @@ bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel, boo
     if (j < count && shaped[j].index < shaped[i].index) {
       utf8AppendCodepoint(shaped[j].wc, out);
       for (int k = j - 1; k >= i; k--) {
+        if (builtinFont && shaped[k].wc == LIGATURE_PLACEHOLDER) utf8AppendCodepoint(ALEF_MARKS_FOLLOW, out);
         if (isTransparentMark(shaped[k].wc)) utf8AppendCodepoint(shaped[k].wc, out);
       }
       i = j;  // base already emitted

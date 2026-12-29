@@ -40,10 +40,10 @@ std::vector<uint32_t> decode(const std::string& utf8) {
 
 // Runs the shared bidi+shape pipeline with auto-detected paragraph direction
 // and returns the visual-order codepoints.
-std::vector<uint32_t> shapeVisual(const std::vector<uint32_t>& logical) {
+std::vector<uint32_t> shapeVisual(const std::vector<uint32_t>& logical, const bool builtinFont = false) {
   const std::string in = encode(logical);
   std::string out;
-  if (!BidiUtils::applyBidiVisual(in.c_str(), out, /*paragraphLevel=*/-1)) {
+  if (!BidiUtils::applyBidiVisual(in.c_str(), out, /*paragraphLevel=*/-1, builtinFont)) {
     return decode(in);  // pipeline declined: unchanged text
   }
   return decode(out);
@@ -106,6 +106,15 @@ TEST(ArabicShaping, LamAlefFinalVariants) {
 // the mark is emitted after the ligature it decorates.
 TEST(ArabicShaping, LamAlefWithDiacriticBetween) {
   EXPECT_EQ(shapeVisual({0x0644, 0x064E, 0x0627}), (CP{0xFEFB, 0x064E}));
+}
+
+// For the built-in fonts, the marks of the alef stay apart from those of the lam.
+TEST(ArabicShaping, LamAlefSeparatesTheMarksOfItsLetters) {
+  constexpr uint32_t ALEF = BidiUtils::ALEF_MARKS_FOLLOW;
+  EXPECT_EQ(shapeVisual({0x0644, 0x0627, 0x064B}, true), (CP{0xFEFB, ALEF, 0x064B}));
+  EXPECT_EQ(shapeVisual({0x0644, 0x0652, 0x0623, 0x064E, 0x0631}, true), (CP{0xFEAD, 0xFEF7, 0x0652, ALEF, 0x064E}));
+  EXPECT_EQ(shapeVisual({0x0644, 0x0651, 0x064E, 0x0627, 0x0628}, true), (CP{0xFE8F, 0xFEFB, 0x0651, 0x064E}));
+  EXPECT_EQ(shapeVisual({0x0644, 0x0627, 0x064B}), (CP{0xFEFB, 0x064B}));  // other fonts
 }
 
 /* ── Harakat (diacritics) ────────────────────────────────────────────── */
@@ -272,6 +281,8 @@ TEST(ArabicAe, StaysIsolatedAcrossZwnj) {
 TEST(TransparentMark, RtlMarksAreTransparent) {
   EXPECT_TRUE(BidiUtils::isTransparentMark(0x05B0));  // Hebrew sheva
   EXPECT_TRUE(BidiUtils::isTransparentMark(0x0591));  // Hebrew accent etnahta
+  EXPECT_TRUE(BidiUtils::isTransparentMark(0x05BA));  // Hebrew holam haser for vav
+  EXPECT_TRUE(BidiUtils::isTransparentMark(0x05C7));  // Hebrew qamats qatan
   EXPECT_TRUE(BidiUtils::isTransparentMark(0x064E));  // Arabic fatha
   EXPECT_TRUE(BidiUtils::isTransparentMark(0x0651));  // Arabic shadda
   EXPECT_TRUE(BidiUtils::isTransparentMark(0x0670));  // superscript alef

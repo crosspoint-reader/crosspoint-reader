@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 94
+
+The Hebrew marks U+05A2, U+05BA, U+05C5, and U+05C7 no longer take up width. The reader
+rebuilds complete and partial sections. The binary layout is unchanged.
+
 ### Version 93
 
 Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
@@ -513,15 +518,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-The ImHex pattern below accepts completed version 93 sections and rejects
-partial sections marked `0xBD`.
+The ImHex pattern below accepts completed version 94 sections and rejects
+partial sections marked `0xBC`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 93
+#define EXPECTED_VERSION 94
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

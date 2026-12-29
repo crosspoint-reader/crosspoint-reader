@@ -103,7 +103,8 @@ namespace {
 // v91: Chinese and Japanese books have full-width dashes and ellipses, and more signs have a drawing.
 // v92: Measuring capitals from outlines changes the scale and wrap width of drop caps.
 // v93: Chinese double quotes and newly drawn list numbers can change line breaks.
-constexpr uint8_t SECTION_FILE_VERSION = 93;
+// v94: Four more Hebrew marks (U+05A2, U+05BA, U+05C5, U+05C7) have no width.
+constexpr uint8_t SECTION_FILE_VERSION = 94;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

@@ -28,6 +28,11 @@ void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const 
 
 const EpdFontData* EpdFontFamily::getData(const Style style) const { return getFont(style)->data; }
 
+const EpdFontData* EpdFontFamily::getDataFor(const uint32_t cp, const Style style) const {
+  const auto* font = glyphFont(cp, style);
+  return font ? font->data : nullptr;
+}
+
 std::optional<EpdGlyph> EpdFontFamily::getGlyph(const uint32_t cp, const Style style) const {
   EpdGlyph scratch;
   const auto* glyph = getGlyph(cp, scratch, style, nullptr);

@@ -827,16 +827,20 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
+  builtinFonts::MarkAnchors markAnchors;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&textCursor)))) {
     if (shapedText && shaped.consume(cp)) continue;
+    if (cp == BidiUtils::ALEF_MARKS_FOLLOW) {
+      markAnchors.toAlef();
+      continue;
+    }
     const bool isShapedGlyph = shapedText && shaping::isGlyphToken(cp);
     // RTL vowel marks (Hebrew niqqud, Arabic harakat) ride the combining-mark
     // path: zero-advance overlays on the preceding base glyph (applyBidiVisual
-    // emits base-then-marks per UAX#9 L3). anchorFor pins position-sensitive
-    // niqqud (dagesh, shin/sin dots, holam) to their spot on the base; other
-    // marks stay centered, raised above the base or (kasra) at their
-    // font-native position. Fonts without their glyphs — the built-ins — miss
-    // the getGlyph lookup and skip them, as before.
+    // emits base-then-marks per UAX#9 L3). The built-in fonts have anchors for
+    // them. For other fonts anchorFor pins position-sensitive niqqud (dagesh,
+    // shin/sin dots, holam) to their spot on the base; other marks stay
+    // centered, raised above the base or (kasra) at their font-native position.
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
       // getGlyph falls back to U+FFFD, which would be stamped over the base.
       const EpdFontFamily& markFont = prevFromSmallFont ? *smallFont : font;
@@ -845,10 +849,15 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       if (!glyph) continue;
       const auto mark =
           scaledGlyph::scaledBox({glyph->left, glyph->top, glyph->width, glyph->height}, scaleNum, scaleDen);
-      const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy = combiningMark::raiseAboveBase(anchor, mark.top, mark.height, lastBase.top);
-      const int combiningX =
-          combiningMark::anchorOver(anchor, lastBaseX, lastBase.left, lastBase.width, mark.left, mark.width);
+      int combiningX, raiseBy;
+      if (markAnchors.place(cp, textCursor, combiningX, raiseBy)) {
+        combiningX = lastBaseX + combiningX * scaleNum / scaleDen;
+        raiseBy = raiseBy * scaleNum / scaleDen;
+      } else {
+        const auto anchor = combiningMark::anchorFor(cp);
+        raiseBy = combiningMark::raiseAboveBase(anchor, mark.top, mark.height, lastBase.top);
+        combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBase.left, lastBase.width, mark.left, mark.width);
+      }
       if (scaleNum != scaleDen) {
         renderCharScaled(*this, renderMode, markFont, cp, combiningX, yPos - raiseBy, black, style, scaleNum, scaleDen);
       } else {
@@ -871,6 +880,7 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     EpdGlyph scratch;
     GlyphBitmapSource source;
     const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style, &source);
+    markAnchors = {source.font, cp};
     // Neither the UI font nor its built-in fallback covers cp.
     if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
@@ -926,8 +936,8 @@ int GfxRenderer::smallCapsFontId(const int fontId) const {
 
 namespace {
 const char* resolveBidiText(const char* text, std::string& visualBuffer, const BidiUtils::BidiBaseDir baseDir,
-                            const bool supplement) {
-  if (BidiUtils::applyBidiVisual(text, visualBuffer, static_cast<int>(baseDir), supplement) && !visualBuffer.empty()) {
+                            const bool builtinFont) {
+  if (BidiUtils::applyBidiVisual(text, visualBuffer, static_cast<int>(baseDir), builtinFont) && !visualBuffer.empty()) {
     return visualBuffer.c_str();
   }
   return text;
@@ -987,15 +997,15 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
                              const EpdFontFamily::Style style) {
   if (!text || *text == '\0') return {text, false};
   const Utf8TextScan scan = utf8ScanText(text);
-  // Only the built-in fonts have the joined forms of these letters.
-  bool supplement = false;
-  if (scan.arabicSupplement && !scan.tokenPlanes) {
+  bool builtinFont = false;
+  if (scan.rtl && !scan.tokenPlanes) {
     const auto face = fonts.find(fontId);
-    const auto* data = face == fonts.end() ? nullptr : face->second.getData(style);
-    supplement = builtinFonts::isBuiltin(data);
+    constexpr uint32_t LAM_ALEF = 0xFEFB;
+    const auto* data = face == fonts.end() ? nullptr : face->second.getDataFor(LAM_ALEF, style);
+    builtinFont = builtinFonts::isBuiltin(data);
   }
   const char* plain = scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL
-                          ? resolveBidiText(text, visualBuffer, baseDir, supplement)
+                          ? resolveBidiText(text, visualBuffer, baseDir, builtinFont)
                           : text;
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
   // The built-in fonts draw some accented letters from a base letter and a mark.
@@ -3240,8 +3250,7 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     // emits base-then-marks per UAX#9 L3). anchorFor pins position-sensitive
     // niqqud (dagesh, shin/sin dots, holam) to their spot on the base; other
     // marks stay centered, raised above the base or (kasra) at their
-    // font-native position. Fonts without their glyphs — the built-ins — miss
-    // the getGlyph lookup and skip them, as before.
+    // font-native position.
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
       // getGlyph falls back to U+FFFD, which would be stamped over the base.
       if (!font.hasCodepoint(cp, style)) continue;

@@ -75,15 +75,14 @@
 
 /* ── Hebrew vowel points / cantillation (NSM) ───────────────────────── */
 /* Do NOT remove: niqqud must be NSM or pointed Hebrew breaks after reorder */
-{0x0591, 0x05A1, NSM},
-{0x05A3, 0x05B9, NSM},
-{0x05BB, 0x05BD, NSM},
+{0x0591, 0x05BD, NSM},
 {0x05BE, 0x05BE, R},    /* maqaf (Hebrew hyphen) */
 {0x05BF, 0x05BF, NSM},
 {0x05C0, 0x05C0, R},    /* paseq */
 {0x05C1, 0x05C2, NSM},
 {0x05C3, 0x05C3, R},    /* sof pasuq */
-{0x05C4, 0x05C4, NSM},
+{0x05C4, 0x05C5, NSM},
+{0x05C7, 0x05C7, NSM},  /* qamats qatan */
 
 /* ── Hebrew letters ─────────────────────────────────────────────────── */
 {0x05D0, 0x05EA, R},    /* alef … tav */

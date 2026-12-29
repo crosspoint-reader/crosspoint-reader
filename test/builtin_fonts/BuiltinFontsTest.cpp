@@ -339,6 +339,83 @@ TEST_F(BuiltinFontsTest, ShapesComplexScripts) {
   }
 }
 
+// Positions HarfBuzz gives with Noto Sans Hebrew and Noto Sans Arabic, in font units from the letter's pen position.
+TEST_F(BuiltinFontsTest, PlacesHebrewAndArabicMarksLikeTheFullFonts) {
+  struct Placed {
+    uint32_t mark;
+    int x, y;
+  };
+  struct Case {
+    uint32_t letter;
+    Style style;
+    std::vector<Placed> marks;
+  };
+  constexpr uint32_t ALEF = 0x034F;
+  const Case cases[] = {
+      {0x05E9, Style::REGULAR, {{0x05C1, 539, 0}, {0x05B8, 227, 0}}},                    // shin, shin dot, qamats
+      {0x05D1, Style::REGULAR, {{0x05BC, 126, 0}, {0x05B0, 192, 0}}},                    // bet, dagesh, sheva
+      {0x05DC, Style::REGULAR, {{0x05B7, 104, 0}, {0x05BD, 152, 0}}},                    // lamed, patah, meteg
+      {0x05DA, Style::REGULAR, {{0x05B8, 57, 226}}},                                     // final kaf, qamats
+      {0x0628, Style::REGULAR, {{0x0651, 315, -160}, {0x064E, 307, 40}}},                // beh, shadda, fatha
+      {0x0628, Style::REGULAR, {{0x064E, 307, 40}, {0x0651, 315, -160}}},                // the vowel typed first
+      {0x0628, Style::BOLD, {{0x0651, 330, -113}, {0x064E, 322, 107}}},                  // the same in bold
+      {0xFE91, Style::REGULAR, {{0x0650, -35, -191}}},                                   // initial beh, kasra
+      {0xFEE0, Style::REGULAR, {{0x0651, -27, 256}, {0x064E, -35, 456}}},                // medial lam
+      {0xFEF7, Style::REGULAR, {{0x0652, 284, 256}, {ALEF, 0, 0}, {0x064E, -75, 310}}},  // on lam, on alef
+      {0xFEFC, Style::REGULAR, {{ALEF, 0, 0}, {0x064B, -44, 95}}},                       // only on alef
+      {0xFEF9, Style::REGULAR, {{0x0651, 240, 256}, {ALEF, 0, 0}, {0x0650, 38, -269}}},  // shadda on lam, kasra on alef
+      {0xFEFB, Style::REGULAR, {{0x0651, 240, 256}, {0x064E, 232, 456}}},                // both on lam
+  };
+  for (const auto& [letter, style, marks] : cases) {
+    std::string text;
+    for (const auto& placed : marks) utf8AppendCodepoint(placed.mark, text);
+    for (const uint8_t points : {8, 14, 22}) {
+      const auto* data = builtinFonts::readerFamily(false, points).getData(style);
+      const int pixels = (points * 150 + 36) / 72;
+      builtinFonts::MarkAnchors anchors(data, letter);
+      const auto* rest = reinterpret_cast<const uint8_t*>(text.c_str());
+      for (const auto& placed : marks) {
+        utf8NextCodepoint(&rest);
+        if (placed.mark == ALEF) {
+          anchors.toAlef();
+          continue;
+        }
+        int x = 0, y = 0;
+        ASSERT_TRUE(anchors.place(placed.mark, reinterpret_cast<const char*>(rest), x, y)) << letter;
+        EXPECT_NEAR(x, placed.x * pixels / 1000.0, 1.1) << letter << " " << placed.mark << " " << int(points);
+        EXPECT_NEAR(y, placed.y * pixels / 1000.0, 1.1) << letter << " " << placed.mark << " " << int(points);
+      }
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, TellsWhichFontDrawsALetter) {
+  const auto builtin = builtinFonts::readerFamily(false, 14);
+  EXPECT_TRUE(builtinFonts::isBuiltin(builtin.getDataFor(0xFEFB, Style::REGULAR)));
+  const EpdUnicodeInterval latin[] = {{'a', 'z', 0}};
+  EpdFontData data{};
+  data.intervals = latin;
+  data.intervalCount = 1;
+  const EpdFont font(&data);
+  EpdFontFamily family(14, &font);
+  EXPECT_FALSE(builtinFonts::isBuiltin(family.getDataFor(0xFEFB, Style::REGULAR)));
+  family.setGlyphFallback(&builtin);
+  EXPECT_TRUE(builtinFonts::isBuiltin(family.getDataFor(0xFEFB, Style::REGULAR)));
+  EXPECT_FALSE(builtinFonts::isBuiltin(family.getDataFor('a', Style::REGULAR)));
+}
+
+TEST_F(BuiltinFontsTest, LeavesOtherMarksToTheCaller) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(Style::REGULAR);
+  int x, y;
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 'e').place(0x0301, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05D1).place(0x064E, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0xFEFC).place(0x05B9, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05DF).place(0x05B8, "", x, y));  // no anchor in Noto
+  EpdFontData other{};
+  EXPECT_FALSE(builtinFonts::MarkAnchors(&other, 0x05D1).place(0x05B8, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors().place(0x05B8, "", x, y));
+}
+
 TEST_F(BuiltinFontsTest, MonochromeMenuKerningMovesLettersAfterRounding) {
   for (const bool serif : {false, true}) {
     for (const uint8_t points : {8, 10, 12}) {

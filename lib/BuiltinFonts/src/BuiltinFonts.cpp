@@ -6,6 +6,7 @@
 #include <Memory.h>
 #include <Utf8.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <optional>
@@ -15,6 +16,7 @@
 #include "FontScratch.h"
 #include "FreeInkNoto.h"
 #include "ScriptLayout.h"
+#include "noto/MarkAnchors.h"
 #include "noto/Menu.h"
 #include "noto/Sunuwar.h"
 #include "noto/Text.h"
@@ -620,6 +622,61 @@ void setLanguage(const std::string_view language) {
     punctuation = noto::han::same(primary, "ja") ? Punctuation::Japanese : Punctuation::Latin;
   }
 #endif
+}
+
+namespace {
+namespace anchors = noto::anchors;
+
+const anchors::Mark* findMark(const uint32_t codepoint) {
+  const auto* found = std::lower_bound(std::begin(anchors::marks), std::end(anchors::marks), codepoint,
+                                       [](const auto& mark, const uint32_t cp) { return mark.codepoint < cp; });
+  return found != std::end(anchors::marks) && found->codepoint == codepoint ? found : nullptr;
+}
+
+constexpr uint32_t SHADDA = 0x0651;
+
+bool shaddaFollows(const char* rest) {
+  const auto* cursor = reinterpret_cast<const uint8_t*>(rest);
+  uint32_t cp;
+  do cp = utf8NextCodepoint(&cursor);
+  while (cp != SHADDA && findMark(cp));
+  return cp == SHADDA;
+}
+}  // namespace
+
+bool MarkAnchors::place(const uint32_t mark, const char* rest, int& x, int& y) {
+  if (!isBuiltin(font)) return false;
+  const auto* found = findMark(mark);
+  const auto* letters = std::find_if(std::begin(anchors::letters), std::end(anchors::letters),
+                                     [&](const auto& range) { return letter >= range.first && letter <= range.last; });
+  const bool arabic = mark >= 0x0600;
+  if (!found || letters == std::end(anchors::letters) || arabic != (letter >= 0x0600)) return false;
+
+  const auto& face = *static_cast<const Face*>(font->glyphMissCtx);
+  const bool bold = face.font.isBold();
+  unsigned slot = found->slot;
+  int steps = 0;
+  if (arabic) {
+    const bool below = slot == 1;
+    if (onAlef) slot += 2;
+    // The shadda is next to the letter, also when the text has the vowel first.
+    auto& height = stacked[below];
+    if (mark == SHADDA) {
+      if (!height) height = found->rise[bold];
+    } else {
+      if (!below && !height && shaddaFollows(rest)) height = findMark(SHADDA)->rise[bold];
+      steps = below ? -height : height;
+      height += found->rise[bold];
+    }
+  }
+
+  const auto& point =
+      (bold ? anchors::bold : anchors::regular)[letters->index + (letter - letters->first) * letters->slots + slot];
+  if (point.x == anchors::none) return false;
+  const auto pixels = [&](const int units) { return (units * face.font.size + (units < 0 ? -500 : 500)) / 1000; };
+  x = pixels(point.x * anchors::step + found->x[bold]);
+  y = pixels((point.y + steps) * anchors::step + found->y[bold]);
+  return true;
 }
 
 }  // namespace builtinFonts

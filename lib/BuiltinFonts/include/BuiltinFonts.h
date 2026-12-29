@@ -56,6 +56,27 @@ void reservePage(const EpdFontData* data, const char* text);
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
 
+// Places the marks of one Hebrew or Arabic letter where the full Noto fonts put them.
+class MarkAnchors {
+ public:
+  MarkAnchors() = default;
+  MarkAnchors(const EpdFontData* font, const uint32_t letter, const bool onAlef = false)
+      : font(font), letter(letter), onAlef(onAlef) {}
+  // Call for each mark in turn. `rest` is the text after it. `x` and `y` are pixels right of and above the letter's
+  // pen position. False when the font has no place for this mark on this letter.
+  bool place(uint32_t mark, const char* rest, int& x, int& y);
+  // After a lam-alef, the next marks belong to the alef.
+  void toAlef() {
+    if (letter >= 0xFEF5 && letter <= 0xFEFC) *this = {font, letter, true};
+  }
+
+ private:
+  const EpdFontData* font = nullptr;
+  uint32_t letter = 0;
+  uint8_t stacked[2]{};  // Steps the next mark above and below goes farther from the letter
+  bool onAlef = false;
+};
+
 // For a book title in a menu, while no book is open. Measure and draw it in the same scope.
 class LanguageScope {
  public:
