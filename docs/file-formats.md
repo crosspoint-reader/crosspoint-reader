@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 85
+
+Binary layout unchanged from Version 77. Each footnote is stored on the page its
+reference is drawn on; words hyphenated earlier in the paragraph used to put it one page
+too early. Completed and partial sections rebuild.
+
 ### Version 84
 
 Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
