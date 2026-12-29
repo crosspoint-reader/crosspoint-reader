@@ -290,7 +290,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Up to 1 px" (default) - Share the height only when each gap between lines grows by at most 1 pixel. Other pages keep their normal spacing.
   - "Always" - Share the height however large it is. Pages with few lines, for example before a large image, can look very loose.
 
-  Spacing does not change on the last page of a chapter, before a page break set by the book, or on pages with images, tables, drop caps, frames, or horizontal lines. It may also stay the same on a page just before a table or horizontal line.
+  Spacing does not change on the last page of a chapter, before a page break set by the book, or on pages with images, tables, drop caps, frames, or horizontal lines. It may also stay the same on a page just before a table or horizontal line, or on a page that mixes several fonts.
 
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
 
