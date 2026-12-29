@@ -16,7 +16,8 @@ and the firmware carries no vendor names, URLs, or file-format knowledge.
 
 **Discovery and the on-device list.** The plugin subsystem is controlled by
 **Settings → Connectivity → Plugins**. When enabled, **Plugins** is
-shown on the Home screen even when no plugins are installed. Every plugin folder
+shown on the Home screen even when no plugins are installed. In the Neo theme it
+is under **Home → Apps**. Every plugin folder
 (anything holding a `manifest.json`, `plugin.js`, or `device.json`) appears under
 **Home → Plugins**, showing its `title` and one-line `description`. Selecting a
 plugin with an on-device catalog (`device.json`

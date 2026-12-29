@@ -76,7 +76,7 @@ Alternatively, while reading a book, press the **Confirm** button to open the re
 
 The Control Center is available on all touch devices. Devices with a frontlight also show light controls. The X4 Pro has adjustable brightness and warmth; the Paper Mono has adjustable brightness only.
 
-* **Open the panel:** Swipe down from the top edge of the screen, from almost any screen (Home, Browse Files, Reading Mode, etc.). You can also tap the status bar on Home, Browse Files, or Settings. On devices with a frontlight, drag the brightness slider (and the warmth slider, where available) to adjust the light live, or tap the sun icon to turn it on or off.
+* **Open the panel:** Swipe down from the top edge of the screen, from almost any screen (Home, Browse Files, Reading Mode, etc.). You can also tap the status bar on Home, Apps (Neo theme), Browse Files, or Settings. On devices with a frontlight, drag the brightness slider (and the warmth slider, where available) to adjust the light live, or tap the sun icon to turn it on or off.
 * **Quick controls:** The panel has one row of icons: moon for night mode, circular arrows to refresh the screen, an underlined **T** to cycle reading direction, and the Settings Controls pointer to toggle reader touch controls. On builds with Bluetooth support, a fifth button enables or disables the Bluetooth page turner. Its crossed-out icon means disabled. The **T** rotates with the selected direction. A filled toggle means enabled; an outlined toggle means disabled. Refresh and direction always have outlines. Turning reader touch controls off leaves the panel usable. It also stops a center tap from opening the reader menu; swipe down from the top edge to turn touch controls back on. Bluetooth reconnection follows the normal rules after you close the panel; enabling it does not pair a new remote.
 * **Edge swipes:** On devices with a frontlight, with **Settings → Controls → Taps and gestures → Edge Swipes for Light** turned on, slide a finger up or down along the left edge of the screen to change the brightness, and along the right edge to change the warmth where available. Start the slide away from the top and bottom of the screen. The slide works only while reading and while the light is on, and it never turns the light on or off. The setting is off by default.
 * **Quick toggle:** On devices with a frontlight, set **Settings → Controls → Power button → Double click** to **Frontlight** (the default on X4 Pro and EEGO A4), then double-click the **Power** button to turn the frontlight on or off instantly, without opening the panel.
@@ -113,6 +113,14 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, or **[Settings](#36-settings)**.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
+
+The Neo theme has its own Home screen with four entries: **Library**, **Transfer** (File Transfer), **Apps**, and **Settings**. **Apps** lists Plugins (when enabled), OPDS Browser, Browse Files, and Manage Fonts. **Settings → Display → Home Layout** chooses between twelve layouts: a list, a grid, or tabs for the menu, with one to seven books above it.
+
+- The first book is the last one you read. Press **Back** to resume it from any layout.
+- Covers show how much you have read, or **NEW** for a book you have not started. One-book and carousel layouts show this below the main cover. Layouts with more than one book add unopened books from the Library when you have few recent books. On devices without extra memory (X3 and X4), this starts once you have opened the Library.
+- With a list menu, all direction buttons move through the books and then the menu. With a grid or tabs, the **Side buttons** move through the books and **Left/Right** move through the menu. In **Tabs, current + 6 books**, the book you are reading sits in the tab bar, so **Left/Right** reach it.
+- In a carousel layout, the **Side buttons** or a sideways swipe bring the next book to the middle. Start a right swipe away from the left edge of the screen, where it means Back.
+- With no books to show, every layout has one empty cover. Tap it to open File Transfer.
 
 ### 3.2 Reading Mode
 
@@ -152,7 +160,7 @@ The index is created automatically the first time the Library is opened, and it 
 
 ### 3.5 File Transfer Screen
 
-The File Transfer screen allows you to upload and manage files on the device. When you enter the screen, choose **Join a Network**, **Calibre Wireless**, or **Create Hotspot**. The reader then starts the web server for the selected mode. The screen also lists **OPDS Browser**, which opens your OPDS catalogs; with no server configured it opens the server list so you can add one (see [OPDS Servers](#365-opds-servers-multiple-libraries)). When the plugin system is off and a server is configured, OPDS Browser is on the Home screen instead.
+The File Transfer screen allows you to upload and manage files on the device. When you enter the screen, choose **Join a Network**, **Calibre Wireless**, or **Create Hotspot**. The reader then starts the web server for the selected mode. The screen also lists **OPDS Browser**, which opens your OPDS catalogs; with no server configured it opens the server list so you can add one (see [OPDS Servers](#365-opds-servers-multiple-libraries)). When the plugin system is off and a server is configured, OPDS Browser is on the Home screen instead, except in the Neo theme. Neo always lists it here and under **Home → Apps**.
 
 See the [web server docs](./docs/webserver.md) for more information on how to connect to the web server and upload files.
 
@@ -262,7 +270,9 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra" - The new theme for Crosspoint featuring rounded elements and menu icons
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
-  - "Neo" - A high-contrast theme with status icons, options in a sheet at the bottom of the screen, and page numbers below long lists. The Home Screen uses the Lyra layout, and the clock and battery percentage keep their own font when you choose a UI Font
+  - "Neo" - A high-contrast theme with status icons, options in a sheet at the bottom of the screen, and page numbers below long lists. It has its own [Home Screen](#31-home-screen), and the clock and battery percentage keep their own font when you choose a UI Font
+
+- **Home Layout** (Neo theme only): Choose the Home screen's menu (List, Grid, or Tabs) and the books it shows. The default is **Tabs, current + 6 books** on devices with extra memory, and a list with three books on the X3 and X4. Layouts with many covers can take longer to draw on the X3 and X4.
 
 - **UI Font**: Choose the font used for menus, library titles, and other interface text. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
@@ -396,8 +406,8 @@ Older settings carry over when you update: your old tap page-turn choices become
 - **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB. On the EEGO A4, installation progress updates in roughly 10% steps. The screen may flash once when the result appears.
 
 - **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
-  - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
-  - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
+  - Enabling plugins immediately adds **Plugins** to the Home screen (inside **Apps** in the Neo theme), even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
+  - Open **Home → Plugins** (**Home → Apps → Plugins** in the Neo theme) to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
   - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
   - **Hide** persists across reboots. Setting **Settings → Connectivity → Plugins** to **Enabled** again brings the installer back.
   - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
@@ -409,7 +419,7 @@ Older settings carry over when you update: your old tap page-turn choices become
 
 #### 3.6.5 OPDS Servers (Multiple Libraries)
 
-CrossPoint supports saving multiple OPDS servers and switching between them when browsing catalogs. Browse them from **OPDS Browser** on the Home screen (plugin system off and a server saved), otherwise from **File Transfer -> OPDS Browser**.
+CrossPoint supports saving multiple OPDS servers and switching between them when browsing catalogs. Browse them from **OPDS Browser** on the Home screen (plugin system off and a server saved), otherwise from **File Transfer -> OPDS Browser**. In the Neo theme, use **File Transfer -> OPDS Browser** or **Home -> Apps -> OPDS Browser**.
 
 1. Open **Settings -> Connectivity -> OPDS Servers**.
 
