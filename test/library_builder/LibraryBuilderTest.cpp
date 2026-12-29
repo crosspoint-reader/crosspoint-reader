@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -16,6 +18,7 @@ using namespace library;
 namespace {
 
 constexpr char INDEX[] = "/.crosspoint/library.idx";
+constexpr char BACKUP[] = "/.crosspoint/library.bak";
 
 std::string numbered(const char* prefix, const unsigned value) {
   char text[32];
@@ -366,6 +369,61 @@ TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex)
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
 }
 
+TEST_F(LibraryBuilderTest, StaleFoldVersionReplacesAnEmptyIndex) {
+  fake::files.erase("/a.epub");
+  fake::files.erase("/b.epub");
+  initial();
+  fake::files[INDEX]->bytes[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_TRUE(stats.indexReplaced);
+  LibraryIndexFile index;
+  EXPECT_TRUE(index.open(INDEX));
+  EXPECT_EQ(index.bookCount(), 0u);
+}
+
+TEST_F(LibraryBuilderTest, StaleFoldBackupRestoresArrivalOrderOverATruncatedIndex) {
+  fake::files.erase("/a.epub");
+  initial();
+  fake::add("/a.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  auto& live = fake::files[INDEX]->bytes;
+  live[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add(BACKUP);
+  fake::files[BACKUP]->bytes = live;
+  live.resize(live.size() / 2);
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(stats.added, 0);
+  EXPECT_FALSE(Storage.exists(BACKUP));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(pathAt(index, SortOrder::RecentAsc, 0), "/b.epub");
+  EXPECT_EQ(pathAt(index, SortOrder::RecentAsc, 1), "/a.epub");
+}
+
+TEST_F(LibraryBuilderTest, IntactStaleFoldIndexWinsOverAnOlderBackup) {
+  fake::files.erase("/a.epub");
+  initial();
+  auto older = fake::files[INDEX]->bytes;
+  older[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add("/a.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  fake::files[INDEX]->bytes[offsetof(ClixHeader, foldVersion)] = CLIX_FOLD_VERSION - 1;
+  fake::add(BACKUP);
+  fake::files[BACKUP]->bytes = older;
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+
+  EXPECT_EQ(stats.added, 0);
+  EXPECT_FALSE(Storage.exists(BACKUP));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(index.bookCount(), 2u);
+}
+
 TEST_F(LibraryBuilderTest, FolderHeavyUnchangedReconciliationIoScalesLinearly) {
   const auto measure = [this](const unsigned count) {
     fake::reset();
@@ -519,6 +577,69 @@ TEST_F(LibraryBuilderTest, RebuildVotesFromSourceAuthorInsteadOfPriorCanonicalAu
   ASSERT_TRUE(index.readRecord(0, record));
   ASSERT_TRUE(index.readAuthor(record, author));
   EXPECT_EQ(author, "Victor Hugo");
+}
+
+TEST_F(LibraryBuilderTest, AuthorsSharingASurnamePrefixStayGrouped) {
+  // Both surname keys cut to "sanderson br"; title order alternates the authors.
+  const char* books[][3] = {
+      {"/p1.epub", "Brandon Sanderson", "Alpha"},   {"/p2.epub", "Brian Sanderson", "Bravo"},
+      {"/p3.epub", "Brandon Sanderson", "Charlie"}, {"/p4.epub", "Brian Sanderson", "Delta"},
+      {"/p5.epub", "Christopher Paolini", "Echo"},  {"/p6.epub", "Christopher Ruocchio", "Foxtrot"},
+      {"/p7.epub", "Christopher Paolini", "Golf"}};
+  for (const auto& book : books) {
+    fake::add(book[0]);
+    bookMetadata[book[0]].author = book[1];
+    bookMetadata[book[0]].title = book[2];
+  }
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  std::vector<std::string> authors;
+  for (uint16_t row = 0; row < index.header().bookCount; row++) {
+    ClixRecord record{};
+    std::string path;
+    std::string author;
+    ASSERT_TRUE(index.readRecord(index.ordinalForRow(SortOrder::AuthorAsc, row), record));
+    ASSERT_TRUE(index.readAuthor(record, author));
+    if (author == "Author") continue;  // the fixture's own books
+    ASSERT_TRUE(index.readPath(record, path));
+    EXPECT_EQ(author, bookMetadata[path].author) << path;
+    authors.push_back(author);
+  }
+  EXPECT_EQ(authors.size(), std::size(books));
+
+  // One run per author: Paolini is no longer merged into Ruocchio (#3780) and
+  // the two Sandersons do not interleave.
+  std::vector<std::string> runs;
+  for (const auto& author : authors) {
+    if (runs.empty() || runs.back() != author) runs.push_back(author);
+  }
+  ASSERT_EQ(runs.size(), 4u);
+  EXPECT_EQ(runs[0], "Christopher Paolini");
+  EXPECT_EQ(runs[1], "Christopher Ruocchio");
+  EXPECT_TRUE((runs[2] == "Brandon Sanderson" && runs[3] == "Brian Sanderson") ||
+              (runs[2] == "Brian Sanderson" && runs[3] == "Brandon Sanderson"));
+}
+
+TEST_F(LibraryBuilderTest, AuthorsDifferingAfterTheTwelfthWordKeepTheirNames) {
+  const std::string shared = "Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll ";
+  bookMetadata["/a.epub"].author = shared + "Rossi";
+  bookMetadata["/b.epub"].author = shared + "Bianchi";
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 2u);
+  for (uint16_t ordinal = 0; ordinal < index.bookCount(); ordinal++) {
+    ClixRecord record{};
+    std::string path;
+    std::string author;
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    ASSERT_TRUE(index.readPath(record, path));
+    ASSERT_TRUE(index.readAuthor(record, author));
+    EXPECT_EQ(author, bookMetadata[path].author) << path;
+  }
 }
 
 TEST_F(LibraryBuilderTest, EqualBasenamesInDifferentFoldersReconcileIndependently) {
