@@ -628,7 +628,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   {
     const bool infoBar = metrics.pageFooterHeight > 0;
     const int fontId = infoBar ? UI_10_FONT_ID : SMALL_FONT_ID;
-    char countText[32] = "";
+    char countText[64] = "";
     int countWidth = 0;
     if (infoBar) {
       if (files.size() == 1) {

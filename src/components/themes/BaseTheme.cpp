@@ -395,7 +395,7 @@ void BaseTheme::drawStatusIcons(freeink::ui::DrawTarget& target, const freeink::
   };
   if (WiFi.getMode() != WIFI_MODE_NULL) draw(icon_wifi_24);
   if (bleturner::status().running) draw(icon_bluetooth_24);
-  if (gpio.isUsbConnected()) draw(icon_usb_24);
+  if (status.battery.charging) draw(icon_usb_24);
 }
 
 freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freeink::ui::Rect rect,

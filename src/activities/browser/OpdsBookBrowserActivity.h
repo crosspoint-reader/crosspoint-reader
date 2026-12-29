@@ -94,6 +94,10 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   void activateIndex(int index) override;
   void buildScreen(UiScreen& screen) override;
   void drawFooter() override;
+  // A paginated feed has its own page bar at the bottom.
+  bool usesPageFooter() const override {
+    return pageFirstHref.empty() && pagePrevHref.empty() && pageNextHref.empty() && pageLastHref.empty();
+  }
   void startBrowse() override;
   void downloadFinished(bool cancelled) override;
   void performSearch(const std::string& query) override;

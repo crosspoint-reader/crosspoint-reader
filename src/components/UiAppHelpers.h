@@ -68,8 +68,8 @@ inline constexpr freeink::ui::FontId FONT_LIST_DETAIL = freeink::ui::GfxRenderer
 
 // Bind the uiScale fonts before FreeInkApp's constructor derives its theme
 // metrics from the body font's line height.
-inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) {
-  freeink::ui::GfxRendererTarget target(renderer, BoardConfig::hasTouch());
+// The title and status faces depend on the theme, so bind again after it changes.
+inline void bindUiFonts(freeink::ui::GfxRendererTarget& target) {
   const auto spec = uiScaleSpec();
   target.setFont(freeink::ui::GfxRendererTarget::FONT_SMALL, spec.smallFontId);
   target.setFont(freeink::ui::GfxRendererTarget::FONT_BODY, spec.bodyFontId);
@@ -79,6 +79,11 @@ inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) 
   target.setFont(freeink::ui::GfxRendererTarget::FONT_LABEL, UITheme::statusFontId());
   target.setFont(FONT_LIST_LABEL, UI_10_FONT_ID);
   target.setFont(FONT_LIST_DETAIL, SMALL_FONT_ID);
+}
+
+inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) {
+  freeink::ui::GfxRendererTarget target(renderer, BoardConfig::hasTouch());
+  bindUiFonts(target);
   return target;
 }
 

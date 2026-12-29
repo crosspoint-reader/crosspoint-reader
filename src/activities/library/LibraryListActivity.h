@@ -58,6 +58,8 @@ class LibraryListActivity final : public UiTabListActivity {
   // The FreeInkUI header owns both the title and search touch target.
   void drawChrome() override {}
   void drawFooter() override;
+  // Headings and wrapped titles make pages uneven; the position readout stays exact.
+  bool usesPageFooter() const override { return false; }
   // OptionPopup is a self-contained modal: it owns rendering (and the button
   // hints) whenever it is up.
   void render(RenderLock&& lock) override;

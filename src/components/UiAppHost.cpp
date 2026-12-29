@@ -29,6 +29,7 @@ fui::Insets UiAppHost::safeAreaContentMargin(const GfxRenderer& renderer) {
 
 void UiAppHost::resetUi() {
   uiReady = false;
+  bindUiFonts(uiTarget);
   applySharedUiTheme(app, uiTarget);
 }
 

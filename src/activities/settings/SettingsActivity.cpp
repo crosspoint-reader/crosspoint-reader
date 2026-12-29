@@ -303,6 +303,8 @@ void SettingsActivity::activateIndex(const int index) {
 void SettingsActivity::applyThemeChange() {
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
+  // The lock keeps a repaint in progress from drawing with the freed theme.
+  RenderLock lock;
   UITheme::getInstance().reload();
   // Re-derive the shared tokens for the new look; the gate stays closed until
   // the repaint that rebuilds the interaction table in the new layout.

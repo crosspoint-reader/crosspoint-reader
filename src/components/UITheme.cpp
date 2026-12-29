@@ -35,14 +35,18 @@ void UITheme::reload() {
   setTheme(themeType);
 }
 
-bool UITheme::supportsCoverGrid() { return HalMemory::getPsramHeap().totalBytes > 0; }
+bool UITheme::supportsCoverGrid() {
+  // Settings asks on every repaint, and reading the heap walks it.
+  static const bool hasPsram = HalMemory::getPsramHeap().totalBytes > 0;
+  return hasPsram;
+}
 
 int UITheme::titleFontId() {
-  const bool titleFace = getInstance().getMetrics().titleFont && sdFontSystem.activeUiFontName()[0] == '\0';
+  const bool titleFace = getInstance().getMetrics().accentFonts && sdFontSystem.activeUiFontName()[0] == '\0';
   return titleFace ? TITLE_FONT_ID : UI_12_FONT_ID;
 }
 
-int UITheme::statusFontId() { return getInstance().getMetrics().titleFont ? MONO_FONT_ID : SMALL_FONT_ID; }
+int UITheme::statusFontId() { return getInstance().getMetrics().accentFonts ? MONO_FONT_ID : SMALL_FONT_ID; }
 
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 

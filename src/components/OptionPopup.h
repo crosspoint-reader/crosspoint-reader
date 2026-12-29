@@ -305,7 +305,7 @@ class OptionPopup {
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
     if (sheet) drawSheetFrame(target, dialogRect);
-    if (sheetRows) drawSheetRows(target, dialogRect, props, visibleCount);
+    if (sheetRows) drawSheetRows(target, dialogRect, props, visibleCount, selected);
     if (visibleCount < count) {
       constexpr int16_t barWidth = 4;
       const int trackHeight = visibleCount * (props.buttonHeight + props.gap) - props.gap;
@@ -387,12 +387,11 @@ class OptionPopup {
 
   // Labels and the check mark, over the row backgrounds optionDialog drew.
   void drawSheetRows(freeink::ui::DrawTarget& target, const freeink::ui::Rect rect,
-                     const freeink::ui::OptionDialogProps& props, const int visibleCount) const {
+                     const freeink::ui::OptionDialogProps& props, const int visibleCount, const int selected) const {
     namespace fui = freeink::ui;
     const freeink::Icon& check = icon_check_24;
     const int stride = props.buttonHeight + props.gap;
     const int firstY = rect.bottom() - props.padding.bottom - (visibleCount * stride - props.gap);
-    const int selected = selectedIndex.load();
     for (int row = 0; row < visibleCount; ++row) {
       const int index = firstOption + row;
       const fui::Paint ink = fui::Paint::solid(index == selected ? fui::Color::White : fui::Color::Black);
