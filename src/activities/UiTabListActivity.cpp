@@ -6,13 +6,20 @@
 #include <cassert>
 
 #include "MappedInputManager.h"
+#include "activities/RenderLock.h"
+#include "activities/TabWindow.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
 
 namespace {
 constexpr int16_t TOUCH_TAB_BAR_HEIGHT = 50;
-}
+// Air a tab label needs inside its slot before the bar scrolls instead of squeezing it.
+constexpr int kTabLabelPad = 12;
+
+using tabwindow::scrollTabWindow;
+using tabwindow::visibleTabCount;
+}  // namespace
 
 UiTabListActivity::UiTabListActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                      const bool wantsTouchLongPress)
@@ -44,6 +51,44 @@ void UiTabListActivity::tabActionTrampoline(const fui::ActionEvent& event, void*
   auto* self = static_cast<UiTabListActivity*>(user);
   if (event.value < 0 || event.value >= self->tabCount()) return;
   self->onTabAction(event.value);
+}
+
+void UiTabListActivity::loop() { UiListActivity::loop(); }
+
+bool UiTabListActivity::handleBandInput() {
+  // A modal popup owns the input until it closes; the bar underneath must not move.
+  if (modalInputActive()) return false;
+  // An edge (back) gesture belongs to navigation, not to tab scrolling.
+  if (mappedInput.wasBackGesture()) return false;
+  // Only a horizontal swipe that starts inside the tab band scrolls the window; it never selects a tab.
+  // Geometry and window state are shared with buildTabBar() on the render task
+  // (see TabWindow): every read-modify-write runs under the render lock.
+  int ex = 0;
+  int sx = 0;
+  {
+    RenderLock lock;
+    const TabWindow window = tabWindow;
+    if (window.bandBottom <= window.bandTop || window.visibleCount >= window.totalCount) return false;
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe != MappedInputManager::SwipeDir::Left && swipe != MappedInputManager::SwipeDir::Right) return false;
+    int sy = 0;
+    int ey = 0;
+    if (!mappedInput.decodeSwipe(sx, sy, ex, ey) || sy < window.bandTop || sy >= window.bandBottom) return false;
+  }
+  // The touch-down that began the swipe reached a tab pill; route its release
+  // as off-target so no pill keeps the pressed style once the window moves.
+  routeListTouch();
+  {
+    RenderLock lock;
+    const int next = tabwindow::swipeScroll(tabWindow.first, ex - sx, tabWindow.slotWidth, tabWindow.visibleCount,
+                                            tabWindow.totalCount);
+    if (next != tabWindow.first) {
+      tabWindow.first = next;
+      tabWindow.manualFor = activeTab();
+      requestUpdate();
+    }
+  }
+  return true;
 }
 
 void UiTabListActivity::onRowAction(const fui::ActionEvent& event) {
@@ -103,17 +148,11 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   // Stack array, not a heap vector: this runs on every render and the tab
   // count is small and fixed.
   constexpr int MAX_TABS = 8;
-  const int count = tabCount() < MAX_TABS ? tabCount() : MAX_TABS;
+  const int total = tabCount() < MAX_TABS ? tabCount() : MAX_TABS;
   fui::TabItem tabs[MAX_TABS];
-  for (int i = 0; i < count; i++) {
-    tabs[i].label = tabLabel(i);
-    tabs[i].value = static_cast<int16_t>(i);
-    tabs[i].selected = activeTab() == i;
-    tabs[i].indicator = tabIndicator(i);
-  }
   fui::TabBarProps tabProps;
-  tabProps.tabs = tabs;
-  tabProps.count = static_cast<uint16_t>(count);
+  int first = 0;  // first tab of the window that fits, set below
+  int count;
   tabProps.action = ACTION_TAB;
   tabProps.inputMask = fui::InputTouch;
   // Pill shape and label size are theme-driven. Lyra uses equal-width slots
@@ -136,20 +175,54 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     tabProps.tabInset = tabsFocused ? fui::Insets{2, 4, 4, 4} : fui::Insets{2, 4, 0, 4};
     tabProps.contentInset = fui::Insets{2, 0, 2, 0};
   }
+  if (tabPillMaxPad > 0) {
+    tabProps.contentInset.left = tabPillMaxPad;
+    tabProps.contentInset.right = tabPillMaxPad;
+  }
+  // Tabs are equal-width slots; when the labels no longer fit (many tabs, long translations) only a window of
+  // them is laid out and it scrolls to keep the active tab in view.
+  const auto side = static_cast<int16_t>(metrics.contentSidePadding);
+  {
+    int widest = 0;
+    for (int i = 0; i < total; i++) {
+      int w = screen.target().measureText(tabProps.text.font, tabLabel(i), tabProps.text).width;
+      if (tabIndicator(i) != fui::TabIndicator::None && tabProps.indicatorSize > 0) {
+        if (w > 0 && tabProps.indicatorGap > 0) w += tabProps.indicatorGap;
+        w += tabProps.indicatorSize;
+      }
+      if (w > widest) widest = w;
+    }
+    const int slotMin = widest + kTabLabelPad + tabProps.contentInset.left + tabProps.contentInset.right +
+                        tabProps.tabInset.left + tabProps.tabInset.right + tabProps.gap;
+    // The drawn slots live inside the content rect (callers may reserve a
+    // hint gutter in landscape), so capacity must be measured there too.
+    const int slotsWidth = screen.contentRect().width - 2 * side;
+    count = visibleTabCount(total, slotMin, slotsWidth);
+    // The one place the manual window ends: when the active tab moved since
+    // the swipe placed the window, follow the active tab again. A selection
+    // change (tap, Confirm on the band, hold-step, or a programmatic switch)
+    // changes activeTab(); ring-only button moves keep the manual placement.
+    if (tabWindow.manualFor >= 0 && tabWindow.manualFor != activeTab()) tabWindow.manualFor = -1;
+    tabWindow.first = tabWindow.manualFor >= 0 ? tabwindow::clampFirst(tabWindow.first, count, total)
+                                               : scrollTabWindow(tabWindow.first, count, total, activeTab());
+    tabWindow.totalCount = total;
+    tabWindow.visibleCount = count;
+    tabWindow.slotWidth = count > 0 ? slotsWidth / count : 0;
+    first = tabWindow.first;
+  }
+  for (int i = 0; i < count; i++) {
+    const int tab = first + i;
+    tabs[i].label = tabLabel(tab);
+    tabs[i].value = static_cast<int16_t>(tab);
+    tabs[i].selected = activeTab() == tab;
+    tabs[i].indicator = tabIndicator(tab);
+  }
+  tabProps.tabs = tabs;
+  tabProps.count = static_cast<uint16_t>(count);
   const int16_t tabLineHeight = screen.target().lineHeight(tabProps.text.font);
   const int16_t preferredTabHeight =
       mappedInput.hasTouch() ? TOUCH_TAB_BAR_HEIGHT : static_cast<int16_t>(metrics.tabBarHeight);
   const int16_t tabBand = preferredTabHeight > tabLineHeight + 10 ? preferredTabHeight : tabLineHeight + 10;
-
-  if (tabPillMaxPad > 0) {
-    // Cap each pill at its label plus this padding: the equal-width slots (and
-    // so the tab positions) stay exactly where they were, only the pill stops
-    // stretching across the whole slot. The SDK shrinks the pill to content
-    // width and centers it in its slot when the horizontal contentInset is
-    // nonzero.
-    tabProps.contentInset.left = tabPillMaxPad;
-    tabProps.contentInset.right = tabPillMaxPad;
-  }
 
   // Legacy Lyra two-state treatment: with the selection on the tab band, the
   // band fills gray and the active tab is a solid pill; with the selection
@@ -181,6 +254,8 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   tabProps.tabStyles = tabStyles;
   const fui::Rect contentTabRect = screen.takeTop(tabBand);
   const fui::Rect frameRect = screen.frame().screen();
+  tabWindow.bandTop = contentTabRect.y;
+  tabWindow.bandBottom = contentTabRect.y + contentTabRect.height;
   const fui::Rect safeRect = screen.frame().safeRect();
   // The tab background reaches the display edges, but stops before the button labels.
   const fui::Rect tabRect{static_cast<int16_t>(contentTabRect.x - safeRect.x), contentTabRect.y,
@@ -194,12 +269,26 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   // Leave space on both sides of the tab labels and selection highlights.
   // Draw the line below the tabs across the full background width.
   const auto divider = static_cast<int16_t>(std::max(1, metrics.headerUnderlineSize));
-  const auto side = static_cast<int16_t>(metrics.contentSidePadding);
   const fui::Rect slotsRect{static_cast<int16_t>(contentTabRect.x + side), tabRect.y,
                             static_cast<int16_t>(contentTabRect.width - 2 * side),
                             static_cast<int16_t>(tabRect.height - divider)};
   tabProps.divider = false;
   fui::tabBar(screen.frame(), slotsRect, tabProps);
+  // Chevrons in the side padding mark tabs scrolled out of view.
+  const auto midY = static_cast<int16_t>(tabRect.y + (tabRect.height - divider) / 2);
+  const int16_t arm = side / 4 > 3 ? side / 4 : 3;
+  if (first > 0) {
+    const auto x = static_cast<int16_t>(contentTabRect.x + side / 2);
+    screen.target().triangle(fui::Point{x, static_cast<int16_t>(midY - arm)},
+                             fui::Point{x, static_cast<int16_t>(midY + arm)},
+                             fui::Point{static_cast<int16_t>(x - arm), midY}, fui::Paint::solid(fui::Color::Black));
+  }
+  if (first + count < total) {
+    const auto x = static_cast<int16_t>(contentTabRect.right() - side / 2);
+    screen.target().triangle(fui::Point{x, static_cast<int16_t>(midY - arm)},
+                             fui::Point{x, static_cast<int16_t>(midY + arm)},
+                             fui::Point{static_cast<int16_t>(x + arm), midY}, fui::Paint::solid(fui::Color::Black));
+  }
   screen.target().fill(fui::Rect{tabRect.x, static_cast<int16_t>(tabRect.bottom() - divider), tabRect.width, divider},
                        fui::Paint::solid(fui::Color::Black));
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));

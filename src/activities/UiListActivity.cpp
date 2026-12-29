@@ -168,6 +168,9 @@ void UiListActivity::moveSelectionTo(const int index) {
 
 void UiListActivity::loop() {
   if (handleCustomInput()) return;
+  // Band-level input (a tab-bar swipe) comes next: after any modal owner, but
+  // before button and row routing so neither acts on a consumed gesture.
+  if (handleBandInput()) return;
 #if FREEINK_CAP_TOUCH
   if (handleSwipeDeleteInput()) return;
 #endif

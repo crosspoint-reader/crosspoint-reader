@@ -65,6 +65,7 @@ class TextSettingsActivity final : public UiTabListActivity {
   void drawFooter() override;
   bool handleButtons() override;
   bool handleCustomInput() override;
+  bool modalInputActive() const override { return optionPopup_.isActive(); }
 
   void applyFamily(int listIndex);
   void applySize(int listIndex);
