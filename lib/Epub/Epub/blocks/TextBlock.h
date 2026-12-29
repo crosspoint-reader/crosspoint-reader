@@ -43,8 +43,8 @@
 //
 // Focus split semantics (unchanged from the vector layout): boundary N > 0
 // means the first N bytes of word i render bold, the remainder in the base
-// style. N is bounded to 9 codepoints (<= 36 UTF-8 bytes) by the clamp in
-// ParsedText::addWord. focusSplitX is the pre-computed pixel offset from the
+// style. ParsedText::addWord keeps N below FOCUS_PREFIX_BUF_SIZE.
+// focusSplitX is the pre-computed pixel offset from the
 // word start to the second visual run (bold prefix in RTL, regular suffix in LTR).
 // Both arrays are omitted when no word on the line has a split.
 class TextBlock final : public Block {
@@ -53,6 +53,9 @@ class TextBlock final : public Block {
   static constexpr uint8_t DISCRETIONARY_HYPHEN_FLAG = 0x80;
   // Word font slot bit for CSS small caps; the style byte's high bit is the hyphen flag.
   static constexpr uint8_t SMALL_CAPS_SLOT_FLAG = 0x80;
+  // Holds the bold prefix and its NUL: 9 codepoints of up to 4 bytes, then marks while they fit.
+  static constexpr size_t FOCUS_PREFIX_BUF_SIZE = 40;
+  static_assert(FOCUS_PREFIX_BUF_SIZE > 9 * 4);
   struct SourceRange {
     uint32_t start = UINT32_MAX;
     uint32_t end = UINT32_MAX;
