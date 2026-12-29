@@ -13,7 +13,8 @@
 #if IMAGE_OPS_USE_SIMD
 namespace Rgb24Model {
 extern size_t pixels, bgrPixels;
-}
+extern const size_t BLOCK_PIXELS;
+}  // namespace Rgb24Model
 #endif
 
 namespace {
@@ -136,7 +137,8 @@ class BitmapBgrRowTest : public ::testing::Test {
       EXPECT_TRUE(std::all_of(input + rowBytes, input + rowBytes + suffix, [](uint8_t v) { return v == 0xa5; }));
     }
 #if IMAGE_OPS_USE_SIMD
-    EXPECT_EQ(Rgb24Model::bgrPixels - beforeBgr, bits == 24 ? 2 * HEIGHT * static_cast<size_t>(width & ~7) : 0);
+    const size_t vectorWidth = width - width % Rgb24Model::BLOCK_PIXELS;
+    EXPECT_EQ(Rgb24Model::bgrPixels - beforeBgr, bits == 24 ? 2 * HEIGHT * vectorWidth : 0);
     EXPECT_EQ(Rgb24Model::pixels, beforeRgb);
 #endif
   }

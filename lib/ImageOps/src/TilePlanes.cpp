@@ -29,6 +29,7 @@ namespace imageops {
 
 void levelTile8x8ToPlanes(const uint8_t* levels, uint8_t* planes) {
 #if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   alignas(16) uint8_t input[64];
   alignas(16) uint8_t output[16];
   const uint8_t* source = levels;
@@ -55,6 +56,7 @@ void levelTile8x8ToPlanes(const uint8_t* levels, uint8_t* planes) {
 
 void packed2BitTile8x8ToPlanes(const uint8_t* const rows[8], uint8_t* planes) {
 #if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   // Group the first and second packed bytes of eight independent rows.
   alignas(16) uint8_t input[16];
   alignas(16) uint8_t output[16];

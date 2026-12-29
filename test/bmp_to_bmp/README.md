@@ -3,14 +3,15 @@
 Build with the existing host-test CMake configuration:
 
 ```sh
-cmake --build build/test --target BmpToBmpTest BitmapRowNoPieEnabledTest BitmapRowPieModelTest
+cmake --build build/test --target BmpToBmpTest BitmapRowNoPieEnabledTest BitmapRowPieModelS3Test BitmapRowPieModelS31Test
 ctest --test-dir build/test --output-on-failure -R 'BmpToBmpTest|BitmapPackedRowTest|BitmapGrayRowTest|BitmapBgrRowTest'
 ```
 
 `BitmapRowNoPieEnabledTest` runs the full row matrix with optimized scalar ImageOps.
 `BmpToBmpTest` runs the converter tests and representative rows with the default
-non-PIE paths. `BitmapRowPieModelTest` runs only the representative rows and checks
-which kernels dispatch. Host models do not execute hardware SIMD instructions.
+non-PIE paths. `BitmapRowPieModelS3Test` and `BitmapRowPieModelS31Test` run only the
+representative rows, as configured for each chip, and check which kernels dispatch.
+Host models do not execute hardware SIMD instructions.
 
 `BitmapPackedRowTest.cpp` compares `Bitmap::readNextRow()` against independent
 per-pixel palette mapping and packing. It covers all input byte values and all
@@ -18,7 +19,7 @@ per-pixel palette mapping and packing. It covers all input byte values and all
 odd widths, zeroed tails, BMP padding, both row orders, rewinds, and output
 guards. It also checks 4-bit quantization and dithering across chunk boundaries,
 8-bit fallback, and recovery after a short read without advancing dither state.
-The PIE model checks that native shortcuts bypass unpacking and that the real
+The PIE models check that native shortcuts bypass unpacking and that the real
 2- and 4-bit fallback paths call it.
 
 `BitmapGrayRowTest` generates BMP bytes and calculates expected luminance from
@@ -36,6 +37,6 @@ PIE model counts require the BGR coefficients in both 24-bit paths and no SIMD
 conversion for 32-bit rows. The ImageOps host suite separately checks every
 24-bit color in both channel orders, all byte alignments and exact span bounds.
 
-The PIE model also checks that the grayscale row API calls all three indexed
+The PIE models also check that the grayscale row API calls all three indexed
 unpackers. These tests do not measure performance or use Git revisions as
 reference behavior.

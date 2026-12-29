@@ -1,4 +1,5 @@
 #include <esp_memory_utils.h>
+#include <freertos/task.h>
 
 #include <cassert>
 #include <cstdio>
@@ -13,11 +14,14 @@ constexpr size_t PIXELS = 200, INPUT_BYTES = PIXELS * 3, OUTPUT_BYTES = 256;
 alignas(16) uint8_t source[INPUT_BYTES];
 
 // Converts between normal buffers, then with the input, the output or both in LP RAM.
-// The kernel models assert that they never get an LP RAM address.
+// The kernel models assert that they never get an LP RAM address. Also checks that the operation
+// tests its task's core.
 template <typename Convert>
 void check(Convert convert) {
   alignas(16) uint8_t expected[OUTPUT_BYTES] = {};
+  const size_t checksBefore = coreChecks;
   convert(source, expected);
+  assert(coreChecks > checksBefore);
   for (const bool inputInLpRam : {false, true}) {
     for (const bool outputInLpRam : {false, true}) {
       alignas(16) uint8_t normal[OUTPUT_BYTES] = {};

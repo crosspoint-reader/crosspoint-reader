@@ -51,6 +51,7 @@ void scalarSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int 
 void ditherBayer4LevelSpan(const uint8_t* input, uint8_t* output, size_t count, int x, int y) {
   if (count == 0) return;
 #if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   const auto* offsets = OFFSETS[static_cast<unsigned>(y) & 3][static_cast<unsigned>(x) & 3];
   const size_t vectorCount = count & ~size_t{15};
   if (kernelCanAccess(input) && kernelCanAccess(output)) {

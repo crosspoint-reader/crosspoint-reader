@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(prefix="crosspoint-image-ops-") as directory:
         ("p4", False, p4),
         ("p4-enabled", True, [*p4, "-DCROSSPOINT_ACCELERATED_IMAGES=1"]),
         ("s3-model", True, [s3]),
-        ("s31-model", True, [s31]),
+        # LOG_LEVEL 2, as in development builds, turns on the check of the task's core.
+        ("s31-model", True, [s31, "-DLOG_LEVEL=2"]),
         ("s3-disabled", False, [s3, "-DCROSSPOINT_ACCELERATED_IMAGES=0"]),
         ("s31-disabled", False, [s31, "-DCROSSPOINT_ACCELERATED_IMAGES=0"]),
     ):

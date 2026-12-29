@@ -24,7 +24,7 @@ alignas(16) constexpr int16_t BGR_WEIGHTS[] = {29,   29,   29,   29,   29,   29,
 #if CONFIG_IDF_TARGET_ESP32S3
 constexpr size_t INPUT_ALIGNMENT = 4, OUTPUT_ALIGNMENT = 4, BLOCK_PIXELS = 8;
 #elif CONFIG_IDF_TARGET_ESP32S31
-constexpr size_t INPUT_ALIGNMENT = 1, OUTPUT_ALIGNMENT = 16, BLOCK_PIXELS = 16;
+constexpr size_t INPUT_ALIGNMENT = 16, OUTPUT_ALIGNMENT = 16, BLOCK_PIXELS = 16;
 #endif
 
 // count is a positive multiple of BLOCK_PIXELS. Copies only the side the kernels cannot use in place.
@@ -56,6 +56,7 @@ namespace imageops {
 void rgb24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
   if (count == 0) return;
 #if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   const size_t vectorCount = count & ~(BLOCK_PIXELS - 1);
   if (vectorCount) convertBlocks(input, output, vectorCount, RGB_WEIGHTS);
   input += vectorCount * 3;
@@ -70,6 +71,7 @@ void rgb24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
 void bgr24ToGraySpan(const uint8_t* input, uint8_t* output, size_t count) {
   if (count == 0) return;
 #if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   const size_t vectorCount = count & ~(BLOCK_PIXELS - 1);
   if (vectorCount) convertBlocks(input, output, vectorCount, BGR_WEIGHTS);
   input += vectorCount * 3;

@@ -72,6 +72,9 @@ void unpackScalar(const uint8_t* input, uint8_t* output, size_t count, IndexDept
 
 void unpackIndexSpan(const uint8_t* input, uint8_t* output, size_t count, IndexDepth depth, size_t first) {
   if (count == 0) return;
+#if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
+#endif
   if (depth == IndexDepth::Bits8) {
     memcpy(output, input + first, count);
     return;

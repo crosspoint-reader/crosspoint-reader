@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#if defined(BMP_ROW_TEST_FULL) || CONFIG_IDF_TARGET_ESP32S3
+#if defined(BMP_ROW_TEST_FULL) || IMAGE_OPS_USE_SIMD
 static_assert(CROSSPOINT_ACCELERATED_IMAGES == 1);
 #else
 static_assert(CROSSPOINT_ACCELERATED_IMAGES == 0);
