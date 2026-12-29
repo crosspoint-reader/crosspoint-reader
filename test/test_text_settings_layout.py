@@ -36,10 +36,10 @@ rows = rows.split("\nconst char* TextSettingsActivity::confirmLabelText", 1)[0]
 build = build.split("\n  // rowItems_", 1)[0]
 host = (ROOT / "src/components/UiAppHost.cpp").read_text()
 make_props = method(host, "fui::ListProps UiAppHost::makeListProps() {").replace("UiAppHost::", "")
-sync = lists.split("void UiListActivity::syncListViewport(", 1)[1]
-sync = "void TextSettingsActivity::syncListViewport(" + sync.split(
+sync = lists.split("void UiListActivity::applyListTheme(", 1)[1]
+sync = "void TextSettingsActivity::applyListTheme(" + sync.split(
     "\nvoid UiListActivity::drawChrome", 1
-)[0]
+)[0].replace("UiListActivity::", "TextSettingsActivity::")
 tab_bar = tabs.split("void UiTabListActivity::buildTabBar(UiScreen& screen) {", 1)[1]
 chrome = activity.split("void TextSettingsActivity::drawChrome() {", 1)[1]
 chrome = chrome.split("\nvoid TextSettingsActivity::drawFooter()", 1)[0]
@@ -61,9 +61,11 @@ harness = r"""
 #include <builtinFonts/lexend_10_regular.h>
 #include <builtinFonts/lexend_12_regular.h>
 #include <components/themes/lyra/LyraTheme.h>
+#include <components/themes/neo/NeoTheme.h>
 #include <components/themes/roundedraff/RoundedRaffTheme.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -110,7 +112,10 @@ struct UITheme {
 #define tr(id) id
 constexpr const char* STR_TEXT_SETTINGS = "Text Settings";
 constexpr const char* STR_PREVIEW = """ + english.split("STR_PREVIEW: ", 1)[1].splitlines()[0] + r""";
-constexpr int UI_10_FONT_ID = 0, TOUCH_TAB_BAR_HEIGHT = 50, ACTION_TAB = 1, ACTION_ROW = 2;
+constexpr int UI_10_FONT_ID = 0, TOUCH_TAB_BAR_HEIGHT = 50, ACTION_TAB = 1, ACTION_ROW = 2, ACTION_PAGE = 3;
+constexpr fui::FontId FONT_LIST_LABEL = 0, FONT_LIST_DETAIL = 0;
+int footerPage = 0, footerPages = 0;
+void drawPageFooter(fui::DrawTarget&, fui::Rect, int page, int pages) { footerPage = page; footerPages = pages; }
 """ + make_props + r"""
 namespace textsettings {
   struct PreviewLayout {};
@@ -144,6 +149,13 @@ struct TextSettingsActivity : UiTabListActivity {
   fui::ListNav nav;
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return rowItems_.size(); }
+  fui::Rect pageFooter{};
+  std::atomic<int> footerPageRows{0};
+  int footerRowCount = 0;
+  bool usesPageFooter() const { return true; }
+  void applyListTheme(UiScreen&, fui::ListProps&) const;
+  void reservePageFooter(UiScreen&, fui::ListProps&);
+  void drawReservedPageFooter(UiScreen&);
   void syncListViewport(UiScreen&, fui::ListProps&, int);
   void syncTabListViewport(UiScreen& screen, fui::ListProps& props) {
     syncListViewport(screen, props, 1);
@@ -398,6 +410,57 @@ void checkSharedPartialRows() {
     }
   }
 }
+// Button steps under a page footer show whole pages and reach every row.
+void checkPageFooter() {
+  BoardConfig::ACTIVE = BoardConfig::XTEINK_X4;
+  UITheme::getInstance().metrics = NeoMetrics::values;
+  Target target;
+  fui::DeviceContext device;
+  device.width = 480;
+  device.height = 800;
+  fui::InputSnapshot input;
+  fui::InteractionBuffer<32> interactions;
+  fui::Frame<32> frame(target, device, input, interactions);
+  const auto theme = uiThemeTokens(target);
+  TextSettingsActivity activity;
+  const auto build = [&](int count, int selected) {
+    activity.rowItems_.assign(count, fui::ListItem{});
+    for (auto& row : activity.rowItems_) row.label = "Row";
+    if (selected == 1) activity.nav.reset(1);
+    activity.nav.requestSelection(selected);
+    interactions.clear();
+    target.textRects.clear();
+    UiScreen screen(frame, theme);
+    const auto content = screen.contentRect();
+    activity.pageFooter = fui::Rect{};
+    activity.buildRows(screen);
+    activity.drawReservedPageFooter(screen);
+    return content;
+  };
+  build(3, 1);
+  assert(activity.pageFooter.empty());
+
+  constexpr int COUNT = 30;
+  std::vector<int> tops;
+  for (int selected = 1; selected <= COUNT; ++selected) {
+    const auto content = build(COUNT, selected);
+    const int top = activity.nav.top, drawn = activity.nav.drawnRows;
+    assert(activity.pageFooter.bottom() == content.bottom() && activity.pageFooter.height == 56);
+    assert(selected - 1 >= top && selected - 1 < top + drawn);
+    for (const auto& rect : target.textRects) assert(rect.bottom() <= activity.pageFooter.y);
+    if (tops.empty() || tops.back() != top) {
+      tops.push_back(top);
+      assert(selected - 1 == top);  // a page opens at its first row
+      assert(footerPage == static_cast<int>(tops.size()));
+    }
+  }
+  assert(footerPages == static_cast<int>(tops.size()) && footerPages > 1);
+  for (int selected = COUNT; selected > 1; --selected) {
+    build(COUNT, selected);
+    assert(selected - 1 >= activity.nav.top && selected - 1 < activity.nav.top + activity.nav.drawnRows);
+  }
+  assert(footerPage == 1);
+}
 int main() {
   using Tab = TextSettingsActivity::Tab;
   for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X3_UC8279,
@@ -416,6 +479,7 @@ int main() {
         for (Tab tab : {Tab::Family, Tab::Size, Tab::Layout, Tab::Style})
           checkLayout(profile, orientation, metrics, tab);
   checkSharedPartialRows();
+  checkPageFooter();
 }
 """
 with tempfile.TemporaryDirectory() as directory:

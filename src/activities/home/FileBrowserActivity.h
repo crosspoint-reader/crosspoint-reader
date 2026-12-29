@@ -65,6 +65,8 @@ class FileBrowserActivity final : public UiListActivity {
   // footer labels depend on path depth and picker mode.
   void drawChrome() override;
   void drawFooter() override;
+  // The path bar already closes the screen.
+  bool usesPageFooter() const override { return false; }
   void activateSelected();
 
   // Data loading

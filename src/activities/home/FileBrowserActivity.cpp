@@ -18,6 +18,7 @@
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/PageFooter.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -165,6 +166,7 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
     }
   }
   item.icon = listIconFor(UITheme::getFileIcon(entry));
+  if (entry.back() == '/') GUI.setNavigationRow(item);
   item.actionValue = static_cast<int16_t>(index);
 }
 
@@ -396,7 +398,7 @@ void FileBrowserActivity::showEntryActions() {
 
   const char* fileActionOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
   RenderLock lock(*this);
-  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory ? 2 : 3, /*currentIndex=*/0,
+  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory ? 2 : 3, OptionPopup::NO_CURRENT_OPTION,
                    [this](const int index) {
                      if (index == 0) {
                        activateSelected();
@@ -624,30 +626,47 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
   {
-    const int pathLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
-    const fui::Rect band = screen.takeBottom(static_cast<int16_t>(pathLineHeight + metrics.verticalSpacing));
-    screen.target().fill(fui::Rect{band.x, band.y, band.width, 3}, fui::Paint::solid(fui::Color::Black));
-    const int pathY =
-        band.y + metrics.verticalSpacing / 2 + (band.height - metrics.verticalSpacing / 2 - pathLineHeight) / 2;
-    const int pathMaxWidth = band.width - metrics.contentSidePadding * 2;
+    const bool infoBar = metrics.pageFooterHeight > 0;
+    const int fontId = infoBar ? UI_10_FONT_ID : SMALL_FONT_ID;
+    char countText[32] = "";
+    int countWidth = 0;
+    if (infoBar) {
+      if (files.size() == 1) {
+        snprintf(countText, sizeof(countText), "%s", tr(STR_ITEM_COUNT_ONE));
+      } else {
+        snprintf(countText, sizeof(countText), tr(STR_ITEM_COUNT_FORMAT), listCount());
+      }
+      countWidth = renderer.getTextWidth(fontId, countText) + 12;
+    }
+    const int pathLineHeight = renderer.getLineHeight(fontId);
+    const fui::Rect band = screen.takeBottom(
+        static_cast<int16_t>(infoBar ? metrics.pageFooterHeight : pathLineHeight + metrics.verticalSpacing));
+    const int pathMaxWidth = band.width - metrics.contentSidePadding * 2 - countWidth;
     const char* pathStr = basepath.c_str();
     const char* pathDisplay = pathStr;
     char leftTruncBuf[256];
-    if (renderer.getTextWidth(SMALL_FONT_ID, pathStr) > pathMaxWidth) {
+    if (renderer.getTextWidth(fontId, pathStr) > pathMaxWidth) {
       const char ellipsis[] = "\xe2\x80\xa6";  // UTF-8 ellipsis (…)
-      const int ellipsisWidth = renderer.getTextWidth(SMALL_FONT_ID, ellipsis);
+      const int ellipsisWidth = renderer.getTextWidth(fontId, ellipsis);
       const int available = pathMaxWidth - ellipsisWidth;
       // Walk forward from the start until the suffix fits, skipping UTF-8 continuation bytes
       const char* p = pathStr;
       while (*p) {
-        if (renderer.getTextWidth(SMALL_FONT_ID, p) <= available) break;
+        if (renderer.getTextWidth(fontId, p) <= available) break;
         ++p;
         while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
       }
       snprintf(leftTruncBuf, sizeof(leftTruncBuf), "%s%s", ellipsis, p);
       pathDisplay = leftTruncBuf;
     }
-    renderer.drawText(SMALL_FONT_ID, band.x + metrics.contentSidePadding, pathY, pathDisplay);
+    if (infoBar) {
+      drawInfoBar(screen.target(), band, pathDisplay, countText);
+    } else {
+      screen.target().fill(fui::Rect{band.x, band.y, band.width, 3}, fui::Paint::solid(fui::Color::Black));
+      const int pathY =
+          band.y + metrics.verticalSpacing / 2 + (band.height - metrics.verticalSpacing / 2 - pathLineHeight) / 2;
+      renderer.drawText(fontId, band.x + metrics.contentSidePadding, pathY, pathDisplay);
+    }
   }
 
   if (files.empty()) {

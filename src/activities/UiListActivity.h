@@ -29,6 +29,9 @@ class UiListActivity : public Activity, protected UiAppHost {
   static constexpr freeink::ui::ActionId ACTION_ROW = 1;
   static constexpr freeink::ui::ActionId ACTION_SWIPE_DELETE = 2;
   static constexpr freeink::ui::ActionId ACTION_USER = 3;
+  // Page footer chevron; the value is -1 for the previous page, 1 for the next.
+  // Kept clear of the subclass actions counting up from ACTION_USER.
+  static constexpr freeink::ui::ActionId ACTION_PAGE = 0xFF00;
 
   UiListActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                  bool wantsTouchLongPress = false);
@@ -74,6 +77,9 @@ class UiListActivity : public Activity, protected UiAppHost {
   // with headerTitle(); override either for custom chrome.
   virtual const char* headerTitle() const { return nullptr; }
   virtual void drawChrome();
+  // Whether an overflowing list gets the theme's page footer. Screens with a
+  // bar of their own at the bottom keep the scroll indicator instead.
+  virtual bool usesPageFooter() const { return true; }
   // Button hints, drawn after the app renders. Default: Back/Select/Up/Down.
   virtual void drawFooter();
 
@@ -96,6 +102,20 @@ class UiListActivity : public Activity, protected UiAppHost {
  private:
   static void screenTrampoline(UiScreen& screen, void* user);
   static void rowActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  static void pageActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  // Applies the theme's compact text and switches to a list before it is measured.
+  void applyListTheme(UiScreen& screen, freeink::ui::ListProps& props) const;
+  // Takes the footer band when the theme has one and the rows do not all fit.
+  void reservePageFooter(UiScreen& screen, freeink::ui::ListProps& props);
+  void drawReservedPageFooter(UiScreen& screen);
+  // Rows a page step moves by. Safe to call from the input task.
+  int pageStepRows();
+  // Render task only: the footer band of the screen being built, empty without one.
+  freeink::ui::Rect pageFooter{};
+  // Rows on a full page. The last page can draw fewer, and paging must not
+  // shrink to that. Written by the render task, read by input; 0 without a footer.
+  std::atomic<int> footerPageRows{0};
+  int footerRowCount = 0;
   // Named apart from UiAppHost::routeTouch so the host overload stays visible
   // (not name-hidden) to subclasses with extra touch surfaces.
   bool routeListTouch();

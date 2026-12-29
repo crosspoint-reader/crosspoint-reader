@@ -7,10 +7,9 @@
 #include <algorithm>
 
 #include "MappedInputManager.h"
+#include "components/PageFooter.h"
 #include "components/UITheme.h"
-#if FREEINK_CAP_TOUCH
 #include "components/UiAppHelpers.h"
-#endif
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -24,6 +23,7 @@ void UiListActivity::onEnter() {
   activeNav().reset();
   resetUi();
   app.on(ACTION_ROW, &UiListActivity::rowActionTrampoline, this);
+  app.on(ACTION_PAGE, &UiListActivity::pageActionTrampoline, this);
 #if FREEINK_CAP_TOUCH
   revealedIndex.store(-1);
   app.on(ACTION_SWIPE_DELETE, &UiListActivity::swipeDeleteTrampoline, this);
@@ -33,7 +33,21 @@ void UiListActivity::onEnter() {
 }
 
 void UiListActivity::screenTrampoline(UiScreen& screen, void* user) {
-  static_cast<UiListActivity*>(user)->buildScreen(screen);
+  auto* self = static_cast<UiListActivity*>(user);
+  self->pageFooter = fui::Rect{};
+  self->buildScreen(screen);
+  self->drawReservedPageFooter(screen);
+}
+
+void UiListActivity::pageActionTrampoline(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<UiListActivity*>(user);
+#if FREEINK_CAP_TOUCH
+  self->closeSwipeDelete();
+#endif
+  self->app.clearTapFlash();
+  auto& n = self->activeNav();
+  n.requestScroll(event.value * self->pageStepRows());
+  self->requestUpdate();
 }
 
 void UiListActivity::rowActionTrampoline(const fui::ActionEvent& event, void* user) {
@@ -179,7 +193,7 @@ void UiListActivity::loop() {
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
     auto& n = activeNav();
-    const int delta = swipe == MappedInputManager::SwipeDir::Up ? n.inputPageRows() : -n.inputPageRows();
+    const int delta = swipe == MappedInputManager::SwipeDir::Up ? pageStepRows() : -pageStepRows();
     LOG_DBG("LIST", "%s swipe delta=%d count=%d", name.c_str(), delta, listCount());
     n.requestScroll(delta);
     requestUpdate();
@@ -201,19 +215,89 @@ void UiListActivity::navigateButtons() {
   // feedback corrects the viewport.
   buttonNavigator.onNextContinuous([this] {
     const auto& n = activeNav();
-    moveSelectionTo(ButtonNavigator::nextPageIndex(n.selected, listCount(), n.inputPageRows()));
+    moveSelectionTo(ButtonNavigator::nextPageIndex(n.selected, listCount(), pageStepRows()));
   });
   buttonNavigator.onPreviousContinuous([this] {
     const auto& n = activeNav();
-    moveSelectionTo(ButtonNavigator::previousPageIndex(n.selected, listCount(), n.inputPageRows()));
+    moveSelectionTo(ButtonNavigator::previousPageIndex(n.selected, listCount(), pageStepRows()));
   });
 }
 
-void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, const int selectionOffset) {
-  props.toggleCheckbox = true;
+int UiListActivity::pageStepRows() {
+  const int full = footerPageRows.load();
+  return full > 0 ? full : activeNav().inputPageRows();
+}
+
+void UiListActivity::applyListTheme(UiScreen& screen, fui::ListProps& props) const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  props.toggleCheckbox = !metrics.listSwitches;
   props.toggleWidth = 28;
   props.toggleHeight = 28;
+  if (metrics.listSwitches) {
+    props.toggleWidth = 48;
+    props.toggleHeight = 26;
+    props.toggleRadius = 13;
+    props.toggleKnobRadius = 9;
+    props.toggleKnobInset = 4;
+    props.toggleBorderWidth = 2;
+  }
+  if (!metrics.listCompactText) return;
+  if (fui::textStyleUnset(props.labelText)) {
+    props.labelText = screen.theme().bodyText;
+    props.labelText.font = FONT_LIST_LABEL;
+  }
+  if (fui::textStyleUnset(props.valueText)) props.valueText.font = FONT_LIST_DETAIL;
+  if (fui::textStyleUnset(props.subtitleText)) props.subtitleText.font = FONT_LIST_DETAIL;
+  if (fui::textStyleUnset(props.headerText)) props.headerText.font = FONT_LIST_DETAIL;
+}
+
+void UiListActivity::reservePageFooter(UiScreen& screen, fui::ListProps& props) {
+  const int16_t height = static_cast<int16_t>(UITheme::getInstance().getMetrics().pageFooterHeight);
+  if (height <= 0 || !usesPageFooter()) return;
+  const fui::ListProps themed = screen.resolveListProps(props);
+  const fui::Rect body = screen.body();
+  // The row estimate covers windowed lists, whose rows are not materialized
+  // yet; the measured height covers rows that wrap to more than the minimum.
+  const int estimate = listCount() * (themed.rowHeight + themed.rowGap) - themed.rowGap;
+  if (estimate <= body.height &&
+      fui::listContentHeight(screen.target(), screen.frame().assets(), body, themed) <= body.height) {
+    return;
+  }
+  pageFooter = screen.takeBottom(height);
+  props.scrollIndicator = false;
+  props.partialTrailingRow = false;
+  if (!mappedInput.hasTouch()) return;
+  fui::Rect half = pageFooter;
+  half.width = static_cast<int16_t>(half.width / 2);
+  screen.frame().hit(half, ACTION_PAGE, -1, fui::InputTouch);
+  half.x = static_cast<int16_t>(half.x + half.width);
+  screen.frame().hit(half, ACTION_PAGE, 1, fui::InputTouch);
+}
+
+void UiListActivity::drawReservedPageFooter(UiScreen& screen) {
+  const int count = listCount();
+  if (pageFooter.empty()) {
+    footerPageRows = 0;
+    return;
+  }
+  // The list has been laid out, so the nav knows the rows this page really holds.
+  const auto& n = activeNav();
+  int rows = footerRowCount == count ? footerPageRows.load() : 0;
+  if (n.top + n.drawnRows < count) rows = n.drawnRows;
+  if (rows <= 0) rows = n.visibleRows;
+  rows = std::max(rows, 1);
+  footerPageRows = rows;
+  footerRowCount = count;
+  const int pages = std::max(1, (count + rows - 1) / rows);
+  const bool atEnd = n.top + n.drawnRows >= count;
+  const int page = atEnd ? pages : std::min(pages, (n.top + rows - 1) / rows + 1);
+  drawPageFooter(screen.target(), pageFooter, page, pages);
+}
+
+void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, const int selectionOffset) {
+  applyListTheme(screen, props);
   props.partialTrailingRow = true;
+  reservePageFooter(screen, props);
   auto& n = activeNav();
   const int prevTop = n.top;
   const bool trusted = n.trusts(listCount());
@@ -230,6 +314,17 @@ void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, c
     if (sel >= prevTop && sel < prevTop + drawn) {
       n.top = prevTop;
       props.topIndex = static_cast<uint16_t>(prevTop);
+    } else if (!pageFooter.empty() && sel >= 0) {
+      // Whole pages under a page footer: a step past the last row opens the
+      // next page at its first row, a step back above the first row opens the
+      // page that ends there, and longer jumps land on a page boundary.
+      const int full = footerRowCount == listCount() ? footerPageRows.load() : 0;
+      const int rows = full > 0 ? full : drawn;
+      int top = sel / rows * rows;
+      if (sel == prevTop + drawn) top = sel;
+      if (sel == prevTop - 1) top = std::max(0, sel - rows + 1);
+      n.top = top;
+      props.topIndex = static_cast<uint16_t>(top);
     }
   }
 }

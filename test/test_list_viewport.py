@@ -13,6 +13,8 @@ method = "void UiListActivity::syncListViewport(" + method.split(
 )[0]
 harness = r"""
 #include <components/lists/list.h>
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 namespace fui = freeink::ui;
 struct UiScreen {
@@ -21,7 +23,13 @@ struct UiScreen {
     nav.syncToProps({0, 0, 200, height}, 20, 0, count, props, offset);
   }
 };
+// Only the page footer hooks the method reads; no theme footer here.
 struct UiListActivity {
+  fui::Rect pageFooter{};
+  std::atomic<int> footerPageRows{0};
+  int footerRowCount = 0;
+  void applyListTheme(UiScreen&, fui::ListProps&) const {}
+  void reservePageFooter(UiScreen&, fui::ListProps&) {}
   fui::ListNav nav;
   int count = 16;
   fui::ListNav& activeNav() { return nav; }
