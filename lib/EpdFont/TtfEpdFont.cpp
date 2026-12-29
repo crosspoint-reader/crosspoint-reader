@@ -11,6 +11,7 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 #include "ShapingTokens.h"
@@ -717,7 +718,7 @@ bool TtfEpdFont::readSource(const Source& src, const uint32_t offset, uint8_t* b
                             const bool noteFailure) {
   if (!src.streamed) {
     if (offset > src.len || count > src.len - offset) return false;
-    memcpy(buffer, src.data + offset, count);
+    std::memcpy(buffer, src.data + offset, count);
     return true;
   }
   if (offset > src.fileSize || count > src.fileSize - offset) return false;
