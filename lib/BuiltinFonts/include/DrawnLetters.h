@@ -100,8 +100,8 @@ class DrawnLetters {
     entry.card = box == nullptr;
     entry.at = (chunkCount_ - 1) * UNITS + used_ / UNIT;
     // Outliers still get a bitmap. Measure their bounds again on demand.
-    if (box && box->width && box->width <= MAX_DIM && box->height <= MAX_DIM && box->left >= -128 &&
-        box->left <= 127 && box->top >= -128 && box->top <= 127) {
+    if (box && box->width && box->width <= MAX_DIM && box->height <= MAX_DIM && box->left >= -128 && box->left <= 127 &&
+        box->top >= -128 && box->top <= 127) {
       entry.packed |= uint32_t(box->width) << KEY_BITS | uint32_t(box->height) << (KEY_BITS + DIM_BITS);
       entry.left = box->left;
       entry.top = box->top;
