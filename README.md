@@ -118,7 +118,7 @@ To revert to the official firmware, you can also flash the latest official firmw
      ```bash
      log stream --predicate 'subsystem == "com.apple.iokit"' --info
      ```
-  7. Flash:
+  6. Flash:
 
      ```bash
      esptool.py --chip <CHIP> --port /dev/<PORT> --baud 921600 write_flash <ADDRESS> </path/to/firmware.bin>
