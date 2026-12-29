@@ -252,7 +252,7 @@ class BaseTheme {
   // theme's drawButtonHints() returns early on this, and UITheme::getMetrics()
   // reclaims the reserved strip.
   static bool buttonHintsHidden();
-  // Shared by every theme's drawButtonHints(): centres a hint label in its box,
+  // Shared by the themes that draw hints in boxes: centres a label in its box,
   // wrapping to two lines rather than overflowing when it's too wide to fit.
   static void drawHintLabel(const GfxRenderer& renderer, int fontId, const char* label, int x, int boxWidth, int boxTop,
                             int boxHeight);
