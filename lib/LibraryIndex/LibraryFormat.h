@@ -20,6 +20,8 @@
 // straddles a record; and since recordStart is 512-aligned and 128 divides 512,
 // every chunk read is aligned by construction rather than by remembering to.
 
+#include <Fnv1a.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -33,7 +35,7 @@ inline constexpr uint8_t CLIX_FORMAT_VERSION = 2;
 // Bump when the fold or a permutation's sort key changes.
 // Forces fold and ranks to be rebuilt while firstSeen values are preserved, so
 // arrival history survives.
-inline constexpr uint8_t CLIX_FOLD_VERSION = 4;
+inline constexpr uint8_t CLIX_FOLD_VERSION = 5;
 
 inline constexpr uint32_t CLIX_ALIGN = 512;
 inline constexpr size_t CLIX_FOLD_BYTES = 96;
@@ -46,14 +48,7 @@ inline constexpr uint16_t CLIX_MAX_RECORDS = 4096;
 // Complete-path fingerprint stored in front of every record's name blob.
 // Shared by the builder's reconciliation and the browser's recent-book lookup,
 // which must agree byte-for-byte on the hash of the same path.
-inline uint64_t clixPathHash(const char* data, const size_t len) {
-  uint64_t hash = 14695981039346656037ULL;  // FNV-1a 64
-  for (size_t i = 0; i < len; i++) {
-    hash ^= static_cast<unsigned char>(data[i]);
-    hash *= 1099511628211ULL;
-  }
-  return hash;
-}
+inline uint64_t clixPathHash(const char* data, const size_t len) { return fnv1a::hash64(data, len); }
 
 enum ClixFlags : uint8_t {
   CLIX_FLAG_RANKS_DEGRADED = 1 << 0,

@@ -1,5 +1,6 @@
 #pragma once
 #include <I18n.h>
+#include <VectorFontSupport.h>
 
 #include <functional>
 #include <span>
@@ -11,7 +12,9 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
-enum class SettingType { TOGGLE, ENUM, ACTION, VALUE, STRING };
+struct ButtonGestureSettings;
+
+enum class SettingType : uint8_t { TOGGLE, ENUM, ACTION, VALUE, STRING };
 
 enum class SettingAction {
   None,
@@ -23,6 +26,7 @@ enum class SettingAction {
   Network,
   Bluetooth,
   ClearCache,
+  RefreshLibrary,
   CheckForUpdates,
   SdFirmwareUpdate,
   Language,
@@ -30,8 +34,25 @@ enum class SettingAction {
   TextSettings,
   Plugins,
   KeyboardLayouts,
+#if CROSSPOINT_DESSEN_APPS
+  HomeApp,
+#endif
+  UiFont,
+#if FREEINK_CAP_TOUCH
   HomeButton,
+  TapZones,
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  ShortcutButton,
+#endif
+  ControlsPower,
+  ControlsFront,
+  ControlsSide,
+  ControlsTouch,
   About,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -67,58 +88,8 @@ struct SettingInfo {
   std::function<std::string()> stringGetter;
   std::function<void(const std::string&)> stringSetter;
 
-  SettingInfo& withObfuscated() {
-    obfuscated = true;
-    return *this;
-  }
-
-  SettingInfo& withTextSettings() {
-    inTextSettings = true;
-    return *this;
-  }
-
-  SettingInfo& withWebHidden() {
-    webHidden = true;
-    return *this;
-  }
-
   std::span<const StrId> enumLabels() const {
     return staticEnumValues.empty() ? std::span<const StrId>(enumValues) : staticEnumValues;
-  }
-
-  static SettingInfo Toggle(StrId nameId, uint8_t CrossPointSettings::* ptr, const char* key = nullptr,
-                            StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::TOGGLE;
-    s.valuePtr = ptr;
-    s.key = key;
-    s.category = category;
-    return s;
-  }
-
-  static SettingInfo Enum(StrId nameId, uint8_t CrossPointSettings::* ptr, std::vector<StrId> values,
-                          const char* key = nullptr, StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::ENUM;
-    s.valuePtr = ptr;
-    s.enumValues = std::move(values);
-    s.key = key;
-    s.category = category;
-    return s;
-  }
-
-  static SettingInfo StaticEnum(StrId nameId, uint8_t CrossPointSettings::* ptr, std::span<const StrId> values,
-                                const char* key = nullptr, StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::ENUM;
-    s.valuePtr = ptr;
-    s.staticEnumValues = values;
-    s.key = key;
-    s.category = category;
-    return s;
   }
 
   static SettingInfo Action(StrId nameId, SettingAction action) {
@@ -126,18 +97,6 @@ struct SettingInfo {
     s.nameId = nameId;
     s.type = SettingType::ACTION;
     s.action = action;
-    return s;
-  }
-
-  static SettingInfo Value(StrId nameId, uint8_t CrossPointSettings::* ptr, const ValueRange valueRange,
-                           const char* key = nullptr, StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::VALUE;
-    s.valuePtr = ptr;
-    s.valueRange = valueRange;
-    s.key = key;
-    s.category = category;
     return s;
   }
 
@@ -166,31 +125,22 @@ struct SettingInfo {
     s.category = category;
     return s;
   }
-
-  static SettingInfo DynamicString(StrId nameId, std::function<std::string()> getter,
-                                   std::function<void(const std::string&)> setter, const char* key = nullptr,
-                                   StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::STRING;
-    s.stringGetter = std::move(getter);
-    s.stringSetter = std::move(setter);
-    s.key = key;
-    s.category = category;
-    return s;
-  }
 };
+
+enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
 
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public UiListActivity {
   const SettingsSection section;
+  const ControlsGroup controlsGroup;
   std::vector<SettingInfo> settings;
 
   bool preserveQuickResumeTimeoutOn = false;
   bool quickResumeTimeoutAutoEnabled = false;
 
   OptionPopup optionPopup;
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every
@@ -201,6 +151,9 @@ class SettingsActivity final : public UiListActivity {
   void rebuildSettings();
   void rebuildRowItems();
   void toggleSelectedSetting();
+#if FREEINK_CAP_TOUCH
+  void openButtonGestures(const ButtonGestureSettings& gestures);
+#endif
   void openSleepTimeoutPicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
@@ -214,7 +167,8 @@ class SettingsActivity final : public UiListActivity {
   void drawFooter() override;
 
  public:
-  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section);
+  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
+                   ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;
   void render(RenderLock&& lock) override;
 };

@@ -2,6 +2,11 @@ name: Compile Release Candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      release_name:
+        description: 'Release name for filenames, e.g. 2.1.0rc (1–200 letters, digits, dots, underscores, or hyphens)'
+        required: true
+        type: string
 
 jobs:
   build-release-candidate:
@@ -11,22 +16,48 @@ jobs:
       matrix:
         include:
           - pio_env: gh_release_rc
-            asset: firmware.bin
+            device: x3-x4
           - pio_env: sticky-gh_release_rc
-            asset: firmware-sticky.bin
+            device: sticky
           - pio_env: x4pro-gh_release_rc
-            asset: firmware-x4pro.bin
+            device: x4pro
           - pio_env: x4c-gh_release_rc
-            asset: firmware-x4c.bin
+            device: x4c
           - pio_env: papermono-gh_release_rc
-            asset: firmware-papermono.bin
+            device: papermono
           - pio_env: metalio_eink4-gh_release_rc
-            asset: firmware-metalio_eink4.bin
+            device: metalio_eink4
+          - pio_env: metalio_eink4_plus-gh_release_rc
+            device: metalio_eink4_plus
           - pio_env: eego_a4-gh_release_rc
-            asset: firmware-eego_a4.bin
+            device: eego_a4
           - pio_env: picco-gh_release_rc
-            asset: firmware-picco.bin
+            device: picco
+          - pio_env: onepage-gh_release_rc
+            device: onepage
+          - pio_env: ws397-gh_release_rc
+            device: ws397
+          - pio_env: m5paper_v11-gh_release_rc
+            device: m5paper
+          - pio_env: lilygo_t5s3-gh_release_rc
+            device: lilygo
+          - pio_env: papers3-gh_release_rc
+            device: papers3
+    env:
+      # The ESP32-S31 platform needs PlatformIO Core 6.2.
+      PIO_CORE_VERSION: ${{ matrix.device == 'metalio_eink4_plus' && '6.2.0' || '6.1.19' }}
     steps:
+      - name: Set artifact name
+        id: artifact
+        env:
+          RELEASE_NAME: ${{ inputs.release_name }}
+        run: |
+          if [[ ! "$RELEASE_NAME" =~ ^[A-Za-z0-9._-]{1,200}$ ]]; then
+            echo "::error::Enter a release name of 1–200 characters using letters, digits, dots, underscores, or hyphens."
+            exit 1
+          fi
+          echo "name=crosspoint-${RELEASE_NAME}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
         with:
           submodules: recursive
@@ -43,7 +74,7 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v${PIO_CORE_VERSION}.zip
           # platform-espressif32's builder/main.py imports these unconditionally; its own
           # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
           # but isn't picking them up reliably in this runner image, so pin them explicitly.
@@ -56,8 +87,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio-v2-${{ runner.os }}-
+          key: pio-v3-${{ runner.os }}-${{ matrix.pio_env }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v3-${{ runner.os }}-${{ matrix.pio_env }}-
 
       - name: Pin pioarduino core inside the platform penv
         run: |
@@ -66,33 +97,20 @@ jobs:
           # ~/.platformio/penv. Keep that core on the same version as the outer core.
           # See https://github.com/pioarduino/platform-espressif32/issues/529
           pio pkg install -e ${{ matrix.pio_env }}
-          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==${PIO_CORE_VERSION}"
           ~/.platformio/penv/bin/pio --version
 
-      - name: Extract env
-        run: |
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
-          echo "BRANCH_SUFFIX=${GITHUB_REF_NAME#release/}" >> $GITHUB_ENV
-
       - name: Build CrossPoint Release Candidate
-        env:
-          CROSSPOINT_RC_HASH: ${{ env.SHORT_SHA }}
-        run: pio run -e ${{ matrix.pio_env }} -j1
+        run: CROSSPOINT_RC_HASH="${GITHUB_SHA::7}" pio run -e ${{ matrix.pio_env }} -j1
 
       - name: Name release asset
-        run: |
-          if [ "${{ matrix.asset }}" != "firmware.bin" ]; then
-            cp ".pio/build/${{ matrix.pio_env }}/firmware.bin" \
-              ".pio/build/${{ matrix.pio_env }}/${{ matrix.asset }}"
-          fi
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+        run: cp ".pio/build/${{ matrix.pio_env }}/firmware.bin" "${ARTIFACT_NAME}.bin"
 
-      - name: Upload Artifacts
+      - name: Upload firmware artifact
         uses: actions/upload-artifact@v6
         with:
-          name: CrossPoint-RC-${{ env.BRANCH_SUFFIX }}-${{ matrix.pio_env }}
-          path: |
-            .pio/build/${{ matrix.pio_env }}/bootloader.bin
-            .pio/build/${{ matrix.pio_env }}/${{ matrix.asset }}
-            .pio/build/${{ matrix.pio_env }}/firmware.elf
-            .pio/build/${{ matrix.pio_env }}/firmware.map
-            .pio/build/${{ matrix.pio_env }}/partitions.bin
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ steps.artifact.outputs.name }}.bin
+          if-no-files-found: error

@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "CssStyle.h"
 
@@ -22,18 +23,32 @@
  *   - Grouped: selector1, selector2 { }
  * Matching rules are applied in specificity order (ids, then classes, then elements).
  *
+ * @font-face rules are collected into fontFaces() (family, weight, style, source path).
+ *
  * Not supported (silently ignored):
  *   - Sibling combinators (+, ~), attribute selectors, pseudo-classes and pseudo-elements
  *   - Media queries (content is skipped)
- *   - @import, @font-face, etc.
+ *   - @import and other at-rules
  */
 // Hashed identity of an open element, used to match descendant/child selectors.
+// Pseudo-element rules resolveStyle can look up in place of the element's own.
+enum class CssPseudo : uint8_t { None, FirstLetter, FirstLine };
+
 struct CssAncestor {
   static constexpr uint8_t MAX_CLASSES = 4;  // classes past the fourth are not matchable
   uint32_t tagHash = 0;
   uint32_t idHash = 0;  // 0 when the element has no id
   uint32_t classHashes[MAX_CLASSES] = {};
   uint8_t classCount = 0;
+};
+
+// One @font-face rule. href is the src url joined to the stylesheet's directory inside the
+// EPUB, not yet normalised (it may contain "../" or %-escapes).
+struct CssFontFace {
+  uint32_t family = 0;  // CssParser::hashFontFamily of the declared name
+  bool bold = false;
+  bool italic = false;
+  std::string href;
 };
 
 class CssParser {
@@ -58,7 +73,7 @@ class CssParser {
   };
 
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
-  static constexpr uint8_t CSS_CACHE_VERSION = 19;
+  static constexpr uint8_t CSS_CACHE_VERSION = 22;
 
   explicit CssParser(std::string cachePath) : cachePath(std::move(cachePath)) {}
   ~CssParser() = default;
@@ -71,9 +86,23 @@ class CssParser {
    * Load and parse CSS from a file stream.
    * Can be called multiple times to accumulate rules from multiple stylesheets.
    * @param source Open file handle to read from
+   * @param baseDir The stylesheet's directory inside the EPUB (with trailing '/'), prefixed
+   *        to @font-face src urls
    * @return Complete unless bounded storage stopped rule growth or the source was invalid
    */
-  ParseResult loadFromStream(HalFile& source);
+  ParseResult loadFromStream(HalFile& source, std::string_view baseDir = {});
+
+  /** @font-face rules collected by loadFromStream, in source order. */
+  [[nodiscard]] const std::vector<CssFontFace>& fontFaces() const { return fontFaces_; }
+
+  /** Case-insensitive font-family identity; never 0. */
+  [[nodiscard]] static uint32_t hashFontFamily(std::string_view name);
+
+  /** Write fontFaces() next to the rule cache. An empty list removes the file. */
+  bool saveFontFaces() const;
+
+  /** Read the faces saveFontFaces() wrote for the book cached at cachePath. */
+  static bool loadFontFaces(const std::string& cachePath, std::vector<CssFontFace>& out);
 
   /**
    * Look up the style for an HTML element, merging every matching rule in specificity order.
@@ -82,15 +111,15 @@ class CssParser {
    * @param classAttr The class attribute value (may contain multiple space-separated classes)
    * @param idAttr The id attribute value (may be empty)
    * @param ancestors Open ancestors, outermost first; the last entry is the direct parent
-   * @param firstLetter Resolve the element's ::first-letter rules instead of its own
+   * @param pseudo Resolve the element's ::first-letter or ::first-line rules instead of its own
    * @return Combined style with all applicable rules merged
    */
   [[nodiscard]] CssStyle resolveStyle(std::string_view tagName, std::string_view classAttr,
                                       std::string_view idAttr = {}, const CssAncestor* ancestors = nullptr,
-                                      size_t ancestorCount = 0, bool firstLetter = false) const;
+                                      size_t ancestorCount = 0, CssPseudo pseudo = CssPseudo::None) const;
 
-  /** True when any ::first-letter rule is stored, so callers can skip that lookup. */
-  [[nodiscard]] bool hasFirstLetterRules() const { return hasFirstLetterRules_; }
+  /** True when any ::first-letter or ::first-line rule is stored, so callers can skip that lookup. */
+  [[nodiscard]] bool hasPseudoElementRules() const { return hasPseudoElementRules_; }
 
   [[nodiscard]] static CssAncestor makeAncestor(std::string_view tagName, std::string_view classAttr,
                                                 std::string_view idAttr);
@@ -123,7 +152,8 @@ class CssParser {
     selectorPoolSize_ = selectorPoolCapacity_ = 0;
     styleCount_ = styleCapacity_ = 0;
     ruleGrowthStopped_ = false;
-    hasIdRules_ = hasCompoundRules_ = hasContextualRules_ = hasFirstLetterRules_ = false;
+    hasIdRules_ = hasCompoundRules_ = hasContextualRules_ = hasPseudoElementRules_ = false;
+    fontFaces_.clear();
   }
 
   /**
@@ -207,11 +237,13 @@ class CssParser {
   bool hasIdRules_ = false;
   bool hasCompoundRules_ = false;
   bool hasContextualRules_ = false;
-  bool hasFirstLetterRules_ = false;
+  bool hasPseudoElementRules_ = false;
 
   std::string cachePath;
+  std::vector<CssFontFace> fontFaces_;
 
   // Internal parsing helpers
+  void parseFontFace(std::string_view declBlock, std::string_view baseDir);
   bool restoreCacheBackupIfNeeded() const;
   void processRuleBlockWithStyle(std::string_view selectorGroup, const CssStyle& style);
   [[nodiscard]] int compareEntryToPieces(const SelectorEntry& entry, const KeyPieces& key,

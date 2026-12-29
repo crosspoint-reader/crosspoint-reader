@@ -47,10 +47,19 @@ against newer firmware degrades gracefully on older firmware.
 | Event             | Fires when                                             | Variables                            |
 | ----------------- | ------------------------------------------------------ | ------------------------------------ |
 | `reader.open`     | A book is opened (EPUB/TXT/XTC)                        | `book` (SD path)                     |
-| `reader.exit`     | The reader is left (home, sleep, another activity)     | `book`, `percent` (0-100 whole-book) |
+| `reader.exit`     | The reader is left (home, sleep, another activity)     | `book`, `percent`, `end_percent`     |
 | `reader.session`  | An active-reading summary is flushed before sleep/exit | fields documented below              |
 | `book.downloaded` | An on-device catalog download completed                | `path`, `title`, `plugin`            |
-| `sleep.enter`     | The device begins entering deep sleep                  | `book`, `percent` when sleeping out of a reader, else none |
+| `sleep.enter`     | The device begins entering deep sleep                  | `book`, `percent`, `end_percent` when sleeping out of a reader, else none |
+
+`percent` and `end_percent` are whole-book progress, 0-100, sent as strings
+like all event variables. In EPUB and TXT books, `percent` is measured at the
+top of the visible page, so it can stay below 100 on the last page.
+`end_percent` is measured at the bottom of the visible page, rounded down, and
+is `100` only on the last page and on the end-of-book screen: a book is
+finished when `end_percent` is `100`. In XTC books both values count the
+visible page as read. `end_percent` is not related to `reader.session`'s
+`end_progress_bp`, which is the progress when a reading session ended.
 
 `sleep.enter` carries the reader snapshot because sleeping straight out of a
 book is the common flow, and the reader's own `reader.exit` fires after the
@@ -65,7 +74,7 @@ All values are strings in the event's `vars` object:
 |---|---|
 | `book` | SD path |
 | `document` | binary KOSync partial-MD5, exactly 32 lowercase hex characters |
-| `start_time` | trusted Unix epoch at the start of the first counted dwell |
+| `start_time` | Unix epoch at the start of the first counted dwell, from the clock chip (the status bar clock) while it holds a plausible date, else the trusted clock |
 | `end_time` | compact active end, exactly `start_time + duration_seconds` |
 | `duration_seconds` | sum of counted active dwell seconds |
 | `start_progress_bp` | first counted whole-book progress, 0..10000 basis points |
@@ -75,10 +84,19 @@ All values are strings in the event's `vars` object:
 Only successful ordinary forward turns count. A displayed page contributes
 when it remains visible for at least 2 seconds; one dwell is capped at 1800
 seconds. Reverse turns, chapter skips, failed turns, and shorter displays are
-excluded and re-anchor the timer. At least 10 active seconds and a trustworthy
+excluded and re-anchor the timer. At least 10 active seconds and a valid
 positive start time are required. EPUB retains basis-point precision; TXT/XTC
-may report whole-percent steps. The document hash is calculated lazily only
-when an emit-worthy summary and a subscriber both exist.
+may report whole-percent steps. The file is hashed only for an emit-worthy
+summary, and only when a subscriber exists or KOSync document matching is
+set to Binary.
+
+The firmware also appends every emit-worthy summary to its own history,
+`/.crosspoint/reading_sessions.jsonl`, with or without a subscriber. That
+history is what **Sync Progress** uploads to a CrossPoint Sync server. Its
+`doc` field follows the KOSync document matching setting, so it can differ
+from the binary `document` that plugins receive. Each line also stores the
+book's SD path and title so the file can be read on its own; those two fields
+are never uploaded.
 
 `end_time` is deliberately not the wall-clock time of the last interaction.
 Idle gaps are removed, so it always equals `start_time + duration_seconds` and
@@ -166,19 +184,39 @@ something queued, not only handlers subscribed to `sleep.enter`. So a
 sleep that ends the reading turn.
 
 If WiFi is not already up, the device brings it up for the drain: with battery at
-least 20% and a saved credential for the last-connected network, it shows a
-popup, joins with a 10-second deadline, drains, and proceeds to sleep. Sleep is
-never blocked on the network — a failed join, low battery, or a mid-drain failure
-just sleeps with the previous image, and the queued events retry on the next
-drain like any other (at-least-once; a handler whose action only made sense for
-that particular sleep should tolerate or ignore the late retry, e.g. by checking
-`{event.ts}`). Other events already queued for the same plugin (`reader.exit` and
-friends) ride along in the sleep-time drain.
+least 20% and a saved network in range (the last-connected one is preferred;
+with several saved networks a scan picks one), it shows a popup, joins with a
+10-second deadline, drains, and proceeds to sleep. Both
+sleep paths use a per-drain budget shared across plugins: four caller HTTP
+operations and a 15-second **cooperative** window measured from the start of
+the drain, after joining.
+A delivery request, password-token mint after 401/403, and its retry consume
+three operations; failed operations count too. SDK-internal connection retries,
+TLS fallback, redirects and handshakes are not counted separately. The existing
+cap of four delivered lines is independent of the operation budget. The web
+server and WiFi-selection drains retain their existing delivered-line limit.
+
+The SDK polls cancellation during HTTP waits and TLS handshakes, but its blocking
+DNS/TCP connect can exceed this window. WiFi join and SD I/O also have no hard
+bound from the drain. These settings do not guarantee wall-clock latency or
+energy use. Cancellation while a request is waiting or transferring fails that
+response, and a download does not replace the existing file. A response that
+completed is kept, even if the window expires right after it; the SD commit can
+also run past the window.
+File contents are not validated by this budget.
+
+A failed join, low battery or a failed delivery leaves queued events for a later
+drain. Delivery remains at-least-once: a remote effect can precede cancellation
+of its local acknowledgement, so servers should deduplicate by `{event.id}`.
+A handler whose action only made sense for one sleep should tolerate or ignore
+a late retry, for example by checking `{event.ts}`. Plugins keep their scan
+order; earlier backlogs or repeated failures can consume the budget on every
+drain and indefinitely defer later plugins. The budget provides no fairness or
+eventual-delivery guarantee.
 
 Auth reuses the catalog vocabulary from the same `device.json`: `{token}` is
-read from the declared token file, and on a 401/403 a `"password"`-type auth
-section mints a fresh token and retries once — same behavior as catalog
-browsing.
+read from the declared token file. On a 401/403, a `"password"`-type auth section
+mints a fresh token and retries once if the shared budget permits each operation.
 
 ## Substitution variables
 
@@ -243,8 +281,11 @@ belongs on the service's server, keyed by the id in the sidecar.
   are removed, the rest wait for the next drain.
 - A corrupt queue line, or a line whose event no longer has a handler, counts
   as delivered — a manifest edit cannot wedge the queue.
-- The subscription table is rebuilt at boot. A plugin installed mid-session
-  starts receiving events after the next restart.
+- The subscription table is rebuilt at boot, when the Plugins setting is
+  changed, each time Home → Plugins opens, after an on-device catalog
+  installs a bundle, and when a File Transfer session ends. Leaving USB
+  Drive reboots the device, so a plugin added or removed mid-session is
+  picked up without a manual restart.
 
 | Limit                          | Value                          |
 | ------------------------------ | ------------------------------ |
@@ -253,7 +294,9 @@ belongs on the service's server, keyed by the id in the sidecar.
 | Request response               | 8KB (discarded)                |
 | Download                       | 1MB, streamed to SD            |
 | Subscribed plugins             | 8                              |
-| Handlers run per drain         | 4 (backlog continues next drain) |
+| Delivered lines per drain      | 4 (remaining lines stay queued) |
+| Sleep drain HTTP operations    | 4, including failed requests, auth mint and retry |
+| Sleep drain elapsed window     | 15 seconds, cooperative; DNS/TCP can exceed it |
 | Sidecar / config / token files | 2KB each                       |
 
 ## Worked example: hands-free progress sync

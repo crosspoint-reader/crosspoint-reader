@@ -22,8 +22,8 @@
 //
 // Rows render through fui::list on the UiTabListActivity ring (0 = the sort
 // strip, 1..N = the books), which is what brings touch to rows and tabs. Titles
-// are truncated to one line by the widget — more books on the screen, even if
-// half a name is hidden.
+// wrap to two lines and are ellipsized beyond that; only rows with a long
+// title grow taller.
 //
 // Only the visible window of rows is materialized per render (strings and
 // ListItems for at most one page). The ordinary shelf therefore keeps one page
@@ -135,6 +135,9 @@ class LibraryListActivity final : public UiTabListActivity {
   // read order; the modification-time list follows with those books skipped.
   // Entries below pinnedCount() are store rows; the rest go through rowFor().
   int pinnedCount() const;
+  // Setting: the Recent tab lists opened books only.
+  bool openedOnly() const;
+  const RecentBook* storeBook(int entry) const;
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();
@@ -179,10 +182,11 @@ class LibraryListActivity final : public UiTabListActivity {
   std::vector<std::string> winAuthors;
   std::vector<std::string> winHeaders;
 
-  // Pinned overlay state: per store entry its RecentAsc row (0xFFFF when the
-  // book is not in the index), and the current-direction rows to skip, sorted
+  // Pinned overlay state: visible pins map to store entries and their RecentAsc
+  // rows (0xFFFF when not indexed). Current-direction rows to skip are sorted
   // ascending, so unpinned entries map to sort rows with a <=10-step walk.
   uint16_t pinnedAscRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
+  uint8_t pinnedStoreIndices[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint16_t overlapRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint8_t pinnedTotal = 0;
   uint8_t overlapCount = 0;

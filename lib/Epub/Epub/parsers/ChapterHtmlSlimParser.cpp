@@ -1,5 +1,6 @@
 #include "ChapterHtmlSlimParser.h"
 
+#include <ComplexShaper.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -22,7 +23,7 @@
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
-#include "Epub/htmlEntities.h"
+#include "Epub/hyphenation/HyphenationCommon.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
 constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
@@ -98,7 +99,120 @@ bool matches(const char* tag_name, const char* const* possible_tags, size_t coun
   return false;
 }
 
-bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
+namespace {
+
+// A prefix scan identifies paragraph-defined body fonts before any pages are laid out.
+constexpr size_t BODY_FONT_SCAN_BYTES = 64 * 1024;
+
+class BodyFontProbe {
+  static constexpr size_t MAX_DEPTH = 16;
+  static constexpr size_t MAX_FAMILIES = 33;  // 32 embedded faces plus the reader font
+  struct Frame {
+    uint32_t family = 0;
+    uint32_t paragraphFamily = 0;
+    CssTextAlign alignment = CssTextAlign::Justify;
+    bool inBody = false;
+    bool inParagraph = false;
+    bool ignored = false;
+  };
+  struct Usage {
+    uint32_t family = 0;
+    uint32_t bytes = 0;
+  };
+  const CssParser& css;
+  CssStyle resolvedStyle;
+  std::array<CssAncestor, MAX_DEPTH> ancestors{};
+  std::array<Frame, MAX_DEPTH> frames{};
+  std::array<Usage, MAX_FAMILIES> usage{};
+  size_t depth = 0;
+  uint32_t rootFamily = 0;
+
+  static void XMLCALL start(void* context, const XML_Char* name, const XML_Char** attrs) {
+    auto& self = *static_cast<BodyFontProbe*>(context);
+    const size_t index = self.depth++;
+    if (index >= MAX_DEPTH) return;
+    std::string_view classes, id, inlineStyle;
+    bool hidden = false;
+    if (attrs) {
+      for (size_t i = 0; attrs[i]; i += 2) {
+        if (strcmp(attrs[i], "class") == 0) classes = attrs[i + 1];
+        if (strcmp(attrs[i], "id") == 0) id = attrs[i + 1];
+        if (strcmp(attrs[i], "style") == 0) inlineStyle = attrs[i + 1];
+        if (strcmp(attrs[i], "hidden") == 0) hidden = true;
+      }
+    }
+    auto& style = self.resolvedStyle;
+    style = self.css.resolveStyle(name, classes, id, self.ancestors.data(), index);
+    self.ancestors[index] = CssParser::makeAncestor(name, classes, id);
+    if (!inlineStyle.empty()) style.applyOver(CssParser::parseInlineStyle(inlineStyle));
+    auto& frame = self.frames[index];
+    frame = index == 0 ? Frame{} : self.frames[index - 1];
+    if (style.defined.fontFamily) frame.family = style.fontFamily;
+    if (style.hasTextAlign()) frame.alignment = style.textAlign;
+    if (strcmp(name, "html") == 0 || strcmp(name, "body") == 0) {
+      if (style.defined.fontFamily) self.rootFamily = style.fontFamily;
+    }
+    if (strcmp(name, "body") == 0) frame.inBody = true;
+    frame.ignored = frame.ignored || hidden || style.display == CssDisplay::None ||
+                    VisibleTextUtils::isNonVisibleElement(name) || matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) ||
+                    strcmp(name, "blockquote") == 0 || strcmp(name, "table") == 0 || strcmp(name, "nav") == 0 ||
+                    strcmp(name, "aside") == 0 || strcmp(name, "figure") == 0 || strcmp(name, "pre") == 0 ||
+                    strcmp(name, "rt") == 0;
+    if (strcmp(name, "p") == 0) {
+      frame.inParagraph = true;
+      frame.paragraphFamily = frame.family;
+      frame.ignored =
+          frame.ignored || frame.alignment == CssTextAlign::Center || frame.alignment == CssTextAlign::Right;
+    }
+  }
+
+  static void XMLCALL end(void* context, const XML_Char*) {
+    auto& self = *static_cast<BodyFontProbe*>(context);
+    if (self.depth > 0) --self.depth;
+  }
+
+  static void XMLCALL text(void* context, const XML_Char* text, const int length) {
+    auto& self = *static_cast<BodyFontProbe*>(context);
+    if (self.depth == 0 || self.depth > MAX_DEPTH) return;
+    const auto& frame = self.frames[self.depth - 1];
+    if (!frame.inBody || !frame.inParagraph || frame.ignored) return;
+    uint32_t bytes = 0;
+    for (int i = 0; i < length; ++i) {
+      if (!isWhitespace(text[i])) ++bytes;
+    }
+    if (bytes == 0) return;
+    for (auto& candidate : self.usage) {
+      if (candidate.bytes == 0 || candidate.family == frame.paragraphFamily) {
+        candidate.family = frame.paragraphFamily;
+        candidate.bytes += bytes;
+        return;
+      }
+    }
+  }
+
+  static void XMLCALL entity(void* context, const XML_Char* text, const int length) {
+    if (length >= 3 && text[0] == '&' && text[length - 1] == ';') BodyFontProbe::text(context, "x", 1);
+  }
+
+ public:
+  explicit BodyFontProbe(const CssParser& css) : css(css) {}
+
+  void attach(XML_Parser parser) {
+    XML_SetUserData(parser, this);
+    XML_SetElementHandler(parser, start, end);
+    XML_SetCharacterDataHandler(parser, text);
+    XML_SetDefaultHandlerExpand(parser, entity);
+  }
+
+  uint32_t family() const {
+    if (rootFamily != 0) return rootFamily;
+    const auto best =
+        std::max_element(usage.begin(), usage.end(), [](const Usage& a, const Usage& b) { return a.bytes < b.bytes; });
+    return best->family;
+  }
+};
+
+}  // namespace
 
 const char* getAttribute(const XML_Char** atts, const char* attrName) {
   if (!atts) return nullptr;
@@ -121,8 +235,8 @@ uint16_t parseTableSpan(const char* value) {
   return span == 0 ? UINT16_MAX : static_cast<uint16_t>(span);
 }
 
-// Returns true if the HTML element is a purely inline, non-navigable wrapper.
-// IDs on these elements are never meaningful navigation targets in epub content.
+// Returns true if IDs on this element are left out of the anchor map.
+// A link to one is resolved on demand by Section::findUnindexedAnchor().
 // Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
 // of such IDs for progress tracking or internal bookkeeping, and recording each one
 // as a navigation anchor exhausts the heap on memory-constrained devices.
@@ -186,6 +300,14 @@ void ChapterHtmlSlimParser::applyInlinePresentationToEntry(StyleStackEntry& entr
     entry.hasSmallCaps = true;
     entry.smallCaps = css.smallCaps;
   }
+  if (css.hasTextTransform()) {
+    entry.hasTextTransform = true;
+    entry.textTransform = css.textTransform;
+  }
+  if (css.defined.fontFamily) {
+    entry.hasFontFamily = true;
+    entry.fontFamily = css.fontFamily;
+  }
 }
 
 void ChapterHtmlSlimParser::applyVerticalAlignToEntry(StyleStackEntry& entry, const CssStyle& css) {
@@ -204,8 +326,8 @@ void ChapterHtmlSlimParser::pushBlockTextStyleEntry(const CssStyle& cssStyle) {
       cssStyle.hasFontSize() || std::any_of(inlineStyleStack.begin(), inlineStyleStack.end(),
                                             [](const StyleStackEntry& entry) { return entry.hasFontScale; });
   if (!cssStyle.hasFontWeight() && !cssStyle.hasFontStyle() && !cssStyle.hasTextDecoration() &&
-      !cssStyle.hasSmallCaps() && !cssStyle.defined.whiteSpace && !cssStyle.hasDirection() &&
-      !cssStyle.hasTextAlign() && !sized) {
+      !cssStyle.hasSmallCaps() && !cssStyle.hasTextTransform() && !cssStyle.defined.whiteSpace &&
+      !cssStyle.hasDirection() && !cssStyle.hasTextAlign() && !sized && !cssStyle.defined.fontFamily) {
     return;
   }
 
@@ -265,6 +387,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   effectiveTextDecoration =
       currentCssStyle.hasTextDecoration() ? currentCssStyle.textDecoration : CssTextDecoration::None;
   effectiveSmallCaps = currentCssStyle.hasSmallCaps() && currentCssStyle.smallCaps;
+  effectiveTextTransform = currentCssStyle.hasTextTransform() ? currentCssStyle.textTransform : CssTextTransform::None;
   effectivePreserveWhitespace = currentCssStyle.defined.whiteSpace && currentCssStyle.preserveWhitespace;
   bool paragraphDirectionDefined = false;
   bool paragraphIsRtl = false;
@@ -279,9 +402,11 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   effectiveTextAlign = currentCssStyle.textAlign;
   effectiveSup = false;
   effectiveSub = false;
+  uint32_t fontFamily = 0;
 
   // Apply inline style stack in order
   for (const auto& entry : inlineStyleStack) {
+    if (entry.hasFontFamily) fontFamily = entry.fontFamily;
     if (entry.hasBold) {
       effectiveBold = entry.bold;
     }
@@ -297,6 +422,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     if (entry.hasSmallCaps) {
       effectiveSmallCaps = entry.smallCaps;
     }
+    if (entry.hasTextTransform) effectiveTextTransform = entry.textTransform;
     if (entry.hasDirection) {
       effectiveDirectionDefined = true;
       effectiveDirection = entry.direction;
@@ -318,6 +444,11 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
       if (entry.sub) effectiveSup = false;
     }
   }
+  if (publisherFonts == PublisherFonts::Off ||
+      (publisherFonts == PublisherFonts::Accents && fontFamily == bodyFontFamily)) {
+    fontFamily = 0;
+  }
+  effectiveFontFamily = fontFamily;
 
   // Keep flow direction in the active empty text block. Inline direction remains
   // available for CSS inheritance without replacing the paragraph's base direction.
@@ -328,22 +459,25 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   }
 }
 
-void ChapterHtmlSlimParser::flushPendingAnchor() {
-  if (stopRequested) return;
-  if (pendingAnchorId.empty()) return;
+void ChapterHtmlSlimParser::promoteTocPageBreak() {
+  if (!pendingTocPageBreak) return;
+  pendingTocPageBreak = false;
+  pendingPageBreak = true;
+}
 
-  // If the pending anchor is a TOC chapter boundary, force a page break after the previous
-  // block is flushed so the chapter starts on a fresh page.
-  if (std::find(tocAnchors.begin(), tocAnchors.end(), pendingAnchorId) != tocAnchors.end()) {
-    if (currentPage && !currentPage->elements.empty()) {
-      completeCurrentPage();
-      if (stopRequested) return;
-    }
+void ChapterHtmlSlimParser::stampPendingAnchorOffsets(const uint32_t offset) {
+  if (pendingAnchorOffsets.empty() || pendingAnchorOffsets.back() != UINT32_MAX) return;
+  for (size_t i = pendingAnchorOffsets.size(); i > 0 && pendingAnchorOffsets[i - 1] == UINT32_MAX; --i) {
+    pendingAnchorOffsets[i - 1] = offset;
   }
+}
 
-  // Record deferred anchor after previous block is flushed (and any TOC page break)
-  anchorData.push_back({std::move(pendingAnchorId), static_cast<uint16_t>(completedPageCount)});
-  pendingAnchorId.clear();
+void ChapterHtmlSlimParser::flushPendingAnchorsToPage(const uint16_t pageNumber) {
+  while (!pendingAnchorIds.empty()) {
+    anchorData.push_back({std::move(pendingAnchorIds.front()), pageNumber});
+    pendingAnchorIds.pop_front();
+    pendingAnchorOffsets.pop_front();
+  }
 }
 
 void ChapterHtmlSlimParser::emitCurrentPage() {
@@ -427,6 +561,8 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     // Its spacing still sits on the empty text block; consume it here instead.
     const int height = box.padTop + box.padBottom;
     if (height <= 0) return;
+    applyPendingPageBreak();
+    if (stopRequested) return;
     int above = 0;
     int below = 0;
     if (currentTextBlock && currentTextBlock->isEmpty()) {
@@ -449,6 +585,8 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     box.top = static_cast<int16_t>(top + box.padTop);
     box.bottom = box.top;
     currentPageNextY = static_cast<int16_t>(top + height + below);
+    setCurrentPageVisibleOffset(visibleTextOffset);
+    flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
     noteContent(top, top + height);
   }
   emitBoxSegment(box, true);
@@ -493,12 +631,23 @@ uint8_t ChapterHtmlSlimParser::dropCapLines(const CssStyle& style) {
   return large ? static_cast<uint8_t>(std::clamp(static_cast<int>(style.fontSize.value + 0.5f), 2, 4)) : 3;
 }
 
+void ChapterHtmlSlimParser::applyFirstLineStyle(const char* tagName, const std::string& classAttr, const char* idAttr) {
+  if (!cssParser || !cssParser->hasPseudoElementRules() || !currentTextBlock) return;
+  const auto elementDepth = static_cast<size_t>(depth);
+  const CssStyle firstLine =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLine);
+  // An explicit font-variant (normal included) overrides the one an open container set.
+  if (firstLine.hasSmallCaps()) currentTextBlock->setFirstLineSmallCaps(firstLine.smallCaps);
+}
+
 void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std::string& classAttr,
                                                   const char* idAttr) {
-  if (!cssParser || !cssParser->hasFirstLetterRules() || tableDepth > 0 || dropCap.length > 0) return;
+  if (!cssParser || !cssParser->hasPseudoElementRules() || tableDepth > 0 || dropCap.length > 0) return;
   const auto elementDepth = static_cast<size_t>(depth);
-  const CssStyle firstLetter = cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
-                                                       elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, true);
+  const CssStyle firstLetter =
+      cssParser->resolveStyle(tagName, classAttr, idAttr, cssAncestors.data(),
+                              elementDepth <= MAX_CSS_ANCESTORS ? elementDepth : 0, CssPseudo::FirstLetter);
   const uint8_t lines = dropCapLines(firstLetter);
   if (lines == 0) return;
   dropCap.firstLetterPending = true;
@@ -513,23 +662,73 @@ bool isDropCapPunctuation(const uint32_t cp) {
   return cp == 0xA1 || cp == 0xAB || cp == 0xBB || cp == 0xBF || (cp >= 0x2010 && cp <= 0x205E) ||
          (cp >= 0x3008 && cp <= 0x3011);
 }
+
+bool endsCapitalizePending(const uint32_t cp) {
+  return cp != ' ' && !isDropCapPunctuation(cp) && !utf8IsCombiningMark(cp);
+}
+
+void advanceCapitalizePending(const char* word, bool& capitalizePending) {
+  const auto* in = reinterpret_cast<const unsigned char*>(word);
+  uint32_t cp;
+  while (capitalizePending && (cp = utf8NextCodepoint(&in))) {
+    if (endsCapitalizePending(cp)) capitalizePending = false;
+  }
+}
+
+// text-transform on a NUL-terminated word, in place; returns its new length.
+// Every case pair mapped here is the same UTF-8 length or shorter, so the word
+// never grows. capitalizePending is set at whitespace and block starts and
+// carries across the pieces of one word: the first non-punctuation character
+// ends it, so leading punctuation is skipped without deferring capitalization
+// past unmapped letters.
+int applyTextTransform(char* word, const CssTextTransform transform, bool& capitalizePending) {
+  const auto* in = reinterpret_cast<const unsigned char*>(word);
+  char* out = word;
+  uint32_t cp;
+  while ((cp = utf8NextCodepoint(&in))) {
+    uint32_t mapped = cp;
+    if (transform == CssTextTransform::Uppercase || (transform == CssTextTransform::Capitalize && capitalizePending)) {
+      mapped = utf8SmallCapsUpper(cp);
+    } else if (transform == CssTextTransform::Lowercase) {
+      mapped = utf8ToLower(cp);
+    }
+    if (endsCapitalizePending(cp)) capitalizePending = false;
+    // Writing never overtakes reading: mapped is no longer than cp.
+    out = utf8AppendCodepoint(out, mapped);
+  }
+  *out = '\0';
+  return static_cast<int>(out - word);
+}
 }  // namespace
 
 // Returns false (and restores the captured text to the word buffer) once the
-// capture is too long to be an initial letter.
+// capture is too long to be an initial letter, or reaches text that must be
+// shaped: a drop cap draws codepoints one by one, which would split the cluster.
 bool ChapterHtmlSlimParser::captureDropCapCodepoint(const char* bytes, const int length) {
   constexpr uint8_t MAX_DROP_CAP_CODEPOINTS = 3;
-  if (dropCap.length + length > static_cast<int>(MAX_DROP_CAP_BYTES) || dropCap.codepoints >= MAX_DROP_CAP_CODEPOINTS) {
+  const bool needsShaping =
+      length >= 3 && ComplexShaper::startsComplexScript(reinterpret_cast<const unsigned char*>(bytes));
+  if (needsShaping || dropCap.length + length > static_cast<int>(MAX_DROP_CAP_BYTES) ||
+      dropCap.codepoints >= MAX_DROP_CAP_CODEPOINTS) {
     cancelDropCapToWord();
     return false;
   }
-  memcpy(dropCap.text + dropCap.length, bytes, static_cast<size_t>(length));
-  dropCap.length = static_cast<uint8_t>(dropCap.length + length);
+  char transformed[5];
+  memcpy(transformed, bytes, static_cast<size_t>(length));
+  transformed[length] = '\0';
+  int transformedLength = length;
+  if (effectiveTextTransform != CssTextTransform::None) {
+    transformedLength = applyTextTransform(transformed, effectiveTextTransform, capitalizePending);
+  } else if (capitalizePending) {
+    advanceCapitalizePending(transformed, capitalizePending);
+  }
+  memcpy(dropCap.text + dropCap.length, transformed, static_cast<size_t>(transformedLength));
+  dropCap.length = static_cast<uint8_t>(dropCap.length + transformedLength);
   dropCap.text[dropCap.length] = '\0';
   dropCap.codepoints++;
   if (dropCap.spanDepth < 0) {
     // ::first-letter takes leading punctuation plus the first letter.
-    const auto* cursor = reinterpret_cast<const unsigned char*>(bytes);
+    const auto* cursor = reinterpret_cast<const unsigned char*>(transformed);
     if (!isDropCapPunctuation(utf8NextCodepoint(&cursor))) dropCap.firstLetterPending = false;
   }
   return true;
@@ -577,13 +776,14 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
     const int layoutFontId, const uint16_t effectiveWidth,
     const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& emitLine, const bool includeLastLine) {
   const uint8_t lines = dropCap.lines;
+  const uint32_t capVisibleOffset = dropCap.visibleOffset;
   char text[MAX_DROP_CAP_BYTES + 1];
   memcpy(text, dropCap.text, sizeof(text));
   const EpdFontFamily::Style capStyle = dropCap.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   dropCap = DropCapState{};
 
   // Enlarging the family's largest built-in size keeps outlines smoothest.
-  const int capFontId = fontIdForScale(3.0f);
+  const int capFontId = fontIdFor(3.0f, currentTextBlock->getBlockStyle().fontFamily);
   const int lineHeight = renderer.getLineHeight(layoutFontId, lineCompression);
   const int ascender = renderer.getFontAscenderSize(layoutFontId);
   int32_t advanceFP = 0;
@@ -627,6 +827,7 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
                                      static_cast<int16_t>(top + (lines - 1) * lineHeight + ascender));
   if (element) {
     currentPage->elements.push_back(std::move(element));
+    setCurrentPageVisibleOffset(capVisibleOffset);
     noteContent(top, top + contentHeight);
   } else {
     LOG_ERR("EHP", "OOM: PageDropCap");
@@ -682,6 +883,16 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
   // contains leading formatting whitespace before its first rendered word.
   currentPageVisibleOffset = completedPageCount == 0 ? 0 : offset;
   currentPageVisibleOffsetSet = true;
+  // The previous page is now final (carry-over has already run), so any queued anchor whose
+  // following visible character precedes this page's start belongs to the previous page.
+  if (completedPageCount > 0) {
+    const uint16_t prevPage = static_cast<uint16_t>(completedPageCount - 1);
+    while (!pendingAnchorIds.empty() && pendingAnchorOffsets.front() < offset) {
+      anchorData.push_back({std::move(pendingAnchorIds.front()), prevPage});
+      pendingAnchorIds.pop_front();
+      pendingAnchorOffsets.pop_front();
+    }
+  }
 }
 
 // flush the contents of partWordBuffer to currentTextBlock
@@ -724,6 +935,11 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
 
   // flush the buffer
   partWordBuffer[partWordBufferIndex] = '\0';
+  if (effectiveTextTransform != CssTextTransform::None) {
+    partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, capitalizePending);
+  } else if (capitalizePending) {
+    advanceCapitalizePending(partWordBuffer, capitalizePending);
+  }
   const size_t wordBytes = static_cast<size_t>(partWordBufferIndex);
   if (insideTableCell && !tableRowStacked && tableRowTextBytes + wordBytes > MAX_GRID_TABLE_ROW_BYTES) {
     fallbackTableRowToStacked();
@@ -731,8 +947,8 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
 
   uint8_t linkId = 0;
   if (insideFootnoteLink) {
-    if (!currentTextBlock->linkTargetMatches(currentFootnoteLinkId, currentFootnote.href)) {
-      currentFootnoteLinkId = currentTextBlock->addLinkTarget(currentFootnote.href);
+    if (!currentTextBlock->linkTargetMatches(currentFootnoteLinkId, currentReference)) {
+      currentFootnoteLinkId = currentTextBlock->addLinkTarget(currentFootnote.href, currentReference);
     }
     linkId = currentFootnoteLinkId;
   }
@@ -743,10 +959,16 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     const float base = inlineScale > 0.0f ? inlineScale : currentTextBlock->getBlockStyle().fontScale;
     inlineScale = entry.fontScaleRem ? entry.fontScale : base * entry.fontScale;
   }
-  const uint8_t sizeSlot =
-      inlineScale > 0.0f && (inlineSize.valid || inlineScale != currentTextBlock->getBlockStyle().fontScale)
-          ? currentTextBlock->sizeSlotFor(std::clamp(inlineScale, 0.5f, 3.0f))
-          : 0;
+  // The paragraph's first word picks the block's family; words in another family get a slot.
+  BlockStyle& blockStyle = currentTextBlock->getBlockStyle();
+  if (currentTextBlock->isEmpty() || listItemBulletOnly) blockStyle.fontFamily = effectiveFontFamily;
+  uint8_t sizeSlot = 0;
+  if ((inlineScale > 0.0f && (inlineSize.valid || inlineScale != blockStyle.fontScale)) ||
+      effectiveFontFamily != blockStyle.fontFamily) {
+    const float scale = inlineScale > 0.0f ? std::clamp(inlineScale, 0.5f, 3.0f)
+                                           : (inlineSize.valid ? inlineSize.scale : blockStyle.fontScale);
+    sizeSlot = currentTextBlock->sizeSlotFor(scale, effectiveFontFamily);
+  }
   currentTextBlock->addWord(partWordBuffer, fontStyle, false, nextWordContinues, partWordVisibleOffset, linkId,
                             sizeSlot, effectivePreserveWhitespace);
   if (insideTableCell && !tableRowStacked) {
@@ -776,10 +998,13 @@ void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
 void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, const bool paragraphEnd) {
   if (stopRequested) return;
   nextWordContinues = false;  // New block = new paragraph, no continuation
+  capitalizePending = true;
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
     if (currentTextBlock->isEmpty()) {
       if (paragraphEnd) currentTextBlock->resetFirstLineIndent();
+      // The reused block may have been created on the other side of a heading boundary.
+      currentTextBlock->setHyphenationEnabled(blockHyphenationEnabled());
       // The stack accumulates horizontal margins and text properties from ancestors.
       // Vertical margins are per-element and not inherited through the stack, but
       // container elements deposit their vertical margins on the empty block when they
@@ -789,7 +1014,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, cons
       currentTextBlock->setBlockStyle(style.getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Vertical));
       inlineSize = InlineSizeState{};
 
-      flushPendingAnchor();
+      promoteTocPageBreak();
       return;
     }
 
@@ -800,26 +1025,24 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, cons
       const auto style = currentTextBlock->getBlockStyle();
       currentTextBlock->setBlockStyle(style.getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Vertical));
       listItemBulletOnly = false;
-      flushPendingAnchor();
+      promoteTocPageBreak();
       return;
     }
 
     makePages(true, paragraphEnd);
     if (stopRequested) return;
   }
-  // If the pending anchor is a TOC chapter boundary, force a page break after the previous
-  // block is flushed so the chapter starts on a fresh page.
-  flushPendingAnchor();
+  promoteTocPageBreak();
   if (stopRequested) return;
   dropCap.firstLetterPending = false;
   inlineSize = InlineSizeState{};
   currentTextBlock =
-      makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, blockStyle, paragraphIndentSpaces);
+      makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle, paragraphIndentSpaces);
   if (!currentTextBlock) {
     // Evict rebuildable caches and retry once before failing the build.
     freeink::MemoryManager::instance().ensureFree(4 * 1024);
-    currentTextBlock =
-        makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, blockStyle, paragraphIndentSpaces);
+    currentTextBlock = makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle,
+                                                     paragraphIndentSpaces);
   }
   if (!currentTextBlock) {
     LOG_ERR("EHP", "OOM: ParsedText");
@@ -836,9 +1059,13 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
   }
 
   if (currentTextBlock) {
-    const BlockStyle parentBlockStyle = currentTextBlock->getBlockStyle();
+    BlockStyle parentBlockStyle = currentTextBlock->getBlockStyle();
+    if (!currentTextBlock->isEmpty()) parentBlockStyle.pageBreakBefore = false;
     startNewTextBlock(parentBlockStyle);
   }
+  promoteTocPageBreak();
+  applyPendingPageBreak();
+  if (stopRequested) return;
 
   if (!currentPage) {
     currentPage.reset(new (std::nothrow) Page());
@@ -893,10 +1120,7 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
   keepWithNextLines = 0;
   currentPageNextY = static_cast<int16_t>(currentPageNextY + ruleThickness + bottomSpacing);
 
-  if (!pendingAnchorId.empty()) {
-    anchorData.push_back({std::move(pendingAnchorId), static_cast<uint16_t>(completedPageCount)});
-    pendingAnchorId.clear();
-  }
+  flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
 }
 
 void ChapterHtmlSlimParser::fallbackTableRowToStacked() {
@@ -1179,6 +1403,8 @@ void ChapterHtmlSlimParser::finishTableRow() {
     tableRowStacked = false;
     return;
   }
+  applyPendingPageBreak();
+  if (stopRequested) return;
   const bool rowIsRtl = tableRowRtl;
   // Left edge of a logical column; RTL rows mirror the column order.
   const auto columnX = [&](const size_t column) {
@@ -1322,10 +1548,14 @@ void ChapterHtmlSlimParser::finishTableRow() {
       auto& line = tableCellLines[column][lineIndex];
       auto style = line->getBlockStyle();
       style.marginLeft = static_cast<int16_t>(columnX(column));
+      style.marginRight = static_cast<int16_t>(viewportWidth - style.marginLeft - columnWidths[column]);
       line->setBlockStyle(style);
 
       currentPageNextY = static_cast<int16_t>(rowY - maxTopPadding + topPadding[column]);
       addLineToPage(std::move(line), lineVisibleOffset);
+    }
+    if (lineIndex == 0) {
+      flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
     }
     currentPageNextY = static_cast<int16_t>(rowY + rowLineHeight);
     lastRowOverhang = rowContentHeight - rowLineHeight;
@@ -1347,15 +1577,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
 void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  if (strcasecmp(name, "body") == 0) {
-    // Case-insensitive to match ParagraphStreamer's tag matching (ProgressMapper). A case
-    // mismatch here would leave visibleTextOffset at 0 for the whole section, so every page
-    // would record offset 0 while the sync resolver still counts a non-zero offset.
-    self->insideBody = true;
-  }
-  if (self->insideBody && (self->nonVisibleTextDepth > 0 || isNonVisibleTextTag(name))) {
-    self->nonVisibleTextDepth++;
-  }
+  self->visibleTextScope.enterElement(name);
 
   // Middle of skip
   if (self->skipUntilDepth < self->depth) {
@@ -1383,27 +1605,30 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       } else if (strcmp(atts[i], "style") == 0) {
         styleAttr = atts[i + 1];
       } else if (strcmp(atts[i], "id") == 0) {
-        // Defer both anchor recording and TOC page breaks until startNewTextBlock,
-        // after the previous block is flushed to pages via makePages().
+        // Queue navigable anchors with an unresolved offset stamped on the next visible character;
+        // setCurrentPageVisibleOffset() assigns them once the following page starts and the
+        // previous page is final. TOC anchors also arm a chapter break before their content.
         //
-        // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
-        // link targets in epub content, but reading-system converters can inject tens
-        // of thousands of them per chapter, exhausting the heap. TOC anchors are
-        // always recorded regardless of element type, since they drive page breaks.
+        // Skip IDs on non-navigable inline elements (e.g. <span>): reading-system converters
+        // can inject tens of thousands of them per chapter, exhausting the heap.
         const char* idValue = atts[i + 1];
         idAttr = idValue;
         const bool isTocAnchor =
             std::find(self->tocAnchors.begin(), self->tocAnchors.end(), idValue) != self->tocAnchors.end();
-        if (isTocAnchor || (!isNonNavigableInlineElement(name) && self->anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
-          // Flush a displaced anchor before overwriting. Consecutive non-block elements
-          // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
-          // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
-          // fn1 missing from the anchor map -> getPageForAnchor returns nullopt -> reader
-          // lands at page 0 (section start) instead of the footnote.
-          if (!self->pendingAnchorId.empty()) {
-            self->flushPendingAnchor();
+        if (isTocAnchor) {
+          const bool isBlockAnchor = isHeaderOrBlock(name) || isTableStructuralTag(name) || strcmp(name, "hr") == 0 ||
+                                     matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS));
+          if (isBlockAnchor) {
+            self->pendingTocPageBreak = true;
+          } else if ((!self->currentTextBlock || self->currentTextBlock->isEmpty()) && self->partWordBufferIndex == 0) {
+            self->pendingPageBreak = true;
           }
-          self->pendingAnchorId = idValue;
+          self->pendingAnchorIds.emplace_back(idValue);
+          self->pendingAnchorOffsets.push_back(UINT32_MAX);
+        } else if (!isNonNavigableInlineElement(name) &&
+                   self->anchorData.size() + self->pendingAnchorIds.size() < MAX_ANCHORS_PER_CHAPTER) {
+          self->pendingAnchorIds.emplace_back(idValue);
+          self->pendingAnchorOffsets.push_back(UINT32_MAX);
         }
       } else if (strcmp(atts[i], "dir") == 0) {
         dirAttr = atts[i + 1];
@@ -1509,7 +1734,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->makePages();
       self->currentTextBlock.reset();
     }
-    self->flushPendingAnchor();
+    self->promoteTocPageBreak();
     self->inlineSize = InlineSizeState{};
     self->dropCap.firstLetterPending = false;
     self->pushBlockTextStyleEntry(cssStyle);
@@ -1624,8 +1849,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->pushBlockStyle(tableCellBlockStyle);
     self->insideTableCell = true;
+    self->capitalizePending = true;
     self->wordsExtractedInBlock = 0;
-    self->flushPendingAnchor();
+    self->promoteTocPageBreak();
     self->pushBlockTextStyleEntry(cssStyle);
 
     if (strcmp(name, "th") == 0 && (!cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold)) {
@@ -1858,7 +2084,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                   }
                 }
 
+                self->promoteTocPageBreak();
                 self->applyPendingPageBreak();
+                if (self->stopRequested) return;
                 const int clearMarginTop =
                     std::max<int>(imageMarginTop, self->lastLineGlyphBottom() - self->currentPageNextY);
                 // Create page for image - only break if image won't fit remaining space
@@ -1905,16 +2133,21 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                     makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, displayWidth, displayHeight);
                 if (!imageBlock) {
                   LOG_ERR("EHP", "Failed to create ImageBlock");
+                  self->layoutOom = true;
+                  self->depth += 1;
                   return;
                 }
                 int xPos = (self->viewportWidth - displayWidth) / 2;
                 auto pageImage = makeUniqueNoThrow<PageImage>(std::move(imageBlock), xPos, self->currentPageNextY);
                 if (!pageImage) {
                   LOG_ERR("EHP", "Failed to create PageImage");
+                  self->layoutOom = true;
+                  self->depth += 1;
                   return;
                 }
                 self->currentPage->elements.push_back(std::move(pageImage));
                 self->setCurrentPageVisibleOffset(self->visibleTextOffset);
+                self->flushPendingAnchorsToPage(static_cast<uint16_t>(self->completedPageCount));
                 self->noteContent(self->currentPageNextY, self->currentPageNextY + displayHeight);
                 self->keepWithNextLines = 0;
                 self->currentPageNextY += displayHeight + imageMarginBottom;
@@ -1927,6 +2160,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                   resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
                                              ? CssTextAlign::Justify
                                              : static_cast<CssTextAlign>(self->paragraphAlignment);
+                  resetStyle.isHeading = self->currentTextBlock->getBlockStyle().isHeading;
                   self->currentTextBlock->setBlockStyle(resetStyle);
                 }
 
@@ -1974,9 +2208,6 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->inRuby = true;
     self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
-    if (self->currentTextBlock) {
-      self->currentTextBlock->ensureRubyCapacity();
-    }
     self->rubyTextBuffer.clear();
     self->depth += 1;
     return;
@@ -2038,7 +2269,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
       self->insideFootnoteLink = true;
       self->footnoteLinkDepth = self->depth;
-      self->currentFootnoteLinkId = self->currentTextBlock ? self->currentTextBlock->addLinkTarget(href) : 0;
+      self->currentReference++;
+      self->currentReferencePlaced = false;
+      self->currentFootnoteLinkId =
+          self->currentTextBlock ? self->currentTextBlock->addLinkTarget(href, self->currentReference) : 0;
       self->currentFootnote.href[0] = '\0';
       if (self->currentFootnoteLinkId != 0) strcpy(self->currentFootnote.href, href);
       self->currentFootnote.number[0] = '\0';
@@ -2097,7 +2331,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       headerBlockStyle.alignment = cssStyle.textAlign;
     }
     self->applyBlockFontScale(headerBlockStyle, cssStyle, name);
-    headerBlockStyle.keepWithNext = true;
+    headerBlockStyle.isHeading = true;
     self->openBoxScope(headerBlockStyle, cssStyle);
     const auto accumulated =
         self->blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
@@ -2105,6 +2339,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->startNewTextBlock(accumulated.withoutBottom());
     self->pushBlockTextStyleEntry(cssStyle);
     self->armFirstLetterDropCap(name, classAttr, idAttr);
+    self->applyFirstLineStyle(name, classAttr, idAttr);
     self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
     self->updateEffectiveInlineStyle();
   } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
@@ -2135,6 +2370,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->pushBlockTextStyleEntry(cssStyle);
       self->updateEffectiveInlineStyle();
       if (strcmp(name, "li") != 0) self->armFirstLetterDropCap(name, classAttr, idAttr);
+      self->applyFirstLineStyle(name, classAttr, idAttr);
 
       if (strcmp(name, "li") == 0) {
         // Innermost open <ul>/<ol> (if any) decides whether this item gets a bullet,
@@ -2266,9 +2502,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     // <small>/<big> default to the browser's relative sizes.
     const float tagScale = strcmp(name, "small") == 0 ? 0.83f : (strcmp(name, "big") == 0 ? 1.2f : 0.0f);
     const bool sized = cssStyle.hasFontSize() || tagScale > 0.0f;
+    if (!self->bodyFontDetected && cssStyle.defined.fontFamily &&
+        (strcmp(name, "html") == 0 || strcmp(name, "body") == 0)) {
+      self->bodyFontFamily = cssStyle.fontFamily;
+    }
     if (sized || cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
-        cssStyle.hasSmallCaps() || cssStyle.defined.whiteSpace || cssStyle.hasDirection() ||
-        cssStyle.hasVerticalAlign() || inheritedTableTextAlign) {
+        cssStyle.hasSmallCaps() || cssStyle.hasTextTransform() || cssStyle.defined.whiteSpace ||
+        cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || inheritedTableTextAlign ||
+        cssStyle.defined.fontFamily) {
       // Flush buffer before style change so preceding text gets current style
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
@@ -2310,16 +2551,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char* s, const int len) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  const bool countVisibleOffsets = self->insideBody && self->nonVisibleTextDepth == 0 && !self->syntheticCharacterData;
+  const bool countVisibleOffsets = self->visibleTextScope.counts() && !self->syntheticCharacterData;
   const uint32_t callbackVisibleOffset = self->visibleTextOffset;
-  if (countVisibleOffsets) {
-    const unsigned char* ptr = reinterpret_cast<const unsigned char*>(s);
-    const unsigned char* end = ptr + len;
-    while (ptr < end) {
-      utf8NextCodepoint(&ptr);
-      self->visibleTextOffset++;
-    }
-  }
+  if (countVisibleOffsets) self->visibleTextOffset += VisibleTextUtils::countCodepoints(s, len);
 
   // Nested content needs an enclosing bounded cell collector.
   if (self->tableDepth > 1 && !self->insideTableCell) {
@@ -2361,6 +2595,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       return;
     }
     self->wordsExtractedInBlock = 0;
+    self->capitalizePending = true;
   }
 
   // Collect footnote link display text (for the number label)
@@ -2414,6 +2649,12 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       } else {
         const auto lead = static_cast<uint8_t>(s[i]);
         const int codepointLength = std::min(len - i, lead < 0x80 ? 1 : (lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4)));
+        // Where the word starts if the capture is cancelled back into it.
+        if (self->dropCap.length == 0) {
+          self->partWordVisibleOffset = codepointOffset;
+          self->dropCap.visibleOffset = codepointOffset;
+          if (countVisibleOffsets) self->stampPendingAnchorOffsets(codepointOffset);
+        }
         if (self->captureDropCapCodepoint(s + i, codepointLength)) {
           i += codepointLength - 1;
           continue;
@@ -2435,8 +2676,10 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
           self->partWordBuffer[0] = ' ';
           self->partWordBufferIndex = 1;
           self->partWordVisibleOffset = codepointOffset;
+          if (countVisibleOffsets) self->stampPendingAnchorOffsets(codepointOffset);
           self->flushPartWordBuffer();
         }
+        self->capitalizePending = true;
       }
       continue;
     }
@@ -2448,6 +2691,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       }
       // Whitespace is a real word boundary — reset continuation state
       self->nextWordContinues = false;
+      self->capitalizePending = true;
       // Skip the whitespace char
       continue;
     }
@@ -2479,10 +2723,12 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->partWordBuffer[1] = '\0';
       self->partWordBufferIndex = 1;
       self->partWordVisibleOffset = codepointOffset;
+      if (countVisibleOffsets) self->stampPendingAnchorOffsets(codepointOffset);
       self->nextWordContinues = true;  // Attach space to previous word (no break).
       self->flushPartWordBuffer();
 
       self->nextWordContinues = true;  // Next real word attaches to this space (no break).
+      self->capitalizePending = true;
 
       i++;  // Skip the second byte (0xA0)
       continue;
@@ -2499,10 +2745,12 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->partWordBuffer[1] = '\0';
       self->partWordBufferIndex = 1;
       self->partWordVisibleOffset = codepointOffset;
+      if (countVisibleOffsets) self->stampPendingAnchorOffsets(codepointOffset);
       self->nextWordContinues = true;
       self->flushPartWordBuffer();
 
       self->nextWordContinues = true;
+      self->capitalizePending = true;
 
       i += 2;  // Skip the remaining two bytes (0x80 0xAF)
       continue;
@@ -2558,6 +2806,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       }
     }
 
+    if (countVisibleOffsets) {
+      self->stampPendingAnchorOffsets(codepointOffset);
+    }
     if (self->partWordBufferIndex == 0) {
       self->partWordVisibleOffset = codepointOffset;
     }
@@ -2582,27 +2833,14 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
 }
 
 void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const XML_Char* s, const int len) {
-  // Check if this looks like an entity reference (&...;)
-  if (len >= 3 && s[0] == '&' && s[len - 1] == ';') {
-    const char* utf8Value = lookupHtmlEntity(s, static_cast<size_t>(len));
-    if (utf8Value != nullptr) {
-      // Known entity: expand to its UTF-8 value
-      characterData(userData, utf8Value, strlen(utf8Value));
-      return;
-    }
-    // Unknown entity: preserve original &...; sequence
-    characterData(userData, s, len);
-    return;
-  }
-  // Not an entity we recognize - skip it
+  const auto text = VisibleTextUtils::entityText(s, len);
+  if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
 }
 
 void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* name) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
-  if (self->nonVisibleTextDepth > 0) {
-    self->nonVisibleTextDepth--;
-  }
+  self->visibleTextScope.leaveElement(name);
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
   if (strcmp(name, "rt") == 0) {
@@ -2711,15 +2949,20 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
-    if (self->currentFootnote.number[0] != '\0' && self->currentFootnote.href[0] != '\0') {
+    if (self->currentReferencePlaced) {
+      // Its entry has the text up to the first layout: complete it, unless that page is already done.
+      if (self->currentPage) {
+        for (auto& entry : self->currentPage->footnotes) {
+          if (entry.reference == self->currentReference) strcpy(entry.number, self->currentFootnote.number);
+        }
+      }
+    } else if (self->currentFootnote.number[0] != '\0' && self->currentFootnote.href[0] != '\0') {
       FootnoteEntry entry;
       strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
       entry.number[sizeof(entry.number) - 1] = '\0';
       strncpy(entry.href, self->currentFootnote.href, sizeof(entry.href) - 1);
       entry.href[sizeof(entry.href) - 1] = '\0';
-      int wordIndex =
-          self->wordsExtractedInBlock + (self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0);
-      self->pendingFootnotes.push_back({wordIndex, entry});
+      self->pendingFootnotes.push_back({entry, self->currentReference});
     }
     self->insideFootnoteLink = false;
     self->currentFootnoteLinkId = 0;
@@ -2762,6 +3005,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       LOG_ERR("EHP", "OOM: text block after table");
     }
     self->wordsExtractedInBlock = 0;
+    self->capitalizePending = true;
   }
 
   // Leaving bold tag
@@ -2800,6 +3044,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       // Start a new text block with the parent style to prevent subsequent bare text
       // from inheriting the closed block style (e.g. alignment or margins).
       // Vertical margins and paddings are stripped
+      // An element that closed empty must not pass its ::first-line style to the next one.
+      if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+        self->currentTextBlock->setFirstLineSmallCaps(false);
+      }
       self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom());
       self->updateEffectiveInlineStyle();
       if (!self->boxScopes.empty() && self->boxScopes.back().depth == self->depth) self->closeBoxScope();
@@ -2825,9 +3073,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       self->listStack.back().depth == self->depth) {
     self->listStack.pop_back();
   }
-  if (strcmp(name, "body") == 0) {
-    self->insideBody = false;
-  }
   if (strcmp(name, "html") == 0) {
     self->htmlEnded_ = true;
   }
@@ -2835,9 +3080,49 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
 ChapterHtmlSlimParser::~ChapterHtmlSlimParser() { abortParse(); }
 
+bool ChapterHtmlSlimParser::detectBodyFont() {
+  // The bounded ancestor/usage tables exceed the task's small stack budget.
+  auto probe = makeUniqueNoThrow<BodyFontProbe>(*cssParser);
+  if (!probe) {
+    LOG_ERR("EHP", "OOM: body font probe");
+    return false;
+  }
+  probe->attach(xmlParser_);
+  size_t consumed = 0;
+  while (parseFile_.available() > 0 && consumed < BODY_FONT_SCAN_BYTES) {
+    void* const buffer = XML_GetBuffer(xmlParser_, PARSE_BUFFER_SIZE);
+    if (!buffer) {
+      LOG_ERR("EHP", "OOM: body font scan buffer");
+      return false;
+    }
+    const size_t length = parseFile_.read(buffer, PARSE_BUFFER_SIZE);
+    if (length == 0) {
+      LOG_ERR("EHP", "Body font scan read failed");
+      return false;
+    }
+    consumed += length;
+    if (XML_ParseBuffer(xmlParser_, static_cast<int>(length), parseFile_.available() == 0) == XML_STATUS_ERROR) {
+      // The layout pass reports malformed XML and handles tolerated trailing data.
+      break;
+    }
+    delay(1);
+  }
+  bodyFontFamily = probe->family();
+  LOG_DBG("EHP", "Body font %08x from %u bytes (probe %u bytes)", static_cast<unsigned>(bodyFontFamily),
+          static_cast<unsigned>(consumed), static_cast<unsigned>(sizeof(BodyFontProbe)));
+  if (!XML_ParserReset(xmlParser_, nullptr) || !parseFile_.seek(0)) {
+    LOG_ERR("EHP", "Failed to rewind after body font scan");
+    return false;
+  }
+  bodyFontDetected = true;
+  return true;
+}
+
 bool ChapterHtmlSlimParser::beginParse() {
   stopRequested = false;
   htmlEnded_ = false;
+  bodyFontFamily = 0;
+  bodyFontDetected = false;
   // Initialize block style stack with a root entry representing "no ancestor block elements".
   // The user's paragraph alignment is set as the default so child elements without explicit
   // text-align inherit it correctly through getCombinedBlockStyle.
@@ -2877,10 +3162,6 @@ bool ChapterHtmlSlimParser::beginParse() {
     return false;
   }
 
-  // Handle HTML entities (like &nbsp;) that aren't in XML spec or DTD
-  // Using DefaultHandlerExpand preserves normal entity expansion from DOCTYPE
-  XML_SetDefaultHandlerExpand(xmlParser_, defaultHandlerExpand);
-
   if (!Storage.openFileForRead("EHP", filepath, parseFile_)) {
     destroyXmlParser(xmlParser_);
     xmlParser_ = nullptr;
@@ -2892,6 +3173,13 @@ bool ChapterHtmlSlimParser::beginParse() {
     popupFn();
   }
 
+  if (publisherFonts == PublisherFonts::Accents && embeddedStyle && cssParser && !detectBodyFont()) {
+    abortParse();
+    return false;
+  }
+
+  // Handle HTML entities (like &nbsp;) that aren't in XML spec or DTD.
+  XML_SetDefaultHandlerExpand(xmlParser_, defaultHandlerExpand);
   XML_SetUserData(xmlParser_, this);
   XML_SetElementHandler(xmlParser_, startElement, endElement);
   XML_SetCharacterDataHandler(xmlParser_, characterData);
@@ -2981,15 +3269,15 @@ bool ChapterHtmlSlimParser::finishParse() {
       LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
       return false;
     }
-    if (!pendingAnchorId.empty()) {
-      anchorData.push_back({std::move(pendingAnchorId), static_cast<uint16_t>(completedPageCount)});
-      pendingAnchorId.clear();
-    }
     setCurrentPageVisibleOffset(visibleTextOffset);
+    flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
     emitCurrentPage();
     completedPageCount++;
     currentPage.reset();
     currentTextBlock.reset();
+  } else {
+    const uint16_t lastPage = completedPageCount > 0 ? static_cast<uint16_t>(completedPageCount - 1) : 0;
+    flushPendingAnchorsToPage(lastPage);
   }
 
   return !stopRequested;
@@ -3035,11 +3323,19 @@ int ChapterHtmlSlimParser::fontIdForScale(const float scale) const {
   return variant != 0 ? variant : fontId;
 }
 
+int ChapterHtmlSlimParser::fontIdFor(const float scale, const uint32_t family) const {
+  if (family != 0) {
+    const int embedded = renderer.resolveFontFamily(family, scale);
+    if (embedded != 0) return embedded;
+  }
+  return fontIdForScale(scale);
+}
+
 int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale) {
   BlockStyle& blockStyle = text.getBlockStyle();
-  const int layoutFontId = fontIdForScale(scale);
+  const int layoutFontId = fontIdFor(scale, blockStyle.fontFamily);
   for (uint8_t slot = 1; slot < text.sizeSlotsInUse(); ++slot) {
-    text.setSizeSlotFontId(slot, fontIdForScale(text.sizeSlotScale(slot)));
+    text.setSizeSlotFontId(slot, fontIdFor(text.sizeSlotScale(slot), text.sizeSlotFamily(slot)));
   }
   blockStyle.fontId = layoutFontId == fontId ? 0 : layoutFontId;
   return layoutFontId;
@@ -3116,16 +3412,14 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     }
     auto& footnotes = currentPage->footnotes;
     for (auto it = footnotes.begin(); it != footnotes.end();) {
-      const auto refersToNote = [&it](const PageLink& link) { return strcmp(link.href, it->href) == 0; };
-      if (std::any_of(carriedLinks.begin(), carriedLinks.end(), refersToNote)) {
-        if (nextPage->footnotes.empty()) nextPage->footnotes.reserve(footnotes.size());
-        nextPage->addFootnote(it->number, it->href);
-        if (std::none_of(links.begin(), links.end(), refersToNote)) {
-          it = footnotes.erase(it);
-          continue;
-        }
+      // Only when the reference starts on a carried line; the rest of a longer one may move alone.
+      if (it->y < carriedTop) {
+        ++it;
+        continue;
       }
-      ++it;
+      if (nextPage->footnotes.empty()) nextPage->footnotes.reserve(footnotes.size());
+      nextPage->addFootnote(it->number, it->href, static_cast<int16_t>(it->y - carriedTop), it->reference);
+      it = footnotes.erase(it);
     }
   }
 
@@ -3178,18 +3472,27 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   }
   setCurrentPageVisibleOffset(visibleOffset);
 
-  // Track cumulative words to assign footnotes to the page containing their anchor
   wordsExtractedInBlock += line->wordCount();
-  auto footnoteIt = pendingFootnotes.begin();
-  while (footnoteIt != pendingFootnotes.end() && footnoteIt->first <= wordsExtractedInBlock) {
-    currentPage->addFootnote(footnoteIt->second.number, footnoteIt->second.href);
-    ++footnoteIt;
-  }
-  pendingFootnotes.erase(pendingFootnotes.begin(), footnoteIt);
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
   for (const auto& link : line->takeLinkSpans()) {
+    // A <br/>, a block or a flush inside the link lays out its first line before </a> queues the entry.
+    if (insideFootnoteLink && !currentReferencePlaced && link.reference == currentReference &&
+        currentFootnote.number[0] != '\0') {
+      pendingFootnotes.push_back({currentFootnote, currentReference});
+      currentReferencePlaced = true;
+    }
+    // A footnote goes to the page where its reference starts, with any earlier one still waiting.
+    const auto footnote =
+        std::find_if(pendingFootnotes.begin(), pendingFootnotes.end(),
+                     [&link](const PendingFootnote& pending) { return pending.reference == link.reference; });
+    if (footnote != pendingFootnotes.end()) {
+      for (auto it = pendingFootnotes.begin(); it <= footnote; ++it) {
+        currentPage->addFootnote(it->entry.number, it->entry.href, currentPageNextY, it->reference);
+      }
+      pendingFootnotes.erase(pendingFootnotes.begin(), footnote + 1);
+    }
     if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x),
                               static_cast<int16_t>(currentPageNextY + rubyShift - link.topLift), link.width,
                               static_cast<int16_t>(baseLineHeight + link.topLift))) {
@@ -3243,7 +3546,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   if (includeLastLine) {
     // A heading's lines on this page wait to move with what follows it.
     keepWithNextLines =
-        blockStyle.keepWithNext
+        blockStyle.isHeading
             ? static_cast<uint8_t>(std::min<size_t>(MAX_CARRIED_LINES, keepWithNextLines + paragraphLinesOnPage))
             : 0;
     paragraphLinesOnPage = 0;
@@ -3260,11 +3563,11 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
   // Trailing spacing and footnotes only apply when the block is finalized
   if (includeLastLine) {
     // Fallback: transfer any remaining pending footnotes to current page.
-    // Normally addLineToPage handles this via word-index tracking, but this catches
-    // edge cases where a footnote's word index equals the exact block size.
+    // Normally addLineToPage handles this via the link spans, but this catches
+    // a reference whose text got no span.
     if (!pendingFootnotes.empty() && currentPage) {
-      for (const auto& [idx, fn] : pendingFootnotes) {
-        currentPage->addFootnote(fn.number, fn.href);
+      for (const auto& pending : pendingFootnotes) {
+        currentPage->addFootnote(pending.entry.number, pending.entry.href, static_cast<int16_t>(currentPageNextY - 1));
       }
       pendingFootnotes.clear();
     }
