@@ -70,6 +70,7 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
   const int16_t paddingY = mappedInput.hasTouch() ? theme.listTouchRowPaddingY : theme.listRowPaddingY;
   props.rowHeight = static_cast<int16_t>(std::max<int16_t>(textHeight, ICON_SIZE) + 2 * paddingY);
   syncListViewport(screen, props);
+  applyListFocus(props);
   screen.list(props);
 }
 

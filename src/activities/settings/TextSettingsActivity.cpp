@@ -167,6 +167,7 @@ void TextSettingsActivity::rebuildSizeList() {
 
 void TextSettingsActivity::onTabAction(const int index) {
   if (optionPopup_.isActive()) return;
+  setFocusVisible(false);
   if (tab_ != static_cast<Tab>(index)) {
     tab_ = static_cast<Tab>(index);
     rebuildRowItems();
@@ -202,6 +203,9 @@ bool TextSettingsActivity::handleButtons() {
     if (ringPos() == 0) {
       switchTab();
     } else {
+      // Confirming the current font or size doesn't otherwise repaint.
+      if (!showFocus()) requestUpdate();
+      setFocusVisible(true);
       activateRow(ringPos() - 1);
     }
     return true;
@@ -218,7 +222,7 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(tabTop), static_cast<int16_t>(rightInset),
                                                 static_cast<int16_t>(bottomInset), static_cast<int16_t>(safeArea.x)});
 
-  buildTabBar(screen);
+  buildTabBar(screen, showFocus());
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems() when the tab
   // was last switched; only the live value text needs refreshing here, by
@@ -266,6 +270,7 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncTabListViewport(screen, props);
+  applyListFocus(props);
   screen.list(props);
 }
 
@@ -550,6 +555,7 @@ bool TextSettingsActivity::styleRowChecked(int row) const {
 }
 
 void TextSettingsActivity::switchTab(const int direction) {
+  setFocusVisible(true);
   const bool onTabBar = ringPos() == 0;
   constexpr int count = static_cast<int>(Tab::Count);
   tab_ = static_cast<Tab>((static_cast<int>(tab_) + direction + count) % count);

@@ -42,6 +42,7 @@ void TapZonesSettingsActivity::onEnter() {
 void TapZonesSettingsActivity::resetActionTrampoline(const fui::ActionEvent&, void* user) {
   auto* self = static_cast<TapZonesSettingsActivity*>(user);
   if (self->optionPopup.isActive()) return;
+  self->setFocusVisible(false);
   self->app.clearTapFlash();
   if (!tap_zones::isDefault(SETTINGS.tapZones.data())) {
     tap_zones::reset(SETTINGS.tapZones.data());
@@ -52,12 +53,6 @@ void TapZonesSettingsActivity::resetActionTrampoline(const fui::ActionEvent&, vo
 
 bool TapZonesSettingsActivity::handleCustomInput() {
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
-}
-
-void TapZonesSettingsActivity::navigateButtons() {
-  using Button = MappedInputManager::Button;
-  if (mappedInput.wasPressed(Button::NavNext) || mappedInput.wasPressed(Button::NavPrevious)) showSelection = true;
-  UiListActivity::navigateButtons();
 }
 
 void TapZonesSettingsActivity::showNeedMenuMessage() {
@@ -99,10 +94,11 @@ void TapZonesSettingsActivity::buildScreen(UiScreen& screen) {
   margin.left = margin.right = static_cast<int16_t>(UITheme::getInstance().getMetrics().contentSidePadding);
   screen.setContentMarginFromScreen(margin);
 
+  const bool focused = showFocus();
   for (int i = 0; i < tap_zones::CELL_COUNT; ++i) {
     tiles[i].label = I18N.get(ACTION_LABELS[std::min<int>(SETTINGS.tapZones[i], static_cast<int>(Action::Count) - 1)]);
     tiles[i].value = static_cast<int16_t>(i);
-    tiles[i].state = showSelection && nav.selected == i ? fui::StateSelected : fui::StateNormal;
+    tiles[i].state = focused && nav.selected == i ? fui::StateSelected : fui::StateNormal;
   }
 
   const auto& theme = screen.theme();

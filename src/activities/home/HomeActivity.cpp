@@ -352,6 +352,12 @@ void HomeActivity::freeCoverBuffer() {
   coverBufferStored = false;
 }
 
+void HomeActivity::moveSelectionTo(const int index) {
+  setFocusVisible(true);
+  selectorIndex = index;
+  requestUpdate();
+}
+
 void HomeActivity::loop() {
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -386,29 +392,25 @@ void HomeActivity::loop() {
     }
   };
 
-  // Cover grid home splits navigation by button group (see below); the flat
-  // next/previous cycle is for the classic list home only.
-  if (!coverGridUi) {
-    buttonNavigator.onNext([this, menuCount] {
-      selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
-      requestUpdate();
-    });
+  const auto next = [this, menuCount] { moveSelectionTo(ButtonNavigator::nextIndex(selectorIndex, menuCount)); };
+  const auto previous = [this, menuCount] {
+    moveSelectionTo(ButtonNavigator::previousIndex(selectorIndex, menuCount));
+  };
 
-    buttonNavigator.onPrevious([this, menuCount] {
-      selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
-      requestUpdate();
-    });
+  // Cover grid buttons cycle the covers and toolbar separately.
+  if (!coverGridUi) {
+    buttonNavigator.onNext(next);
+    buttonNavigator.onPrevious(previous);
   }
 
   const auto swipe = mappedInput.wasSwipe();
+  // Home swipes move the cursor, unlike list swipes that only scroll.
   if (swipe == MappedInputManager::SwipeDir::Up) {
-    selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
-    requestUpdate();
+    next();
     return;
   }
   if (swipe == MappedInputManager::SwipeDir::Down) {
-    selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
-    requestUpdate();
+    previous();
     return;
   }
 
@@ -416,6 +418,9 @@ void HomeActivity::loop() {
   // book directly (recentBooks is most-recent-first and already pruned of
   // files missing from the SD card).
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
+#if FREEINK_CAP_TOUCH
+    setFocusVisible(!mappedInput.wasBackGesture());
+#endif
     onRecentBookSelected(recentBooks[0].path);
     return;
   }
@@ -423,11 +428,13 @@ void HomeActivity::loop() {
   if (coverGridUi) {
     const int touched = coverGridUi->selectedAction(mappedInput);
     if (touched >= 0 && touched < menuCount) {
+      setFocusVisible(false);
       selectorIndex = touched;
       activateSelection();
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      setFocusVisible(true);
       activateSelection();
       return;
     }
@@ -443,8 +450,7 @@ void HomeActivity::loop() {
       } else {
         idx = (idx + count + dir) % count;
       }
-      selectorIndex = base + idx;
-      requestUpdate();
+      moveSelectionTo(base + idx);
     };
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up},
                                          [&cycleBand, bookCount] { cycleBand(0, bookCount, -1); });
@@ -478,6 +484,7 @@ void HomeActivity::loop() {
     // the tap's own. The tap selects and activates in one refresh.
     if (coverTouch != MappedInputManager::RowTouch::Down) {
       selectorIndex = touchedBook;
+      setFocusVisible(false);
       haptic_feedback::touchAction();
       activateSelection();
     }
@@ -498,6 +505,7 @@ void HomeActivity::loop() {
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
     if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
       selectorIndex = touchedIndex;
+      setFocusVisible(false);
       haptic_feedback::touchAction();
       activateSelection();
     }
@@ -505,6 +513,7 @@ void HomeActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    setFocusVisible(true);
     activateSelection();
   }
 }
@@ -521,7 +530,7 @@ void HomeActivity::render(RenderLock&&) {
   if (coverGridUi) {
     const auto drawGrid = [&] {
       renderer.clearScreen();
-      coverGridUi->setSelection(selectorIndex);
+      coverGridUi->setSelection(showFocus() ? selectorIndex : -1);
       UITheme::getInstance().drawCoverGridHome(*coverGridUi);
       // Front Left/Right walk the tabs, so their hints read Left/Right; the
       // side page buttons (unhinted) walk the covers.

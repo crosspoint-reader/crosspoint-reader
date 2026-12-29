@@ -46,6 +46,7 @@ void UiListActivity::rowActionTrampoline(const fui::ActionEvent& event, void* us
     return;
   }
 #endif
+  self->setFocusVisible(false);
   self->onRowAction(event);
 }
 
@@ -119,6 +120,7 @@ bool UiListActivity::handleSwipeDeleteInput() {
     if (!routingReady() || !app.hitPublished(x, y, ACTION_ROW, hit) || !canSwipeDelete(hit.value)) return false;
   }
   UiAppHost::routeTouch(mappedInput, wantsTouchLongPress);
+  setFocusVisible(false);
   revealedIndex.store(hit.value);
   requestUpdate();
   return true;
@@ -140,6 +142,7 @@ bool UiListActivity::handleButtons() {
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    setFocusVisible(true);
     const int selected = activeNav().selected;
     if (selected >= 0 && selected < listCount()) activateIndex(selected);
     return true;
@@ -159,6 +162,7 @@ bool UiListActivity::routeListTouch() {
 }
 
 void UiListActivity::moveSelectionTo(const int index) {
+  setFocusVisible(true);
 #if FREEINK_CAP_TOUCH
   closeSwipeDelete();
 #endif
@@ -178,6 +182,7 @@ void UiListActivity::loop() {
   // off-screen) and button navigation pulls the view back to it.
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+    setFocusVisible(false);
     auto& n = activeNav();
     const int delta = swipe == MappedInputManager::SwipeDir::Up ? n.inputPageRows() : -n.inputPageRows();
     LOG_DBG("LIST", "%s swipe delta=%d count=%d", name.c_str(), delta, listCount());
@@ -232,6 +237,14 @@ void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, c
       props.topIndex = static_cast<uint16_t>(prevTop);
     }
   }
+}
+
+void UiListActivity::applyListFocus(fui::ListProps& props) const {
+  if (showFocus()) return;
+  // ListNav needs the real selectedIndex to know when to stop following the row.
+  props.rowStyles.selected = props.rowStyles.normal;
+  props.rowStyles.explicitlySet = true;
+  props.selectionMarker = fui::SelectionMarker::None;
 }
 
 void UiListActivity::drawChrome() {

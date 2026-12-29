@@ -5,12 +5,18 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# Compile the production method without the activity's hardware dependencies.
+# Compile the production viewport and focus helpers without hardware dependencies.
 source = (ROOT / "src/activities/UiListActivity.cpp").read_text()
-method = source.split("void UiListActivity::syncListViewport(", 1)[1]
-method = "void UiListActivity::syncListViewport(" + method.split(
-    "\nvoid UiListActivity::drawChrome", 1
-)[0]
+
+
+def method(signature):
+    return signature + source.split(signature, 1)[1].split("\n}", 1)[0] + "\n}\n"
+
+
+methods = (
+    method("void UiListActivity::syncListViewport(")
+    + method("void UiListActivity::applyListFocus(")
+)
 harness = r"""
 #include <components/lists/list.h>
 #include <cassert>
@@ -24,11 +30,13 @@ struct UiScreen {
 struct UiListActivity {
   fui::ListNav nav;
   int count = 16;
+  bool showFocus() const { return false; }
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return count; }
   void syncListViewport(UiScreen&, fui::ListProps&, int = 0);
+  void applyListFocus(fui::ListProps&) const;
 };
-""" + method + r"""
+""" + methods + r"""
 int main() {
   for (int offset : {0, 1}) {
     UiListActivity activity;
@@ -56,6 +64,15 @@ int main() {
     nav.requestSelection(3 + offset);
     activity.syncListViewport(screen, props, offset);
     assert(nav.top == 2 && props.topIndex == 2);
+
+    // Hidden focus must still let the SDK report the selected row as drawn.
+    props.selectionMarker = fui::SelectionMarker::Underline;
+    activity.applyListFocus(props);
+    assert(props.selectionMarker == fui::SelectionMarker::None);
+    assert(nav.followPending && props.selectedIndex == 3);
+    const bool drawn = props.selectedIndex >= props.topIndex && props.selectedIndex < props.topIndex + 3;
+    nav.onListRendered(props.topIndex, 3, drawn);
+    assert(!nav.followPending && !nav.consumeRebuildNeeded());
   }
 }
 """

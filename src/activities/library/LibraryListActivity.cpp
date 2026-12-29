@@ -309,6 +309,7 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                      swallowHeldReleases();
                      switch (choice) {
                        case 0:
+                         setFocusVisible(mappedInput.wasReleased(MappedInputManager::Button::Confirm));
                          openBookByPath(path);
                          break;
                        case 1:
@@ -779,6 +780,7 @@ bool LibraryListActivity::handleButtons() {
   // ActivityManager::loop() before any activity runs, so it cannot land in
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
+    setFocusVisible(true);
     if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
     } else if (isRecentSort(sortOrder)) {
@@ -799,6 +801,7 @@ bool LibraryListActivity::handleButtons() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    setFocusVisible(true);
     if (tabsFocused()) {
       stepTab(1);
       return true;

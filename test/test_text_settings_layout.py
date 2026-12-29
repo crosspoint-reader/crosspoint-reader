@@ -36,11 +36,13 @@ rows = rows.split("\nconst char* TextSettingsActivity::confirmLabelText", 1)[0]
 build = build.split("\n  // rowItems_", 1)[0]
 host = (ROOT / "src/components/UiAppHost.cpp").read_text()
 make_props = method(host, "fui::ListProps UiAppHost::makeListProps() {").replace("UiAppHost::", "")
-sync = lists.split("void UiListActivity::syncListViewport(", 1)[1]
-sync = "void TextSettingsActivity::syncListViewport(" + sync.split(
-    "\nvoid UiListActivity::drawChrome", 1
-)[0]
-tab_bar = tabs.split("void UiTabListActivity::buildTabBar(UiScreen& screen) {", 1)[1]
+sync = method(lists, "void UiListActivity::syncListViewport(").replace(
+    "UiListActivity::", "TextSettingsActivity::", 1
+)
+focus = method(lists, "void UiListActivity::applyListFocus(").replace(
+    "UiListActivity::", "TextSettingsActivity::", 1
+)
+tab_bar = method(tabs, "void UiTabListActivity::buildTabBar(")
 chrome = activity.split("void TextSettingsActivity::drawChrome() {", 1)[1]
 chrome = chrome.split("\nvoid TextSettingsActivity::drawFooter()", 1)[0]
 preview_caption = "void renderPreview(" + preview.split("void renderPreview(", 1)[1]
@@ -67,6 +69,7 @@ harness = r"""
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 namespace fui = freeink::ui;
 using UiScreen = fui::Screen<32>;
@@ -123,7 +126,7 @@ struct UiTabListActivity {
   virtual int activeTab() const = 0;
   fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
   int ringPos() const { return selected; }
-  void buildTabBar(UiScreen&);
+  void buildTabBar(UiScreen&, bool);
 };
 struct TextSettingsActivity : UiTabListActivity {
   enum class Tab { Family, Size, Layout, Style };
@@ -141,6 +144,9 @@ struct TextSettingsActivity : UiTabListActivity {
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return rowItems_.size(); }
   void syncListViewport(UiScreen&, fui::ListProps&, int);
+  bool buttonFocus = false;
+  bool showFocus() const { return buttonFocus || !mappedInput.hasTouch(); }
+  void applyListFocus(fui::ListProps&) const;
   void syncTabListViewport(UiScreen& screen, fui::ListProps& props) {
     syncListViewport(screen, props, 1);
   }
@@ -152,7 +158,7 @@ struct TextSettingsActivity : UiTabListActivity {
   void buildRows(UiScreen& screen) {""" + rows + r"""
   void drawChrome() {""" + chrome + r"""
 };
-""" + sync + method(
+""" + sync + focus + method(
     renderer, "int GfxRenderer::getScreenWidth() const"
 ) + method(
     renderer, "int GfxRenderer::getScreenHeight() const"
@@ -164,13 +170,14 @@ struct TextSettingsActivity : UiTabListActivity {
     theme, "Rect UITheme::getScreenSafeArea("
 ) + method(
     theme, "Rect UITheme::getHeaderRect("
-) + r"""
-void UiTabListActivity::buildTabBar(UiScreen& screen) {""" + tab_bar + r"""
+) + tab_bar + r"""
 namespace freeink::ui {
 struct GfxRendererTarget : DrawTarget { static constexpr FontId FONT_BODY = 1; };
 }
 struct Target : fui::GfxRendererTarget {
-  std::vector<fui::Rect> textRects, fills;
+  struct Fill : fui::Rect { fui::Paint paint; };
+  std::vector<fui::Rect> textRects;
+  std::vector<Fill> fills;
   std::vector<std::string> textStrings;
   fui::Rect clip{0, 0, 32767, 32767};
   bool clippedText = false;
@@ -185,7 +192,7 @@ struct Target : fui::GfxRendererTarget {
   int16_t lineHeight(fui::FontId font) const override {
     return font == 0 ? ubuntu_10_regular.advanceY : ubuntu_12_regular.advanceY;
   }
-  void fill(fui::Rect rect, fui::Paint, uint8_t, uint8_t) override { fills.push_back(rect); }
+  void fill(fui::Rect rect, fui::Paint paint, uint8_t, uint8_t) override { fills.push_back({rect, paint}); }
   void stroke(fui::Rect, fui::Paint, uint8_t, uint8_t, uint8_t) override {}
   void line(fui::Point, fui::Point, uint8_t, fui::Paint) override {}
   void triangle(fui::Point, fui::Point, fui::Point, fui::Paint) override {}
@@ -240,8 +247,10 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
   fui::InteractionBuffer<32> interactions;
   fui::Frame<32> frame(target, device, input, interactions);
   auto theme = uiThemeTokens(target);
-  for (int focus : {0, 1, 2, 3, 4, 1, 0}) {
+  for (const auto [focus, buttons] : {std::pair{0, false}, {1, false}, {1, true}, {2, true},
+                                      {3, true}, {4, true}, {1, false}, {0, true}}) {
     activity.selected = focus;
+    activity.buttonFocus = buttons;
     activity.drawChrome();
     const Rect caption = activity.renderer.caption;
     assert(activity.renderer.captionText == "Preview \"Bitter, 12 pt\"");
@@ -262,6 +271,14 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
     assert(content.y >= preview.y + preview.height);
     assert(content.height > 0);
     assert(interactions.count() == 4);
+    // Sample the active tab's background, excluding the divider and underline.
+    const auto slot = interactions.data()[activity.activeTab()].rect;
+    const auto pill = std::find_if(target.fills.rbegin(), target.fills.rend(), [slot](const auto& fill) {
+      return fill.contains(slot.x + slot.width / 2, slot.y + slot.height / 2);
+    });
+    assert(pill != target.fills.rend());
+    const bool dimmed = focus != 0 && (buttons || !touch);
+    assert(pill->paint.kind == (dimmed ? fui::PaintKind::Dither : fui::PaintKind::Solid));
     for (size_t i = 0; i < interactions.count(); ++i) {
       const auto tab = interactions.data()[i].rect;
       assert(tab.x >= safe.x && tab.right() <= safe.x + safe.width);

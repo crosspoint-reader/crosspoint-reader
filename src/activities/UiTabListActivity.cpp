@@ -55,13 +55,7 @@ void UiTabListActivity::onRowAction(const fui::ActionEvent& event) {
   activateIndex(event.value);
 }
 
-void UiTabListActivity::moveRingTo(const int ringIndex) {
-#if FREEINK_CAP_TOUCH
-  closeSwipeDelete();
-#endif
-  activeNav().requestSelection(ringIndex);
-  requestUpdate();
-}
+void UiTabListActivity::moveRingTo(const int ringIndex) { moveSelectionTo(ringIndex); }
 
 void UiTabListActivity::navigateButtons() {
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
@@ -95,11 +89,9 @@ void UiTabListActivity::syncTabListViewport(UiScreen& screen, fui::ListProps& pr
   syncListViewport(screen, props, 1);
 }
 
-void UiTabListActivity::buildTabBar(UiScreen& screen) {
+void UiTabListActivity::buildTabBar(UiScreen& screen, const bool showRowFocus) {
   const auto& metrics = UITheme::getInstance().getMetrics();
 
-  // Tabs. The selected pill dims to a dither when the selection is down in
-  // the list (the legacy focused/unfocused tab distinction).
   // Stack array, not a heap vector: this runs on every render and the tab
   // count is small and fixed.
   constexpr int MAX_TABS = 8;
@@ -116,13 +108,14 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   tabProps.count = static_cast<uint16_t>(count);
   tabProps.action = ACTION_TAB;
   tabProps.inputMask = fui::InputTouch;
+  // Dim the active tab only when the list shows a row cursor.
+  const bool tabsFocused = !showRowFocus || ringPos() == 0;
   // Pill shape and label size are theme-driven. Lyra uses equal-width slots
   // with small labels so wide text (e.g. "Controls") still fits at large UI scales.
   // Full-slot (RoundedRaff): the pill fills its slot like the legacy layout
   // (slot minus a 4px frame, 8px clearance above the divider) with
   // body-size labels; zero horizontal contentInset disables the tabBar's
   // label-width shrink.
-  const bool tabsFocused = ringPos() == 0;
   if (metrics.tabPillFullSlot) {
     tabProps.text = screen.theme().bodyText;
     tabProps.tabInset = fui::Insets{4, 4, 7, 4};
