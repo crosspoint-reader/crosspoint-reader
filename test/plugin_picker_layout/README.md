@@ -1,6 +1,6 @@
 # Plugin picker disclosure regression
 
-The native tests use the firmware's Ubuntu fonts and FreeInkUI's wrapping and
+The native tests use the firmware's Lexend fonts and FreeInkUI's wrapping and
 row measurement. They check the five-event disclosure in English, Spanish and
 Catalan/Valencian, bounded rows with long descriptions and wrapped titles, and
 unchanged row heights for short subtitles.

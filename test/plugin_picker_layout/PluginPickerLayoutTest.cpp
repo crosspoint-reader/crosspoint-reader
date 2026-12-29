@@ -1,6 +1,6 @@
 #include <EpdFont.h>
-#include <builtinFonts/ubuntu_10_regular.h>
-#include <builtinFonts/ubuntu_12_regular.h>
+#include <builtinFonts/lexend_10_regular.h>
+#include <builtinFonts/lexend_12_regular.h>
 #include <gtest/gtest.h>
 
 #include <string>
@@ -19,7 +19,7 @@ class FontTarget final : public fui::DrawTarget {
     return {static_cast<int16_t>(width), lineHeight(font)};
   }
   int16_t lineHeight(fui::FontId font) const override {
-    return font == 0 ? ubuntu_10_regular.advanceY : ubuntu_12_regular.advanceY;
+    return font == 0 ? lexend_10_regular.advanceY : lexend_12_regular.advanceY;
   }
   void fill(fui::Rect, fui::Paint, uint8_t, uint8_t) override {}
   void stroke(fui::Rect, fui::Paint, uint8_t, uint8_t, uint8_t) override {}
@@ -29,8 +29,8 @@ class FontTarget final : public fui::DrawTarget {
   void bitmap(fui::Rect, fui::BitmapRef, fui::BitmapMode, fui::Paint, fui::Rotation) override {}
 
  private:
-  EpdFont small{&ubuntu_10_regular};
-  EpdFont body{&ubuntu_12_regular};
+  EpdFont small{&lexend_10_regular};
+  EpdFont body{&lexend_12_regular};
 };
 
 fui::ListProps pickerProps() {

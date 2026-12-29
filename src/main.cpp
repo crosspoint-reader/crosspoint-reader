@@ -129,33 +129,47 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
 #endif  // OMIT_FONTS
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-#include <builtinFonts/ubuntu_12_regular_2bit.h>
-#include <builtinFonts/ubuntu_15_bold_2bit.h>
-#include <builtinFonts/ubuntu_15_regular_2bit.h>
-#include <builtinFonts/ubuntu_18_bold_2bit.h>
-#include <builtinFonts/ubuntu_18_regular_2bit.h>
+#include <builtinFonts/lexend_12_regular_2bit.h>
+#include <builtinFonts/lexend_15_bold_2bit.h>
+#include <builtinFonts/lexend_15_regular_2bit.h>
+#include <builtinFonts/lexend_18_bold_2bit.h>
+#include <builtinFonts/lexend_18_regular_2bit.h>
+#include <builtinFonts/mono_12_bold_2bit.h>
+#include <builtinFonts/outfit_18_bold_2bit.h>
 
-EpdFont smallFont(&ubuntu_12_regular_2bit);
+EpdFont smallFont(&lexend_12_regular_2bit);
 EpdFontFamily smallFontFamily(12, &smallFont);
 
-EpdFont ui10RegularFont(&ubuntu_15_regular_2bit);
-EpdFont ui10BoldFont(&ubuntu_15_bold_2bit);
+EpdFont ui10RegularFont(&lexend_15_regular_2bit);
+EpdFont ui10BoldFont(&lexend_15_bold_2bit);
 EpdFontFamily ui10FontFamily(15, &ui10RegularFont, &ui10BoldFont);
 
-EpdFont ui12RegularFont(&ubuntu_18_regular_2bit);
-EpdFont ui12BoldFont(&ubuntu_18_bold_2bit);
+EpdFont ui12RegularFont(&lexend_18_regular_2bit);
+EpdFont ui12BoldFont(&lexend_18_bold_2bit);
 EpdFontFamily ui12FontFamily(18, &ui12RegularFont, &ui12BoldFont);
+
+EpdFont titleFont(&outfit_18_bold_2bit);
+EpdFontFamily titleFontFamily(18, &titleFont);
+
+EpdFont monoFont(&mono_12_bold_2bit);
+EpdFontFamily monoFontFamily(12, &monoFont);
 #else
-EpdFont smallFont(&ubuntu_8_regular);
+EpdFont smallFont(&lexend_8_regular);
 EpdFontFamily smallFontFamily(8, &smallFont);
 
-EpdFont ui10RegularFont(&ubuntu_10_regular);
-EpdFont ui10BoldFont(&ubuntu_10_bold);
+EpdFont ui10RegularFont(&lexend_10_regular);
+EpdFont ui10BoldFont(&lexend_10_bold);
 EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
 
-EpdFont ui12RegularFont(&ubuntu_12_regular);
-EpdFont ui12BoldFont(&ubuntu_12_bold);
+EpdFont ui12RegularFont(&lexend_12_regular);
+EpdFont ui12BoldFont(&lexend_12_bold);
 EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
+
+EpdFont titleFont(&outfit_12_bold);
+EpdFontFamily titleFontFamily(12, &titleFont);
+
+EpdFont monoFont(&mono_8_bold);
+EpdFontFamily monoFontFamily(8, &monoFont);
 #endif
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
@@ -768,6 +782,8 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+  renderer.insertFont(TITLE_FONT_ID, titleFontFamily);
+  renderer.insertFont(MONO_FONT_ID, monoFontFamily);
 
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 

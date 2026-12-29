@@ -452,6 +452,7 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
     if (sdFontId != 0) {
       cpfontUiIds_[i] = sdFontId;
       renderer.setFallbackFont(ui.fontId, sdFontId);
+      if (ui.fontId == UI_12_FONT_ID) renderer.setFallbackFont(TITLE_FONT_ID, sdFontId);
     } else {
       LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, familyName.c_str());
     }
@@ -960,6 +961,7 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
     renderer.insertFont(id, f->family());
     renderer.registerTtfFont(id, f.get());
     renderer.setFallbackFont(ui.fontId, id);
+    if (ui.fontId == UI_12_FONT_ID) renderer.setFallbackFont(TITLE_FONT_ID, id);
     ttfUiIds_.push_back(id);
     ttfUi_.push_back(std::move(f));
   }

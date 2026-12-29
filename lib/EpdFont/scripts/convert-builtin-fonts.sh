@@ -17,9 +17,6 @@ for size in ${NOTOSANS_FONT_SIZES[@]}; do
   done
 done
 
-UI_FONT_SIZES=(10 12)
-UI_FONT_STYLES=("Regular" "Bold")
-
 # Arabic glyphs for UI text (menus, file browser titles). The built-in fonts
 # must cover the *output* of MiniBidi's do_shape() — contextual presentation
 # forms — not base letters, or shaped UI text silently drops glyphs.
@@ -50,58 +47,47 @@ ARABIC_INTERVALS=(
   --additional-intervals 0xFE80,0xFEFC  # Presentation Forms-B: core Arabic + Lam-Alef
 )
 
-for size in ${UI_FONT_SIZES[@]}; do
-  for style in ${UI_FONT_STYLES[@]}; do
-    font_name="ubuntu_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
-    # UI text is heavy (SemiBold = 650, ExtraBold = 800, cut from the variable
-    # fonts) so its strokes stay solid at the 1-bit cutoff in fontconvert.py.
-    # The Noto fallbacks use the same weights so Hebrew, Arabic and other
-    # scripts match the Latin text.
-    ui_style=$([ "$style" = "Bold" ] && echo ExtraBold || echo SemiBold)
-    font_path="../builtinFonts/source/Ubuntu/UbuntuSans-${ui_style}.ttf"
-    latin_fallback_path="../builtinFonts/source/NotoSans/NotoSans-${ui_style}.ttf"
-    hebrew_path="../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-${ui_style}.ttf"
-    arabic_path="../builtinFonts/source/NotoSansArabic/NotoSansArabic-${ui_style}.ttf"
-    # Ubuntu lacks the Latin Extended Additional block (U+1EA0-U+1EF9) used for
-    # Vietnamese tone marks. Append a Vietnamese-only Ubuntu cut so those glyphs
-    # are filled from it while every glyph Ubuntu already has stays unchanged
-    # (fontstack is ordered by descending priority).
-    viet_path="../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-${style}.ttf"
-    output_path="../builtinFonts/${font_name}.h"
-    python fontconvert.py $font_name $size $font_path $latin_fallback_path $hebrew_path $arabic_path $viet_path \
-      --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --force-autohint > $output_path
-    echo "Generated $output_path"
-  done
+# UI text is heavy (SemiBold = 600, ExtraBold = 800, cut from the variable
+# fonts) so its strokes stay solid at the 1-bit cutoff in fontconvert.py. The
+# Noto fallbacks are cut at similar weights so Hebrew, Arabic and other scripts
+# match the Latin text.
+SOURCE=../builtinFonts/source
+ui_font() {  # name size primary-font style [fontconvert options...]
+  local name=$1 size=$2 primary=$3 style=$4
+  shift 4
+  # Lexend backs up Outfit, which has no Vietnamese; for Lexend it is a no-op.
+  python fontconvert.py "$name" "$size" \
+    "$SOURCE/$primary" \
+    "$SOURCE/Lexend/Lexend-${style}.ttf" \
+    "$SOURCE/NotoSans/NotoSans-${style}.ttf" \
+    "$SOURCE/NotoSansHebrew/NotoSansHebrew-${style}.ttf" \
+    "$SOURCE/NotoSansArabic/NotoSansArabic-${style}.ttf" \
+    --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --force-autohint "$@" > "../builtinFonts/${name}.h"
+  echo "Generated ../builtinFonts/${name}.h"
+}
+
+ui_font lexend_8_regular 8 Lexend/Lexend-SemiBold.ttf SemiBold
+for size in 10 12; do
+  ui_font lexend_${size}_regular $size Lexend/Lexend-SemiBold.ttf SemiBold
+  ui_font lexend_${size}_bold $size Lexend/Lexend-ExtraBold.ttf ExtraBold
 done
 
-# The small UI face is Ubuntu Sans SemiBold too, so UI text stays in one family.
-# At this size the stem of "1" sits across a pixel boundary and comes out 3 px
-# wide next to the 2 px strokes of the other digits; a quarter-pixel nudge
-# lands it on two pixels.
-python fontconvert.py ubuntu_8_regular 8 \
-  ../builtinFonts/source/Ubuntu/UbuntuSans-SemiBold.ttf \
-  ../builtinFonts/source/NotoSans/NotoSans-SemiBold.ttf \
-  ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-SemiBold.ttf \
-  ../builtinFonts/source/NotoSansArabic/NotoSansArabic-SemiBold.ttf \
-  ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-Regular.ttf \
-  --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" \
-  --glyph-x-nudge 0x31,16 --force-autohint > ../builtinFonts/ubuntu_8_regular.h
+# Screen titles in the Neo theme.
+ui_font outfit_12_bold 12 Outfit/Outfit-Bold.ttf ExtraBold
+
+# Clock, battery percent and other short figures in the Neo theme. ASCII and
+# Latin only: these strings are never translated. The file is not named after
+# the source font because "Plex" is a Reserved Font Name.
+python fontconvert.py mono_8_bold 8 $SOURCE/IBMPlexMono/IBMPlexMono-Bold.ttf --force-autohint > ../builtinFonts/mono_8_bold.h
 
 # Native 2-bit faces for the Plus at 1.5x. UI glyphs are drawn without prewarming.
-for spec in "12 Regular" "15 Regular" "15 Bold" "18 Regular" "18 Bold"; do
-  read -r size style <<< "$spec"
-  font_name="ubuntu_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')_2bit"
-  # Same weights as the 1-bit UI faces above.
-  ui_style=$([ "$style" = "Bold" ] && echo ExtraBold || echo SemiBold)
-  python fontconvert.py $font_name $size \
-    ../builtinFonts/source/Ubuntu/UbuntuSans-${ui_style}.ttf \
-    ../builtinFonts/source/NotoSans/NotoSans-${ui_style}.ttf \
-    ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-${ui_style}.ttf \
-    ../builtinFonts/source/NotoSansArabic/NotoSansArabic-${ui_style}.ttf \
-    ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-${style}.ttf \
-    --2bit --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --force-autohint > ../builtinFonts/${font_name}.h
-  echo "Generated ../builtinFonts/${font_name}.h"
+ui_font lexend_12_regular_2bit 12 Lexend/Lexend-SemiBold.ttf SemiBold --2bit
+for size in 15 18; do
+  ui_font lexend_${size}_regular_2bit $size Lexend/Lexend-SemiBold.ttf SemiBold --2bit
+  ui_font lexend_${size}_bold_2bit $size Lexend/Lexend-ExtraBold.ttf ExtraBold --2bit
 done
+ui_font outfit_18_bold_2bit 18 Outfit/Outfit-Bold.ttf ExtraBold --2bit
+python fontconvert.py mono_12_bold_2bit 12 $SOURCE/IBMPlexMono/IBMPlexMono-Bold.ttf --2bit --force-autohint > ../builtinFonts/mono_12_bold_2bit.h
 
 echo ""
 echo "Running compression verification..."
