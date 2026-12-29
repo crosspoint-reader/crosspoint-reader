@@ -340,6 +340,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
   // UI Theme
   uint8_t uiTheme = LYRA;
+  // Home screen of the Neo theme (neo_home::Layout). Unset follows the board:
+  // UITheme::homeLayout().
+  static constexpr uint8_t HOME_LAYOUT_UNSET = 0xFF;
+  uint8_t homeLayout = HOME_LAYOUT_UNSET;
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
   // The fading fix compensates the X4/X3 grayscale waveforms; other boards never get it.

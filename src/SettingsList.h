@@ -315,6 +315,9 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Persisted on every button board, but only the X3/X4 renderer uses it.
     case StrId::STR_SUNLIGHT_FADING_FIX:
       return !CrossPointSettings::fadingFixSupported();
+    // Only Neo has a choice of Home layouts.
+    case StrId::STR_HOME_LAYOUT:
+      return SETTINGS.uiTheme != CrossPointSettings::NEO;
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
 #if FREEINK_CAP_TOUCH

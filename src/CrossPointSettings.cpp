@@ -17,6 +17,7 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SettingsList.h"
+#include "components/NeoHomeLayout.h"
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
@@ -125,6 +126,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // The displayed option lists vary by board, so these settings use a dynamic
   // display-index mapping and are skipped by the generic persistence loop.
   doc["uiTheme"] = uiTheme;
+  if (homeLayout != HOME_LAYOUT_UNSET) doc["homeLayout"] = homeLayout;
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
   doc["doublePwrBtn"] = doublePwrBtn;
@@ -331,6 +333,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // These controls use board-specific display-index mappings and are skipped by
   // the generic settings loop. Persisted action IDs remain stable across boards.
   uiTheme = clamp(doc["uiTheme"] | uiTheme, UI_THEME_COUNT, uiTheme);
+  homeLayout = clamp(doc["homeLayout"] | HOME_LAYOUT_UNSET, neo_home::LAYOUT_COUNT, HOME_LAYOUT_UNSET);
   longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
                                 (uint8_t)LONG_PRESS_MENU_FUNCTION_COUNT, (uint8_t)LP_MENU_DISABLED);
   shortPwrBtn = clamp(doc["shortPwrBtn"] | (uint8_t)IGNORE, (uint8_t)SHORT_PWRBTN_COUNT, (uint8_t)IGNORE);

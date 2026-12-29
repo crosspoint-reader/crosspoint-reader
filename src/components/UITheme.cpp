@@ -16,6 +16,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "components/CoverGridHomeUi.h"
+#include "components/NeoHomeLayout.h"
 #include "components/themes/BaseTheme.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
@@ -49,6 +50,11 @@ int UITheme::titleFontId() {
 int UITheme::statusFontId() { return getInstance().getMetrics().accentFonts ? MONO_FONT_ID : SMALL_FONT_ID; }
 
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
+
+uint8_t UITheme::homeLayout() {
+  if (SETTINGS.homeLayout < neo_home::LAYOUT_COUNT) return SETTINGS.homeLayout;
+  return supportsCoverGrid() ? neo_home::TABS_CURRENT : neo_home::LIST_3;
+}
 
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 

@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "SettingLabels.h"
+#include "components/NeoHomeLayout.h"
 
 namespace {
 
@@ -168,6 +169,29 @@ SettingInfo buildUiThemeSetting() {
                                   setUiThemeFromDisplayValue, "uiTheme", StrId::STR_CAT_DISPLAY);
 }
 
+constexpr auto HOME_LAYOUT_IDS = [] {
+  std::array<StrId, neo_home::LAYOUT_COUNT> values{};
+  values[neo_home::LIST_1] = StrId::STR_HOME_LIST_1;
+  values[neo_home::LIST_2] = StrId::STR_HOME_LIST_2;
+  values[neo_home::LIST_3] = StrId::STR_HOME_LIST_3;
+  values[neo_home::GRID_1] = StrId::STR_HOME_GRID_1;
+  values[neo_home::GRID_CAROUSEL] = StrId::STR_HOME_GRID_CAROUSEL;
+  values[neo_home::GRID_2X2] = StrId::STR_HOME_GRID_2X2;
+  values[neo_home::GRID_3X2] = StrId::STR_HOME_GRID_3X2;
+  values[neo_home::TABS_1] = StrId::STR_HOME_TABS_1;
+  values[neo_home::TABS_CAROUSEL] = StrId::STR_HOME_TABS_CAROUSEL;
+  values[neo_home::TABS_2X2] = StrId::STR_HOME_TABS_2X2;
+  values[neo_home::TABS_3X2] = StrId::STR_HOME_TABS_3X2;
+  values[neo_home::TABS_CURRENT] = StrId::STR_HOME_TABS_CURRENT;
+  return values;
+}();
+
+SettingInfo buildHomeLayoutSetting() {
+  return SettingInfo::DynamicEnum(
+      StrId::STR_HOME_LAYOUT, std::vector<StrId>(HOME_LAYOUT_IDS.begin(), HOME_LAYOUT_IDS.end()), UITheme::homeLayout,
+      [](const uint8_t layout) { SETTINGS.homeLayout = layout; }, "homeLayout", StrId::STR_CAT_DISPLAY);
+}
+
 constexpr SettingDef SETTINGS_TABLE[] = {
     // --- Display ---
     choice(StrId::STR_SLEEP_SCREEN, &S::sleepScreen, SLEEP_SCREEN_VALUES, "sleepScreen", StrId::STR_CAT_DISPLAY),
@@ -186,6 +210,7 @@ constexpr SettingDef SETTINGS_TABLE[] = {
                   StrId::STR_NEVER>,
            "refreshFrequency", StrId::STR_CAT_DISPLAY),
     built(buildUiThemeSetting),
+    built(buildHomeLayoutSetting),
     toggle(StrId::STR_SUNLIGHT_FADING_FIX, &S::fadingFix, "fadingFix", StrId::STR_CAT_DISPLAY, BUTTONS_ONLY),
 #if FREEINK_CAP_FRONTLIGHT
     toggle(StrId::STR_RESTORE_LIGHT_ON_WAKE, &S::frontlightRestoreOnWake, "frontlightRestoreOnWake",

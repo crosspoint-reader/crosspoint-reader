@@ -48,6 +48,9 @@ class UITheme {
   // Font of the clock and battery percentage in the header.
   static int statusFontId();
   static bool hasCoverGridHome();
+  // The Neo Home layout in use (neo_home::Layout): the user's choice, or the
+  // board's default. Boards without PSRAM start with fewer covers.
+  static uint8_t homeLayout();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);
