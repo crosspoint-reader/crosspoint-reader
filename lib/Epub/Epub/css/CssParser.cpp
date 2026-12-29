@@ -509,7 +509,7 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
     memcpy(&value, in + offset, sizeof(value));
     offset += sizeof(length.value);
     const uint8_t unit = in[offset++];
-    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Percent)) return false;
+    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Auto)) return false;
     length.value = value;
     length.unit = static_cast<CssUnit>(unit);
     return true;
@@ -845,6 +845,14 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
   return true;
 }
 
+bool CssParser::tryInterpretImageSize(const std::string_view val, CssLength& out) {
+  if (iequalsAscii(trimAsciiWhitespace(val), "auto")) {
+    out = CssLength{0.0f, CssUnit::Auto};
+    return true;
+  }
+  return tryInterpretLength(val, out);
+}
+
 bool CssParser::tryInterpretFontSize(std::string_view val, CssLength& out) {
   val = trimAsciiWhitespace(val);
 
@@ -978,13 +986,13 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     }
   } else if (iequalsAscii(name, "height")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageHeight = len;
       style.defined.imageHeight = 1;
     }
   } else if (iequalsAscii(name, "width")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageWidth = len;
       style.defined.imageWidth = 1;
     }
