@@ -250,7 +250,7 @@ class OptionPopup {
 
     // A sheet lists choices as left-aligned rows and prompts as outlined buttons.
     const bool sheet = metrics.optionSheet;
-    const bool sheetRows = sheet && message.empty();
+    const bool sheetRows = sheet && message.empty() && !prompt;
     if (sheet) applySheetStyle(props, theme, sheetRows);
 
     // Fixed fraction of the screen, clamped by the theme's side margins. A
@@ -324,8 +324,12 @@ class OptionPopup {
     uiReady = true;
   }
 
-  // For prompts whose preselected answer is not a setting in use.
-  void clearCurrentOption() { currentOption = NO_CURRENT_OPTION; }
+  // Call after show() when the options answer a question: sheets then draw them
+  // as buttons, and no option is marked as in use.
+  void styleAsPrompt() {
+    currentOption = NO_CURRENT_OPTION;
+    prompt = true;
+  }
   bool isActive() const { return active; }
   const char* optionLabel(int index) const { return ownedStrings[index].c_str(); }
 
@@ -355,6 +359,7 @@ class OptionPopup {
     // drawSheetFrame() rules the top edge only.
     props.styles.normal.borderWidth = 0;
     props.styles.normal.radius = 0;
+    if (props.title || props.headline) props.contentHeight = 8;  // air above the options
     props.titleText.align = fui::TextAlign::Left;
     props.headlineText.align = fui::TextAlign::Left;
     props.headlineText.bold = props.title == nullptr;
@@ -423,6 +428,7 @@ class OptionPopup {
     followSelection = true;
     onSelectCallback = std::move(onSelect);
     message.clear();
+    prompt = false;
     uiReady = false;
     active = count > 0;
   }
@@ -434,6 +440,7 @@ class OptionPopup {
   std::vector<std::string> ownedStrings;
   std::atomic<int> selectedIndex{0};
   int currentOption = NO_CURRENT_OPTION;
+  bool prompt = false;
   // Only rendering moves the viewport; input queues scroll/follow requests.
   mutable int firstOption = 0;
   mutable std::atomic<int> visibleOptions{1};

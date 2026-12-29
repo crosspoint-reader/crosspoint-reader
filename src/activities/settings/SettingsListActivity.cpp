@@ -53,6 +53,7 @@ void SettingsListActivity::rebuildRows() {
     item.label = I18N.get(SETTINGS_SECTION_TITLES[i]);
     item.icon = fui::bitmapFromIcon(*SECTION_ICONS[i]);
     item.actionValue = static_cast<int16_t>(i);
+    GUI.setNavigationRow(item);
   }
 }
 

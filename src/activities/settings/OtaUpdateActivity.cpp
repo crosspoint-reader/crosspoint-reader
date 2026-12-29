@@ -70,7 +70,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
       finish();
     }
   });
-  confirmPopup.clearCurrentOption();
+  confirmPopup.styleAsPrompt();
   requestUpdate();
 }
 

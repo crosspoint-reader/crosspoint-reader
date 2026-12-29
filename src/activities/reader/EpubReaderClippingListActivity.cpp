@@ -131,6 +131,7 @@ void EpubReaderClippingListActivity::showDeleteConfirmation() {
                       if (index == 1) deleteSelected();
                       requestUpdate();
                     });
+  confirmPopup.styleAsPrompt();
   requestUpdate();
 }
 

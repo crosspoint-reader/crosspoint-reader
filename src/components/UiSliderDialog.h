@@ -61,6 +61,9 @@ inline freeink::ui::OptionDialogProps& sliderDialogChrome(const UiAppHost::UiScr
   const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
   props.padding = {innerPadding, innerPadding, innerPadding, innerPadding};
   props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
+  // Outlined buttons need air between them; an unset StyleSet keeps the SDK's defaults.
+  props.buttonStyles = metrics.outlinedButtons ? theme.button : fui::StyleSet{};
+  if (metrics.outlinedButtons) props.gap = std::max<int16_t>(props.gap, 8);
   props.styles = fui::defaultPopupStyles();
   props.styles.normal.border = fui::Paint::solid(fui::Color::Black);
   props.styles.normal.borderWidth = static_cast<uint8_t>(metrics.popupFrameThickness);
@@ -106,6 +109,7 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   options[1].value = +1;
   options[2].label = tr(STR_CONFIRM);
   options[2].action = spec.okAction;
+  if (metrics.outlinedButtons) options[2].state = fui::StateSelected;
 
   auto& props = sliderDialogChrome(screen, spec.title, spec.readout);
   props.options = touch ? options : nullptr;

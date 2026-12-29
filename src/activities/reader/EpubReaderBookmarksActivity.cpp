@@ -211,6 +211,7 @@ void EpubReaderBookmarksActivity::showDeleteConfirmation() {
     }
     requestUpdate();
   });
+  confirmPopup.styleAsPrompt();
   requestUpdate();
 }
 
