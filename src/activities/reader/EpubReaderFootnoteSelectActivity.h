@@ -32,12 +32,17 @@ class EpubReaderFootnoteSelectActivity final : public Activity {
   void buildFootnoteLinks();
   void performJump(const char* href);
   void drawLinkHighlight(const PageLink& link) const;
+  // Shifts the page so the button hints never cover the selected link.
+  // Returns true when the shift changed and the page needs a full repaint.
+  bool keepSelectionVisible();
   bool drawHighlightWithSnapshot();
   void drawHints() const;
 
   std::unique_ptr<Page> page;
   const int marginLeft;
   const int marginTop;
+  int shiftX = 0;
+  int shiftY = 0;
 
   struct FootnoteLink {
     const PageLink* link;

@@ -10,6 +10,7 @@
 #include "EpubReaderUtils.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
+#include "clippings/SelectionGeometry.h"
 #include "components/UITheme.h"
 
 namespace {
@@ -71,7 +72,8 @@ void EpubReaderFootnoteSelectActivity::loop() {
     int touchX = 0;
     int touchY = 0;
     if (mappedInput.wasScreenTapped(touchX, touchY)) {
-      const auto* link = EpubReaderUtils::linkAtPoint(page->links, touchX, touchY, marginLeft, marginTop);
+      const auto* link =
+          EpubReaderUtils::linkAtPoint(page->links, touchX, touchY, marginLeft + shiftX, marginTop + shiftY);
       if (link) {
         haptic_feedback::touchAction();
         performJump(link->href);
@@ -120,9 +122,25 @@ void EpubReaderFootnoteSelectActivity::loop() {
   }
 }
 
+bool EpubReaderFootnoteSelectActivity::keepSelectionVisible() {
+  int x = 0;
+  int y = 0;
+  if (cursorActive && !footnoteLinks.empty()) {
+    constexpr int FRAME = 2;
+    const PageLink& link = *footnoteLinks[selected].link;
+    const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+    x = selectionGeometry::keepVisible(link.x + marginLeft - FRAME, link.width + 2 * FRAME, safe.x, safe.width);
+    y = selectionGeometry::keepVisible(link.y + marginTop - FRAME, link.height + 2 * FRAME, safe.y, safe.height);
+  }
+  const bool moved = x != shiftX || y != shiftY;
+  shiftX = x;
+  shiftY = y;
+  return moved;
+}
+
 void EpubReaderFootnoteSelectActivity::drawLinkHighlight(const PageLink& link) const {
-  const int x = link.x + marginLeft;
-  const int y = link.y + marginTop;
+  const int x = link.x + marginLeft + shiftX;
+  const int y = link.y + marginTop + shiftY;
   renderer.fillRectDither(x, y, link.width, link.height, Color::LightGray, GfxRenderer::DitherMode::PreserveInk);
   renderer.drawRect(x - 2, y - 2, link.width + 4, link.height + 4, true);
 }
@@ -131,8 +149,8 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
   if (footnoteLinks.empty()) return false;
   const PageLink* link = footnoteLinks[selected].link;
 
-  const int x = link->x + marginLeft;
-  const int y = link->y + marginTop;
+  const int x = link->x + marginLeft + shiftX;
+  const int y = link->y + marginTop + shiftY;
   int hx = x - 2;
   int hy = y - 2;
   int hw = link->width + 4;
@@ -164,7 +182,8 @@ bool EpubReaderFootnoteSelectActivity::drawHighlightWithSnapshot() {
 void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
   // Differential fast path: only the highlight moved and the framebuffer still
   // holds a clean page. Not in a gray frame: the snapshot has no gray levels.
-  if (cursorActive && !renderer.grayFrameActive() && snapshotIdx >= 0 && !footnoteLinks.empty() &&
+  const bool pageMoved = keepSelectionVisible();
+  if (!pageMoved && cursorActive && !renderer.grayFrameActive() && snapshotIdx >= 0 && !footnoteLinks.empty() &&
       selected != snapshotIdx) {
     renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
     if (drawHighlightWithSnapshot()) {
@@ -179,7 +198,7 @@ void EpubReaderFootnoteSelectActivity::render(RenderLock&&) {
 
   // Render the page underneath
   if (page) {
-    EpubReaderUtils::renderPage(renderer, *page, SETTINGS.getReaderFontId(), marginLeft, marginTop);
+    EpubReaderUtils::renderPage(renderer, *page, SETTINGS.getReaderFontId(), marginLeft + shiftX, marginTop + shiftY);
   }
 
   if (cursorActive) {

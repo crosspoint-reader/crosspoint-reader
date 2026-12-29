@@ -332,8 +332,8 @@ void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, c
 void UiListActivity::drawChrome() {
   const char* title = headerTitle();
   if (!title) return;
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, title);
+  // Clear of the button hints when a rotated reader opens the list.
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true), title);
 }
 
 void UiListActivity::drawFooter() {
