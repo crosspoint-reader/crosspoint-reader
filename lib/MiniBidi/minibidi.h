@@ -5,6 +5,7 @@
  * minibidi.h — standalone header for ESP32C3 BiDi calculations
  *
  * Derived from [mintty](https://github.com/mintty/mintty/) (Thomas Wolff, MIT licence).
+ * License and copyright notices: licenses/borrowed-code.txt.
  * Includes: UAX#9 bidi (do_bidi) and Arabic contextual shaping (do_shape),
  * both ported from mintty src/minibidi.c (Ahmad Khalifa, Thomas Wolff).
  * Stripped of: box-drawing mirror, terminal dependencies, GCC nested
@@ -100,13 +101,6 @@ enum {
  *   Unknown characters return ON (correct per spec).
  */
 uchar bidi_class(ucschar ch);
-
-/*
- * is_rtl_class(bc)
- *   Returns true if bidi class bc can cause RTL reordering.
- *   Use to fast-skip lines with no RTL content.
- */
-bool is_rtl_class(uchar bc);
 
 /*
  * mirror(ch)

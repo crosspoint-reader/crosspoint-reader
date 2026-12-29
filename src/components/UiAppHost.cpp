@@ -7,6 +7,26 @@ namespace fui = freeink::ui;
 UiAppHost::UiAppHost(const GfxRenderer& renderer)
     : uiTarget(makeUiTarget(renderer)), app(uiTarget, uiTarget.deviceContext()) {}
 
+fui::ListProps UiAppHost::makeListProps() {
+  fui::ListProps props;
+  props.inputMask = fui::InputTouch;
+  return props;
+}
+
+fui::Insets UiAppHost::fullWidthContentMargin() {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  return {static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
+          static_cast<int16_t>(metrics.buttonHintsHeight), 0};
+}
+
+fui::Insets UiAppHost::safeAreaContentMargin(const GfxRenderer& renderer) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  return {static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing),
+          static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
+          static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)};
+}
+
 void UiAppHost::resetUi() {
   uiReady = false;
   applySharedUiTheme(app, uiTarget);

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
@@ -27,7 +28,6 @@ namespace {
 // Longest measurable/drawable span. Wrapped lines stay under the screen width
 // (far below this); only pathological unbreakable tokens are split at this cap.
 constexpr size_t MAX_LINE_BYTES = 191;
-constexpr float PLAIN_TEXT_LINE_SPACING = 2.0f;
 constexpr size_t HEAP_HEADROOM = 8 * 1024;
 constexpr unsigned long MESSAGE_DURATION_MS = 1500;
 constexpr size_t SELECTION_PAGE_WINDOW = 3;
@@ -145,12 +145,7 @@ bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const boo
   if (htmlDefinition && !forcePlain && next.text.size() <= MAX_STYLED_HTML_BYTES && layoutHtmlPages(next)) return true;
   if (htmlDefinition) {
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
-    const auto heap = HalMemory::getDefaultHeap();
-    if (heap.largestBlockBytes < next.text.size() + 1 || heap.freeBytes < next.text.size() + HEAP_HEADROOM) {
-      LOG_ERR("DICT", "Low heap for plain definition (%u bytes)", static_cast<unsigned>(next.text.size() + 1));
-      return false;
-    }
-    next.text = htmlToPlainText(next.text, DICTIONARY_PLAIN_HEADWORD_MARKER);
+    next.text = htmlToPlainText(std::move(next.text), DICTIONARY_PLAIN_HEADWORD_MARKER);
   }
   return wrapText(next);
 }
@@ -226,6 +221,35 @@ bool DictionaryDefinitionActivity::reserveLines(Definition& next, const size_t c
   return true;
 }
 
+bool DictionaryDefinitionActivity::prepareFont(std::string& definition, const int fontId) {
+  if (!renderer.isSdCardFont(fontId)) return true;
+  const bool hasRtl =
+      std::any_of(definition.begin(), definition.end(), [](unsigned char c) { return c >= 0xD6 && c <= 0xDB; });
+  if (!hasRtl) {
+    renderer.ensureSdCardFontReady(fontId, definition.c_str(), 0x03 /* REGULAR + BOLD */);
+  } else {
+    // Font preparation builds shaped RTL text; bound it to the measured span size.
+    for (size_t start = 0; start < definition.size();) {
+      if (HalMemory::getDefaultHeap().largestBlockBytes < HEAP_HEADROOM) {
+        LOG_ERR("DICT", "Low heap for definition font preparation");
+        return false;
+      }
+      size_t end = std::min(start + MAX_LINE_BYTES, definition.size());
+      while (end > start + 1 && end < definition.size() && (definition[end] & 0xC0) == 0x80) end--;
+      const char saved = definition[end];
+      definition[end] = '\0';
+      renderer.ensureSdCardFontReady(fontId, definition.c_str() + start, 0x03 /* REGULAR + BOLD */);
+      definition[end] = saved;
+      start = end;
+    }
+  }
+  if (HalMemory::getDefaultHeap().largestBlockBytes < HEAP_HEADROOM) {
+    LOG_ERR("DICT", "Low heap after definition font preparation");
+    return false;
+  }
+  return true;
+}
+
 bool DictionaryDefinitionActivity::wrapText(Definition& next) {
   auto& definition = next.text;
   auto& lines = next.lines;
@@ -233,15 +257,12 @@ bool DictionaryDefinitionActivity::wrapText(Definition& next) {
   if (!reserveLines(next, definition.size() / 32 + 8)) return false;
 
   const int fontId = SETTINGS.getReaderFontId();
-  // SD-card fonts: merge every definition codepoint into the persistent
-  // advance table up front. Otherwise each unseen codepoint measured below
-  // falls back to an on-demand glyph load from SD (8-slot overflow ring).
-  renderer.ensureSdCardFontReady(fontId, definition.c_str(), 0x03 /* REGULAR + BOLD */);
+  if (!prepareFont(definition, fontId)) return false;
 
   const BodyArea body = bodyArea();
   const int maxWidth = body.width;
   const int spaceWidth = renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR);
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   next.linesPerPage = std::max(1, body.height / lineHeight);
 
   const char* text = definition.c_str();
@@ -456,7 +477,7 @@ void DictionaryDefinitionActivity::navigateDefinition(const bool back) {
 bool DictionaryDefinitionActivity::buildPlainSelectionPages() {
   // Only the selection window gets packed word arenas; the definition keeps its cheap line spans.
   const int fontId = SETTINGS.getReaderFontId();
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   const int pageCount = std::min<int>(SELECTION_PAGE_WINDOW, content.totalPages - content.selectionPage);
   const size_t scratchBytes =
       sizeof(PlainSelectionLine) + MAX_LINE_BYTES + 1 +
@@ -588,7 +609,7 @@ void DictionaryDefinitionActivity::loop() {
   int sx = 0;
   int sy = 0;
   const bool longPress = lookup && mappedInput.wasScreenLongPress(sx, sy);
-  const bool headerLongPress = longPress && HeaderBackTapTarget::contains(sx, sy);
+  const bool headerLongPress = longPress && HeaderBackTapTarget::containsUnpadded(sx, sy);
   if (headerLongPress || mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     if (lookup && (headerLongPress || mappedInput.getHeldTime() >= ReaderUtils::GO_BACK_OR_HOME_MS)) {
       ActivityResult result;
@@ -612,42 +633,40 @@ void DictionaryDefinitionActivity::loop() {
 
   // Page navigation must keep polling input while the render task refreshes the display.
   auto currentPage = std::atomic_ref(content.currentPage);
-  // Same tap zones as the reader page turns: left third = previous page,
-  // the rest = next. Back is the usual left-edge swipe.
-  int tx = 0;
-  int ty = 0;
-  if (mappedInput.wasScreenTapped(tx, ty)) {
-    if (tx < renderer.getScreenWidth() / 3) {
-      if (currentPage > 0) {
-        haptic_feedback::touchAction();
-        currentPage--;
-        content.selection.valid = false;
-        requestUpdate();
-      }
-    } else if (currentPage + 1 < totalPages) {
+  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
+  if (touch.prev || touch.next) {
+    const bool canTurn = touch.prev ? currentPage > 0 : currentPage + 1 < totalPages;
+    if (canTurn) {
       haptic_feedback::touchAction();
-      currentPage++;
+      if (touch.prev)
+        currentPage--;
+      else
+        currentPage++;
       content.selection.valid = false;
       requestUpdate();
     }
     return;
   }
 
-  buttonNavigator.onNext([this, &currentPage] {
-    if (currentPage + 1 < content.totalPages) {
-      currentPage++;
-      content.selection.valid = false;
-      requestUpdate();
-    }
-  });
+  // Page buttons follow the side-button layout; front buttons use the reader's orientation mapping.
+  const auto frontButtons = ReaderUtils::getFrontPageTurnButtons(mappedInput);
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::PageForward, frontButtons.next},
+                                       [this, &currentPage] {
+                                         if (currentPage + 1 < content.totalPages) {
+                                           currentPage++;
+                                           content.selection.valid = false;
+                                           requestUpdate();
+                                         }
+                                       });
 
-  buttonNavigator.onPrevious([this, &currentPage] {
-    if (currentPage > 0) {
-      currentPage--;
-      content.selection.valid = false;
-      requestUpdate();
-    }
-  });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::PageBack, frontButtons.previous},
+                                       [this, &currentPage] {
+                                         if (currentPage > 0) {
+                                           currentPage--;
+                                           content.selection.valid = false;
+                                           requestUpdate();
+                                         }
+                                       });
 }
 
 // Draws the current page: a styled Page when the HTML layout succeeded,
@@ -664,7 +683,7 @@ void DictionaryDefinitionActivity::drawBody(const int fontId, const int x, const
     pages[currentPage]->render(renderer, fontId, x, startY);
     return;
   }
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   char buf[MAX_LINE_BYTES + 1];
   const int firstLine = currentPage * linesPerPage;
   const int lastLine = std::min(firstLine + linesPerPage, static_cast<int>(lines.size()));

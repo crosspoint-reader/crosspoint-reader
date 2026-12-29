@@ -70,6 +70,62 @@ TEST(LibraryBookFileTest, RejectsOtherFilesAndHiddenNames) {
   EXPECT_FALSE(isLibraryBookFile("._book.epub"));
 }
 
+TEST(LibraryBookFileTest, RejectsGeneratedTextFilesOnlyAtRoot) {
+  for (const auto* name : {"My Clippings.txt", "crash_report.txt", "MY CLIPPINGS.TXT", "CRASH_REPORT.TXT"}) {
+    for (const auto* root : {"", "/", "//", "./", "/./", "/.//./"}) {
+      EXPECT_FALSE(isLibraryBookFile(std::string(root) + name));
+    }
+    EXPECT_TRUE(isLibraryBookFile(std::string("/Books/") + name));
+    EXPECT_TRUE(isLibraryBookFile(std::string("Books/./") + name));
+  }
+  EXPECT_TRUE(isLibraryBookFile("/My Clippings.txt.epub"));
+  EXPECT_TRUE(isLibraryBookFile("/old_crash_report.txt"));
+  EXPECT_TRUE(isLibraryBookFile("/notes.txt"));
+  EXPECT_TRUE(isLibraryBookFile("/My Clippings.txt/book.epub"));
+  EXPECT_TRUE(isLibraryBookFile("/Not My Clippings.txt"));
+}
+
+TEST_F(LibraryBuilderTest, SkipsGeneratedTextFilesOnlyAtRoot) {
+  fake::add("/My Clippings.txt");
+  fake::add("/crash_report.txt");
+  fake::add("/Books/My Clippings.txt");
+  fake::add("/Books/crash_report.txt");
+  fake::add("/notes.txt");
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 5u);
+  std::vector<std::string> actual;
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  const std::vector<std::string> expected = {"/Books/My Clippings.txt", "/Books/crash_report.txt", "/a.epub", "/b.epub",
+                                             "/notes.txt"};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST_F(LibraryBuilderTest, ScansDirectoriesNamedLikeGeneratedTextFiles) {
+  fake::add("/My Clippings.txt/book.epub");
+  fake::add("/crash_report.txt/book.epub");
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), 4u);
+  std::vector<std::string> actual;
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  const std::vector<std::string> expected = {"/My Clippings.txt/book.epub", "/a.epub", "/b.epub",
+                                             "/crash_report.txt/book.epub"};
+  EXPECT_EQ(actual, expected);
+}
+
 TEST(LibraryBookFileTest, RejectsSystemFoldersWithoutHidingOrdinaryTextBooks) {
   EXPECT_FALSE(isLibraryBookFile("/XTCache/fontPos.txt"));
   EXPECT_FALSE(isLibraryBookFile("/Backup/XTCache/epub/book/language.txt"));
@@ -95,6 +151,175 @@ TEST_F(LibraryBuilderTest, SkipsSystemFolderContents) {
   EXPECT_EQ(fake::directoryEntriesByPath["/XTCache/fontPos.txt"], 0u);
   EXPECT_EQ(fake::directoryEntriesByPath["/XTCache/epub"], 0u);
   EXPECT_EQ(fake::directoryEntriesByPath["/System Volume Information/notes.txt"], 0u);
+}
+
+TEST(LibraryBookFileTest, RejectsResourceRootsButNotNestedNamesOrSubstrings) {
+  for (const auto* root : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"}) {
+    const std::string path = std::string("/") + root;
+    EXPECT_FALSE(isLibraryBookFile(path + "/LICENSE.txt")) << path;
+    EXPECT_FALSE(isLibraryBookFile(path + "/nested/book.epub")) << path;
+    EXPECT_FALSE(isLibraryBookFile("/./" + path + "/README.md")) << path;
+    EXPECT_TRUE(isLibraryBookFile(path + "-books/book.epub")) << path;
+    EXPECT_TRUE(isLibraryBookFile(std::string("/books-") + root + "/book.epub")) << path;
+    EXPECT_TRUE(isLibraryBookFile(std::string("/books-") + root + "-archive/book.epub")) << path;
+    EXPECT_TRUE(isLibraryBookFile("/Books" + path + "/book.txt")) << path;
+    EXPECT_TRUE(isLibraryBookFile(path + ".txt")) << path;
+  }
+  EXPECT_FALSE(isLibraryBookFile("/FoNtS/family/LICENSE.TXT"));
+  EXPECT_FALSE(isLibraryBookFile("/DICTIONARIES/nested/book.epub"));
+}
+
+TEST(LibraryBookFileTest, ResourceRootsUseAsciiCaseInsensitiveMatching) {
+  for (const auto* name : {"FoNtS", "DiCtIoNaRiEs", "PlUgInS", "SlEeP", "SlEeP-OvErLaY"}) {
+    const std::string root = std::string("/") + name;
+    EXPECT_FALSE(isLibraryBookFile(root + "/book.epub")) << root;
+    EXPECT_TRUE(isLibraryBookFile("/books" + root + "/book.epub")) << root;
+    EXPECT_TRUE(isLibraryBookFile(root + "-books/book.epub")) << root;
+  }
+  EXPECT_TRUE(isLibraryBookFile("/f\xC3\xB6nt/book.epub"));
+  EXPECT_TRUE(isLibraryBookFile("/font\xC5\xBF/book.epub"));
+}
+
+TEST_F(LibraryBuilderTest, ScansNestedSkippedNamesAndRootSubstringNames) {
+  std::vector<std::string> expected = {"/a.epub", "/b.epub"};
+  expected.reserve(expected.size() + 5 * 4);
+  for (const auto* name : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"}) {
+    expected.push_back(std::string("/books/") + name + "/nested/book.epub");
+    expected.push_back(std::string("/") + name + "-books/nested/book.epub");
+    expected.push_back(std::string("/books-") + name + "/nested/book.epub");
+    expected.push_back(std::string("/books-") + name + "-archive/nested/book.epub");
+  }
+  for (const auto& path : expected) fake::add(path);
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), expected.size());
+  std::vector<std::string> actual;
+  actual.reserve(index.bookCount());
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(actual, expected);
+  for (const auto& path : expected) {
+    EXPECT_GT(fake::directoryEntriesByPath[path], 0u) << path;
+  }
+}
+
+TEST_F(LibraryBuilderTest, PrunesResourceRootsWithoutScanningTheirContents) {
+  std::vector<std::string> expected = {"/a.epub", "/b.epub"};
+  expected.reserve(expected.size() + 6 * 3);
+  for (const auto* root : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay", "FoNtS"}) {
+    const std::string path = std::string("/") + root;
+    fake::add(path + "/LICENSE.txt");
+    fake::add(path + "/nested/book.epub");
+    expected.push_back(path + "-books/book.epub");
+    expected.push_back("/Books" + path + "/book.txt");
+    expected.push_back(path + ".txt");
+  }
+  for (const auto& path : expected) fake::add(path);
+
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ASSERT_EQ(index.bookCount(), expected.size());
+  std::vector<std::string> actual;
+  actual.reserve(index.bookCount());
+  for (uint16_t row = 0; row < index.bookCount(); row++) {
+    actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+  }
+  std::sort(actual.begin(), actual.end());
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(actual, expected);
+  for (const auto* root : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay", "FoNtS"}) {
+    const std::string path = std::string("/") + root;
+    EXPECT_EQ(fake::directoryEntriesByPath[path + "/LICENSE.txt"], 0u) << path;
+    EXPECT_EQ(fake::directoryEntriesByPath[path + "/nested"], 0u) << path;
+    EXPECT_EQ(fake::directoryEntriesByPath[path + "/nested/book.epub"], 0u) << path;
+  }
+}
+
+TEST_F(LibraryBuilderTest, RootAliasesApplyTheSameResourceExclusions) {
+  for (const auto* alias : {"/", "//", "///", "/./", "/.//./", ".", "./", ".//."}) {
+    SCOPED_TRACE(alias);
+    fake::reset();
+    EXPECT_TRUE(isLibraryBookFile(std::string(alias) + "/books/sleep/book.epub"));
+    EXPECT_TRUE(isLibraryBookFile(std::string(alias) + "/sleep-books/book.epub"));
+    EXPECT_FALSE(isLibraryBookFile(std::string(alias) + "/books/.hidden/book.epub"));
+    fake::add("/books/sleep/book.epub");
+    fake::add("/sleep-books/book.epub");
+    for (const auto* name : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"}) {
+      const std::string root = std::string("/") + name;
+      fake::add(root + "/LICENSE.txt");
+      fake::add(root + "/nested/book.epub");
+      EXPECT_FALSE(isLibraryBookFile(std::string(alias) + "/" + name + "/LICENSE.txt"));
+    }
+
+    ASSERT_TRUE(buildLibraryIndex(alias, stats));
+
+    LibraryIndexFile index;
+    ASSERT_TRUE(index.open(INDEX));
+    ASSERT_EQ(index.bookCount(), 2u);
+    std::vector<std::string> actual;
+    actual.reserve(index.bookCount());
+    for (uint16_t row = 0; row < index.bookCount(); row++) {
+      actual.push_back(pathAt(index, SortOrder::TitleAsc, row));
+    }
+    std::sort(actual.begin(), actual.end());
+    EXPECT_EQ(actual, (std::vector<std::string>{"/books/sleep/book.epub", "/sleep-books/book.epub"}));
+    for (const auto* name : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"}) {
+      const std::string root = std::string("/") + name;
+      EXPECT_EQ(fake::directoryEntriesByPath[root + "/LICENSE.txt"], 0u);
+      EXPECT_EQ(fake::directoryEntriesByPath[root + "/nested"], 0u);
+    }
+  }
+}
+
+TEST_F(LibraryBuilderTest, SubRootScansSkipResourceFoldersAndTheirDescendants) {
+  for (const auto* name : {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay", "FoNtS"}) {
+    const std::string root = std::string("/") + name;
+    for (const auto* alias : {"", "/", "/./"}) {
+      for (const auto* suffix : {"", "/nested"}) {
+        const std::string scanRoot = std::string(alias) + root + suffix;
+        SCOPED_TRACE(scanRoot);
+        fake::reset();
+        fake::add(root + "/book.epub");
+        fake::add(root + "/nested/book.txt");
+        EXPECT_FALSE(isLibraryBookFile(scanRoot + "/book.epub"));
+
+        ASSERT_TRUE(buildLibraryIndex(scanRoot.c_str(), stats));
+
+        LibraryIndexFile index;
+        ASSERT_TRUE(index.open(INDEX));
+        EXPECT_EQ(index.bookCount(), 0u);
+        EXPECT_EQ(fake::directoryEntriesByPath[root + "/book.epub"], 0u);
+        EXPECT_EQ(fake::directoryEntriesByPath[root + "/nested"], 0u);
+        EXPECT_EQ(fake::directoryEntriesByPath[root + "/nested/book.txt"], 0u);
+      }
+    }
+  }
+}
+
+TEST_F(LibraryBuilderTest, SubRootScansKeepNestedAndSubstringResourceNames) {
+  for (const auto* scanRoot : {"/books", "/books/fonts", "/sleep-books", "/books-sleep"}) {
+    SCOPED_TRACE(scanRoot);
+    fake::reset();
+    const std::string bookPath = std::string(scanRoot) + "/sleep/book.epub";
+    fake::add(bookPath);
+    EXPECT_TRUE(isLibraryBookFile(bookPath));
+
+    ASSERT_TRUE(buildLibraryIndex(scanRoot, stats));
+
+    LibraryIndexFile index;
+    ASSERT_TRUE(index.open(INDEX));
+    ASSERT_EQ(index.bookCount(), 1u);
+    EXPECT_EQ(pathAt(index, SortOrder::TitleAsc, 0), bookPath);
+    EXPECT_GT(fake::directoryEntriesByPath[bookPath], 0u);
+  }
 }
 
 TEST_F(LibraryBuilderTest, XtcTitleAndAuthorComeFromTheFile) {
@@ -167,7 +392,7 @@ TEST_F(LibraryBuilderTest, FolderHeavyUnchangedReconciliationIoScalesLinearly) {
   EXPECT_LT(largeIo, smallIo * 3u);
 }
 
-TEST_F(LibraryBuilderTest, DirectoryEntriesAreEnumeratedOnce) {
+TEST_F(LibraryBuilderTest, DirectoryEntriesAreEnumeratedOnceWithoutReopeningDirectories) {
   fake::add("/folder/c.txt");
 
   ASSERT_TRUE(buildLibraryIndex("/", stats, false));
@@ -176,16 +401,39 @@ TEST_F(LibraryBuilderTest, DirectoryEntriesAreEnumeratedOnce) {
   EXPECT_EQ(fake::directoryEntriesByPath["/b.epub"], 1u);
   EXPECT_EQ(fake::directoryEntriesByPath["/folder"], 1u);
   EXPECT_EQ(fake::directoryEntriesByPath["/folder/c.txt"], 1u);
+  EXPECT_EQ(fake::directoryOpensByPath.size(), 1u);
+  EXPECT_EQ(fake::directoryOpensByPath["/"], 1u);
 }
 
-TEST_F(LibraryBuilderTest, DirectoryResumeFailureRetainsPreviousIndex) {
-  initial();
-  const auto old = fake::files[INDEX]->bytes;
-  fake::add("/aa-folder/c.txt");
-  fake::failDirectorySeek = true;
+TEST_F(LibraryBuilderTest, DirectoryWalkResumesAtEachLevelAndStopsAtDepthLimit) {
+  fake::add("/a/b/c/d/e/f/too-deep.txt");
+  fake::add("/a/b/c/d/e/within-depth.txt");
+  fake::add("/a/b/c/d/sibling.txt");
 
-  EXPECT_FALSE(buildLibraryIndex("/", stats, false));
-  EXPECT_EQ(fake::files[INDEX]->bytes, old);
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+
+  EXPECT_EQ(stats.books, 4);
+  EXPECT_EQ(fake::directoryEntriesByPath["/a/b/c/d/e/within-depth.txt"], 1u);
+  EXPECT_EQ(fake::directoryEntriesByPath["/a/b/c/d/sibling.txt"], 1u);
+  EXPECT_EQ(fake::directoryEntriesByPath["/b.epub"], 1u);
+  EXPECT_EQ(fake::directoryEntriesByPath.count("/a/b/c/d/e/f/too-deep.txt"), 0u);
+}
+
+TEST_F(LibraryBuilderTest, DirectoryWalkPreservesPathLookupForNamesTrimmedBySdFat) {
+  fake::add("/ Leading/ignored.txt");
+  fake::add("/Trailing space /ignored.txt");
+  fake::add("/Trailing dot./ignored.txt");
+  fake::add("/Trailing dot/book.txt");
+  fake::openPathAliases = {
+      {"/ Leading", "/Leading"}, {"/Trailing space ", "/Trailing space"}, {"/Trailing dot.", "/Trailing dot"}};
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+
+  EXPECT_EQ(stats.books, 4);
+  EXPECT_EQ(fake::directoryEntriesByPath["/Trailing dot/book.txt"], 2u);
+  EXPECT_EQ(fake::directoryEntriesByPath.count("/ Leading/ignored.txt"), 0u);
+  EXPECT_EQ(fake::directoryEntriesByPath.count("/Trailing space /ignored.txt"), 0u);
+  EXPECT_EQ(fake::directoryEntriesByPath.count("/Trailing dot./ignored.txt"), 0u);
 }
 
 TEST_F(LibraryBuilderTest, StagingAndIndexWritesAreBatched) {

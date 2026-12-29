@@ -19,7 +19,11 @@ automatically filled from English, with a warning.
 
 By default the script scans the src/ and lib/ trees for STR_* references and
 reports any translation keys that are never used.  Pass --strip-unused to
-omit those keys from the generated output entirely.
+omit those keys from the generated output entirely.  With --strip-unused,
+keys used only inside #if blocks that are disabled for this build are also
+omitted.  Macro values come from --build-flags (the PlatformIO build passes
+the environment's flags) and the defaults in the SDK's BoardConfig.h.  Without
+that option, every macro is unknown and keeps its strings.
 
 Usage:
     python gen_i18n.py [translations_dir [output_dir]] [options]
@@ -29,11 +33,13 @@ Examples:
     python gen_i18n.py lib/I18n/translations lib/I18n/
     python gen_i18n.py --strip-unused
     python gen_i18n.py --strip-unused --src-dirs src lib/EpdFont
+    python gen_i18n.py --strip-unused --build-flags="-DFREEINK_DEVICE_X4=1 -DFREEINK_DEVICE_X3=1"
 """
 
 import sys
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -259,28 +265,120 @@ def load_translations(
 
 # ---------------------------------------------------------------------------
 # Unused-string detection
+#
+# A string used only inside disabled #if blocks (e.g. #if FREEINK_CAP_HAPTIC on
+# a board without haptics) is left out of that build. This is not a full
+# preprocessor: it understands names, 0, 1, defined(), !, && and ||. Any other
+# condition is MAYBE, which keeps the string. If a needed string is ever left
+# out, the build fails with "STR_X is not a member of StrId".
 # ---------------------------------------------------------------------------
 
+BOARD_CONFIG_HEADER = "freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h"
+
+# Ordered, so that min() is "and", max() is "or" and 1 - x is "not".
+NO, MAYBE, YES = 0, 0.5, 1
+
 _GENERATED_FILENAMES: Set[str] = {"I18nKeys.h", "I18nStrings.h", "I18nStrings.cpp"}
+
+_DIRECTIVE_RE = re.compile(r"\s*#\s*(\w+)\s*(.*)")
+_DEFINE_RE = re.compile(r"(\w+)(?:\s+(.*))?")
+# Literals are matched first, so a "//" inside one does not start a comment.
+_LITERAL_OR_COMMENT_RE = re.compile(
+    r""" ("(?:\\.|[^"\\\n])*" | '(?:\\.|[^'\\\n])*') | //[^\n]* | /\*.*?\*/ """, flags=re.DOTALL | re.VERBOSE
+)
+_CONDITION_TOKEN_RE = re.compile(r"defined\s*\(\s*(\w+)\s*\)|defined\s+(\w+)|(\w+)|&&|\|\||!")
+_PYTHON_CONDITION_RE = re.compile(r"(?:[01()\s]|and|or|not)+")
+
+
+def eval_condition(expr: str, macros: Dict[str, float], undefined: float) -> float:
+    """Evaluate a #if expression to NO, MAYBE or YES; names not in *macros* count as *undefined*."""
+    values: List[float] = []
+
+    def to_python(m: re.Match) -> str:
+        defined_name, name = m.group(1) or m.group(2), m.group(3)
+        if defined_name:
+            values.append(YES if defined_name in macros else undefined)
+        elif name:
+            values.append({"0": NO, "1": YES}.get(name, MAYBE) if name[0].isdigit() else macros.get(name, undefined))
+        else:
+            return {"&&": " and ", "||": " or ", "!": " not "}[m.group(0)]
+        return f" {values[-1]} "
+
+    python_expr = _CONDITION_TOKEN_RE.sub(to_python, expr)
+    if MAYBE in values or not _PYTHON_CONDITION_RE.fullmatch(python_expr):
+        return MAYBE
+    try:
+        return YES if eval(python_expr.strip()) else NO
+    except (SyntaxError, TypeError):
+        return MAYBE
+
+
+def scan_lines(text: str, macros: Dict[str, float], undefined: float):
+    """Yield (active, directive, argument, line) for each line; active is NO, MAYBE or YES."""
+    text = text.replace("\\\n", " ")
+    text = _LITERAL_OR_COMMENT_RE.sub(lambda m: m.group(1) or " ", text)
+    blocks: List[Tuple[float, float]] = []  # per open #if: (this branch active, no branch taken yet)
+    for line in text.split("\n"):
+        m = _DIRECTIVE_RE.fullmatch(line)
+        directive, arg = m.groups() if m else ("", "")
+        if directive in ("if", "ifdef", "ifndef"):
+            expr = {"if": arg, "ifdef": f"defined({arg})", "ifndef": f"!defined({arg})"}[directive]
+            cond = eval_condition(expr, macros, undefined)
+            blocks.append((cond, 1 - cond))
+        elif directive in ("elif", "else") and blocks:
+            cond = YES if directive == "else" else eval_condition(arg, macros, undefined)
+            remaining = blocks[-1][1]
+            blocks[-1] = (min(remaining, cond), min(remaining, 1 - cond))
+        elif directive == "endif" and blocks:
+            blocks.pop()
+        yield min((active for active, _ in blocks), default=YES), directive, arg, line
+
+
+def parse_build_defines(flags: str) -> Dict[str, str]:
+    """Collect -DNAME[=VALUE] from a build_flags string. PlatformIO applies every -U after all -D."""
+    args = shlex.split(re.sub(r"(^|\s)(-[DU])\s+", r"\1\2", flags))
+    defines: Dict[str, str] = {}
+    for arg in args:
+        if arg.startswith("-D"):
+            name, has_value, value = arg[2:].partition("=")
+            defines[name] = value if has_value else "1"
+    for arg in args:
+        if arg.startswith("-U"):
+            defines.pop(arg[2:], None)
+    return defines
+
+
+def load_config_macros(header: str, build_flags: str) -> Dict[str, float]:
+    """Return the truth value of each macro set by *build_flags* or by the defaults in *header*."""
+    macros = {name: eval_condition(value, {}, MAYBE) for name, value in parse_build_defines(build_flags).items()}
+    # scan_lines() reads macros as it goes, so each #define affects the lines after it.
+    for active, directive, arg, _ in scan_lines(Path(header).read_text(encoding="utf-8"), macros, undefined=NO):
+        m = _DEFINE_RE.fullmatch(arg)
+        if active == NO or not m:
+            continue
+        if directive == "define":
+            macros[m.group(1)] = eval_condition(m.group(2) or "", macros, MAYBE) if active == YES else MAYBE
+        elif directive == "undef":
+            macros.pop(m.group(1), None)
+    return macros
 
 
 def find_used_string_keys(
     src_dirs: List[str],
-    skip_filenames: Optional[Set[str]] = None,
-) -> Set[str]:
+    macros: Dict[str, float],
+    skip_filenames: Set[str] = _GENERATED_FILENAMES,
+) -> Tuple[Set[str], Set[str]]:
     """
     Scan C/C++ source files under *src_dirs* for STR_* identifiers.
 
     Files whose basename appears in *skip_filenames* are skipped so that
     the generated I18n files don't count as "usage" of themselves.
 
-    Returns the set of all STR_KEY names that appear at least once.
+    Returns (referenced, used): every key that appears in code, and those that
+    appear outside #if blocks disabled by *macros*.
     """
-    if skip_filenames is None:
-        skip_filenames = _GENERATED_FILENAMES
-
+    referenced: Set[str] = set()
     used: Set[str] = set()
-
     for src_dir in src_dirs:
         p = Path(src_dir)
         if not p.is_dir():
@@ -294,10 +392,14 @@ def find_used_string_keys(
                 text = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for m in STR_KEY_RE.finditer(text):
-                used.add(m.group(0))
-
-    return used
+            if "STR_" not in text:
+                continue
+            for active, _, _, line in scan_lines(text, macros, undefined=MAYBE):
+                keys = STR_KEY_RE.findall(line)
+                referenced.update(keys)
+                if active != NO:
+                    used.update(keys)
+    return referenced, used
 
 
 def report_unused_keys(
@@ -431,20 +533,6 @@ def format_cpp_string_literal(segments: List[str], indent: str = "    ") -> List
 
 
 # ---------------------------------------------------------------------------
-# Character-set computation
-# ---------------------------------------------------------------------------
-
-
-def compute_character_set(translations: Dict[str, List[str]], lang_index: int) -> str:
-    """Return a sorted string of every unique character used in a language."""
-    chars = set()
-    for values in translations.values():
-        for ch in values[lang_index]:
-            chars.add(ord(ch))
-    return "".join(chr(cp) for cp in sorted(chars))
-
-
-# ---------------------------------------------------------------------------
 # Code generators
 # ---------------------------------------------------------------------------
 
@@ -500,9 +588,6 @@ def generate_keys_header(
 
     lines.append("// Language display names (defined in I18nStrings.cpp)")
     lines.append("extern const char* const LANGUAGE_NAMES[];")
-    lines.append("")
-    lines.append("// Character sets for each language (defined in I18nStrings.cpp)")
-    lines.append("extern const char* const CHARACTER_SETS[];")
     lines.append("")
 
     # StrId enum
@@ -656,17 +741,6 @@ def generate_strings_cpp(
     lines.append("};")
     lines.append("")
 
-    # CHARACTER_SETS array
-    lines.append("// Character sets for each language")
-    lines.append("const char* const CHARACTER_SETS[] = {")
-    for lang_idx, name in enumerate(language_names):
-        # A language left out of the build renders English strings, so it needs English glyphs.
-        in_build = languages[lang_idx] in compiled
-        charset = compute_character_set(translations, lang_idx if in_build else 0)
-        _append_string_entry(lines, charset, comment=name)
-    lines.append("};")
-    lines.append("")
-
     # Per-language flat string blobs and offset tables.
     # Non-English languages skip strings identical to English; their offset
     # tables use bit 15 (0x8000) to flag "use English blob at offset & 0x7FFF".
@@ -771,7 +845,7 @@ def _print_language_table(
     ):
         own = total - len(inherited)
         fallback = len(inherited)
-        # strings this language translated but the code never calls
+        # strings this language translated but this build does not use
         unused = len(unused_keys - inherited)
         rows.append((name, code, bcp47, str(own), str(fallback), str(unused), str(size)))
 
@@ -804,7 +878,7 @@ def _print_language_table(
     offset_table_size = n_lang * n_keys * 2
     current_total = dedup_size + offset_table_size
     print(
-        f"\n  Total: {total}  |  Used in code: {used}  |  Never used: {len(unused_keys)}"
+        f"\n  Total: {total}  |  Used in this build: {used}  |  Not used: {len(unused_keys)}"
     )
     print(
         f"  Flash: {dedup_size:>7,} B strings (deduped)  +  {offset_table_size:>6,} B offset tables"
@@ -878,6 +952,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
+    build_flags: Optional[str] = None,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -885,13 +960,8 @@ def main(
     default_src_dirs = ["src", "lib"]
 
     if translations_dir is None or output_dir is None:
-        if len(sys.argv) == 3:
-            translations_dir = sys.argv[1]
-            output_dir = sys.argv[2]
-        else:
-            # Default for no arguments or weird arguments (e.g. SCons)
-            translations_dir = default_translations_dir
-            output_dir = default_output_dir
+        translations_dir = default_translations_dir
+        output_dir = default_output_dir
 
     if src_dirs is None:
         src_dirs = default_src_dirs
@@ -916,16 +986,17 @@ def main(
         builtin = parse_builtin_langs(builtin_langs, languages)
 
         # --- Unused-string detection ---
+        macros = {} if build_flags is None else load_config_macros(BOARD_CONFIG_HEADER, build_flags)
         scan_dirs = [d for d in src_dirs if os.path.isdir(d)]
         if scan_dirs:
-            used_keys = find_used_string_keys(scan_dirs)
+            referenced_keys, used_keys = find_used_string_keys(scan_dirs, macros)
             unused_set = set(report_unused_keys(string_keys, used_keys))
         else:
-            used_keys = set(string_keys)
+            referenced_keys = set(string_keys)
             unused_set = set()
 
         # --- Missing-string detection (used in code but absent from English) ---
-        missing_keys = sorted(used_keys - set(string_keys))
+        missing_keys = sorted(referenced_keys - set(string_keys))
         if missing_keys:
             print(
                 f"\n  CRITICAL: {len(missing_keys)} string(s) used in source but missing from english.yaml:"
@@ -1054,6 +1125,13 @@ if __name__ == "__main__":
         help='Comma-separated language codes to compile in, e.g. "en,de,fr" (default: all)',
     )
     parser.add_argument(
+        "--build-flags",
+        metavar="FLAGS",
+        default=None,
+        help="Evaluate #if conditions with these -D/-U flags, e.g. "
+        '--build-flags="-DFREEINK_DEVICE_X4=1 -DFREEINK_DEVICE_X3=1" (default: leave them unknown)',
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -1067,11 +1145,20 @@ if __name__ == "__main__":
         args.strip_unused,
         args.verbose,
         args.builtin_langs,
+        args.build_flags,
     )
 else:
     if "Import" in globals():
         Import("env")
+
+        # Host builds (the simulator) have no board and compile their own
+        # BoardConfig.h, so their macros are left unknown.
+        build_flags = None
+        if env.get("BOARD"):
+            board_flags = env.BoardConfig().get("build.extra_flags", [])
+            build_flags = " ".join(env.Flatten([board_flags, env.GetProjectOption("build_flags", [])]))
         main(
             strip_unused=True,
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "all"),
+            build_flags=build_flags,
         )

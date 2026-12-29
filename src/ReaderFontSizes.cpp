@@ -1,12 +1,17 @@
 #include "ReaderFontSizes.h"
 
 #include <iterator>
+#include <numeric>
+
+#include "BoardFontSizes.h"
 
 std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, const char* sdFamilyName) {
   if (registry && sdFamilyName && sdFamilyName[0] != '\0') {
     if (const auto* family = registry->findFamily(sdFamilyName)) {
       if (family->vector) {
-        return {std::begin(VECTOR_READER_POINT_SIZES), std::end(VECTOR_READER_POINT_SIZES)};
+        std::vector<uint8_t> sizes(MAX_VECTOR_READER_POINT_SIZE - MIN_VECTOR_READER_POINT_SIZE + 1);
+        std::iota(sizes.begin(), sizes.end(), MIN_VECTOR_READER_POINT_SIZE);
+        return sizes;
       }
       auto sizes = family->availableSizes();
       if (!sizes.empty()) return sizes;

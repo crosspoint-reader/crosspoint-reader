@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 #include <string>
@@ -36,10 +37,21 @@ class TextSettingsActivity final : public UiTabListActivity {
     ParaSpacing,
     ParaIndentation,
     Alignment,
+    VerticalJustification,
     ScreenMargin,
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
+  enum class StyleRow {
+    FocusReading,
+    ReadingGuidelines,
+    Hyphenation,
+    EmbeddedStyle,
+    AntiAliasing,
+#if CROSSPOINT_VECTOR_FONTS
+    PublisherFonts,  // option popup, not a checkbox
+#endif
+    Count
+  };
 
   // --- UiTabListActivity contract ---
   int listCount() const override;
