@@ -1,5 +1,6 @@
 #include "BaseTheme.h"
 
+#include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <GfxRenderer.h>
@@ -8,6 +9,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <WiFi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -25,12 +27,18 @@
 #include "components/icons/bookmark.h"
 #include "components/icons/cover.h"
 #include "components/icons/headerIcons.h"
+#include "components/icons/navIcons.h"
 #include "fontIds.h"
 
 void BaseTheme::setCheckboxRow(freeink::ui::ListItem& item, const bool checked) {
   item.value = nullptr;
   item.toggle = true;
   item.toggleChecked = checked;
+}
+
+void BaseTheme::setNavigationRow(freeink::ui::ListItem& item) {
+  static const freeink::ui::BitmapRef chevron = freeink::ui::bitmapFromIcon(icon_chevron_right_24);
+  item.valueIcon = UITheme::getInstance().getMetrics().listChevrons ? &chevron : nullptr;
 }
 
 // Internal constants
@@ -292,8 +300,8 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
   auto& status = props.status;
 
-  // Status text stays at the fixed small font on every screen: FONT_LABEL is
-  // bound to SMALL_FONT_ID by makeUiTarget() (FUI screens) and drawHeader()
+  // Status text stays at one fixed font on every screen: FONT_LABEL is bound
+  // to UITheme::statusFontId() by makeUiTarget() (FUI screens) and drawHeader()
   // (passive frames), while the uiScale FONT_SMALL is for list subtitles.
   status.battery.text.font = freeink::ui::GfxRendererTarget::FONT_LABEL;
 
@@ -308,7 +316,7 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
     snprintf(percentText, sizeof(percentText), "%u%%", static_cast<unsigned>(percentage));
     status.battery.label = percentText;
   }
-  status.battery.glyphWidth = 16;
+  status.battery.glyphWidth = metrics.statusIcons ? 22 : 16;
   status.battery.glyphHeight = 12;
   status.battery.gap = batteryPercentSpacing;
   status.batteryLeft = false;
@@ -365,6 +373,31 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   }
 }
 
+void BaseTheme::drawStatusIcons(freeink::ui::DrawTarget& target, const freeink::ui::Rect band,
+                                const freeink::ui::HeaderProps& props) {
+  namespace fui = freeink::ui;
+  if (!UITheme::getInstance().getMetrics().statusIcons) return;
+  constexpr int ICON_SIZE = 24;
+  constexpr int ICON_GAP = 4;
+  const auto& status = props.status;
+  // Left of what fui::header() drew for the battery: glyph, terminal nub, label.
+  int right = band.right() - status.edgeInset - status.battery.glyphWidth - 2;
+  if (status.battery.label) {
+    right -= status.battery.gap +
+             target.measureText(status.battery.text.font, status.battery.label, status.battery.text).width;
+  }
+  right -= ICON_GAP * 2;
+  const int y = band.y + (status.stripHeight - ICON_SIZE) / 2;
+  const auto draw = [&](const freeink::Icon& icon) {
+    right -= ICON_SIZE;
+    target.bitmap(fui::makeRect(right, y, ICON_SIZE, ICON_SIZE), fui::bitmapFromIcon(icon), fui::BitmapMode::Center);
+    right -= ICON_GAP;
+  };
+  if (WiFi.getMode() != WIFI_MODE_NULL) draw(icon_wifi_24);
+  if (bleturner::status().running) draw(icon_bluetooth_24);
+  if (gpio.isUsbConnected()) draw(icon_usb_24);
+}
+
 freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freeink::ui::Rect rect,
                                         freeink::ui::HeaderProps& props) {
   int top, right, bottom, left;
@@ -401,7 +434,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // small font like the legacy headers; the uiScale small font is for list
   // subtitles.
   ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
-  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
+  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, UITheme::statusFontId());
 
   fui::HeaderProps props;
   props.title = title;
@@ -468,6 +501,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
     props.styles.normal.borderWidth = tokens.headerUnderline;
   }
   fui::header(ui.frame, band, props);
+  drawStatusIcons(ui.target, band, props);
 }
 
 void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {

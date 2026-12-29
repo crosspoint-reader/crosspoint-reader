@@ -136,9 +136,37 @@ constexpr auto SLEEP_SCREEN_VALUES = [] {
   return values;
 }();
 
-// Cover Grid must stay last: expand() drops it on boards that do not support it.
-constexpr StrId UI_THEME_IDS[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                  StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
+// Labels indexed by UI_THEME. Boards without PSRAM do not offer Cover Grid, so
+// the settings UI works with positions in the offered list, not enum values.
+constexpr auto UI_THEME_IDS = [] {
+  std::array<StrId, S::UI_THEME_COUNT> values{};
+  values[S::CLASSIC] = StrId::STR_THEME_CLASSIC;
+  values[S::LYRA] = StrId::STR_THEME_LYRA;
+  values[S::LYRA_3_COVERS] = StrId::STR_THEME_LYRA_EXTENDED;
+  values[S::ROUNDEDRAFF] = StrId::STR_THEME_ROUNDEDRAFF;
+  values[S::COVER_GRID] = StrId::STR_THEME_COVER_GRID;
+  values[S::NEO] = StrId::STR_THEME_NEO;
+  return values;
+}();
+
+uint8_t uiThemeDisplayValue() {
+  const uint8_t theme = SETTINGS.uiTheme;
+  if (UITheme::supportsCoverGrid() || theme < S::COVER_GRID) return theme;
+  // Cover Grid runs as Lyra here (UITheme::setTheme), so show it as Lyra.
+  return theme == S::COVER_GRID ? S::LYRA : theme - 1;
+}
+
+void setUiThemeFromDisplayValue(const uint8_t displayValue) {
+  const bool afterMissing = !UITheme::supportsCoverGrid() && displayValue >= S::COVER_GRID;
+  SETTINGS.uiTheme = afterMissing ? displayValue + 1 : displayValue;
+}
+
+SettingInfo buildUiThemeSetting() {
+  std::vector<StrId> labels(UI_THEME_IDS.begin(), UI_THEME_IDS.end());
+  if (!UITheme::supportsCoverGrid()) labels.erase(labels.begin() + S::COVER_GRID);
+  return SettingInfo::DynamicEnum(StrId::STR_UI_THEME, std::move(labels), uiThemeDisplayValue,
+                                  setUiThemeFromDisplayValue, "uiTheme", StrId::STR_CAT_DISPLAY);
+}
 
 constexpr SettingDef SETTINGS_TABLE[] = {
     // --- Display ---
@@ -157,7 +185,7 @@ constexpr SettingDef SETTINGS_TABLE[] = {
            LABELS<StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15, StrId::STR_PAGES_30,
                   StrId::STR_NEVER>,
            "refreshFrequency", StrId::STR_CAT_DISPLAY),
-    choice(StrId::STR_UI_THEME, &S::uiTheme, UI_THEME_IDS, "uiTheme", StrId::STR_CAT_DISPLAY),
+    built(buildUiThemeSetting),
     toggle(StrId::STR_SUNLIGHT_FADING_FIX, &S::fadingFix, "fadingFix", StrId::STR_CAT_DISPLAY, BUTTONS_ONLY),
 #if FREEINK_CAP_FRONTLIGHT
     toggle(StrId::STR_RESTORE_LIGHT_ON_WAKE, &S::frontlightRestoreOnWake, "frontlightRestoreOnWake",
@@ -461,9 +489,6 @@ SettingInfo expand(const SettingDef& d) {
     };
   } else {
     s.valuePtr = d.access.field;
-    if (s.valuePtr == &S::uiTheme && !UITheme::supportsCoverGrid()) {
-      s.staticEnumValues = s.staticEnumValues.first(d.labelCount - 1);
-    }
   }
   return s;
 }

@@ -11,6 +11,7 @@ class GfxRenderer;
 struct RecentBook;
 namespace freeink {
 namespace ui {
+class DrawTarget;
 struct HeaderProps;
 struct Rect;
 struct BitmapRef;
@@ -121,6 +122,17 @@ struct ThemeMetrics {
   int controlRadius;
   int sheetRadius;
   int capsuleRadius;
+
+  // Neo look. The defaults keep the other themes as they are.
+  bool titleFont = false;        // screen titles in the title face, status text in the mono face
+  bool statusIcons = false;      // USB, Bluetooth and Wi-Fi marks left of the battery
+  bool listCompactText = false;  // lists: labels one size down, values and subtitles two
+  bool listSeparators = false;   // dotted rule between rows
+  bool listChevrons = false;     // chevron on rows that open another screen
+  bool listSwitches = false;     // on/off rows show a switch instead of a checkbox
+  bool outlinedButtons = false;  // outlined at rest, solid ink when selected
+  bool optionSheet = false;      // option popups rise from the bottom edge
+  int pageFooterHeight = 0;      // bar with page chevrons under lists that overflow, 0 = scroll indicator
 };
 
 enum UIIcon {
@@ -222,6 +234,8 @@ class BaseTheme {
 
   // Component drawing methods
   static void setCheckboxRow(freeink::ui::ListItem& item, bool checked);
+  // Marks a row that opens another screen, on themes that show a chevron there.
+  static void setNavigationRow(freeink::ui::ListItem& item);
   static void drawCoverPlaceholder(const GfxRenderer& renderer, Rect rect);
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
@@ -268,6 +282,10 @@ class BaseTheme {
   // applyHeaderStatus.
   static freeink::ui::Rect headerBand(const GfxRenderer& renderer, freeink::ui::Rect rect,
                                       freeink::ui::HeaderProps& props);
+  // USB, Bluetooth and Wi-Fi marks beside the battery, on themes that show
+  // them. Call after fui::header() with the same band and props.
+  static void drawStatusIcons(freeink::ui::DrawTarget& target, freeink::ui::Rect band,
+                              const freeink::ui::HeaderProps& props);
   // Shared clock/battery positioning copied from Lyra (all themes),
   // without changing the header or content height.
   static constexpr int HEADER_STATUS_TOP = 10;

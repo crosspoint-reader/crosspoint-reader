@@ -14,11 +14,14 @@
 
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#include "SdCardFontSystem.h"
 #include "components/CoverGridHomeUi.h"
 #include "components/themes/BaseTheme.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
+#include "components/themes/neo/NeoTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#include "fontIds.h"
 
 UITheme UITheme::instance;
 
@@ -33,6 +36,13 @@ void UITheme::reload() {
 }
 
 bool UITheme::supportsCoverGrid() { return HalMemory::getPsramHeap().totalBytes > 0; }
+
+int UITheme::titleFontId() {
+  const bool titleFace = getInstance().getMetrics().titleFont && sdFontSystem.activeUiFontName()[0] == '\0';
+  return titleFace ? TITLE_FONT_ID : UI_12_FONT_ID;
+}
+
+int UITheme::statusFontId() { return getInstance().getMetrics().titleFont ? MONO_FONT_ID : SMALL_FONT_ID; }
 
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 
@@ -69,6 +79,19 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       LOG_DBG("UI", "Using Lyra 3 Covers theme");
       currentTheme = std::make_unique<Lyra3CoversTheme>();
       currentMetrics = &Lyra3CoversMetrics::values;
+      break;
+    case CrossPointSettings::UI_THEME::NEO: {
+      auto theme = makeUniqueNoThrow<NeoTheme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Neo theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &NeoMetrics::values;
+      LOG_DBG("UI", "Using Neo theme");
+      break;
+    }
+    case CrossPointSettings::UI_THEME::UI_THEME_COUNT:
       break;
   }
   metricsValid = false;

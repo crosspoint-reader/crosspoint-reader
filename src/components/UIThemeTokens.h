@@ -43,5 +43,15 @@ inline freeink::ui::ThemeTokens uiThemeTokens(const freeink::ui::GfxRendererTarg
   tokens.sheetRadius = static_cast<uint8_t>(metrics.sheetRadius);
   tokens.capsuleRadius = static_cast<uint8_t>(metrics.capsuleRadius);
   tokens.bodyText.bold = metrics.listTitleBold;
+  // A checkerboard dither one pixel tall is a dotted line at every y; the light
+  // one is empty on odd rows.
+  if (metrics.listSeparators) tokens.listSeparator = fui::Paint::dither(fui::Color::DarkGray);
+  if (metrics.outlinedButtons) {
+    tokens.button = fui::outlinedButtonStyles(metrics.controlRadius, fui::Color::Black);
+    tokens.button.normal.borderWidth = 2;
+    tokens.button.selected.foreground = fui::Paint::solid(fui::Color::White);
+    tokens.button.focused = tokens.button.selected;
+    tokens.button.active = tokens.button.selected;
+  }
   return tokens;
 }

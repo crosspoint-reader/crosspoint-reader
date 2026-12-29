@@ -155,7 +155,7 @@ class SettingsActivity final : public UiListActivity {
   void openButtonGestures(const ButtonGestureSettings& gestures);
 #endif
   void openSleepTimeoutPicker();
-  void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
+  void applyThemeChange();
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
 

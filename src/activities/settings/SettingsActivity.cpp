@@ -300,12 +300,9 @@ void SettingsActivity::activateIndex(const int index) {
   requestUpdate();
 }
 
-void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
+void SettingsActivity::applyThemeChange() {
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
-  if (valuePtr != &CrossPointSettings::uiTheme) {
-    return;
-  }
   UITheme::getInstance().reload();
   // Re-derive the shared tokens for the new look; the gate stays closed until
   // the repaint that rebuilds the interaction table in the new layout.
@@ -347,7 +344,6 @@ void SettingsActivity::toggleSelectedSetting() {
                          syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
                          SETTINGS.saveToFile();
                          rebuildSettings();
-                         applyUiSettingChange(valuePtr);
                        });
       requestUpdate();
       return;
@@ -361,10 +357,12 @@ void SettingsActivity::toggleSelectedSetting() {
     if (totalValues > 2) {
       const auto valueSetter = setting.valueSetter;
       auto onSelect = [this, valueSetter, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
+        const uint8_t previousTheme = SETTINGS.uiTheme;
         valueSetter(idx);
         syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
         SETTINGS.saveToFile();
         rebuildSettings();
+        if (SETTINGS.uiTheme != previousTheme) applyThemeChange();
       };
       if (!setting.enumStringValues.empty()) {
         optionPopup.show(setting.nameId, setting.enumStringValues, cur, std::move(onSelect));
@@ -664,9 +662,7 @@ void SettingsActivity::toggleSelectedSetting() {
 
   syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
   SETTINGS.saveToFile();
-  const auto valuePtr = setting.valuePtr;  // rebuildSettings() replaces `setting`
   rebuildSettings();
-  applyUiSettingChange(valuePtr);
   // Rows can appear/disappear with a change (e.g. the footnote-back toggle).
   nav.selected = std::min(selectedSetting, static_cast<int>(settings.size()) - 1);
 }
@@ -789,6 +785,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     } else {
       rowValues_[i] = settingValueText(setting);
       rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
+      if (setting.type == SettingType::ACTION) GUI.setNavigationRow(rowItems_[i]);
     }
   }
 
@@ -799,7 +796,8 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   props.valueInset = 8;  // air between the value and the row edge
   // Touch uses the standard list sizing, as in Bluetooth; buttons keep compact labels.
   // maxLines also marks smallText as explicit so the list does not replace it with bodyText.
-  props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
+  const bool compact = !mappedInput.hasTouch() || UITheme::getInstance().getMetrics().listCompactText;
+  props.labelText = compact ? screen.theme().smallText : screen.theme().bodyText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
   screen.list(props);

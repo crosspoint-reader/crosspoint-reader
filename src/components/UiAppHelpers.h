@@ -61,6 +61,11 @@ inline void applySharedUiTheme(App& app, const freeink::ui::GfxRendererTarget& t
   app.setThemeRef(&sharedUiThemeCell());
 }
 
+// List faces of themes with ThemeMetrics::listCompactText. They take two of the
+// SDK's optional slots, which the firmware leaves unbound otherwise.
+inline constexpr freeink::ui::FontId FONT_LIST_LABEL = freeink::ui::GfxRendererTarget::FONT_NOTOSANS_14;
+inline constexpr freeink::ui::FontId FONT_LIST_DETAIL = freeink::ui::GfxRendererTarget::FONT_NOTOSANS_12;
+
 // Bind the uiScale fonts before FreeInkApp's constructor derives its theme
 // metrics from the body font's line height.
 inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) {
@@ -69,9 +74,11 @@ inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) 
   target.setFont(freeink::ui::GfxRendererTarget::FONT_SMALL, spec.smallFontId);
   target.setFont(freeink::ui::GfxRendererTarget::FONT_BODY, spec.bodyFontId);
   target.setFont(freeink::ui::GfxRendererTarget::FONT_TITLE, spec.titleFontId);
-  // Status chrome (header battery percent, clock) stays at the fixed small
-  // font; the uiScale FONT_SMALL is for list subtitles.
-  target.setFont(freeink::ui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
+  // Status chrome (header battery percent, clock) stays at a fixed font; the
+  // uiScale FONT_SMALL is for list subtitles.
+  target.setFont(freeink::ui::GfxRendererTarget::FONT_LABEL, UITheme::statusFontId());
+  target.setFont(FONT_LIST_LABEL, UI_10_FONT_ID);
+  target.setFont(FONT_LIST_DETAIL, SMALL_FONT_ID);
   return target;
 }
 

@@ -39,6 +39,8 @@
 #include "library_96.h"
 #include "listIcons.h"
 #include "listIcons2x.h"
+#include "navIcons.h"
+#include "navIcons2x.h"
 #include "opdsIcons.h"
 #include "opdsIcons2x.h"
 #include "readerToolbarIcons.h"
@@ -132,6 +134,14 @@ static const GfxRenderer::HiResIcon kHiResIcons[] = {
     {icon_page_last_24_bits, icon_page_last_72_bits, 24, 72},
     {icon_page_last_32_bits, icon_page_last_96_bits, 32, 96},
     {icon_header_back_32_bits, icon_header_back_96_bits, 32, 96},
+    {icon_chevron_up_24_bits, icon_chevron_up_72_bits, 24, 72},
+    {icon_chevron_up_32_bits, icon_chevron_up_96_bits, 32, 96},
+    {icon_chevron_down_24_bits, icon_chevron_down_72_bits, 24, 72},
+    {icon_chevron_down_32_bits, icon_chevron_down_96_bits, 32, 96},
+    {icon_chevron_right_24_bits, icon_chevron_right_72_bits, 24, 72},
+    {icon_chevron_right_32_bits, icon_chevron_right_96_bits, 32, 96},
+    {icon_check_24_bits, icon_check_72_bits, 24, 72},
+    {icon_check_32_bits, icon_check_96_bits, 32, 96},
     {icon_rotate_ccw_32_bits, icon_rotate_ccw_96_bits, 32, 96},
     {icon_reader_contents_24_bits, icon_reader_contents_72_bits, 24, 72},
     {icon_reader_text_24_bits, icon_reader_text_72_bits, 24, 72},

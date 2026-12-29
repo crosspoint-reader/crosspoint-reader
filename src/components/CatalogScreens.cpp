@@ -63,6 +63,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   header.sidePadding = theme.headerSidePadding;
   header.minTouchSize = theme.minTouchSize;
   fui::header(screen.frame(), band, header);
+  BaseTheme::drawStatusIcons(screen.target(), band, header);
   screen.setContentMarginFromScreen(UiAppHost::fullWidthContentMargin());
 }
 

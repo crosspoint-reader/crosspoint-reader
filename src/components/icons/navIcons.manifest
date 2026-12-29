@@ -1,0 +1,9 @@
+# Regenerate from the repository root with:
+#   python3 freeink-sdk/libs/assets/Icons/tools/gen_icons.py \
+#     --manifest src/components/icons/navIcons.manifest \
+#     --svgdir freeink-sdk/libs/assets/Icons/lucide/icons \
+#     --sizes 24,32 --out src/components/icons/navIcons.h
+chevron-up = chevron-up
+chevron-down = chevron-down
+chevron-right = chevron-right
+check = check

@@ -42,6 +42,11 @@ class UITheme {
                                       EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                                       TextVerticalAlignment verticalAlignment = TextVerticalAlignment::CENTER);
   static bool supportsCoverGrid();
+  // Font of screen titles: the title face on themes that use it, unless the
+  // user picked an SD card UI font, which then covers titles too.
+  static int titleFontId();
+  // Font of the clock and battery percentage in the header.
+  static int statusFontId();
   static bool hasCoverGridHome();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
