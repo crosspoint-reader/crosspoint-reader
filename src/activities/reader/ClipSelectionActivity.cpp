@@ -81,7 +81,7 @@ void ClipSelectionActivity::onEnter() {
   const bool extracted = extractWords();
   if (!extracted && mode == Mode::DefinitionLookup) {
     static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(StrId::STR_DICT_LOW_MEMORY, OPTIONS, 1, 0, [this](int) { cancel(); });
+    actionPopup.show(StrId::STR_DICT_LOW_MEMORY, OPTIONS, 1, OptionPopup::NO_CURRENT_OPTION, [this](int) { cancel(); });
     requestUpdate();
     return;
   }
@@ -420,7 +420,8 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
   if (lowMemory || !buildSelectedText(first, last, result.text)) {
     static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
+    actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1,
+                     OptionPopup::NO_CURRENT_OPTION, [](int) {});
     requestUpdate();
     return;
   }

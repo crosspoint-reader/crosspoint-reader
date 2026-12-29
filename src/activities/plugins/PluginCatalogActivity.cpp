@@ -1656,24 +1656,25 @@ void PluginCatalogActivity::activateIndex(const int index) {
     if (index < 0 || index >= rowCount()) return;
     if (showPluginHubInstallRow && index == 0) {
       static constexpr StrId OPTIONS[] = {StrId::STR_INSTALL, StrId::STR_HIDE, StrId::STR_CANCEL};
-      pluginHubPopup.show(StrId::STR_PLUGIN_HUB, OPTIONS, 3, 0, [this](const int selected) {
-        if (selected == 0) {
-          auto installer = makeUniqueNoThrow<PluginHubInstallActivity>(renderer, mappedInput, false);
-          if (!installer) {
-            LOG_ERR("PCAT", "OOM: Plugin Hub installer");
-            return;
-          }
-          startActivityForResult(std::move(installer), [this](const ActivityResult& result) {
-            ignoreHubInstallerBackRelease =
-                result.isCancelled && mappedInput.isPressed(MappedInputManager::Button::Back);
-            enterPluginPicker();
+      pluginHubPopup.show(
+          StrId::STR_PLUGIN_HUB, OPTIONS, 3, OptionPopup::NO_CURRENT_OPTION, [this](const int selected) {
+            if (selected == 0) {
+              auto installer = makeUniqueNoThrow<PluginHubInstallActivity>(renderer, mappedInput, false);
+              if (!installer) {
+                LOG_ERR("PCAT", "OOM: Plugin Hub installer");
+                return;
+              }
+              startActivityForResult(std::move(installer), [this](const ActivityResult& result) {
+                ignoreHubInstallerBackRelease =
+                    result.isCancelled && mappedInput.isPressed(MappedInputManager::Button::Back);
+                enterPluginPicker();
+              });
+            } else if (selected == 1) {
+              SETTINGS.pluginHubPromptHidden = 1;
+              SETTINGS.saveToFile();
+              enterPluginPicker();
+            }
           });
-        } else if (selected == 1) {
-          SETTINGS.pluginHubPromptHidden = 1;
-          SETTINGS.saveToFile();
-          enterPluginPicker();
-        }
-      });
       requestUpdate();
       return;
     }

@@ -11,7 +11,11 @@
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/icons/navIcons.h"
 
+// currentIndex is the option in use, which themes with sheets mark with a check;
+// pass NO_CURRENT_OPTION for a list of actions.
+//
 // Modal option picker drawn over the current screen (no clear) via
 // fui::optionDialog. Touch hit-testing is the SDK's InteractionBuffer: each
 // render registers the option buttons (plus a chrome guard rect) on the render
@@ -26,6 +30,8 @@
 // publication so a release cannot be dropped during a highlight repaint.
 class OptionPopup {
  public:
+  static constexpr int NO_CURRENT_OPTION = -1;
+
   void show(StrId titleId, const StrId* optionIds, int optionCount, int currentIndex,
             std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
@@ -242,13 +248,19 @@ class OptionPopup {
     props.buttonHeight =
         fui::clampI16(target.lineHeight(fui::GfxRendererTarget::FONT_BODY) + metrics.optionPopupSelectionVPadding * 2);
 
+    // A sheet lists choices as left-aligned rows and prompts as outlined buttons.
+    const bool sheet = metrics.optionSheet;
+    const bool sheetRows = sheet && message.empty();
+    if (sheet) applySheetStyle(props, theme, sheetRows);
+
     // Fixed fraction of the screen, clamped by the theme's side margins. A
     // button label has one line and is cut off when it is too wide.
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
                            fui::clampI16(safe.height)};
-    const int16_t width =
-        fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
+    const int16_t width = sheet ? screen.width
+                                : fui::clampI16(std::min<int>(screen.width * 3 / 4,
+                                                              screen.width - metrics.optionPopupDialogSideMargin * 2));
     const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
     const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
     const int visibleCount = std::clamp(1 + (maxHeight - singleOptionHeight) / (props.buttonHeight + props.gap), 1,
@@ -263,7 +275,8 @@ class OptionPopup {
     visibleOptions = visibleCount;
     for (int row = 0; row < visibleCount; ++row) {
       const int index = firstOption + row;
-      options[row].label = ownedStrings[index].c_str();
+      // The SDK centers button labels, so sheet rows draw their own.
+      options[row].label = sheetRows ? nullptr : ownedStrings[index].c_str();
       options[row].action = ACTION_OPTION;
       options[row].value = index;
       options[row].state = index == selected ? fui::StateFocused : fui::StateNormal;
@@ -272,7 +285,8 @@ class OptionPopup {
       // A prompt's answers must stay readable: use the small font when a
       // translation is too wide for the button.
       const fui::Insets buttonPadding = fui::ButtonProps{}.padding;
-      const int labelWidth = width - innerPadding * 2 - buttonPadding.left - buttonPadding.right;
+      const int labelWidth =
+          width - props.padding.left - props.padding.right - buttonPadding.left - buttonPadding.right;
       for (int row = 0; row < visibleCount; ++row) {
         if (target.measureText(fui::GfxRendererTarget::FONT_BODY, options[row].label, props.buttonText).width >
             labelWidth) {
@@ -283,12 +297,15 @@ class OptionPopup {
     }
     props.optionCount = static_cast<uint8_t>(visibleCount);
     const int16_t height = fui::optionDialogHeight(target, props, width);
-    const fui::Rect dialogRect = fui::centeredRect(screen, fui::Size{width, height});
+    const fui::Rect dialogRect = sheet ? fui::Rect{screen.x, fui::clampI16(screen.bottom() - height), width, height}
+                                       : fui::centeredRect(screen, fui::Size{width, height});
 
     // Chrome guard first, options after: route() scans newest-first, so the
     // option buttons win inside the dialog and the guard absorbs the rest.
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
+    if (sheet) drawSheetFrame(target, dialogRect);
+    if (sheetRows) drawSheetRows(target, dialogRect, props, visibleCount);
     if (visibleCount < count) {
       constexpr int16_t barWidth = 4;
       const int trackHeight = visibleCount * (props.buttonHeight + props.gap) - props.gap;
@@ -307,6 +324,8 @@ class OptionPopup {
     uiReady = true;
   }
 
+  // For prompts whose preselected answer is not a setting in use.
+  void clearCurrentOption() { currentOption = NO_CURRENT_OPTION; }
   bool isActive() const { return active; }
   const char* optionLabel(int index) const { return ownedStrings[index].c_str(); }
 
@@ -324,6 +343,69 @@ class OptionPopup {
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
 
+  static constexpr int16_t SHEET_SIDE_PADDING = 18;
+  static constexpr int16_t SHEET_HANDLE_TOP = 18;
+  static constexpr int16_t SHEET_CONTENT_TOP = 44;
+  static constexpr int16_t SHEET_ROW_PADDING = 14;
+
+  static void applySheetStyle(freeink::ui::OptionDialogProps& props, const freeink::ui::ThemeTokens& theme,
+                              const bool rows) {
+    namespace fui = freeink::ui;
+    props.padding = fui::Insets{SHEET_CONTENT_TOP, SHEET_SIDE_PADDING, SHEET_SIDE_PADDING, SHEET_SIDE_PADDING};
+    // drawSheetFrame() rules the top edge only.
+    props.styles.normal.borderWidth = 0;
+    props.styles.normal.radius = 0;
+    props.titleText.align = fui::TextAlign::Left;
+    props.headlineText.align = fui::TextAlign::Left;
+    props.headlineText.bold = props.title == nullptr;
+    props.messageText.align = fui::TextAlign::Left;
+    props.buttonStyles = theme.button;
+    if (rows) {
+      props.buttonText.font = FONT_LIST_LABEL;
+      props.buttonStyles.normal.borderWidth = 0;
+    } else {
+      props.gap = 12;
+    }
+    props.buttonStyles.focused = props.buttonStyles.selected;
+  }
+
+  static void drawSheetFrame(freeink::ui::DrawTarget& target, const freeink::ui::Rect rect) {
+    namespace fui = freeink::ui;
+    constexpr int16_t HANDLE_WIDTH = 72;
+    constexpr int16_t HANDLE_HEIGHT = 5;
+    const fui::Paint ink = fui::Paint::solid(fui::Color::Black);
+    target.fill(fui::Rect{rect.x, rect.y, rect.width, 2}, ink);
+    target.fill(
+        fui::makeRect(rect.x + (rect.width - HANDLE_WIDTH) / 2, rect.y + SHEET_HANDLE_TOP, HANDLE_WIDTH, HANDLE_HEIGHT),
+        ink, 2);
+  }
+
+  // Labels and the check mark, over the row backgrounds optionDialog drew.
+  void drawSheetRows(freeink::ui::DrawTarget& target, const freeink::ui::Rect rect,
+                     const freeink::ui::OptionDialogProps& props, const int visibleCount) const {
+    namespace fui = freeink::ui;
+    const freeink::Icon& check = icon_check_24;
+    const int stride = props.buttonHeight + props.gap;
+    const int firstY = rect.bottom() - props.padding.bottom - (visibleCount * stride - props.gap);
+    const int selected = selectedIndex.load();
+    for (int row = 0; row < visibleCount; ++row) {
+      const int index = firstOption + row;
+      const fui::Paint ink = fui::Paint::solid(index == selected ? fui::Color::White : fui::Color::Black);
+      fui::Rect content = fui::makeRect(rect.x + props.padding.left + SHEET_ROW_PADDING, firstY + row * stride,
+                                        rect.width - props.padding.left - props.padding.right - SHEET_ROW_PADDING * 2,
+                                        props.buttonHeight);
+      if (index == currentOption) {
+        target.bitmap(
+            fui::makeRect(content.right() - check.w, content.y + (content.height - check.h) / 2, check.w, check.h),
+            fui::bitmapFromIcon(check), fui::BitmapMode::Center, ink);
+        content.width = fui::clampI16(content.width - check.w - 8);
+      }
+      fui::TextStyle style = fui::textStyleWithForeground(props.buttonText, ink);
+      style.align = fui::TextAlign::Left;
+      target.text(content, ownedStrings[index].c_str(), style);
+    }
+  }
+
   void confirmSelection() {
     active = false;
     // A selection can open another popup, for example to display an error.
@@ -333,7 +415,8 @@ class OptionPopup {
 
   void activate(int currentIndex, std::function<void(int)> onSelect) {
     const int count = static_cast<int>(ownedStrings.size());
-    selectedIndex = currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+    currentOption = currentIndex >= 0 && currentIndex < count ? currentIndex : NO_CURRENT_OPTION;
+    selectedIndex = std::max(currentOption, 0);
     firstOption = 0;
     visibleOptions = 1;
     pendingScroll = 0;
@@ -350,6 +433,7 @@ class OptionPopup {
   std::string message;
   std::vector<std::string> ownedStrings;
   std::atomic<int> selectedIndex{0};
+  int currentOption = NO_CURRENT_OPTION;
   // Only rendering moves the viewport; input queues scroll/follow requests.
   mutable int firstOption = 0;
   mutable std::atomic<int> visibleOptions{1};
