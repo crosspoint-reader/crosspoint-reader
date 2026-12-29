@@ -36,6 +36,8 @@ void setScratch(FontScratch* scratch);
 // Free memory the cache must leave over. A menu may be drawn while a TLS connection starts.
 inline constexpr size_t READER_RESERVE = 24 * 1024;
 inline constexpr size_t MENU_RESERVE = 40 * 1024;
+// Optional page caches can overlap with layout, grayscale buffers and input.
+inline constexpr size_t PAGE_CACHE_RESERVE = 52 * 1024;
 
 // The cache is allocated by the first glyph that needs it after beginPage() and freed by endPage().
 // Without room for it, glyphs are drawn again each time.
@@ -64,9 +66,10 @@ void leavePage();
 void reservePage(const EpdFontData* data, const char* text);
 
 // Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
-// stand at the middle of the line in both.
+// stand at the middle of the line in both. Chinese also uses full-width double quotes.
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
+bool usesChinesePunctuation();
 // Use the SD font's default form when a book has no language.
 unsigned hanForm(unsigned defaultForm);
 

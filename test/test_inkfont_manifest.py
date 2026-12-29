@@ -59,12 +59,12 @@ class InkManifestTest(unittest.TestCase):
         payload, size = struct.unpack_from("<2I", good, 128)
         directory = (payload + size + 7) & ~7
         path = self.out / "bad-collection.inkfont"
-        self.assertEqual(good[directory:directory + 4], b"IKX1")
+        self.assertEqual(good[directory:directory + 4], b"IKX2")
         for n in (0, 8, 16, 40, len(good) - directory - 1):
             path.write_bytes(good[:directory + n])
             with self.assertRaises(ValueError):
                 catalog.read_inkfont_styles(path)
-        for offset in (0, 4, 8, 12, 16):
+        for offset in (0, 4, 8, 12, 16, 56):
             damaged = bytearray(good)
             damaged[directory + offset] ^= 1
             path.write_bytes(damaged)

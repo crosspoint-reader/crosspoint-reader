@@ -91,6 +91,13 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 88
+
+Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
+numbers and additional Cantonese characters also have drawings. The reader rebuilds complete
+and partial sections to account for changed widths. Sync and link lookups ignore indexes
+from older versions while a section awaits rebuilding. The binary layout is unchanged.
+
 ### Version 87
 
 The binary layout is unchanged. The reader now measures capital letters from outlines at every
@@ -875,8 +882,15 @@ Version 4 uses a 144-byte header. A standalone bank (`0x04`) has no ordinary
 faces. A combined file (`0x84`) also holds ordinary faces, which may share
 outline data through one backward `REF1` record. An offset, length and
 checksum at bytes 116 and 128 locate the regional index and its payload.
-The last word stores the default form and flags an optional `IKX1` directory
-for extra script faces. See the [SDK format notes](../freeink-sdk/libs/font/FreeInkNoto/CARD-FONTS.md).
+The last word stores the default form and flags an optional `IKX2` directory
+for extra script faces. The directory groups ordinary indexes into one
+aligned span. Compact regional banks (`HNC1`) store contours in their index.
+Larger banks (`HNS2`) keep frequent contours in that index and let the
+reader fetch the rest from the card, at most 512 bytes per contour.
+Groups of eight contours share a start offset. Their lengths and that
+offset take 12 bytes per group. These locations sit in the regional index
+or in a separate checksummed table.
+See the [SDK format notes](../freeink-sdk/libs/font/FreeInkNoto/CARD-FONTS.md).
 
 ## Legacy `.cpfont` shaping section
 

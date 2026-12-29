@@ -241,7 +241,9 @@ class GfxRenderer {
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
     fontMap.erase(fontId);
+#if CROSSPOINT_CPFONT
     sdCardFonts_.erase(fontId);
+#endif
     glyphFallbackIds_.erase(fontId);
     relinkGlyphFallbacks();
   }
@@ -268,11 +270,13 @@ class GfxRenderer {
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
+  const SdCardFontMap& getSdCardFonts() const { return sdCardFonts_; }
 #if CROSSPOINT_CPFONT
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-#endif
-  const SdCardFontMap& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
+#else
+  static constexpr bool isSdCardFont(int) { return false; }
+#endif
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
   // ordinary EpdFontFamily (insertFont), plus tracked here so ensureSdCardFontReady()
   // rebuilds their per-page glyph set on demand — the eager analogue of the SD

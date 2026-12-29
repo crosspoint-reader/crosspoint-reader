@@ -150,27 +150,46 @@ def parse_filename(filename: str) -> tuple[str, str] | None:
     return family, size_str
 
 
+INDEX_LIMIT = 128 * 1024
+
+
+def ink_checksum(data: bytes) -> int:
+    checksum = 2166136261
+    for b in data:
+        checksum = (checksum ^ b) * 16777619 & 0xFFFFFFFF
+    return checksum | 1
+
+
 def check_companions(filepath: Path, offset: int, end: int) -> None:
-    """Check IKX1 and all spans before listing a collection in the release."""
+    """Check IKX2, the contiguous index group and all spans before publishing."""
     offset = (offset + 7) & ~7
+    error = ValueError(f"{filepath.name}: invalid companion directory")
     with filepath.open("rb") as f:
         f.seek(offset)
-        directory = f.read(16 + 40 * 32)
-    error = ValueError(f"{filepath.name}: invalid companion directory")
-    if len(directory) < 16 or directory[:4] != b"IKX1":
-        raise error
-    size, count, stored = struct.unpack_from("<3I", directory, 4)
-    if not 1 <= count <= 32 or size != 40 * count or 16 + size > len(directory):
-        raise error
-    checksum = 2166136261
-    for b in directory[16:16 + size]:
-        checksum = (checksum ^ b) * 16777619 & 0xFFFFFFFF
-    if (checksum | 1) != stored:
-        raise error
-    cursor = offset + 16 + size
+        header = f.read(16)
+        if len(header) != 16 or header[:4] != b"IKX2":
+            raise error
+        digest, count, shared_hash = struct.unpack_from("<3I", header, 4)
+        if not 1 <= count <= 32:
+            raise error
+        directory = f.read(40 * count)
+        if len(directory) != 40 * count or ink_checksum(header[8:] + directory) != digest:
+            raise error
+        rows = list(struct.iter_unpack("<10I", directory))
+        first = cursor = f.tell()
+        for row in rows:
+            start, length, checksum = row[:3]
+            if not checksum or not 0 < length <= INDEX_LIMIT:
+                raise error
+            if row[9] != 1:
+                if start != cursor:
+                    raise error
+                cursor += (length + 7) & ~7
+        if cursor > end or cursor - first > INDEX_LIMIT or ink_checksum(f.read(cursor - first)) != shared_hash:
+            raise error
     next_region = 0
     seen = set()
-    for row in struct.iter_unpack("<10I", directory[16:16 + size]):
+    for row in rows:
         kind = row[9]
         if kind > 4 or ((kind >= 3 or next_region) and kind != next_region):
             raise error
@@ -178,11 +197,9 @@ def check_companions(filepath: Path, offset: int, end: int) -> None:
             raise error
         seen.add(kind)
         next_region = kind + 1 if kind in (2, 3) else 0
-        if not row[1] or row[1] > (8 * 1024 * 1024 if kind == 1 else 128 * 1024):
-            raise error
         if kind == 1 and (not row[4] or row[7]):
             raise error
-        for i in (0, 3, 6):
+        for i in range(0 if kind == 1 else 3, 9, 3):
             start, length, digest = row[i:i + 3]
             if not length:
                 if start or digest:
@@ -207,11 +224,13 @@ def read_inkfont_styles(filepath: Path) -> list[str]:
             raise ValueError(f"{filepath.name}: short regional header")
         start, length, index_hash, payload, size, data_hash, flags = struct.unpack_from("<7I", header, 116)
         end = filepath.stat().st_size
-        if (start < 144 or start % 4 or not 0 < length <= 8 * 1024 * 1024 or not index_hash
+        if (start < 144 or start % 4 or not 0 < length <= INDEX_LIMIT or not index_hash
                 or payload < start + length or payload % 4 or not 0 < size <= 1 << 24 or not data_hash
                 or payload + size > end or flags & 0xFF > 2 or flags >= 512
                 or (not flags & 256 and payload + size != end)):
             raise ValueError(f"{filepath.name}: invalid regional directory")
+        if version == 0x84 and struct.unpack_from("<I", header, 12)[0] > INDEX_LIMIT:
+            raise ValueError(f"{filepath.name}: ordinary index exceeds one flash slot")
         if flags & 256:
             check_companions(filepath, payload + size, end)
         if version == 4:

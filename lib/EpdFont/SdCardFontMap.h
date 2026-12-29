@@ -20,9 +20,6 @@ class SdCardFont;
 #include <map>
 using SdCardFontMap = std::map<int, SdCardFont*>;
 #else
-// Keep the renderer's lookup and removal interface without allocating a map.
-struct SdCardFontMap {
-  size_t count(int) const { return 0; }
-  void erase(int) {}
-};
+// FontCacheManager takes the same constructor arguments in both builds.
+struct SdCardFontMap {};
 #endif

@@ -24,6 +24,14 @@ struct.pack_into("<I", family, 16, han_file.fnv(family[pos : pos + index_size]))
 (output / "han.inkfont").write_bytes(han_file.assemble(bank))
 (output / "shared.inkfont").write_bytes(han_file.assemble(bank, family))
 
+# Shift the ASCII range so the first style contains both curly double quotes.
+quotes = bytearray(family)
+first_range = pos + offset + struct.unpack_from("<I", quotes, pos + offset + 8)[0]
+struct.pack_into("<H", quotes, pos + offset + 60, 1)
+struct.pack_into("<III", quotes, first_range, 0x201A, 0x2078, 0)
+struct.pack_into("<I", quotes, 16, han_file.fnv(quotes[pos : pos + index_size]))
+(output / "quotes.inkfont").write_bytes(han_file.assemble(bank, quotes))
+
 # Give the same letters private codepoints so the companion lookup reaches them.
 index = bytearray(family[pos + offset : pos + offset + length])
 ranges = struct.unpack_from("<I", index, 8)[0]
@@ -32,3 +40,25 @@ struct.pack_into("<III", index, ranges, 0xE020, 0xE07E, 0)
 faces = [(0, (bytes(index), records, b""))]
 collection = han_file.assemble(bank, family, companions=faces)
 (output / "collection.inkfont").write_bytes(collection)
+
+
+def paged_bank(tables):
+    """Move every contour off the index so even a common character exercises card reads."""
+    source, payload = tables
+    _, _, symbols, _, count, _, parts, size, _ = struct.unpack_from("<9I", source, 4)
+    pages = len(source) - 7 * han_file.BLOCKS - 3
+    start = pages - size
+    offsets = start - parts - symbols - 2 * count
+    locations = struct.unpack_from(f"<{count}H", source, offsets)
+    # Compact contours can overlap. Give each one its own complete read window.
+    curves = b"".join(source[start + at : min(start + at + 512, pages)].ljust(512, b"\0") for at in locations)
+    table = han_file.curve_locations([i * 512 for i in range(count + 1)])
+    data = payload + bytes(-len(payload) % 8) + table + curves
+    root = bytearray(source[:40] + struct.pack("<I", han_file.fnv(table)) + source[40:offsets])
+    root += source[offsets + 2 * count : start] + source[pages:]
+    struct.pack_into("<4sI", root, 0, b"HNS2", len(root))
+    struct.pack_into("<II", root, 32, len(curves), len(data))
+    return bytes(root), data
+
+
+(output / "paged.inkfont").write_bytes(han_file.assemble(paged_bank(bank), family, companions=faces))

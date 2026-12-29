@@ -3,21 +3,15 @@
 #include <FlashBlobCache.h>
 #include <Fnv1a.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <ShapingTokens.h>
+#include <noto/InkCompanions.h>
 
 #include <algorithm>
 #include <cstring>
 #include <new>
 
 #include "BuiltinFonts.h"
-
-// Wide Han and the companion faces need several megabytes of addressable indexes.
-#ifdef BOARD_HAS_PSRAM
-#include <noto/InkCompanions.h>
-#define INK_COLLECTIONS 1
-#else
-#define INK_COLLECTIONS 0
-#endif
 
 namespace card = freeink::noto::card;
 namespace inktype = freeink::inktype;
@@ -134,7 +128,7 @@ Mapping::~Mapping() {
 
 bool Mapping::open(HalFile& file, const card::Entry& entry) {
   Source source{&file, entry.offset};
-  data = FlashBlobCache::acquire(entry.hash, entry.size, read, &source);
+  data = FlashBlobCache::acquire(entry.hash, entry.size, read, &source, FlashBlobCache::Kind::FontIndex);
   if (data) return true;
   memory = HalMemory::allocatePsram(entry.size);
   if (!memory || !read(&source, 0, memory.get(), entry.size)) return false;
@@ -142,45 +136,49 @@ bool Mapping::open(HalFile& file, const card::Entry& entry) {
   return true;
 }
 
-#if INK_COLLECTIONS
 using Bank = card::DisplayIndex;
 using Drawing = card::DisplayOutline;
 
-static HalMemory::PsramBuffer readDirectory(HalFile& file, const card::Header& h, unsigned bytes, unsigned& n) {
+static std::unique_ptr<uint8_t[]> readDirectory(HalFile& file, const card::Header& h, unsigned bytes, unsigned& n) {
   unsigned at;
   if (!card::Companions::locate(h, bytes, at)) return {};
   n = std::min(card::Companions::maxDirectory, bytes - at);
-  auto directory = HalMemory::allocatePsram(n);
-  if (!directory || !file.seek(at) || file.read(directory.get(), n) != int(n)) return {};
+  auto directory = makeUniqueNoThrow<uint8_t[]>(n);
+  if (!directory) {
+    LOG_ERR("INK", "OOM: %u-byte companion directory", n);
+    return {};
+  }
+  if (!file.seek(at) || file.read(directory.get(), n) != int(n)) return {};
   return directory;
 }
 
+// One or two mappings for each regional bank, plus the ordinary companion indexes.
+struct IndexLoader {
+  HalFile& file;
+  Mapping* next;
+  size_t left;
+  static const uint8_t* load(void* context, const card::Entry& entry) {
+    auto& loader = *static_cast<IndexLoader*>(context);
+    if (!loader.left) return nullptr;
+    --loader.left;
+    auto& mapping = *loader.next++;
+    return mapping.open(loader.file, entry) ? mapping.data : nullptr;
+  }
+};
+
 struct Extras {
   card::Companions parts;
-  HalMemory::PsramBuffer indexes[card::Companions::limit];
   uint16_t base[card::Companions::limit];
   Layout layouts[indic::SCRIPT_COUNT];
   ComplexShaper shapers[indic::SCRIPT_COUNT];
   ComplexShaper::ScriptFace scripts[indic::SCRIPT_COUNT];
   bool hasScripts = false;
 
-  bool open(HalFile& file, const char* path, unsigned bytes, const card::Header& h, unsigned first) {
+  bool open(IndexLoader& loader, const char* path, unsigned bytes, const card::Header& h, unsigned first) {
     unsigned n;
-    auto directory = readDirectory(file, h, bytes, n);
+    auto directory = readDirectory(loader.file, h, bytes, n);
     if (!directory) return false;
-    struct Loader {
-      HalFile& file;
-      HalMemory::PsramBuffer* next;
-    } loader{file, indexes};
-    const auto load = [](void* ctx, const card::Entry& entry) -> const uint8_t* {
-      auto& source = *static_cast<Loader*>(ctx);
-      auto& memory = *source.next++;
-      memory = HalMemory::allocatePsram(entry.size);
-      if (!memory || !source.file.seek(entry.offset) || source.file.read(memory.get(), entry.size) != int(entry.size))
-        return nullptr;
-      return memory.get();
-    };
-    if (!parts.open(h, bytes, directory.get(), n, nullptr, load, &loader)) return false;
+    if (!parts.open(h, bytes, directory.get(), n, nullptr, IndexLoader::load, &loader)) return false;
     for (unsigned i = 0; i < parts.count; ++i) {
       const auto& f = parts.faces[i];
       if (f.card.glyphs > InkFont::File::REGIONAL - first) return false;
@@ -218,52 +216,57 @@ struct Extras {
     return -1;
   }
 };
-#else
-using Bank = card::Index;
-using Drawing = card::Outline;
-#endif
 
 struct Collection {
-  Mapping mapping;
+  Mapping mappings[5];
   Bank han;
   uint32_t payload = 0;
   unsigned defaultForm = 0;
   Drawing drawing;
-#if INK_COLLECTIONS
+#ifdef BOARD_HAS_PSRAM
   HalMemory::PsramBuffer storage;
+#else
+  std::unique_ptr<uint8_t[]> storage;
+#endif
   Extras* extras = nullptr;
   ~Collection() {
     if (extras) extras->~Extras();
   }
-#endif
 
   bool open(HalFile& file, const char* path, unsigned bytes, const card::Header& h, unsigned first) {
     if (first > InkFont::File::REGIONAL) return false;
-    if (!mapping.open(file, h.index) || !han.open(mapping.data, h.index.size, h)) return false;
+    IndexLoader loader{file, mappings, std::size(mappings)};
+    const uint8_t* root = IndexLoader::load(&loader, h.index);
+    if (!han.open(root, h.index.size, h, nullptr, IndexLoader::load, &loader)) return false;
     payload = h.payload.offset;
     defaultForm = h.region;
     if (!h.companions) return true;
-#if INK_COLLECTIONS
+#ifdef BOARD_HAS_PSRAM
     storage = HalMemory::allocatePsram(sizeof(Extras));
-    if (!storage) return false;
-    extras = new (storage.get()) Extras;
-    return extras->open(file, path, bytes, h, first);
 #else
-    (void)path;
-    (void)bytes;
-    return false;
+    constexpr size_t peak = sizeof(Extras) + card::Companions::maxDirectory + FlashBlobCache::COPY_BYTES;
+    const auto heap = HalMemory::getInternalHeap();
+    if (heap.freeBytes < peak + builtinFonts::READER_RESERVE || heap.largestBlockBytes < peak + 16 * 1024) {
+      LOG_ERR("INK", "Not enough internal memory for %zu bytes of companion data and scratch", peak);
+      return false;
+    }
+    storage = makeUniqueNoThrow<uint8_t[]>(sizeof(Extras));
 #endif
+    if (!storage) {
+      LOG_ERR("INK", "OOM: %zu-byte companion data", sizeof(Extras));
+      return false;
+    }
+    extras = new (storage.get()) Extras;
+    return extras->open(loader, path, bytes, h, first);
   }
 
   const Bank& bank(unsigned& key, uint32_t& start) const {
     key -= InkFont::File::REGIONAL;
-#if INK_COLLECTIONS
     if (key >= card::keyCount && extras && extras->parts.syllables) {
       key -= card::keyCount;
       start = extras->parts.syllables;
       return extras->parts.korean;
     }
-#endif
     start = payload;
     return han;
   }
@@ -279,8 +282,7 @@ static bool readHeader(HalFile& file, Header& header, card::Header& bank) {
     return false;
   if (header.magic[7] == INKFONT_VERSION) return header.valid(120, size);
   const auto* bytes = reinterpret_cast<const uint8_t*>(&header);
-  return bank.open(bytes, sizeof(header), size, INK_COLLECTIONS ? card::mappedLimit : card::maxIndex) &&
-         (INK_COLLECTIONS || !bank.companions) &&
+  return bank.open(bytes, sizeof(header), size) &&
          (bytes[7] == card::standalone || header.valid(card::headerBytes, bank.index.offset));
 }
 
@@ -299,13 +301,11 @@ bool InkFont::supports(HalFile& file) {
     if (!inktype::CardFace::lastBlockFits(face.length, end - header.glyphs[i], readAt)) return false;
     end = header.glyphs[i];
   }
-#if INK_COLLECTIONS
   if (bank.companions) {
     unsigned n;
     auto directory = inkFile::readDirectory(file, bank, bytes, n);
     if (!directory || !card::Companions::validDirectory(bank, bytes, directory.get(), n)) return false;
   }
-#endif
   return true;
 }
 
@@ -322,7 +322,6 @@ std::shared_ptr<InkFont::File> InkFont::File::open(const char* path) {
   auto hash = fnv1a::hash(bytes, extended ? sizeof(header) : offsetof(Header, extension));
   if (extended) {
     end = bank.index.offset;
-#if INK_COLLECTIONS
     if (bank.companions) {
       unsigned at;
       uint8_t directory[16];
@@ -331,7 +330,6 @@ std::shared_ptr<InkFont::File> InkFont::File::open(const char* path) {
         return nullptr;
       hash = fnv1a::hash(directory, sizeof(directory), hash);
     }
-#endif
     hash = fnv1a::hash(&fileSize, sizeof(fileSize), hash);
   }
   // Multiple point sizes share the mapping. The directory hash covers companion widths and layouts.
@@ -363,8 +361,12 @@ std::shared_ptr<InkFont::File> InkFont::File::open(const char* path) {
     end = start;
   }
   if (extended) {
-    f->collection.reset(new (std::nothrow) inkFile::Collection);
-    if (!f->collection || !f->collection->open(file, f->path.c_str(), fileSize, bank, count)) return nullptr;
+    f->collection = makeUniqueNoThrow<inkFile::Collection>();
+    if (!f->collection) {
+      LOG_ERR("INK", "OOM: %zu-byte collection", sizeof(inkFile::Collection));
+      return nullptr;
+    }
+    if (!f->collection->open(file, f->path.c_str(), fileSize, bank, count)) return nullptr;
     if (f->hasScripts()) {
       for (const auto& layout : f->layouts)
         if (layout.tables.size) return nullptr;
@@ -387,11 +389,7 @@ std::shared_ptr<InkFont::File> InkFont::File::open(const char* path) {
 unsigned InkFont::File::region() const { return collection ? builtinFonts::hanForm(collection->defaultForm) : 0; }
 
 inktype::Metrics InkFont::File::regionMetrics(const unsigned index, const int pixels) {
-#if INK_COLLECTIONS
   return card::collectionMetrics(index - REGIONAL, pixels);
-#else
-  return card::metrics(index - REGIONAL, pixels);
-#endif
 }
 
 int InkFont::File::lookup(const unsigned style, const uint32_t cp) const {
@@ -399,22 +397,17 @@ int InkFont::File::lookup(const unsigned style, const uint32_t cp) const {
     const unsigned key = card::keyFor(cp);
     static_assert(REGIONAL + card::hangulFiller <= UINT16_MAX);
     if (card::blank(key) || collection->han.has(key)) return int(REGIONAL + key);
-#if INK_COLLECTIONS
     const auto* extra = collection->extras;
     if (extra && extra->parts.syllables && cp - 0xAC00 < 11172 && extra->parts.korean.has(cp - 0xAC00))
       return int(REGIONAL + card::keyCount + cp - 0xAC00);
-#endif
   }
   const auto& primary = faces[style];
   const int glyph = primary.glyphs ? inktype::lookup(primary.face, cp) : -1;
-#if INK_COLLECTIONS
   if (glyph < 0 && collection && collection->extras) return collection->extras->lookup(cp);
-#endif
   return glyph;
 }
 
 const inktype::CardFace& InkFont::File::face(const unsigned style, unsigned& local, uint32_t& start) const {
-#if INK_COLLECTIONS
   if (local >= faces[style].glyphs && collection && collection->extras) {
     const auto& extra = *collection->extras;
     for (unsigned i = 0; i < extra.parts.count; ++i) {
@@ -425,7 +418,6 @@ const inktype::CardFace& InkFont::File::face(const unsigned style, unsigned& loc
       return f.card;
     }
   }
-#endif
   start = glyphs[style];
   return faces[style];
 }
@@ -444,8 +436,8 @@ bool InkFont::File::place(const unsigned style, unsigned index, uint32_t& at, un
   return true;
 }
 
-int InkFont::File::drawRegion(unsigned index, const uint8_t* bytes, const unsigned length, const int pixels,
-                              inktype::Metrics& box, inktype::Workspace* bands, uint8_t* dest,
+int InkFont::File::drawRegion(HalFile& input, unsigned index, const uint8_t* bytes, const unsigned length,
+                              const int pixels, inktype::Metrics& box, inktype::Workspace* bands, uint8_t* dest,
                               const size_t capacity) const {
   box = regionMetrics(index, pixels);
   uint32_t start;
@@ -454,26 +446,29 @@ int InkFont::File::drawRegion(unsigned index, const uint8_t* bytes, const unsign
   if (!bands || size > capacity) return 0;
   auto& drawing = collection->drawing;
   unsigned hint;
-  if (!bank.decode(index, region(), bytes, length, drawing, hint)) return -1;
+  // A contour is consumed before rasterization clears the canvas. Use the current read batch.
+  static_assert(card::maxCurve <= builtinFonts::CANVAS_BYTES / 2);
+  struct Reader {
+    HalFile& file;
+    const char* path;
+  } source{input, path.c_str()};
+  const card::CurveReader curves{&source, [](void* context, unsigned offset, unsigned n) -> const uint8_t* {
+                                   auto& source = *static_cast<Reader*>(context);
+                                   auto& file = source.file;
+                                   if (!file.isOpen() && !Storage.openFileForRead("INK", source.path, file))
+                                     return nullptr;
+                                   auto* buffer = builtinFonts::canvas();
+                                   if (n > card::maxCurve || !file.seek(offset) || file.read(buffer, n) != int(n))
+                                     return nullptr;
+                                   return buffer;
+                                 }};
+  if (!bank.decode(index, region(), bytes, length, drawing, hint, &curves)) return -1;
   return freeink::noto::han::raster(drawing, pixels, box.top, box.width, box.height, *bands, dest, hint) ? int(size)
                                                                                                          : -1;
 }
 
-bool InkFont::File::hasScripts() const {
-#if INK_COLLECTIONS
-  return collection && collection->extras && collection->extras->hasScripts;
-#else
-  return false;
-#endif
-}
+bool InkFont::File::hasScripts() const { return collection && collection->extras && collection->extras->hasScripts; }
 
 bool InkFont::File::shape(const unsigned pixels, const char* text, std::string& out) const {
-#if INK_COLLECTIONS
   return hasScripts() && ComplexShaper::shapeGroup(pixels * 64, text, out, nullptr, collection->extras->scripts);
-#else
-  (void)pixels;
-  (void)text;
-  (void)out;
-  return false;
-#endif
 }

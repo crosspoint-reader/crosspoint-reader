@@ -2,6 +2,7 @@
 
 #include <BlePageTurner.h>
 #include <BuiltinFonts.h>
+#include <ComplexShaper.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
@@ -557,7 +558,7 @@ void EpubReaderActivity::idlePrewarmTick() {
   }
 
   HalPowerManager::Lock powerLock;
-  if (!PRERENDER_BUILT && packPage(targetPage, RENDER_MIN_FREE_HEAP + 12 * 1024, 5000)) {
+  if (!PRERENDER_BUILT && packPage(targetPage, 5000) != PackResult::Skipped) {
     ++idlePrewarmOffset;
     return;
   }
@@ -2412,6 +2413,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
   renderStatusBar();
+  // The scan is done. Release the packed page before warming the status bar glyphs.
+  if (packedHit) {
+    fcm->nextPage().unpack(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes());
+    fcm->nextPage().clear();
+  } else if (!prerenderHit && !HalMemory::getPsramHeap().totalBytes &&
+             HalMemory::getInternalHeap().freeBytes < builtinFonts::PAGE_CACHE_RESERVE + 32 * 1024) {
+    // The page is shaped. Reclaim runs first if a 28 KiB glyph cache and its next 4 KiB chunk may not fit.
+    ComplexShaper::releaseCache();
+  }
   scope.endScanAndPrewarm();
   const auto tPrewarm = millis();
 
@@ -2479,12 +2489,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // On a prerender hit the highlights are already in the cached buffers. Should the
   // gray pass below still have to redraw the page, it takes the separate plane passes.
   [[maybe_unused]] bool drewClippingHighlights = prerenderHit || packedHit;
-  if (packedHit) {
-    fcm->nextPage().unpack(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes());
-    fcm->nextPage().clear();
-  } else if (prerenderHit) {
+  if (prerenderHit) {
     memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
-  } else {
+  } else if (!packedHit) {
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
   }
@@ -2567,8 +2574,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    // Packed grays of a text page take little, and all of its letters are drawn already.
-    constexpr size_t PACKED_PLANE_HEADROOM = 30000;
     const auto planeBufFits = [](const size_t bytes, const size_t headroom) {
       return ESP.getFreeHeap() >= bytes + headroom && ESP.getMaxAllocHeap() >= bytes + PLANE_BUF_MAX_ALLOC_RESERVE;
     };
@@ -2588,10 +2593,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     const size_t inkBytes = inkplane::packedBytes(inkCount);
     bool compact = inkBytes > 0 && inkBytes + bandBytes < planeBytes;
     const size_t internalBytes = compact ? inkBytes + bandBytes : planeBytes;
-    auto internalLsb = !lsbPlaneBuf && (compact || overlapRefresh) &&
-                               planeBufFits(internalBytes, compact ? PACKED_PLANE_HEADROOM : PLANE_BUF_HEADROOM)
-                           ? makeUniqueNoThrow<uint8_t[]>(internalBytes)
-                           : nullptr;
+    auto internalLsb =
+        !lsbPlaneBuf && (compact || overlapRefresh) &&
+                planeBufFits(internalBytes, compact ? builtinFonts::PAGE_CACHE_RESERVE : PLANE_BUF_HEADROOM)
+            ? makeUniqueNoThrow<uint8_t[]>(internalBytes)
+            : nullptr;
     auto internalMsb = !compact && internalLsb && planeBufFits(planeBytes, PLANE_BUF_HEADROOM)
                            ? makeUniqueNoThrow<uint8_t[]>(planeBytes)
                            : nullptr;
@@ -2656,13 +2662,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
       // The panel is busy for a while yet. Use the time to draw the page that comes next.
       if (!PRERENDER_BUILT && overlapRefresh && (compact || msbPlaneBuf) && section && !section->isBuilding()) {
+        // Both gray planes are ready. Release this page's text before loading the next.
+        page.reset();
         const int step = turnDirection < 0 ? -1 : 1;
         const int target = section->currentPage + step;
         constexpr unsigned long REFRESH_MS = 500, BAND_MS = 60;
         const unsigned long spent = tGrayRender - tDisplay;
         if (target >= 0 && target < static_cast<int>(section->pageCount) && spent + BAND_MS < REFRESH_MS &&
             // Otherwise try again when the gray planes are freed
-            packPage(target, RENDER_MIN_FREE_HEAP + 4 * 1024, REFRESH_MS - BAND_MS - spent)) {
+            packPage(target, REFRESH_MS - BAND_MS - spent) == PackResult::Packed) {
           idlePrewarmSpine = currentSpineIndex;
           idlePrewarmPage = section->currentPage;
           idlePrewarmBackward = step < 0;
@@ -2840,23 +2848,25 @@ bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
   return static_cast<bool>(pre.bw);
 }
 
-bool EpubReaderActivity::packPage(const int target, const size_t reserve, const unsigned long limitMs) {
+EpubReaderActivity::PackResult EpubReaderActivity::packPage(const int target, const unsigned long limitMs) {
   constexpr int ROWS = 48;
   // 48 rows are a whole number of groups if a row has a multiple of 4 bytes.
   auto* fcm = renderer.getFontCacheManager();
   auto& plane = fcm->nextPage();
   plane.clear();
   pagePrerender.valid = false;
-  if (!section || pageFontId != SETTINGS.getReaderFontId()) return false;
+  if (!section || pageFontId != SETTINGS.getReaderFontId()) return PackResult::Skipped;
   const int height = renderer.getDisplayHeight();
   const size_t rowBytes = renderer.getDisplayWidthBytes();
-  if (rowBytes % 4 || rowBytes * height % PackedPlane::GROUP) return false;
+  if (rowBytes % 4 || rowBytes * height % PackedPlane::GROUP) return PackResult::Skipped;
   const auto t0 = millis();
   const auto p = section->loadPage(target);
-  if (!p || p->hasImages()) return false;
+  if (!p || p->hasImages()) return PackResult::Skipped;
   // Leaves room for what a button press may start.
-  const auto mayGrow = [reserve](const size_t bytes) {
-    return ESP.getFreeHeap() >= bytes + reserve && ESP.getMaxAllocHeap() >= bytes + BACKGROUND_BUILD_MIN_MAX_ALLOC;
+  const auto mayGrow = [](const size_t bytes) {
+    const auto heap = HalMemory::getInternalHeap();
+    return heap.freeBytes >= bytes + builtinFonts::PAGE_CACHE_RESERVE &&
+           heap.largestBlockBytes >= bytes + BACKGROUND_BUILD_MIN_MAX_ALLOC;
   };
   auto stop = [&] {
     return buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || millis() - t0 > limitMs;
@@ -2866,16 +2876,16 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
   p->render(renderer, pageFontId, pageMarginLeft, pageMarginTop);
   {
     const InkFont::Stop stopLetters([](void* ask) { return (*static_cast<decltype(stop)*>(ask))(); }, &stop);
-    if (!scope.endScanAndPrewarm()) return false;
+    if (!scope.endScanAndPrewarm()) return PackResult::Skipped;
   }
-  if (stop()) return false;
+  if (stop()) return PackResult::Skipped;
   const auto band = mayGrow(rowBytes * ROWS) ? makeUniqueNoThrow<uint8_t[]>(rowBytes * ROWS) : nullptr;
-  if (!band) return false;
+  if (!band) return PackResult::Warmed;
   renderer.setRenderMode(GfxRenderer::BW);
   for (int y = 0; y < height; y += ROWS) {
     if (stop()) {
       plane.clear();
-      return false;
+      return PackResult::Skipped;
     }
     const int rows = std::min(ROWS, height - y);
     renderer.beginStripTarget(band.get(), y, rows);
@@ -2883,14 +2893,14 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
     drawClippingHighlights(*p, pageFontId, pageMarginTop, pageMarginLeft, target);
     EpubReaderUtils::renderPage(renderer, *p, pageFontId, pageMarginLeft, pageMarginTop);
     renderer.endStripTarget();
-    if (!plane.add(band.get(), rowBytes * rows, rowBytes, mayGrow)) return false;
+    if (!plane.add(band.get(), rowBytes * rows, rowBytes, mayGrow)) return PackResult::Warmed;
   }
   pagePrerender.page = target;
   pagePrerender.pageCount = section->pageCount;
   pagePrerender.packed = true;
   pagePrerender.valid = true;
   LOG_DBG("ERS", "Packed page %d into %u bytes in %lums", target, static_cast<unsigned>(plane.memory()), millis() - t0);
-  return true;
+  return PackResult::Packed;
 }
 
 // Runs while the page-turn waveform drives the panel (see HalDisplay::displayGrayBuffer()),

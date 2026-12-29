@@ -7,6 +7,10 @@
 #include <gtest/gtest.h>
 #include <noto/InkFamily.h>
 
+#ifdef FLASH_BLOB_CACHE_EXTERNAL_BACKEND
+#include <FakeFlash.h>
+#endif
+
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -19,6 +23,10 @@ class InkFontTest : public ::testing::Test {
  protected:
   FontScratch scratch;
   void SetUp() override {
+#ifdef FLASH_BLOB_CACHE_EXTERNAL_BACKEND
+    fake::reset();
+    HalMemory::psramHeap = {0, 0, 0};
+#endif
     std::ifstream in(INK_FONT_FIXTURE, std::ios::binary);
     testCard::files = {{PATH, {std::istreambuf_iterator<char>(in), {}}}};
     testCard::readsLeft = -1;
@@ -26,6 +34,9 @@ class InkFontTest : public ::testing::Test {
     builtinFonts::setScratch(&scratch);
   }
   void TearDown() override {
+#ifdef FLASH_BLOB_CACHE_EXTERNAL_BACKEND
+    EXPECT_TRUE(fake::maps.empty());
+#endif
     builtinFonts::setLanguage({});
     InkFont::releaseCaches();
     builtinFonts::endPage();
@@ -329,6 +340,97 @@ TEST_F(InkFontTest, StandaloneHanMeasuresFromIndexAndSelectsRegionalForms) {
   }
 }
 
+TEST_F(InkFontTest, ChineseQuotesUseFullCellsWithoutChangingCachedOutlines) {
+  select("quotes");
+  InkFont book;
+  ASSERT_TRUE(book.load(PATH, 14));
+  const auto& font = *book.font(0);
+  const int cell = font.getAdvance(U'骨');
+  for (const uint32_t cp : {0x201Cu, 0x201Du}) {
+    builtinFonts::setLanguage("en");
+    const int original = font.getAdvance(cp);
+    ASSERT_GT(original, 0);
+    ASSERT_LT(original, cell);
+    const auto pixels = draw(font, cp);
+    ASSERT_FALSE(pixels.empty());
+    EpdGlyph scratch{};
+    const int left = font.getGlyphMetrics(cp, scratch)->left;
+    for (auto tag : {"zh-Hans", "zh-Hant", "cmn", "yue-HK", "ja", "en", ""}) {
+      builtinFonts::setLanguage(tag);
+      const bool chinese = tag[0] == 'z' || tag[0] == 'c' || tag[0] == 'y';
+      const int expected = chinese ? cell : original;
+      EXPECT_EQ(font.getAdvance(cp), expected) << tag;
+      const auto* glyph = font.getGlyphMetrics(cp, scratch);
+      ASSERT_NE(glyph, nullptr);
+      EXPECT_EQ(glyph->advanceX, expected) << tag;
+      EXPECT_EQ(glyph->left, left + (cp == 0x201C ? (expected - original + 8) / 16 : 0)) << tag;
+      EXPECT_EQ(draw(font, cp), pixels) << tag;
+    }
+  }
+}
+
+TEST_F(InkFontTest, StreamsContoursWithoutChangingMetricsOrInk) {
+  select("collection");
+  std::vector<uint8_t> expected;
+  {
+    InkFont compact;
+    ASSERT_TRUE(compact.load(PATH, 14));
+    expected = draw(*compact.font(0), U'骨');
+    ASSERT_FALSE(expected.empty());
+  }
+  select("paged");
+  ASSERT_TRUE(supported());
+  InkFont paged;
+  ASSERT_TRUE(paged.load(PATH, 14));
+  const auto& font = *paged.font(0);
+  testCard::reads = 0;
+  EXPECT_TRUE(font.hasCodepoint(U'骨'));
+  EXPECT_EQ(font.getAdvance(U'骨'), 29 * 16);
+  EXPECT_EQ(testCard::reads, 0);
+  InkFont::releaseCaches();
+  testCard::readsLeft = 1;  // The character block succeeds, the first contour fails.
+  EXPECT_TRUE(draw(font, U'骨').empty());
+  EXPECT_TRUE(InkFont::takeDamageNotice());
+  testCard::readsLeft = -1;
+  EXPECT_EQ(draw(font, U'骨'), expected);
+  EXPECT_FALSE(InkFont::takeDamageNotice());
+  InkFont::releaseCaches();
+  builtinFonts::enterPage();
+  font.data->prewarmHandler(font.data->glyphMissCtx, "骨あ");
+  InkFont::drawPending();
+  const int reads = testCard::reads;
+  EXPECT_EQ(draw(font, U'骨'), expected);
+  EXPECT_EQ(draw(font, U'骨'), expected);
+  EXPECT_FALSE(draw(font, U'あ').empty());
+  EXPECT_EQ(testCard::reads, reads);
+  builtinFonts::leavePage();
+}
+
+#ifdef FLASH_BLOB_CACHE_EXTERNAL_BACKEND
+TEST_F(InkFontTest, ReleasesMappingsAfterFailureAndSharesThemAcrossSizes) {
+  select("paged");
+  HalMemory::internalHeap = {builtinFonts::READER_RESERVE, 16000, 0};
+  InkFont low;
+  EXPECT_FALSE(low.load(PATH, 14));
+  EXPECT_TRUE(fake::maps.empty());
+  HalMemory::internalHeap = {};
+  int writes;
+  {
+    InkFont small, large;
+    ASSERT_TRUE(small.load(PATH, 8));
+    EXPECT_EQ(fake::maps.size(), 4u);
+    writes = fake::writes;
+    ASSERT_TRUE(large.load(PATH, 22));
+    EXPECT_EQ(fake::maps.size(), 4u);
+    EXPECT_EQ(fake::writes, writes);
+  }
+  EXPECT_TRUE(fake::maps.empty());
+  InkFont again;
+  ASSERT_TRUE(again.load(PATH, 14));
+  EXPECT_EQ(fake::writes, writes);
+}
+#endif
+
 TEST_F(InkFontTest, CompanionAndSharedStylesUseCachedGlyphs) {
   select("collection");
   InkFont ink;
@@ -371,6 +473,37 @@ TEST_F(InkFontTest, NewEditionAtSamePathDoesNotReuseStaleIndexes) {
   EXPECT_NE(jp, draw(*second.font(0), U'骨'));
   builtinFonts::setLanguage("ja");
   EXPECT_EQ(jp, draw(*second.font(0), U'骨'));
+}
+
+TEST_F(InkFontTest, ChecksTheSeparateLocationsAndGroupedIndexesBeforeUse) {
+  namespace card = freeink::noto::card;
+  select("paged");
+  auto& file = testCard::files[PATH];
+  card::Header h;
+  ASSERT_TRUE(h.open(file.data(), card::headerBytes, file.size()));
+  const unsigned directory = (h.payload.offset + h.payload.size + 7) & ~7u;
+  const auto good = file;
+  const auto put = [&](unsigned pos, uint32_t value) { std::memcpy(file.data() + pos, &value, 4); };
+  // Keep the outer checks valid. Neither inner checksum may be ignored.
+  for (bool locations : {true, false}) {
+    file = good;
+    if (locations) {
+      const unsigned root = h.index.offset;
+      ASSERT_NE(card::readU32(file.data() + root + 40), 0u);
+      file[root + 41] ^= 1;
+      put(124, card::check(file.data() + root, h.index.size));
+    } else {
+      const unsigned entries = card::readU32(file.data() + directory + 8);
+      file[directory + 13] ^= 1;
+      put(directory + 4, card::check(file.data() + directory + 8, 8 + entries * 40));
+    }
+    ASSERT_TRUE(supported());
+    InkFont bad;
+    EXPECT_FALSE(bad.load(PATH, 14));
+#ifdef FLASH_BLOB_CACHE_EXTERNAL_BACKEND
+    EXPECT_TRUE(fake::maps.empty());
+#endif
+  }
 }
 
 TEST_F(InkFontTest, RejectsMalformedCollectionsAndTruncatedIndexes) {
@@ -436,6 +569,11 @@ TEST_F(InkFontTest, RejectsOtherFilesAndSurvivesDamage) {
   const auto good = file;
   InkFont missing;
   EXPECT_FALSE(missing.load("/none", 14));
+  // A failed first copy would block the same index key for the rest of this boot.
+  {
+    InkFont original;
+    ASSERT_TRUE(original.load(PATH, 14));
+  }
   std::mt19937 random(7);
   int opened = 0;
   for (int i = 0; i < 1500; ++i) {

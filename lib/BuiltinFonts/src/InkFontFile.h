@@ -53,8 +53,9 @@ struct InkFont::File {
   int lookup(unsigned style, uint32_t cp) const;
   const freeink::inktype::CardFace& face(unsigned style, unsigned& local, uint32_t& start) const;
   bool place(unsigned style, unsigned index, uint32_t& at, unsigned& length) const;
-  int drawRegion(unsigned index, const uint8_t* bytes, unsigned length, int pixels, freeink::inktype::Metrics& box,
-                 freeink::inktype::Workspace* bands, uint8_t* dest, size_t capacity) const;
+  int drawRegion(HalFile& input, unsigned index, const uint8_t* bytes, unsigned length, int pixels,
+                 freeink::inktype::Metrics& box, freeink::inktype::Workspace* bands, uint8_t* dest,
+                 size_t capacity) const;
   bool hasScripts() const;
   bool shape(unsigned pixels, const char* text, std::string& out) const;
 };

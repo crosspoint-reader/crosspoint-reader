@@ -2,6 +2,7 @@
 
 #include <BuiltinFonts.h>
 #include <EpdFontFamily.h>
+#include <FlashBlobCache.h>
 #include <Fnv1a.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -254,6 +255,7 @@ void SdCardFontSystem::refreshIfDirty() {
 }
 
 void SdCardFontSystem::refreshRegistry() {
+  FlashBlobCache::retryFailedCopies();
 #if CROSSPOINT_VECTOR_FONTS
   scanSavedFamilies(/*automaticRetry=*/false);
 #else

@@ -8,12 +8,14 @@
 
 #include <array>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "DrawnLetters.h"
 #include "FontScratch.h"
 #include "FreeInkNoto.h"
 #include "ScriptLayout.h"
+#include "noto/Menu.h"
 #include "noto/Sunuwar.h"
 #include "noto/Text.h"
 
@@ -99,8 +101,7 @@ constexpr Face makeFace(const unsigned index) {
     const unsigned i = (index - UI_FIRST) % UI_FACE_COUNT;
     const uint32_t firstKey = 1 + (SIZE_COUNT * STYLE_COUNT + i) * KEYS_PER_FACE;
     const auto& ui = UI_SIZES[i];
-    return {noto::font(serif, ui.style, ui.size.pixels, nullptr, noto::Use::Menu), firstKey,
-            firstKey + serif * SERIF_KEYS};
+    return {noto::menu::font(serif, ui.style, ui.size.pixels), firstKey, firstKey + serif * SERIF_KEYS};
   }
   const unsigned style = index % STYLE_COUNT, row = index / STYLE_COUNT, size = row % SIZE_COUNT;
   const bool serif = row >= SIZE_COUNT;
@@ -114,9 +115,10 @@ constexpr std::array<Face, sizeof...(I)> makeFaces(std::index_sequence<I...>) {
 }
 constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 
+enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
+Punctuation punctuation = Punctuation::Latin;
 #if FREEINK_NOTO_CJK
-bool cjkPunctuation = false;
-constexpr unsigned DASHES = 898, DOTS = 915;  // Latin glyphs of U+2014, U+2015 and of U+2025, U+2026
+constexpr unsigned DASHES = noto::glyphFor(0x2014), DOTS = noto::glyphFor(0x2025), QUOTES = noto::glyphFor(0x201C);
 
 constexpr unsigned symbolGlyph(const uint32_t codepoint) {
   for (const auto& range : noto::symbols::ranges) {
@@ -126,9 +128,10 @@ constexpr unsigned symbolGlyph(const uint32_t codepoint) {
   }
   return 0;
 }
-constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025);
-static_assert(CJK_DASHES && CJK_DOTS && symbolGlyph(0x20B9F) == noto::symbols::first + noto::symbols::bank.glyphs - 1,
-              "FreeInkNoto has other symbols");
+constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025), CJK_QUOTES = symbolGlyph(0x201C);
+static_assert(CJK_DASHES && CJK_DOTS && CJK_QUOTES);
+static_assert(symbolGlyph(0x2015) == CJK_DASHES + 1 && symbolGlyph(0x2026) == CJK_DOTS + 1 &&
+              symbolGlyph(0x201D) == CJK_QUOTES + 1);
 #endif
 
 // Drawn glyphs of one page. Latin and other small glyphs are stored as they are from the start.
@@ -277,9 +280,10 @@ bool hasLanguage = false;
 
 void metrics(void* context, unsigned index, EpdGlyph& out) {
 #if FREEINK_NOTO_CJK
-  if (cjkPunctuation) {
+  if (punctuation != Punctuation::Latin) {
     if (index - DASHES < 2) index += CJK_DASHES - DASHES;
     if (index - DOTS < 2) index += CJK_DOTS - DOTS;
+    if (punctuation == Punctuation::Chinese && index - QUOTES < 2) index += CJK_QUOTES - QUOTES;
   }
 #endif
   const auto& face = *static_cast<const Face*>(context);
@@ -347,7 +351,8 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   };
 
   if (index >= noto::han::first) {
-    if (cacheWanted) makeCache();
+    // An isolated list number or Chinese quote can use the canvas without starting a page cache.
+    if (cacheWanted && index < noto::symbols::first) makeCache();
     const bool han = index < noto::hangul::first;
     if (size > CANVAS_BYTES) {
       // A few wide Indic ligatures. They use the cache's memory as a canvas.
@@ -424,8 +429,26 @@ bool shape(void* context, const char* text, std::string* out) {
   return scriptLayout::shape(static_cast<const Face*>(context)->font.size, text, *out);
 }
 
-int8_t sunuwarKerning(void* context, const uint32_t left, const uint32_t right) {
-  return noto::sunuwar::kerning(static_cast<const Face*>(context)->font.size, left, right);
+std::optional<int8_t> kerning(void* context, const uint32_t left, const uint32_t right) {
+  const auto& face = *static_cast<const Face*>(context);
+  if (left - 0x11BC0u < 58) return noto::sunuwar::kerning(face.font.size, left, right);
+#if FREEINK_NOTO_CJK
+  // A Latin pair adjustment would shorten the full-width cell next to an English word.
+  if (punctuation != Punctuation::Latin) {
+    const auto fullWidth = [](uint32_t cp) {
+      return cp - 0x2014u < 2 || cp - 0x2025u < 2 || (punctuation == Punctuation::Chinese && cp - 0x201Cu < 2);
+    };
+    if (fullWidth(left) || fullWidth(right)) return 0;
+  }
+#endif
+  return std::nullopt;
+}
+
+template <bool Serif>
+std::optional<int8_t> menuKerning(void* context, const uint32_t left, const uint32_t right) {
+  const auto& face = *static_cast<const Face*>(context);
+  const auto adjusted = noto::menu::kerning(Serif, face.font.size, left, right);
+  return adjusted ? adjusted : kerning(context, left, right);
 }
 
 constexpr EpdFontData makeData(const unsigned index) {
@@ -458,24 +481,36 @@ constexpr EpdFontData makeData(const unsigned index) {
   data.ligaturePairCount = LIGATURES.size();
   data.glyphMissCtx = const_cast<Face*>(&FACES[index]);
   data.vectorBitmapHandler = bitmap;
-  data.kernHandler = sunuwarKerning;
+  data.kernHandler = kerning;
   data.shapeHandler = shape;
   data.metricsHandler = metrics;
   data.drawnHandler = isDrawn;
   return data;
 }
 
-template <size_t... I>
-constexpr std::array<EpdFontData, sizeof...(I)> makeAllData(std::index_sequence<I...>) {
-  return {makeData(I)...};
+constexpr EpdFontData makeUiData(const unsigned index) {
+  auto data = makeData(UI_FIRST + index);
+  data.kernHandler = index < UI_FACE_COUNT ? menuKerning<false> : menuKerning<true>;
+  return data;
 }
-constexpr auto DATA = makeAllData(std::make_index_sequence<FACE_COUNT>());
 
 template <size_t... I>
-constexpr std::array<EpdFont, sizeof...(I)> makeFonts(std::index_sequence<I...>) {
-  return {EpdFont(&DATA[I])...};
+constexpr std::array<EpdFontData, sizeof...(I)> makeAllData(EpdFontData (*make)(unsigned), std::index_sequence<I...>) {
+  return {make(I)...};
 }
-constexpr auto FONTS = makeFonts(std::make_index_sequence<FACE_COUNT>());
+
+template <size_t... I>
+constexpr std::array<EpdFont, sizeof...(I)> makeFonts(const EpdFontData* data, std::index_sequence<I...>) {
+  return {EpdFont(&data[I])...};
+}
+
+// Separate arrays let the linker drop the unused menu fonts and their kerning tables.
+constexpr auto BOOK_INDICES = std::make_index_sequence<UI_FIRST>();
+constexpr auto UI_INDICES = std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>();
+constexpr auto DATA = makeAllData(makeData, BOOK_INDICES);
+constexpr auto FONTS = makeFonts(DATA.data(), BOOK_INDICES);
+constexpr auto UI_DATA = makeAllData(makeUiData, UI_INDICES);
+constexpr auto UI_FONTS = makeFonts(UI_DATA.data(), UI_INDICES);
 
 // Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
 // black and white menu fonts, which such a board does not use.
@@ -511,17 +546,8 @@ constexpr EpdFontData makeScaledUiData(const unsigned index) {
   return data;
 }
 
-template <size_t... I>
-constexpr std::array<EpdFontData, sizeof...(I)> makeAllScaledUiData(std::index_sequence<I...>) {
-  return {makeScaledUiData(I)...};
-}
-constexpr auto SCALED_UI_DATA = makeAllScaledUiData(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
-
-template <size_t... I>
-constexpr std::array<EpdFont, sizeof...(I)> makeScaledUiFonts(std::index_sequence<I...>) {
-  return {EpdFont(&SCALED_UI_DATA[I])...};
-}
-constexpr auto SCALED_UI_FONTS = makeScaledUiFonts(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
+constexpr auto SCALED_UI_DATA = makeAllData(makeScaledUiData, UI_INDICES);
+constexpr auto SCALED_UI_FONTS = makeFonts(SCALED_UI_DATA.data(), UI_INDICES);
 
 // Keeps the cache for the next page only if it was used and enough memory is left.
 void keepCache(const bool useful) {
@@ -546,7 +572,7 @@ EpdFontFamily readerFamily(const bool serif, const uint8_t pointSize) {
 }
 
 EpdFontFamily uiFamily(const bool serif, const uint8_t pointSize) {
-  const auto* fonts = &FONTS[serif && HAS_SERIF ? UI_SERIF_FIRST : UI_FIRST];
+  const auto* fonts = &UI_FONTS[serif && HAS_SERIF ? UI_FACE_COUNT : 0];
   if (pointSize == 8) return EpdFontFamily(8, fonts + Ui8);
   if (pointSize == 10) return EpdFontFamily(10, fonts + Ui10, fonts + Ui10Bold);
   return EpdFontFamily(12, fonts + Ui12, fonts + Ui12Bold);
@@ -614,12 +640,15 @@ unsigned hanForm(const unsigned defaultForm) { return hasLanguage ? unsigned(han
 void setLanguage(const std::string_view language) {
   hasLanguage = !language.empty();
   hanRegion = noto::han::region(language);
-#if FREEINK_NOTO_CJK
   const auto end = language.find_first_of("-_");
   const auto primary = language.substr(0, end);
-  cjkPunctuation = false;
-  for (const std::string_view tag : {"ja", "zh", "cmn", "yue"}) cjkPunctuation |= noto::han::same(primary, tag);
-#endif
+  if (noto::han::same(primary, "zh") || noto::han::same(primary, "cmn") || noto::han::same(primary, "yue")) {
+    punctuation = Punctuation::Chinese;
+  } else {
+    punctuation = noto::han::same(primary, "ja") ? Punctuation::Japanese : Punctuation::Latin;
+  }
 }
+
+bool usesChinesePunctuation() { return punctuation == Punctuation::Chinese; }
 
 }  // namespace builtinFonts

@@ -53,17 +53,28 @@ The SDK can add regional Han drawings to a family. When a book has no language
 tag, the reader uses the file’s default form. Japanese and Korean tags select
 the Japanese form. Chinese tags can select Traditional or Simplified forms by
 script or region. Cantonese defaults to Traditional. Other tags default to
-Simplified. The Han-only file has no Latin face. Use a combined family for
+Simplified. In Chinese books, the reader gives each curly double quote a
+full character cell when the regional family includes these marks.
+The Han-only file has no Latin face. Use a combined family for
 mixed text.
 
-On readers without external RAM the firmware caches indexes in the existing
-`spiffs` flash partition. It needs at least 384 KiB and each index must fit in
-128 KiB. A combined file uses one slot for the ordinary faces and another for
-the regional bank. FreeInk Han and FreeInk Sans fit. The full FreeInk Serif
-collection includes a larger regional index, Korean syllables and additional
-script faces, so it needs external RAM. The File Transfer page rejects a
-collection that exceeds the board’s supported format. For the file layout see
-[SD card font formats](./file-formats.md#inkfont-families).
+For the full collection, copy the file to
+`/.fonts/FreeInkSerif/FreeInkSerif.inkfont` and choose **FreeInkSerif**.
+This download covers the basic Han block, modern Hangul syllables and ten
+Indic scripts. The built-in **FreeInk Serif** is a separate choice.
+Keep the card inserted.
+The reader fetches outlines for the current page and reuses the same indexes
+at every size.
+
+On devices with external RAM, the reader copies the indexes there. On X3 and
+X4, it copies the indexes to the existing `spiffs` flash partition on first
+use. FreeInk Han uses one index, FreeInk Sans uses two and the full FreeInk
+Serif uses five (466,107 bytes before rounding each to a 4 KiB boundary).
+The cache uses one 4 KiB sector for its directory and recycles idle tables
+when it runs out of space. Layout tables load when a script needs them.
+If a copy fails, check the file and card, restart the reader and select
+the family again. The reader waits for a font rescan before retrying.
+See [SD card font formats](./file-formats.md#inkfont-families).
 
 ### Direct TTF/OTF/TTC fonts
 
@@ -113,15 +124,17 @@ files on the card.
 
 FreeInk Serif includes Latin letters and accents, digits, common punctuation
 and ligatures. Books can use regular, bold, italic and bold italic. The two
-families share spacing, so switching between them at the same size keeps
-line breaks in place. Characters outside the Serif set use the existing Sans
+families use the same spacing in books, so changing the family at the same
+size keeps line breaks in place. Black and white menus adjust the spacing
+for each face. Characters outside the Serif set use the existing Sans
 drawings, including Chinese, Japanese and Korean.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI font covers all 11,172 modern Korean syllables, 10,292 Han
-characters and 555 other entries, including kana, Bopomofo, Korean jamo and
-punctuation. Indic scripts and other Han characters can show as
+The built-in UI font covers all 11,172 modern Korean syllables and over
+10,300 Han characters, including common written Cantonese. It also covers
+kana, Bopomofo, Korean jamo and punctuation. Indic scripts and other Han
+characters can show as
 a box or `�` in titles and file names, even when an SD card font draws them in
 the book text.
 

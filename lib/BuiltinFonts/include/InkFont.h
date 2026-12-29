@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 // A font from the SD card stored as outlines: one .inkfont file with up to four styles that draws
@@ -66,11 +67,11 @@ class InkFont {
 
     enum class Result : uint8_t { Kept, NoRoom, Damaged };
     // Reads `ahead` bytes if that is more than the letter: its neighbours are then there without reading.
-    bool readOutline(HalFile& file, bool& open, unsigned index, unsigned ahead = 0) const;
-    Result keep(unsigned index, freeink::inktype::Metrics& box) const;
+    bool readOutline(HalFile& input, unsigned index, unsigned ahead = 0) const;
+    Result keep(HalFile& input, unsigned index, freeink::inktype::Metrics& box) const;
     void reportDamage(unsigned index) const;
-    int draw(unsigned index, freeink::inktype::Metrics& box, freeink::inktype::Workspace* bands, uint8_t* dest,
-             size_t capacity, bool prewarm) const;
+    int draw(HalFile& input, unsigned index, freeink::inktype::Metrics& box, freeink::inktype::Workspace* bands,
+             uint8_t* dest, size_t capacity, bool prewarm) const;
   };
   static void metrics(void* context, unsigned index, EpdGlyph& out);
   static const EpdGlyph* glyph(void* context, uint32_t cp);
@@ -78,7 +79,7 @@ class InkFont {
   static uint16_t advance(void* context, unsigned codepoint);
   static void prewarm(void* context, const char* text);
   static const uint8_t* bitmap(void* context, const EpdGlyph* glyph);
-  static int8_t kerning(void* context, uint32_t left, uint32_t right);
+  static std::optional<int8_t> kerning(void* context, uint32_t left, uint32_t right);
   static bool shape(void* context, const char* text, std::string* out);
 
   static inline std::atomic<bool> damageNotice_{false};

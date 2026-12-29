@@ -15,6 +15,7 @@ inline int opened = 0, reads = 0, readsLeft = -1;
 
 class HalFile {
  public:
+  bool isOpen() const { return data_ != nullptr; }
   uint64_t fileSize64() const { return data_ ? data_->size() : 0; }
   bool seek(size_t position) {
     position_ = position;

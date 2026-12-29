@@ -11,10 +11,11 @@
 
 #include <Fnv1a.h>
 #include <Logging.h>
+#include <Memory.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
-#include <memory>
-#include <new>
 
 // Partition access. The device build maps these onto esp_partition; a host
 // test can supply its own by defining FLASH_BLOB_CACHE_EXTERNAL_BACKEND.
@@ -66,100 +67,129 @@ void unmap(const uint32_t handle) { esp_partition_munmap(static_cast<esp_partiti
 namespace FlashBlobCache {
 namespace {
 
-constexpr uint32_t kMagic = 0x32465043;  // "CPF2": 128 KB slots (a "CPFB" directory had 64 KB slots)
-constexpr uint32_t kSlotSize = MAX_BLOB_BYTES;
-constexpr uint32_t kSlots = 8;  // at most this many slots; the directory always has this many entries
-// ComplexShaper keeps two faces live (regular and bold) without PSRAM; fewer
-// slots would rewrite flash on every style change.
-constexpr uint32_t kMinSlots = 2;
-constexpr uint32_t kDirSector = 4096;  // directory at offset 0; slot i at (i + 1) * kSlotSize
-constexpr uint32_t kCopyChunk = 4096;
+constexpr uint32_t kMagic = 0x33465043;  // CPF3. Earlier fixed slots can be discarded.
+constexpr uint32_t kSector = 4096;
+constexpr unsigned kEntries = 20;  // Two collections and ten script tables fit in the directory.
+constexpr unsigned kLive = 12;     // Two five-index families and two active shapers.
+constexpr unsigned kFailed = 8;
+constexpr uint32_t rounded(uint32_t n) { return (n + kSector - 1) & ~(kSector - 1); }
 
-struct DirEntry {
-  uint32_t magic;
+struct Entry {
   uint32_t key;
   uint32_t length;
-  uint32_t sequence;  // write order; the lowest idle slot is recycled first
+  uint32_t start;
+
+  uint32_t end() const { return start + rounded(length); }
+  bool overlaps(uint32_t at, uint32_t bytes) const { return at < end() && start < at + bytes; }
 };
 
 struct Mapping {
   const uint8_t* data;
   uint32_t handle;
-  uint8_t slot;
+  Entry entry;
+  uint16_t references;
 };
-
-Mapping gMappings[kSlots] = {};
+Mapping gMappings[kLive] = {};
 uint8_t gMappingCount = 0;
-int8_t gUsable = -1;      // -1 unchecked, 0 no, 1 yes
-uint32_t gSlotCount = 0;  // slots the partition holds, up to kSlots
+uint32_t gCapacity = 0;
+bool gChecked = false;
 
-// Keys whose copy failed verification: the source does not hash to its key
-// (a corrupt file, or a bad hash in its header), so copying it again would
-// only erase and rewrite a slot on every face build. Oldest entry recycled.
-uint32_t gRejected[kSlots] = {};
-uint8_t gRejectedCount = 0;
-uint8_t gRejectedNext = 0;
-
-bool isRejected(const uint32_t key) {
-  for (uint8_t i = 0; i < gRejectedCount; i++) {
-    if (gRejected[i] == key) return true;
-  }
-  return false;
-}
+// Avoid erasing flash on each retry of a damaged file. A registry refresh allows a new attempt.
+uint32_t gRejected[kFailed] = {};
+uint8_t gNext = 0;
+std::atomic<bool> gRetry{false};
 
 void rememberRejected(const uint32_t key) {
-  gRejected[gRejectedNext] = key;
-  gRejectedNext = static_cast<uint8_t>((gRejectedNext + 1) % kSlots);
-  if (gRejectedCount < kSlots) gRejectedCount++;
-}
-
-uint32_t slotOffset(const uint32_t slot) { return (slot + 1) * kSlotSize; }
-
-bool usable() {
-  if (gUsable < 0) {
-    uint32_t size = 0;
-    const uint32_t regions = backend::open(&size) ? size / kSlotSize : 0;  // the first holds the directory
-    gSlotCount = regions > kSlots ? kSlots : (regions > 0 ? regions - 1 : 0);
-    gUsable = gSlotCount >= kMinSlots ? 1 : 0;
-    if (gUsable) {
-      LOG_DBG("FBC", "Flash partition of %u bytes: %u layout font slots", size, gSlotCount);
-    } else {
-      LOG_ERR("FBC", "No usable flash partition (%u bytes, needs %u); flash cache disabled", size,
-              slotOffset(kMinSlots));
-    }
-  }
-  return gUsable == 1;
+  gRejected[gNext] = key;
+  gNext = (gNext + 1) % kFailed;
 }
 
 uint32_t contentKey(const uint8_t* data, const uint32_t length) { return fnv1a::hash(data, length) | 1u; }
 
-bool slotMapped(const uint32_t slot) {
-  for (uint8_t i = 0; i < gMappingCount; i++) {
-    if (gMappings[i].slot == slot) return true;
+bool inUse(const Entry& entry) {
+  for (unsigned i = 0; i < gMappingCount; ++i) {
+    if (gMappings[i].entry.overlaps(entry.start, entry.length)) return true;
   }
   return false;
 }
 
-// Maps a slot and checks it still holds the blob; unmaps on mismatch.
-const uint8_t* mapVerified(const uint32_t slot, const uint32_t key, const uint32_t length) {
-  if (gMappingCount >= kSlots) return nullptr;
+// Entries run from oldest to newest. One sector holds the directory, followed by
+// consecutive sectors for each table. Small script tables share the space left by indexes.
+struct Directory {
+  uint32_t magic;
+  unsigned count;
+  Entry entries[kEntries];
+  uint32_t checksum;
+
+  uint32_t digest() const { return contentKey(reinterpret_cast<const uint8_t*>(this), offsetof(Directory, checksum)); }
+
+  bool valid() const {
+    if (magic != kMagic || count > kEntries || checksum != digest()) return false;
+    for (unsigned i = 0; i < count; ++i) {
+      const auto& e = entries[i];
+      if (!e.key || !e.length || e.length > MAX_BLOB_BYTES || e.start < kSector || e.start % kSector ||
+          e.start > gCapacity - rounded(e.length))
+        return false;
+    }
+    return true;
+  }
+
+  // A failed directory write can leave a live mapping out of the directory.
+  uint32_t findSpace(uint32_t bytes, uint32_t limit, bool liveOnly = false) const {
+    uint32_t at = kSector;
+    while (at + bytes <= limit) {
+      const auto first = at;
+      for (unsigned i = 0; !liveOnly && i < count; ++i) {
+        if (entries[i].overlaps(at, bytes)) at = entries[i].end();
+      }
+      for (unsigned i = 0; i < gMappingCount; ++i) {
+        const auto& e = gMappings[i].entry;
+        if (e.overlaps(at, bytes)) at = e.end();
+      }
+      if (first == at) return at;
+    }
+    return 0;
+  }
+
+  uint32_t reserve(uint32_t length, Kind kind) {
+    // Keep two contiguous shaping slots when placing long-lived indexes. An
+    // unusually large family can still use the tail if the rest is pinned.
+    const auto bytes = rounded(length);
+    const auto indexEnd = gCapacity - 2 * MAX_BLOB_BYTES;
+    const bool fits = kind == Kind::FontIndex && findSpace(bytes, indexEnd, true);
+    const auto limit = fits ? indexEnd : gCapacity;
+    for (;;) {
+      if (count < kEntries) {
+        const auto start = findSpace(bytes, limit);
+        if (start) return start;
+      }
+      unsigned oldest = 0;
+      while (oldest < count && inUse(entries[oldest])) ++oldest;
+      if (oldest == count) return 0;
+      --count;
+      memmove(entries + oldest, entries + oldest + 1, (count - oldest) * sizeof(Entry));
+    }
+  }
+};
+static_assert(sizeof(Directory) < 256);
+
+const uint8_t* mapVerified(const Entry& entry) {
   uint32_t handle = 0;
-  const uint8_t* data = backend::map(slotOffset(slot), length, &handle);
-  if (data == nullptr) return nullptr;
-  if (contentKey(data, length) != key) {
+  const uint8_t* data = backend::map(entry.start, entry.length, &handle);
+  if (!data) return nullptr;
+  if (contentKey(data, entry.length) != entry.key) {
     backend::unmap(handle);
     return nullptr;
   }
-  gMappings[gMappingCount++] = Mapping{data, handle, static_cast<uint8_t>(slot)};
+  gMappings[gMappingCount++] = Mapping{data, handle, entry, 1};
   return data;
 }
 
-// `chunk` holds kCopyChunk bytes.
-bool copyIn(const uint32_t slot, const uint32_t length, const Reader read, void* ctx, uint8_t* chunk) {
-  if (!backend::erase(slotOffset(slot), kSlotSize)) return false;
-  for (uint32_t done = 0; done < length;) {
-    const uint32_t n = length - done < kCopyChunk ? length - done : kCopyChunk;
-    if (!read(ctx, done, chunk, n) || !backend::write(slotOffset(slot) + done, chunk, n)) return false;
+bool copyIn(const Entry& entry, Reader read, void* ctx, uint8_t* chunk) {
+  if (!backend::erase(entry.start, rounded(entry.length))) return false;
+  for (uint32_t done = 0; done < entry.length;) {
+    const uint32_t n = std::min(entry.length - done, COPY_BYTES);
+    if (!read(ctx, done, chunk, n) || !backend::write(entry.start + done, chunk, n)) return false;
     done += n;
   }
   return true;
@@ -167,68 +197,80 @@ bool copyIn(const uint32_t slot, const uint32_t length, const Reader read, void*
 
 }  // namespace
 
-const uint8_t* acquire(const uint32_t key, const uint32_t length, const Reader read, void* ctx) {
+const uint8_t* acquire(const uint32_t key, const uint32_t length, const Reader read, void* ctx, const Kind kind) {
   if (!canHold(key, length)) return nullptr;
+  for (unsigned i = 0; i < gMappingCount; ++i) {
+    auto& m = gMappings[i];
+    if (m.entry.key != key || m.entry.length != length) continue;
+    if (m.references == UINT16_MAX) return nullptr;
+    ++m.references;
+    return m.data;
+  }
+  if (gMappingCount == kLive) return nullptr;
 
-  DirEntry dir[kSlots];
-  if (!backend::read(0, dir, sizeof(dir))) return nullptr;
+  Directory dir{};
+  if (!backend::read(0, &dir, sizeof(dir))) return nullptr;
+  if (!dir.valid()) {
+    dir = {};
+    dir.magic = kMagic;
+  }
+  for (unsigned i = 0; i < dir.count; ++i) {
+    const auto& entry = dir.entries[i];
+    if (entry.key != key || entry.length != length || inUse(entry)) continue;
+    if (const auto* data = mapVerified(entry)) return data;
+  }
 
-  uint32_t newest = 0;
-  for (uint32_t slot = 0; slot < gSlotCount; slot++) {
-    if (dir[slot].magic != kMagic) continue;
-    if (dir[slot].sequence > newest) newest = dir[slot].sequence;
-    if (dir[slot].key == key && dir[slot].length == length && !slotMapped(slot)) {
-      if (const uint8_t* data = mapVerified(slot, key, length)) return data;
+  const uint32_t start = dir.reserve(length, kind);
+  if (!start) return nullptr;
+  Entry entry{key, length, start};
+  {
+    auto chunk = makeUniqueNoThrow<uint8_t[]>(COPY_BYTES);
+    if (!chunk) {
+      LOG_ERR("FBC", "OOM: %u-byte copy buffer", COPY_BYTES);
+      return nullptr;
+    }
+    LOG_DBG("FBC", "Copying %u-byte font table to flash at %u", length, start);
+    if (!copyIn(entry, read, ctx, chunk.get())) {
+      LOG_ERR("FBC", "Flash copy at %u failed", start);
+      rememberRejected(key);
+      return nullptr;
     }
   }
-
-  // Not cached (or the copy went bad): recycle an empty slot, else the oldest idle one.
-  int32_t victim = -1;
-  for (uint32_t slot = 0; slot < gSlotCount; slot++) {
-    if (slotMapped(slot)) continue;
-    if (dir[slot].magic != kMagic) {
-      victim = static_cast<int32_t>(slot);
-      break;
-    }
-    if (victim < 0 || dir[slot].sequence < dir[victim].sequence) victim = static_cast<int32_t>(slot);
-  }
-  if (victim < 0) return nullptr;
-
-  const std::unique_ptr<uint8_t[]> chunk(new (std::nothrow) uint8_t[kCopyChunk]);
-  if (!chunk) {
-    LOG_ERR("FBC", "OOM: %u-byte copy buffer", kCopyChunk);
-    return nullptr;
-  }
-  const auto slot = static_cast<uint32_t>(victim);
-  LOG_DBG("FBC", "Copying %u-byte layout font to flash slot %u", length, slot);
-  if (!copyIn(slot, length, read, ctx, chunk.get())) {
-    // Not retried this session: every attempt erases a slot first.
-    LOG_ERR("FBC", "Flash copy to slot %u failed", slot);
+  const auto* data = mapVerified(entry);
+  if (!data) {
+    LOG_ERR("FBC", "Verification at %u failed after copy", start);
     rememberRejected(key);
     return nullptr;
   }
-  const uint8_t* data = mapVerified(slot, key, length);
-  if (data == nullptr) {
-    LOG_ERR("FBC", "Slot %u failed verification after copy", slot);
-    rememberRejected(key);
-    return nullptr;
-  }
-  // The entry is recorded only after the data verified, so an interrupted
-  // copy leaves the slot unlisted and it is simply rewritten next time.
-  dir[slot] = DirEntry{kMagic, key, length, newest + 1};
-  if (!backend::erase(0, kDirSector) || !backend::write(0, dir, sizeof(dir))) {
+  dir.entries[dir.count++] = entry;
+  dir.checksum = dir.digest();
+  if (!backend::erase(0, kSector) || !backend::write(0, &dir, sizeof(dir))) {
     LOG_ERR("FBC", "Flash directory update failed");
   }
   return data;
 }
 
+void retryFailedCopies() { gRetry.store(true, std::memory_order_release); }
+
 bool canHold(const uint32_t key, const uint32_t length) {
-  return key != 0 && length != 0 && length <= kSlotSize && !isRejected(key) && usable();
+  if (!key || !length || length > MAX_BLOB_BYTES) return false;
+  if (!gChecked) {
+    uint32_t size = 0;
+    if (backend::open(&size) && size >= 2 * MAX_BLOB_BYTES + kSector) gCapacity = size - size % kSector;
+    if (!gCapacity) LOG_ERR("FBC", "No usable flash cache (%u bytes)", size);
+    gChecked = true;
+  }
+  if (gRetry.exchange(false, std::memory_order_acquire)) memset(gRejected, 0, sizeof(gRejected));
+  for (auto failed : gRejected) {
+    if (failed == key) return false;
+  }
+  return gCapacity != 0;
 }
 
 void release(void* data) {
   for (uint8_t i = 0; i < gMappingCount; i++) {
     if (gMappings[i].data != data) continue;
+    if (--gMappings[i].references) return;
     backend::unmap(gMappings[i].handle);
     gMappings[i] = gMappings[--gMappingCount];
     return;
@@ -240,8 +282,9 @@ void release(void* data) {
 #else
 
 namespace FlashBlobCache {
-const uint8_t* acquire(uint32_t, uint32_t, Reader, void*) { return nullptr; }
+const uint8_t* acquire(uint32_t, uint32_t, Reader, void*, Kind) { return nullptr; }
 void release(void*) {}
+void retryFailedCopies() {}
 bool canHold(uint32_t, uint32_t) { return false; }
 }  // namespace FlashBlobCache
 

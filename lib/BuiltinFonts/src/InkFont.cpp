@@ -22,6 +22,8 @@ namespace inktype = freeink::inktype;
 namespace cardFile = freeink::noto::card;
 
 namespace {
+bool fullWidthQuote(const uint32_t cp) { return cp - 0x201Cu < 2 && builtinFonts::usesChinesePunctuation(); }
+
 // Only SD glyphs need their measured bounds in the cache. A set flag means
 // that a mask precedes each group of eight bytes, omitting transparent bytes.
 struct SavedGlyph {
@@ -183,6 +185,13 @@ const EpdGlyph* InkFont::glyph(void* context, const uint32_t cp) {
   const int index = style.file->lookup(style.number, cp);
   if (index < 0) return nullptr;
   metrics(context, index, style.current);
+  // Keep the space outside the quoted text. Cached outlines retain their original bearings.
+  if (fullWidthQuote(cp)) {
+    auto& quote = style.current;
+    const int width = style.pixels * 16;
+    if (cp == 0x201C) quote.left += std::max(0, (width - quote.advanceX + 8) / 16);
+    quote.advanceX = width;
+  }
   return &style.current;
 }
 
@@ -198,11 +207,13 @@ uint16_t InkFont::Style::width(unsigned index) const {
 uint16_t InkFont::advance(void* context, const unsigned codepoint) {
   const auto& style = *static_cast<const Style*>(context);
   const int index = style.file->lookup(style.number, codepoint);
-  return index < 0 ? 0xFFFF : style.width(index);
+  if (index < 0) return 0xFFFF;
+  if (fullWidthQuote(codepoint) && style.file->collection) return style.pixels * 16;
+  return style.width(index);
 }
 
 // A component block need not be word aligned. Ordinary outlines always are.
-bool InkFont::Style::readOutline(HalFile& file_, bool& open, const unsigned index, const unsigned ahead) const {
+bool InkFont::Style::readOutline(HalFile& file_, const unsigned index, const unsigned ahead) const {
   const auto currentKey = key(index);
   if (outline.key == currentKey) return true;
   uint32_t at;
@@ -215,8 +226,7 @@ bool InkFont::Style::readOutline(HalFile& file_, bool& open, const unsigned inde
     const unsigned offset = at - outline.from;
     if (outline.font != cacheKey || offset > outline.span || length > outline.span - offset) {
       outline.span = 0;
-      if (!open && !Storage.openFileForRead("INK", file->path.c_str(), file_)) return false;
-      open = true;
+      if (!file_.isOpen() && !Storage.openFileForRead("INK", file->path.c_str(), file_)) return false;
       const unsigned before = at % outline.SECTOR;
       const unsigned bytes =
           std::min((before + wanted + outline.SECTOR - 1) / outline.SECTOR * outline.SECTOR, outline.CAPACITY);
@@ -241,10 +251,10 @@ bool InkFont::Style::readOutline(HalFile& file_, bool& open, const unsigned inde
   return true;
 }
 
-int InkFont::Style::draw(unsigned index, inktype::Metrics& box, inktype::Workspace* bands, uint8_t* dest,
-                         const size_t capacity, const bool prewarm) const {
+int InkFont::Style::draw(HalFile& input, unsigned index, inktype::Metrics& box, inktype::Workspace* bands,
+                         uint8_t* dest, const size_t capacity, const bool prewarm) const {
   if (file->regional(index))
-    return file->drawRegion(index, outline.bytes(), outline.length, pixels, box, bands, dest, capacity);
+    return file->drawRegion(input, index, outline.bytes(), outline.length, pixels, box, bands, dest, capacity);
   uint32_t start;
   inktype::CardGlyph drawing;
   if (!drawing.open(file->face(number, index, start), outline.bytes(), outline.length)) return -1;
@@ -255,10 +265,10 @@ int InkFont::Style::draw(unsigned index, inktype::Metrics& box, inktype::Workspa
   return inktype::drawHinted(*bands, freeink::noto::hinted, drawing.face, 0, pixels, box, dest, capacity);
 }
 
-InkFont::Style::Result InkFont::Style::keep(const unsigned index, inktype::Metrics& box) const {
+InkFont::Style::Result InkFont::Style::keep(HalFile& input, const unsigned index, inktype::Metrics& box) const {
   auto* const canvas = builtinFonts::canvas();
   constexpr size_t limit = builtinFonts::CANVAS_BYTES / 2;
-  const int drawn = draw(index, box, builtinFonts::raster(), canvas, limit, true);
+  const int drawn = draw(input, index, box, builtinFonts::raster(), canvas, limit, true);
   if (drawn < 0) return Result::Damaged;
   if (!drawn) return Result::NoRoom;
   const unsigned bytes = (box.width * box.height + 3) / 4;
@@ -295,8 +305,7 @@ void InkFont::metrics(void* context, const unsigned index, EpdGlyph& out) {
     box.top = known->top;
   } else if (style.file->place(style.number, index, at, length)) {
     HalFile file;
-    bool open = false;
-    if (!style.readOutline(file, open, index) || style.keep(index, box) == Style::Result::Damaged) {
+    if (!style.readOutline(file, index) || style.keep(file, index, box) == Style::Result::Damaged) {
       box = {};
       style.reportDamage(index);
     }
@@ -321,10 +330,9 @@ const uint8_t* InkFont::bitmap(void* context, const EpdGlyph* glyph) {
       [](const void* font, const EpdGlyph& g, inktype::Workspace& bands, uint8_t* out, const size_t capacity) {
         const auto& s = *static_cast<const Style*>(font);
         HalFile file;
-        bool open = false;
         inktype::Metrics box{};
         const int drawn =
-            s.readOutline(file, open, g.dataOffset) ? s.draw(g.dataOffset, box, &bands, out, capacity, false) : -1;
+            s.readOutline(file, g.dataOffset) ? s.draw(file, g.dataOffset, box, &bands, out, capacity, false) : -1;
         if (drawn < 0) s.reportDamage(g.dataOffset);
         return drawn;
       });
@@ -393,7 +401,6 @@ void InkFont::drawPending() {
   drawnLetters.addingNow();
   const Style* last = nullptr;
   HalFile file;
-  bool open = false;
   constexpr size_t LARGE = sizeof(inktype::LargeWorkspace);
   const auto heap = HalMemory::getInternalHeap();
   if (heap.freeBytes >= LARGE + 32 * 1024 && heap.largestBlockBytes >= LARGE + 20 * 1024) {
@@ -427,12 +434,11 @@ void InkFont::drawPending() {
     if (stop_ && stop_->ask(stop_->context)) break;
     if (last && last->file != style.file) {
       file = HalFile();
-      open = false;
     }
     last = &style;
     inktype::Metrics box;
-    if (!style.readOutline(file, open, index, reach(i))) continue;
-    const auto result = style.keep(index, box);
+    if (!style.readOutline(file, index, reach(i))) continue;
+    const auto result = style.keep(file, index, box);
     if (result != Style::Result::NoRoom) continue;
     if (fresh) break;  // The rest is drawn when it is needed
     drawnLetters.clear();
@@ -441,8 +447,9 @@ void InkFont::drawPending() {
   }
 }
 
-int8_t InkFont::kerning(void* context, const uint32_t left, const uint32_t right) {
+std::optional<int8_t> InkFont::kerning(void* context, const uint32_t left, const uint32_t right) {
   const auto& style = *static_cast<const Style*>(context);
+  if ((fullWidthQuote(left) || fullWidthQuote(right)) && style.file->collection) return 0;
   const auto compute = [&] {
     const auto& card = style.card();
     return static_cast<int8_t>(std::clamp(

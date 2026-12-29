@@ -16,6 +16,9 @@ struct Free {
   void operator()(uint8_t* p) const { std::free(p); }
 };
 using PsramBuffer = std::unique_ptr<uint8_t[], Free>;
-inline PsramBuffer allocatePsram(size_t bytes) { return PsramBuffer(static_cast<uint8_t*>(std::malloc(bytes))); }
+inline PsramBuffer allocatePsram(size_t bytes) {
+  if (bytes > psramHeap.freeBytes) return {};
+  return PsramBuffer(static_cast<uint8_t*>(std::malloc(bytes)));
+}
 
 }  // namespace HalMemory
