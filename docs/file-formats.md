@@ -513,8 +513,8 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 93 only and
-rejects partial Sections marked `0xBD`.
+The ImHex pattern below accepts completed version 93 sections and rejects
+partial sections marked `0xBD`.
 
 ```c++
 import std.mem;

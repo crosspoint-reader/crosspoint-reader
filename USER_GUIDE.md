@@ -263,7 +263,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
 
-- **UI Font** lets you choose FreeInk Sans (default), FreeInk Serif or an installed font for menus and library titles. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+- **UI Font** sets the font for menus and library titles. All builds offer FreeInk Sans (default) and supported installed fonts. The standard and `fonts_full` builds also offer FreeInk Serif. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   
@@ -275,10 +275,10 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 - In **Text Settings → Font**, choose the font for books.
   
   - "FreeInk Sans" (default) - based on Google's Noto Sans
-  - "FreeInk Serif" - built-in Latin letters, digits and punctuation with regular, bold, italic and bold italic styles. Other characters use the same drawings as FreeInk Sans.
+  - "FreeInk Serif" (standard and `fonts_full` builds) - Latin letters, accents, digits and punctuation in regular, bold, italic and bold italic. The `fonts_full` build includes a wider Serif character set. Characters outside the Serif set use FreeInk Sans.
   - Installed SD card families
 
-- **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for either built-in family. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
+- **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in fonts. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -657,12 +657,13 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 
 ### 3.8 Custom Fonts (SD Card)
 
-FreeInk Serif works without an SD card font. Noto Serif and OpenDyslexic are
+The standard and `fonts_full` builds include FreeInk Serif. The `fonts_sans` and
+`fonts_slim` builds include only FreeInk Sans. Noto Serif and OpenDyslexic are
 separate, optional SD card fonts. On upgrade, an existing Noto Serif selection
 uses the `NotoSerif` family if installed and FreeInk Sans otherwise. Select a font in
 **Settings → Reader → Text Settings → Font**.
 
-CrossPoint loads additional fonts from the SD card. Custom fonts can add other styles, Indic scripts, and the rarer Chinese and Japanese characters that the built-in font lacks. If your device have external RAM, you can copy `.ttf`, `.otf`, and `.ttc` files directly. Otherwise, use `.cpfont` files made from those fonts.
+Custom fonts on the SD card can add styles and characters missing from your build, including Indic scripts and rare Chinese and Japanese characters. If your device has external RAM, you can copy `.ttf`, `.otf`, and `.ttc` files directly. Otherwise, use `.cpfont` files made from those fonts.
 
 There are three ways to install fonts:
 
@@ -735,17 +736,19 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### Supported Languages
 
-CrossPoint renders text using the following Unicode character blocks, enabling support for a wide range of languages:
+All builds include these scripts and languages for books and menus.
 
 * **Latin Script (Basic, Supplement, Extended-A/B):** Covers English, German, French, Spanish, Portuguese, Italian, Dutch, Swedish, Norwegian, Danish, Finnish, Polish, Czech, Hungarian, Romanian, Slovak, Slovenian, Turkish, Catalan, and others.
 * **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
 * **Greek and Vietnamese.**
-* **Korean:** All modern syllables.
-* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives “ and ” a full character cell. For other characters, choose an SD card font that includes them.
 * **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
-* **Indic scripts:** Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam, Sinhala, and others, fully shaped (conjuncts, reph, and vowel-sign placement). These need an [SD card font](docs/sd-card-fonts.md) and show `�` without one.
 
-The built-in font covers all of these except the Indic scripts, in books and menus. Chinese, Japanese, and Korean text has one weight. For more characters or other styles, install [custom SD card fonts](#38-custom-fonts-sd-card).
+The standard, `fonts_sans` and `fonts_full` builds also include Chinese, Japanese and Korean in one weight. On `fonts_slim`, install an [SD card font](docs/sd-card-fonts.md) for these languages.
+
+* **Korean** includes all 11,172 modern syllables.
+* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives “ and ” a full character cell.
+
+**Indic scripts** are built into `fonts_full`. On other builds, install a [custom SD card font](#38-custom-fonts-sd-card) for the script you read. CrossPoint shapes conjuncts, reph and vowel signs for Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala.
 
 ---
 

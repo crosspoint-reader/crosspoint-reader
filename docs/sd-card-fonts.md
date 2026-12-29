@@ -113,28 +113,30 @@ The reader uses the built-in font for any characters missing from the selected
 font. If neither font covers a character, the reader skips it. USB Drive uses
 built-in fonts. File Transfer switches to built-in fonts when the web server starts.
 
-The standard firmware includes **FreeInk Sans** (the default) and **FreeInk Serif**.
-You can choose either one for menus and a different one for books. Both draw
-letters at the requested size and reuse the results in RAM. Neither requires
-files on the card.
+All builds include **FreeInk Sans** (the default). The standard and `fonts_full`
+builds also include **FreeInk Serif**. You can choose different fonts for menus
+and books. Both families draw letters at the requested size and reuse the
+results in RAM. Neither requires files on the card.
 
-FreeInk Serif includes Latin letters and accents, digits, common punctuation
-and ligatures. Books can use regular, bold, italic and bold italic. The two
-families use the same spacing in books, so changing the family at the same
-size keeps line breaks in place. Black and white menus adjust the spacing
-for each face. Characters outside the Serif set use the existing Sans
-drawings, including Chinese, Japanese and Korean.
+In the standard build, FreeInk Serif includes Latin letters and accents,
+digits, common punctuation and ligatures in regular, bold, italic and bold
+italic. The two families use the same spacing in books, so switching families
+at the same size keeps line breaks in place. Black and white menus adjust the
+spacing for each face. Characters outside the Serif set use the Sans drawings,
+including Chinese, Japanese and Korean.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The built-in UI font covers all 11,172 modern Korean syllables and over
-10,300 Han characters, including common written Cantonese. It also covers
-kana, Bopomofo, Korean jamo and punctuation. Indic scripts and other Han
-characters can show as
-a box or `�` in titles and file names, even when an SD card font draws them in
-the book text.
+The standard, `fonts_sans` and `fonts_full` builds cover all 11,172 modern
+Korean syllables and over 10,300 Han characters, including common written
+Cantonese. They also cover kana, Bopomofo, Korean jamo and punctuation.
+The `fonts_slim` build omits Chinese, Japanese and Korean. Only `fonts_full`
+includes Indic scripts.
 
-When **UI Font** is set to either built-in family, CrossPoint can reuse the font you
+Characters missing from the built-in font can appear as a box or `�` in
+titles and file names even when an SD card font draws them in the book text.
+
+When **UI Font** is set to a built-in family, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
 Chinese, Japanese and Korean titles also use the SD card font when it has every
@@ -186,15 +188,16 @@ With a built-in **UI Font**:
 - Pure-Latin UI strings keep the crisp built-in font. Strings use the SD font if
   they contain a character that only the SD font has, or if they contain Chinese,
   Japanese or Korean and the SD font has every character.
-- The fallback is per *string*, not per glyph: a mixed title such as
-  `हिन्दी Vol.1` renders entirely in the SD font (including the Latin part). If
-  that SD font is a `Mono` family, the Latin portion will appear half/full
-  width.
-- If no SD font is selected (a built-in reading font is active), there is no
-  fallback. The UI then shows a box or `�` for characters the built-in font
-  lacks, such as Indic scripts and rarer Chinese and Japanese characters.
+- Fallback applies to the whole title. For example, on a build without
+  Devanagari, a matching SD font draws all of `हिन्दी Vol.1`, including
+  the Latin letters and digits.
+- If you select a built-in reading font, the UI has no SD font to fall back to.
+  Characters missing from your build can appear as a box or `�`.
 
 ## Indic scripts
+
+The `fonts_full` build includes the ten scripts below. On other builds, select
+an SD card font that covers the script you read.
 
 Indic scripts need shaping: vowel signs move around their consonants,
 consonant clusters join into conjuncts (क्ष, ক্ষ, ஸ்ரீ), ra + virama becomes

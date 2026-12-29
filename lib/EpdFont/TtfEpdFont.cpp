@@ -445,13 +445,21 @@ void TtfEpdFont::releaseResidentCaches() {
   }
 }
 
+const EpdGlyph* TtfEpdFont::Face::cachedGlyph(const uint32_t cp) const {
+  const auto it = std::lower_bound(cps.begin(), cps.end(), cp);
+  if (it == cps.end() || *it != cp) return nullptr;
+  return &glyphs[slot[static_cast<size_t>(it - cps.begin())]];
+}
+
 uint16_t TtfEpdFont::widthThunk(void* ctx, const unsigned cp) {
   static constexpr uint16_t UNKNOWN = 0xFFFF;
   static constexpr size_t SLOTS = 2048;  // a power of two
   Face& f = *static_cast<Face*>(ctx);
-  if (!f.ready || cp > 0xFFFF || shaping::isGlyphToken(cp)) return UNKNOWN;
+  if (!f.ready || shaping::inTokenPlanes(cp)) return UNKNOWN;
   uint32_t* known = nullptr;
-  if (!f.widths.empty() || reserveChecked(f.widths, SLOTS, SLOTS, SLOTS)) {
+  if (cp > UINT16_MAX) {
+    if (const auto* glyph = f.cachedGlyph(cp)) return glyph->advanceX;
+  } else if (!f.widths.empty() || reserveChecked(f.widths, SLOTS, SLOTS, SLOTS)) {
     if (f.widths.empty()) f.widths.resize(SLOTS, 0);
     known = &f.widths[(cp * 2654435761u >> 21) & (SLOTS - 1)];
     if (*known >> 16 == cp) return static_cast<uint16_t>(*known);
@@ -472,10 +480,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     if (glyphLoadFailed_) glyphLoadFailed_->store(true, std::memory_order_relaxed);
     return nullptr;
   }
-  {
-    const auto it = std::lower_bound(f.cps.begin(), f.cps.end(), cp);
-    if (it != f.cps.end() && *it == cp) return &f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
-  }
+  if (const auto* glyph = f.cachedGlyph(cp)) return glyph;
 
   // Resolve to a glyph ID: cmap first, then the GSUB result for the ligature
   // presentation codepoints (whose glyphs commonly have no cmap entry at all).

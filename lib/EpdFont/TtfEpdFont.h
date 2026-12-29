@@ -165,11 +165,13 @@ class TtfEpdFont {
     // every adjacent glyph pair on every draw/measure pass.
     freeink::font::PsramVector<uint64_t> kernKeys;
     freeink::font::PsramVector<int8_t> kernVals;
-    // Advances already looked up (codepoint << 16 | advance), hashed by
-    // codepoint, so layout reads the file's cmap and metrics once per letter.
+    // Packed BMP widths (codepoint << 16 | advance). Supplementary characters
+    // use the same advance lookup without storing a truncated key.
     freeink::font::PsramVector<uint32_t> widths;
     EpdFontData data{};
     EpdFont font{&data};
+
+    const EpdGlyph* cachedGlyph(uint32_t cp) const;
   };
 
   static const EpdGlyph* missThunk(void* ctx, uint32_t codepoint);
