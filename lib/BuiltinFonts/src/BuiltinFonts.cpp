@@ -118,6 +118,11 @@ constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
 Punctuation punctuation = Punctuation::Latin;
 #if FREEINK_NOTO_CJK
+<<<<<<< HEAD
+=======
+enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
+Punctuation punctuation = Punctuation::Latin;
+>>>>>>> feat-freeink-font
 constexpr unsigned DASHES = noto::glyphFor(0x2014), DOTS = noto::glyphFor(0x2025), QUOTES = noto::glyphFor(0x201C);
 
 constexpr unsigned symbolGlyph(const uint32_t codepoint) {
@@ -647,6 +652,10 @@ void setLanguage(const std::string_view language) {
   } else {
     punctuation = noto::han::same(primary, "ja") ? Punctuation::Japanese : Punctuation::Latin;
   }
+<<<<<<< HEAD
+=======
+#endif
+>>>>>>> feat-freeink-font
 }
 
 bool usesChinesePunctuation() { return punctuation == Punctuation::Chinese; }
