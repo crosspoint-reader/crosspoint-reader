@@ -650,9 +650,11 @@ bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, con
   if (manager_.getFontId(family.name, pointSize) == fontId) return true;
   // Each size keeps its interval tables resident (small for Latin, tens of KB for broad
   // CJK subsets), so skip it on a tight heap: the text then stays at the reader size.
+  // The tables go to PSRAM when it has room, so check it first.
   static constexpr size_t MIN_VARIANT_FREE_BLOCK = 48 * 1024;
-  if (ESP.getMaxAllocHeap() < MIN_VARIANT_FREE_BLOCK) {
-    LOG_DBG("SDFS", "Skipping %upt variant: largest free block %u", pointSize,
+  if (HalMemory::getPsramHeap().largestBlockBytes < MIN_VARIANT_FREE_BLOCK &&
+      ESP.getMaxAllocHeap() < MIN_VARIANT_FREE_BLOCK) {
+    LOG_DBG("SDFS", "Skipping %upt variant: largest free internal block %u", pointSize,
             static_cast<unsigned>(ESP.getMaxAllocHeap()));
     return false;
   }
