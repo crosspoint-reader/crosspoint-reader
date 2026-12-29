@@ -5,7 +5,7 @@
 class GfxRenderer;
 
 // Neo: a 44 px status bar over a 56 px title bar, rows with dotted rules, a
-// solid ink selection and a page footer. Home still uses Lyra's layout.
+// solid ink selection and a page footer. NeoHomeUi draws its Home screen.
 namespace NeoMetrics {
 constexpr ThemeMetrics values = [] {
   ThemeMetrics v = LyraMetrics::values;

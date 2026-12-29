@@ -14,7 +14,9 @@ class GfxRenderer;
 class HomeCoverCache {
  public:
   static constexpr size_t MAX_COVERS = 7;
-  explicit HomeCoverCache(GfxRenderer& renderer) : renderer(renderer) {}
+  // Bound draws a false spine along the art; Plain rounds the corners.
+  enum class Style : uint8_t { Bound, Plain };
+  explicit HomeCoverCache(GfxRenderer& renderer, Style style = Style::Bound) : renderer(renderer), style(style) {}
   void begin();
   void prepare();
   void invalidate();
@@ -38,4 +40,9 @@ class HomeCoverCache {
   HalFile coverFile;
   Bitmap coverBitmap{coverFile};
   GfxRenderer& renderer;
+  const Style style;
+
+  bool paintArt(freeink::ui::Rect rect, const std::string& path);
+  void paintBound(freeink::ui::Rect rect, bool hasArt);
+  void paintPlain(freeink::ui::Rect rect, bool hasArt);
 };

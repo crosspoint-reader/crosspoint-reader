@@ -1,0 +1,11 @@
+# Regenerate from the repository root with:
+#   python3 freeink-sdk/libs/assets/Icons/tools/gen_icons.py \
+#     --manifest src/components/icons/homeIcons.manifest \
+#     --svgdir freeink-sdk/libs/assets/Icons/lucide/icons \
+#     --sizes 32,38 --out src/components/icons/homeIcons.h
+home-library = library-big
+home-transfer = send
+home-apps = blocks
+home-settings = settings
+home-add = plus
+home-book = book

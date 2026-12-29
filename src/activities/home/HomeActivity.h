@@ -6,12 +6,16 @@
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/CoverGridHomeUi.h"
+#include "components/NeoHomeUi.h"
 #include "util/ButtonNavigator.h"
 
 struct Rect;
 
 class HomeActivity final : public Activity {
   std::unique_ptr<CoverGridHomeUi> coverGridUi;
+  std::unique_ptr<NeoHomeUi> neoUi;
+  // Stays in the middle of the Neo carousel while the menu is selected.
+  int carouselBook = 0;
   ButtonNavigator buttonNavigator;
   int selectorIndex = 0;
   bool recentsLoading = false;
@@ -21,7 +25,7 @@ class HomeActivity final : public Activity {
   bool hasPlugins = false;
   // The home "library" slot (index 2) shows Plugins while the plugin system is
   // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
-  // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
+  // NetworkModeSelectionActivity lists OPDS in exactly the other cases, and always in Neo.
   HomeMenuItem slotItem() const {
     if (hasPlugins) return HomeMenuItem::PLUGINS;
     return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
@@ -79,6 +83,7 @@ class HomeActivity final : public Activity {
   void onFileTransferOpen();
   void onOpdsBrowserOpen();
   void onPluginsOpen();
+  void openMenuItem(HomeMenuItem item);
 
   int getMenuItemCount() const;
   bool storeCoverBuffer();    // Store frame buffer for cover image
@@ -87,9 +92,17 @@ class HomeActivity final : public Activity {
   void loadRecentBooks(int maxBooks);
   // Returns whether a cover-grid book's cover changed (made, or found missing).
   bool loadRecentCovers(int coverHeight);
-  void fillCoverGridFromLibrary();
+  // Fills up to maxBooks from the Library. buildIndex makes a missing index,
+  // which reads every book on the card.
+  void fillFromLibrary(size_t maxBooks, bool buildIndex);
   void resolveGridCoverPaths();
   void loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect);
+  // The Neo theme's Home screen.
+  void enterNeoHome();
+  void loopNeoHome();
+  void renderNeoHome();
+  void activateNeoSelection();
+  bool isNeoCoverMissing(int slot) const;
 
  public:
   explicit HomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

@@ -43,7 +43,7 @@ int HomeActivity::getMenuItemCount() const {
 void HomeActivity::loadRecentBooks(int maxBooks) {
   recentBooks.clear();
   const auto& books = RECENT_BOOKS.getBooks();
-  recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
+  recentBooks.reserve(coverGridUi || neoUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 
   for (const RecentBook& book : books) {
     // Limit to maximum number of recent books
@@ -63,8 +63,8 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
   }
 }
 
-void HomeActivity::fillCoverGridFromLibrary() {
-  if (recentBooks.size() >= CoverGridHomeUi::MAX_BOOKS) return;
+void HomeActivity::fillFromLibrary(const size_t maxBooks, const bool buildIndex) {
+  if (recentBooks.size() >= maxBooks) return;
   // Keep the index and record together off the task stack; reuse for every row.
   struct LibraryReader {
     library::LibraryIndexFile index;
@@ -79,6 +79,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
   auto& record = reader->record;
   if (!index.open(library::libraryIndexPath())) {
     index.close();
+    if (!buildIndex) return;
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     library::BuildStats stats;
     if (!library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0) ||
@@ -87,11 +88,13 @@ void HomeActivity::fillCoverGridFromLibrary() {
       return;
     }
   }
-  for (uint16_t row = 0; row < index.bookCount() && recentBooks.size() < CoverGridHomeUi::MAX_BOOKS; ++row) {
+  for (uint16_t row = 0; row < index.bookCount() && recentBooks.size() < maxBooks; ++row) {
     RecentBook book;
     if (!index.readRecord(index.ordinalForRow(library::SortOrder::RecentDesc, row), record) ||
-        !index.readPath(record, book.path))
+        !index.readPath(record, book.path)) {
+      if (index.ioFailed()) break;
       continue;
+    }
     if (std::any_of(recentBooks.begin(), recentBooks.end(),
                     [&](const RecentBook& existing) { return existing.path == book.path; }) ||
         RecentBooksStore::isMissing(book))
@@ -277,6 +280,18 @@ void HomeActivity::onEnter() {
   // from inside the Plugins screen (or users can sideload plugins manually).
   hasPlugins = SETTINGS.pluginsEnabled != 0;
 
+  if (SETTINGS.uiTheme == CrossPointSettings::NEO) {
+    // The render task may still have an update pending from the last screen.
+    RenderLock lock(*this);
+    // Screen-lifetime interaction tables and cover state exceed the stack budget.
+    neoUi = makeUniqueNoThrow<NeoHomeUi>(renderer);
+    if (neoUi) {
+      enterNeoHome();
+      return;
+    }
+    LOG_ERR("HOME", "OOM: Neo home UI; using standard home");
+  }
+
   const auto& metrics = UITheme::getInstance().getMetrics();
   if (UITheme::getInstance().hasCoverGridHome()) {
     // Screen-lifetime interaction tables and component properties exceed the stack budget.
@@ -286,7 +301,7 @@ void HomeActivity::onEnter() {
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
   if (coverGridUi) {
-    fillCoverGridFromLibrary();
+    fillFromLibrary(CoverGridHomeUi::MAX_BOOKS, /*buildIndex=*/true);
     resolveGridCoverPaths();
     const HomeMenuItem slot = slotItem();
     coverGridUi->begin(recentBooks,
@@ -311,6 +326,7 @@ void HomeActivity::onExit() {
   Activity::onExit();
 
   coverGridUi.reset();
+  neoUi.reset();
 
   // Free the stored cover buffer if any
   freeCoverBuffer();
@@ -353,7 +369,39 @@ void HomeActivity::freeCoverBuffer() {
   coverBufferStored = false;
 }
 
+void HomeActivity::openMenuItem(const HomeMenuItem item) {
+  switch (item) {
+    case HomeMenuItem::FILE_BROWSER:
+      onFileBrowserOpen();
+      break;
+    case HomeMenuItem::LIBRARY:
+      onLibraryOpen();
+      break;
+    case HomeMenuItem::PLUGINS:
+      onPluginsOpen();
+      break;
+    case HomeMenuItem::OPDS_BROWSER:
+      onOpdsBrowserOpen();
+      break;
+    case HomeMenuItem::FILE_TRANSFER:
+      onFileTransferOpen();
+      break;
+    case HomeMenuItem::SETTINGS_MENU:
+      onSettingsOpen();
+      break;
+    case HomeMenuItem::APPS:
+      activityManager.goToApps();
+      break;
+    case HomeMenuItem::NONE:
+      break;
+  }
+}
+
 void HomeActivity::loop() {
+  if (neoUi) {
+    loopNeoHome();
+    return;
+  }
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -363,28 +411,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, slotItem())) {
-      case HomeMenuItem::FILE_BROWSER:
-        onFileBrowserOpen();
-        break;
-      case HomeMenuItem::LIBRARY:
-        onLibraryOpen();
-        break;
-      case HomeMenuItem::PLUGINS:
-        onPluginsOpen();
-        break;
-      case HomeMenuItem::OPDS_BROWSER:
-        onOpdsBrowserOpen();
-        break;
-      case HomeMenuItem::FILE_TRANSFER:
-        onFileTransferOpen();
-        break;
-      case HomeMenuItem::SETTINGS_MENU:
-        onSettingsOpen();
-        break;
-      default:
-        break;
-    }
+    openMenuItem(indexToMenuItem(menuIndex, slotItem()));
   };
 
   // Cover grid home splits navigation by button group (see below); the flat
@@ -510,7 +537,171 @@ void HomeActivity::loop() {
   }
 }
 
+static HomeMenuItem neoMenuTarget(const int item) {
+  switch (item) {
+    case neo_home::MENU_LIBRARY:
+      return HomeMenuItem::LIBRARY;
+    case neo_home::MENU_TRANSFER:
+      return HomeMenuItem::FILE_TRANSFER;
+    case neo_home::MENU_APPS:
+      return HomeMenuItem::APPS;
+    default:
+      return HomeMenuItem::SETTINGS_MENU;
+  }
+}
+
+// The Neo menu item that a screen was opened from.
+static int neoMenuItemFor(const HomeMenuItem target) {
+  for (int item = 0; item < neo_home::MENU_ITEMS; ++item) {
+    if (neoMenuTarget(item) == target) return item;
+  }
+  // Browse Files, plugins and catalogs are inside Apps.
+  return neo_home::MENU_APPS;
+}
+
+void HomeActivity::enterNeoHome() {
+  const neo_home::Spec& layout = neo_home::SPECS[UITheme::homeLayout()];
+  loadRecentBooks(layout.books);
+  hasContinueReading = !recentBooks.empty();
+  const int openedCount = static_cast<int>(recentBooks.size());
+  // A single book is always the one being read. The other layouts show unread
+  // books too. Boards without PSRAM use the index only once the Library made it.
+  if (layout.books > 1) {
+    fillFromLibrary(neo_home::bookCapacity(layout, hasContinueReading), /*buildIndex=*/UITheme::supportsCoverGrid());
+  }
+  resolveGridCoverPaths();
+  neoUi->begin(layout, recentBooks, openedCount);
+  selectorIndex = initialMenuItem == HomeMenuItem::NONE
+                      ? 0
+                      : static_cast<int>(recentBooks.size()) + neoMenuItemFor(initialMenuItem);
+  requestUpdate();
+}
+
+void HomeActivity::activateNeoSelection() {
+  const int bookCount = static_cast<int>(recentBooks.size());
+  if (selectorIndex < bookCount) {
+    onRecentBookSelected(recentBooks[selectorIndex].path);
+  } else {
+    openMenuItem(neoMenuTarget(selectorIndex - bookCount));
+  }
+}
+
+void HomeActivity::loopNeoHome() {
+  using Button = MappedInputManager::Button;
+  if (mappedInput.wasReleased(Button::Back) && hasContinueReading) {
+    onRecentBookSelected(recentBooks[0].path);
+    return;
+  }
+  const int touched = neoUi->selectedAction(mappedInput);
+  if (touched >= 0) {
+    selectorIndex = touched;
+    activateNeoSelection();
+    return;
+  }
+  if (mappedInput.wasReleased(Button::Confirm)) {
+    activateNeoSelection();
+    return;
+  }
+
+  const auto select = [this](const int selection) {
+    if (selection == selectorIndex) return;
+    selectorIndex = selection;
+    if (selection < static_cast<int>(recentBooks.size())) carouselBook = selection;
+    requestUpdate();
+  };
+  const auto showFocus = [this] {
+    if (neoUi->showFocus()) requestUpdate();
+  };
+  const bool carousel = neoUi->spec().shelf == neo_home::Shelf::Carousel;
+  const auto stepCarousel = [this, &select](const int direction) {
+    select(neo_home::stepCarousel(carouselBook, direction, static_cast<int>(recentBooks.size())));
+  };
+  if (carousel) {
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Left) stepCarousel(+1);
+    if (swipe == MappedInputManager::SwipeDir::Right) stepCarousel(-1);
+  }
+
+  if (neoUi->spec().menu == neo_home::Menu::List) {
+    // One column: both button pairs walk the books, then the menu.
+    const int count = static_cast<int>(recentBooks.size()) + neo_home::MENU_ITEMS;
+    buttonNavigator.onNext([&, this, count] {
+      showFocus();
+      select(ButtonNavigator::nextIndex(selectorIndex, count));
+    });
+    buttonNavigator.onPrevious([&, this, count] {
+      showFocus();
+      select(ButtonNavigator::previousIndex(selectorIndex, count));
+    });
+    return;
+  }
+  // Side buttons walk the books, front Left and Right the menu.
+  const auto walk = [&, this](const Button button, const neo_home::Band band, const int direction) {
+    buttonNavigator.onPressAndContinuous({button}, [&, this, band, direction] {
+      showFocus();
+      if (carousel && band == neo_home::Band::Books) {
+        stepCarousel(direction);
+      } else {
+        select(neoUi->step(band, selectorIndex, direction));
+      }
+    });
+  };
+  walk(Button::Up, neo_home::Band::Books, -1);
+  walk(Button::Down, neo_home::Band::Books, +1);
+  walk(Button::Left, neo_home::Band::Menu, -1);
+  walk(Button::Right, neo_home::Band::Menu, +1);
+}
+
+bool HomeActivity::isNeoCoverMissing(const int slot) const {
+  const int index = neoUi->bookInSlot(slot);
+  if (index < 0) return false;
+  const RecentBook& book = recentBooks[index];
+  if (gridCoverFailed(book.path)) return false;
+  return book.coverBmpPath.empty() ||
+         !Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, neoUi->thumbHeight(slot)).c_str());
+}
+
+void HomeActivity::renderNeoHome() {
+  const bool slotsChanged = neoUi->update(selectorIndex, carouselBook);
+  const auto drawFrame = [this] {
+    const auto start = millis();
+    renderer.clearScreen();
+    neoUi->renderUi();
+    const bool list = neoUi->spec().menu == neo_home::Menu::List;
+    const auto labels =
+        mappedInput.mapLabels(hasContinueReading ? tr(STR_RESUME) : "", tr(STR_SELECT),
+                              list ? tr(STR_DIR_UP) : tr(STR_DIR_LEFT), list ? tr(STR_DIR_DOWN) : tr(STR_DIR_RIGHT));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    LOG_DBG("HOME", "Neo layout %u drawn in %lu ms", UITheme::homeLayout(),
+            static_cast<unsigned long>(millis() - start));
+  };
+  drawFrame();
+
+  bool coversMissing = false;
+  for (int slot = 0; slotsChanged && slot < neoUi->slotCount(); ++slot) coversMissing |= isNeoCoverMissing(slot);
+  if (coversMissing) {
+    // Make the covers before the panel is touched again, so Home paints once.
+    const auto start = millis();
+    bool showingLoading = false;
+    Rect popupRect;
+    for (int slot = 0; slot < neoUi->slotCount(); ++slot) {
+      const int book = neoUi->bookInSlot(slot);
+      if (book >= 0) loadGridCover(recentBooks[book], neoUi->thumbHeight(slot), showingLoading, popupRect);
+      if (showingLoading) GUI.fillPopupProgress(renderer, popupRect, (slot + 1) * 100 / neoUi->slotCount());
+    }
+    LOG_DBG("HOME", "Neo covers made in %lu ms", static_cast<unsigned long>(millis() - start));
+    neoUi->refreshCoverPaths();
+    drawFrame();
+  }
+  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  firstRenderDone = true;
+}
+
 void HomeActivity::render(RenderLock&&) {
+  if (neoUi) {
+    renderNeoHome();
+    return;
+  }
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();

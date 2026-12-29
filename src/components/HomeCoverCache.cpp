@@ -1,5 +1,7 @@
 #include "HomeCoverCache.h"
 
+#include <FreeInkUIGfxRenderer.h>
+#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <Logging.h>
@@ -7,6 +9,7 @@
 #include <algorithm>
 
 #include "UITheme.h"
+#include "icons/homeIcons.h"
 
 namespace fui = freeink::ui;
 
@@ -42,6 +45,48 @@ void HomeCoverCache::prepare() {
   }
 }
 
+namespace {
+// Bound art nudges a few px right of center; the spine hugs its left edge
+// either way.
+constexpr int ART_SHIFT = 3;
+constexpr int PLAIN_RADIUS = 8;
+}  // namespace
+
+bool HomeCoverCache::paintArt(fui::Rect rect, const std::string& path) {
+  if (path.empty() || !Storage.openFileForRead("HOME", path, coverFile)) return false;
+  bool drawn = false;
+  if (coverBitmap.parseHeaders() == BmpReaderError::Ok && coverBitmap.getWidth() > 0 && coverBitmap.getHeight() > 0) {
+    drawn = GUI.drawCoverThumbFill(renderer, coverBitmap, Rect{rect.x, rect.y, rect.width, rect.height},
+                                   style == Style::Bound ? ART_SHIFT : 0);
+  }
+  coverFile.close();
+  return drawn;
+}
+
+void HomeCoverCache::paintBound(fui::Rect rect, const bool hasArt) {
+  if (!hasArt) GUI.drawCoverPlaceholder(renderer, Rect{rect.x, rect.y, rect.width, rect.height});
+  renderer.drawRect(rect.x, rect.y, rect.width, rect.height);
+  if (!hasArt) return;
+  // False spine glued to the art's left edge (centered art means that
+  // edge moves with each cover's fit margin): a dark band with a
+  // dithered crease makes every cover read as a bound book. Drawn here
+  // so the PSRAM snapshot captures it.
+  const int artLeft = std::max<int>(rect.x, rect.x + (rect.width - renderer.bitmapWidth(coverBitmap)) / 2 + ART_SHIFT);
+  renderer.fillRect(artLeft, rect.y, 3, rect.height);
+  renderer.fillRectDither(artLeft + 3, rect.y, 2, rect.height, Color::LightGray);
+}
+
+void HomeCoverCache::paintPlain(fui::Rect rect, const bool hasArt) {
+  if (!hasArt) {
+    const fui::BitmapRef icon = fui::bitmapFromIcon(icon_home_book_38);
+    fui::GfxRendererTarget(renderer).bitmap(rect, icon, fui::BitmapMode::Center);
+  } else {
+    renderer.maskRoundedRectOutsideCorners(rect.x, rect.y, rect.width, rect.height, PLAIN_RADIUS);
+  }
+  // A thin edge keeps a white cover apart from the page.
+  renderer.drawRoundedRect(rect.x, rect.y, rect.width, rect.height, hasArt ? 1 : 2, PLAIN_RADIUS, true);
+}
+
 bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path) {
   if (index >= cachedCovers.size()) return false;
   auto& cached = cachedCovers[index];
@@ -52,30 +97,11 @@ bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path
     return true;
   }
   cached.valid = false;
-  bool drawn = false;
-  if (!path.empty() && Storage.openFileForRead("HOME", path, coverFile)) {
-    if (coverBitmap.parseHeaders() == BmpReaderError::Ok && coverBitmap.getWidth() > 0 && coverBitmap.getHeight() > 0) {
-      // The art nudges a few px right of center; the spine below hugs its
-      // left edge either way.
-      constexpr int ART_SHIFT = 3;
-      drawn = GUI.drawCoverThumbFill(renderer, coverBitmap, Rect{rect.x, rect.y, rect.width, rect.height}, ART_SHIFT);
-      if (drawn) {
-        renderer.drawRect(rect.x, rect.y, rect.width, rect.height);
-        // False spine glued to the art's left edge (centered art means that
-        // edge moves with each cover's fit margin): a dark band with a
-        // dithered crease makes every cover read as a bound book. Drawn here
-        // so the PSRAM snapshot below captures it.
-        const int artLeft =
-            std::max<int>(rect.x, rect.x + (rect.width - renderer.bitmapWidth(coverBitmap)) / 2 + ART_SHIFT);
-        renderer.fillRect(artLeft, rect.y, 3, rect.height);
-        renderer.fillRectDither(artLeft + 3, rect.y, 2, rect.height, Color::LightGray);
-      }
-    }
-    coverFile.close();
-  }
-  if (!drawn) {
-    GUI.drawCoverPlaceholder(renderer, Rect{rect.x, rect.y, rect.width, rect.height});
-    renderer.drawRect(rect.x, rect.y, rect.width, rect.height);
+  const bool hasArt = paintArt(rect, path);
+  if (style == Style::Plain) {
+    paintPlain(rect, hasArt);
+  } else {
+    paintBound(rect, hasArt);
   }
   if (coverCache) {
     const size_t needed = renderer.getRegionByteSize(rect.x, rect.y, rect.width, rect.height);
