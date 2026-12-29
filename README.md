@@ -105,31 +105,38 @@ To revert to the official firmware, you can also flash the latest official firmw
 
 ### Command line
 
-1. Install [`esptool`](https://github.com/espressif/esptool):
+  1. Install [`esptool`](https://github.com/espressif/esptool):
 
-```bash
-pip install esptool
-```
+     ```bash
+     pip install esptool
+     ```
 
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+  2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
+  3. Connect your device via USB-C.
+  4. Ensure that your device is in flash-mode (exact)
+  5. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+     ```bash
+     log stream --predicate 'subsystem == "com.apple.iokit"' --info
+     ```
+  7. Flash:
 
-```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
-```
+     ```bash
+     esptool.py --chip <CHIP> --port /dev/<PORT> --baud 921600 write_flash <ADDRESS> </path/to/firmware.bin>
+     ```
+     Replacing the bracket-words (`<>`) with the correct values for you.
 
-5. Flash an X3 or X4:
+     | Device | `<CHIP>` | `<ADDRESS>` |
+     |--------|----------|-----------|
+     | X3, X4 | esp32c3  | 0x10000 |
+     | Xteink X4Pro, Seed reTerminal Sticky, M5PaperMonO | esp32s3 | 0x10000 |
+     | BOOX Picco | esp32s3 | 0xE0000 |
 
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+     For example, to flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono, when connected to `/dev/ttyACM0`:
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
-
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+     ```bash
+     esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
+     ```
+     NB: `--chip` and `--baud` can usually be omitted.
 
 ### Manual
 
