@@ -381,7 +381,7 @@ TEST_F(BuiltinFontsTest, PlacesHebrewAndArabicMarksLikeTheFullFonts) {
           continue;
         }
         int x = 0, y = 0;
-        ASSERT_TRUE(anchors.place(placed.mark, reinterpret_cast<const char*>(rest), x, y)) << letter;
+        ASSERT_TRUE(anchors.place(placed.mark, data, reinterpret_cast<const char*>(rest), x, y)) << letter;
         EXPECT_NEAR(x, placed.x * pixels / 1000.0, 1.1) << letter << " " << placed.mark << " " << int(points);
         EXPECT_NEAR(y, placed.y * pixels / 1000.0, 1.1) << letter << " " << placed.mark << " " << int(points);
       }
@@ -407,13 +407,28 @@ TEST_F(BuiltinFontsTest, TellsWhichFontDrawsALetter) {
 TEST_F(BuiltinFontsTest, LeavesOtherMarksToTheCaller) {
   const auto* data = builtinFonts::readerFamily(false, 14).getData(Style::REGULAR);
   int x, y;
-  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 'e').place(0x0301, "", x, y));
-  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05D1).place(0x064E, "", x, y));
-  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0xFEFC).place(0x05B9, "", x, y));
-  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05DF).place(0x05B8, "", x, y));  // no anchor in Noto
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 'e').place(0x0301, data, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05D1).place(0x064E, data, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0xFEFC).place(0x05B9, data, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0x05DF).place(0x05B8, data, "", x, y));  // no anchor in Noto
   EpdFontData other{};
-  EXPECT_FALSE(builtinFonts::MarkAnchors(&other, 0x05D1).place(0x05B8, "", x, y));
-  EXPECT_FALSE(builtinFonts::MarkAnchors().place(0x05B8, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(&other, 0x05D1).place(0x05B8, &other, "", x, y));
+  // A vowel from an SD card font on a letter that font lacks.
+  EXPECT_TRUE(builtinFonts::MarkAnchors(data, 0xFB56).place(0x064E, data, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors(data, 0xFB56).place(0x064E, &other, "", x, y));
+  EXPECT_FALSE(builtinFonts::MarkAnchors().place(0x05B8, nullptr, "", x, y));
+}
+
+// U+034F only tells the renderer which half of a lam-alef the next marks belong to. The font has a box for it.
+TEST_F(BuiltinFontsTest, MeasuresNoInkForTheAlefMarksSign) {
+  for (const auto style : {Style::REGULAR, Style::BOLD}) {
+    const auto family = builtinFonts::readerFamily(false, 14);
+    int width, height, plainWidth, plainHeight;
+    family.getTextDimensions("\uFEFB\u034F\u064B", &width, &height, style);
+    family.getTextDimensions("\uFEFB\u064B", &plainWidth, &plainHeight, style);
+    EXPECT_EQ(width, plainWidth);
+    EXPECT_EQ(height, plainHeight);
+  }
 }
 
 TEST_F(BuiltinFontsTest, MonochromeMenuKerningMovesLettersAfterRounding) {

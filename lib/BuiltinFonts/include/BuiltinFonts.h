@@ -63,8 +63,8 @@ class MarkAnchors {
   MarkAnchors(const EpdFontData* font, const uint32_t letter, const bool onAlef = false)
       : font(font), letter(letter), onAlef(onAlef) {}
   // Call for each mark in turn. `rest` is the text after it. `x` and `y` are pixels right of and above the letter's
-  // pen position. False when the font has no place for this mark on this letter.
-  bool place(uint32_t mark, const char* rest, int& x, int& y);
+  // pen position. False when the font has no place for this mark on this letter, or the mark is from another font.
+  bool place(uint32_t mark, const EpdFontData* markFont, const char* rest, int& x, int& y);
   // After a lam-alef, the next marks belong to the alef.
   void toAlef() {
     if (letter >= 0xFEF5 && letter <= 0xFEFC) *this = {font, letter, true};

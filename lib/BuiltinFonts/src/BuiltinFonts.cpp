@@ -644,8 +644,8 @@ bool shaddaFollows(const char* rest) {
 }
 }  // namespace
 
-bool MarkAnchors::place(const uint32_t mark, const char* rest, int& x, int& y) {
-  if (!isBuiltin(font)) return false;
+bool MarkAnchors::place(const uint32_t mark, const EpdFontData* markFont, const char* rest, int& x, int& y) {
+  if (markFont != font || !isBuiltin(font)) return false;
   const auto* found = findMark(mark);
   const auto* letters = std::find_if(std::begin(anchors::letters), std::end(anchors::letters),
                                      [&](const auto& range) { return letter >= range.first && letter <= range.last; });

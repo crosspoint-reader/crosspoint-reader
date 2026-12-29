@@ -27,6 +27,8 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   shaping::PendingGlyph shaped;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
     if (shaped.consume(cp)) continue;
+    // Fonts have a box for the combining grapheme joiner, but drawText never draws it.
+    if (cp == 0x034F) continue;
     const bool isShaped = shaping::isGlyphToken(cp);
     const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
 

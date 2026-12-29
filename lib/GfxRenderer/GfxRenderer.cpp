@@ -845,12 +845,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       // getGlyph falls back to U+FFFD, which would be stamped over the base.
       const EpdFontFamily& markFont = prevFromSmallFont ? *smallFont : font;
       if (!markFont.hasCodepoint(cp, style)) continue;
-      const auto glyph = markFont.getGlyph(cp, style);
+      EpdGlyph markScratch;
+      GlyphBitmapSource markSource;
+      const auto* glyph = markFont.getGlyph(cp, markScratch, style, &markSource);
       if (!glyph) continue;
       const auto mark =
           scaledGlyph::scaledBox({glyph->left, glyph->top, glyph->width, glyph->height}, scaleNum, scaleDen);
       int combiningX, raiseBy;
-      if (markAnchors.place(cp, textCursor, combiningX, raiseBy)) {
+      if (markAnchors.place(cp, markSource.font, textCursor, combiningX, raiseBy)) {
         combiningX = lastBaseX + combiningX * scaleNum / scaleDen;
         raiseBy = raiseBy * scaleNum / scaleDen;
       } else {
