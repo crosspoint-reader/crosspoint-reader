@@ -22,9 +22,8 @@ constexpr std::string_view trimAsciiWhitespace(std::string_view s) {
 // keeps newlib's format interpreter and float converter out of the firmware.
 template <typename T>
 bool tryParseNumber(std::string_view s, T& out) {
-  const char* begin = s.data();
+  if (s.starts_with('+') && !s.starts_with("+-")) s.remove_prefix(1);
   const char* end = s.data() + s.size();
-  if (begin < end && *begin == '+') ++begin;
-  const auto r = std::from_chars(begin, end, out);
+  const auto r = std::from_chars(s.data(), end, out);
   return r.ec == std::errc{} && r.ptr == end;
 }
