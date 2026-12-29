@@ -93,8 +93,9 @@ class MappedInputManager {
   bool wasReleased(Button button) const;
   // One-shot threshold event while the button is down; consumes its release.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
-  // Call after a change that remaps the page buttons, such as a rotation: a page
-  // button that is still held will not fire again or act on its release.
+  // Call after a change that remaps the page buttons, such as a rotation. If a page
+  // button is still held, no page button fires a long press or acts on its release
+  // until all of them are up.
   void consumeHeldButtons() const;
   // True when the held or just released page button has its previous/next role
   // swapped for the current orientation.
@@ -209,6 +210,7 @@ class MappedInputManager {
 #endif
   void rememberTouchHeldTime() const;
   void suppressNextRelease(Button button) const;
+  void latchHeldPageButtons() const;
 
   mutable RemoteButtonInput remoteInput;
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
@@ -233,4 +235,5 @@ class MappedInputManager {
   mutable unsigned long touchHeldOverrideAt = 0;
   mutable uint16_t longPressFiredButtons = 0;
   mutable uint16_t suppressedReleaseButtons = 0;
+  mutable bool pageHoldConsumed = false;
 };

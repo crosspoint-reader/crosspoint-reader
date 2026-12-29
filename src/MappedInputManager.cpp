@@ -158,8 +158,14 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
-    if (!isPressed(static_cast<Button>(value))) longPressFiredButtons &= ~(1u << value);
+    const auto button = static_cast<Button>(value);
+    if (isPressed(button)) continue;
+    longPressFiredButtons &= ~(1u << value);
+    // A frame without an activity loop, as in a screenshot, leaves a suppressed release behind.
+    if (!mapButton(button, &HalGPIO::wasReleased)) suppressedReleaseButtons &= ~(1u << value);
   }
+  // A button that joins a consumed hold shares its held time, so a tap would count as a long press.
+  if (pageHoldConsumed) latchHeldPageButtons();
 }
 
 bool MappedInputManager::isNavDirectionSwapped() const {
@@ -544,17 +550,24 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
   return true;
 }
 
+// Back, Confirm and Power keep their role in every orientation.
+static constexpr uint16_t FIXED_ROLES = (1u << static_cast<uint8_t>(MappedInputManager::Button::Back)) |
+                                        (1u << static_cast<uint8_t>(MappedInputManager::Button::Confirm)) |
+                                        (1u << static_cast<uint8_t>(MappedInputManager::Button::Power));
+
 void MappedInputManager::consumeHeldButtons() const {
-  // Back, Confirm and Power keep their role, so their latches stay as they are.
-  // The other latches name buttons by their role before the change.
-  constexpr uint16_t fixedRoles = (1u << static_cast<uint8_t>(Button::Back)) |
-                                  (1u << static_cast<uint8_t>(Button::Confirm)) |
-                                  (1u << static_cast<uint8_t>(Button::Power));
-  longPressFiredButtons &= fixedRoles;
-  suppressedReleaseButtons &= fixedRoles;
+  // Page button latches name buttons by their role before the change.
+  longPressFiredButtons &= FIXED_ROLES;
+  suppressedReleaseButtons &= FIXED_ROLES;
+  latchHeldPageButtons();
+}
+
+void MappedInputManager::latchHeldPageButtons() const {
+  pageHoldConsumed = false;
   for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
     const uint16_t bit = 1u << value;
-    if ((fixedRoles & bit) != 0 || !isPressed(static_cast<Button>(value))) continue;
+    if ((FIXED_ROLES & bit) != 0 || !isPressed(static_cast<Button>(value))) continue;
+    pageHoldConsumed = true;
     longPressFiredButtons |= bit;
     // Only the physical roles: a role that follows the orientation or covers two
     // buttons could match another button's release later.
