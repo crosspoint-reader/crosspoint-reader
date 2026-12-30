@@ -3,7 +3,10 @@
 #include "network/ProtectedPaths.h"
 
 using protectedpaths::isPluginPath;
+using protectedpaths::isProtectedName;
+using protectedpaths::isProtectedPath;
 using protectedpaths::isSensitivePath;
+using protectedpaths::openedName;
 
 TEST(ProtectedPaths, CredentialStoresAreSensitive) {
   EXPECT_TRUE(isSensitivePath("/.crosspoint/wifi.json"));
@@ -48,4 +51,39 @@ TEST(ProtectedPaths, PluginPathRules) {
   EXPECT_FALSE(isPluginPath("/"));
   EXPECT_TRUE(isPluginPath("/.crosspoint/month-wallpaper.json"));
   EXPECT_TRUE(isPluginPath("/Books/new.epub"));
+}
+
+TEST(ProtectedPaths, OpenedNameIsWhatSdFatOpens) {
+  EXPECT_EQ(openedName("Books"), "Books");
+  EXPECT_EQ(openedName("  a b.epub. ."), "a b.epub");
+  EXPECT_EQ(openedName(".fonts"), ".fonts");
+  for (const char* nothing : {"", "  ", ".", "..", " . "}) EXPECT_EQ(openedName(nothing), "") << nothing;
+}
+
+TEST(ProtectedPaths, DotfilesAndSystemFoldersAreProtectedNames) {
+  for (const char* name : {".crosspoint", ".DS_Store", ".", "System Volume Information", "XTCache"}) {
+    EXPECT_TRUE(isProtectedName(name)) << name;
+  }
+  // Spellings that open the same item.
+  for (const char* name : {" .crosspoint", "  .", "XTCache.", " XTCache ", "System Volume Information. .", "xtcache",
+                           "SYSTEM VOLUME INFORMATION"}) {
+    EXPECT_TRUE(isProtectedName(name)) << name;
+  }
+  for (const char* name : {"", " ", "Books", "a.epub", "XTCacheArchive", "My XTCache", "System Volume"}) {
+    EXPECT_FALSE(isProtectedName(name)) << name;
+  }
+}
+
+TEST(ProtectedPaths, ProtectedPathChecksEverySegment) {
+  EXPECT_TRUE(isProtectedPath("/.hidden/book.epub"));
+  EXPECT_TRUE(isProtectedPath("/Books/.hidden"));
+  EXPECT_TRUE(isProtectedPath("/Books/ .hidden/book.epub"));
+  EXPECT_TRUE(isProtectedPath("/System Volume Information/IndexerVolumeGuid"));
+  EXPECT_TRUE(isProtectedPath("/XTCache./fontPos.txt"));
+  EXPECT_TRUE(isProtectedPath("/xtcache/fontPos.txt"));
+  EXPECT_TRUE(isProtectedPath("/CROSSP~1/settings.json"));
+  EXPECT_FALSE(isProtectedPath(""));
+  EXPECT_FALSE(isProtectedPath("/"));
+  EXPECT_FALSE(isProtectedPath("/Books/a.epub"));
+  EXPECT_FALSE(isProtectedPath("/Books/XTCacheArchive/v1..2.epub"));
 }

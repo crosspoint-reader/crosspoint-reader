@@ -2,6 +2,7 @@
 
 #if CROSSPOINT_VECTOR_FONTS
 
+#include <Fnv1a.h>
 #include <IndicScripts.h>
 #include <Logging.h>
 #include <MemoryManager.h>
@@ -12,7 +13,6 @@
 #include <algorithm>
 #include <iterator>
 
-#include "Fnv1a.h"
 #include "ShapingTokens.h"
 
 namespace {

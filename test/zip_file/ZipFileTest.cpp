@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -308,17 +309,22 @@ TEST_F(ZipFileTest, SkipsOversizedNamesAndEntriesWithExtraFieldsAndComments) {
   EXPECT_EQ(extract(zip, "plain"), "plain!");
 }
 
-TEST_F(ZipFileTest, PreloadedDirectoryServesLookupsWithoutOpeningTheArchive) {
+TEST_F(ZipFileTest, BatchLookupFillsSizesByCallerIndex) {
   ZipBuilder builder;
-  builder.addStored("a.txt", "aaaa").addStored("b.txt", "bb");
+  builder.addStored("c.xhtml", "ccc")
+      .addStored("unrelated.css", "x")
+      .addStored("a.xhtml", "a")
+      .addStored("b.xhtml", "bb");
   install(builder);
 
+  std::deque<PathIndexEntry> targets = {PathIndexEntry::of("a.xhtml", 0), PathIndexEntry::of("missing.xhtml", 1),
+                                        PathIndexEntry::of("b.xhtml", 2), PathIndexEntry::of("c.xhtml", 3),
+                                        PathIndexEntry::of("a.xhtml", 4)};
+  std::sort(targets.begin(), targets.end());
+  std::deque<uint32_t> sizes(5, 0);
   ZipFile zip(path);
-  ASSERT_TRUE(zip.loadAllFileStatSlims());
-  const int opensAfterPreload = Storage.openCount;
-  EXPECT_EQ(sizeOf(zip, "a.txt"), 4u);
-  EXPECT_EQ(sizeOf(zip, "b.txt"), 2u);
-  EXPECT_EQ(Storage.openCount, opensAfterPreload);
+  EXPECT_EQ(zip.fillUncompressedSizes(targets, sizes), 4);
+  EXPECT_EQ(sizes, (std::deque<uint32_t>{1, 0, 2, 3, 1}));
 }
 
 TEST_F(ZipFileTest, RejectsArchivesWithoutAnEndOfCentralDirectoryRecord) {

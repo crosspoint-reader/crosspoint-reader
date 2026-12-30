@@ -12,7 +12,22 @@
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
 
+namespace {
+// Same threshold as the vendor firmware's BOOT key (BOARD_BOOT_LONG_PRESS_MS).
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
+}  // namespace
+
 namespace fui = freeink::ui;
+
+const unsigned long MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS = CROSSPOINT_GRAY_UI ? 240 : 90;
+
+void MappedInputManager::discardBufferedTouch() const {
+#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+  gpio.discardBufferedTouch();
+  resetHomeButtonInput();
+  touchHeldOverrideValid = false;
+#endif
+}
 
 void MappedInputManager::update(const bool deferHomeButtonAction) const {
   remoteInput.reset();
@@ -31,7 +46,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, pagePressed, SETTINGS.hapticIntensity);
   homeAction = HomeButtonAction::Ignore;
   if (gpio.hasHomeKey()) {
-    homeAction = homeButtonInput.update(millis(), gpio.wasHomeKeyTapped(), gpio.wasHomeKeyLongPressed(),
+    homeAction = homeButtonInput.update(gpio.touchFrameTime(), gpio.wasHomeKeyTapped(), gpio.wasHomeKeyLongPressed(),
                                         wasSwipe() != SwipeDir::None, gpio.wasHomeKeyPressed(),
                                         static_cast<HomeButtonAction>(SETTINGS.homeButtonTapAction),
                                         static_cast<HomeButtonAction>(SETTINGS.homeButtonDoubleTapAction),
@@ -42,6 +57,24 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, true, SETTINGS.hapticIntensity);
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  {
+    // The shortcut key runs the actions chosen for it, like the Home key.
+    const bool down = gpio.isPressed(HalGPIO::BTN_CONFIRM);
+    // Timed here: the SDK's held time starts at the first key of a chord.
+    if (gpio.wasPressed(HalGPIO::BTN_CONFIRM)) shortcutPressedAt = millis();
+    const bool held = down && !shortcutLongFired && millis() - shortcutPressedAt >= SHORTCUT_BUTTON_LONG_PRESS_MS;
+    if (held) shortcutLongFired = true;
+    const bool tapped = gpio.wasReleased(HalGPIO::BTN_CONFIRM) && !shortcutLongFired;
+    if (!down) shortcutLongFired = false;
+    const auto shortcutAction =
+        shortcutButtonInput.update(millis(), tapped, held, false, gpio.wasPressed(HalGPIO::BTN_CONFIRM),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonTapAction),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonDoubleTapAction),
+                                   static_cast<HomeButtonAction>(SETTINGS.shortcutButtonLongPressAction));
+    if (homeAction == HomeButtonAction::Ignore) homeAction = shortcutAction;
+  }
+#endif
   powerSleepFrame = false;
   powerSingleClickFrame = false;
   const bool classifyPower =
@@ -188,6 +221,10 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
       // Logical Back maps to user-configured front button.
       return (gpio.*fn)(SETTINGS.frontButtonBack);
     case Button::Confirm:
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      // The Plus's shortcut key reaches Confirm only through its configured actions.
+      if (BoardConfig::isMetalioEInk4Plus() && SETTINGS.frontButtonConfirm == HalGPIO::BTN_CONFIRM) return false;
+#endif
       // Logical Confirm maps to user-configured front button.
       return (gpio.*fn)(SETTINGS.frontButtonConfirm);
     case Button::Left:
@@ -250,11 +287,8 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
 }
 
 namespace {
-constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = 90;
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
 }  // namespace
-
-bool MappedInputManager::hasTouch() const { return gpio.hasTouch(); }
 
 void MappedInputManager::rememberTouchHeldTime() const {
   touchHeldOverrideValid = true;
@@ -312,12 +346,22 @@ bool MappedInputManager::isScreenTouchHeld(int& x, int& y) const {
   // Live contact position while the finger is down (no tap-slop gate) — drag tracking.
   float nx = 0.0f;
   float ny = 0.0f;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  if (touchView != TouchView::Live) return false;
+#endif
   if (!gpio.isTouchHeldAt(nx, ny)) return false;
   renderer.tapToLogical(nx, ny, x, y);
   return true;
 }
 
-bool MappedInputManager::wasScreenTouchReleased() const { return gpio.wasTouchReleased(); }
+bool MappedInputManager::wasScreenTouchReleased() const {
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  if (touchView != TouchView::Live) return touchView == TouchView::Released;
+#endif
+  return gpio.wasTouchReleased();
+}
+
+void MappedInputManager::suppressTouchContact() const { gpio.suppressTouchContact(); }
 
 MappedInputManager::RowTouch MappedInputManager::rowTouch(int& row, const int top, const int rowStep,
                                                           const int rowCount, const int xStart, const int xEnd,

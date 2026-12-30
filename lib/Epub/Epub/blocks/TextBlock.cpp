@@ -1,11 +1,13 @@
 #include "TextBlock.h"
 
 #include <BidiUtils.h>
+#include <EpdFontData.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
 #include <cstring>
 #include <string_view>
@@ -231,6 +233,24 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
+int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFontId) const {
+  const auto isBlank = [this] {
+    for (uint16_t i = 0; i < numWords; ++i) {
+      const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+      while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+        // U+3000 is the ideographic space; U+2000-U+200A are the en, em and thinner spaces.
+        if (cp != ' ' && cp != 0x3000 && (cp < 0x2000 || cp > 0x200A)) return false;
+      }
+    }
+    return true;
+  };
+  if (blockStyle.isHeading || isBlank()) return 0;
+  const int ascent = lineAscent(renderer, sectionFontId);
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  // A quarter em below the baseline clears most descenders and, except at tight spacing, the next line's letters.
+  return getRubyShift(ascent) + ascent + renderer.getLineHeight(fontId, 0.25f);
+}
+
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
@@ -243,6 +263,25 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
+  // not once per word.
+  const int rubyShift = getRubyShift(ascender);
+
+  // Grayscale strip passes render the whole page once per strip band, and each
+  // out-of-band word would still run shaping and measurement before the
+  // per-glyph cull drops it. Skip the entire line when its ink cannot reach the
+  // active band; the query is always true outside strip mode, so full-page
+  // passes are unaffected. Ruby hangs above the line top by its shift, and the
+  // band below covers a full descent margin, so it over-approximates the ink.
+  // A CenterRaised combining mark is lifted until its bottom clears the base
+  // glyph's top by MIN_GAP_PX (raiseAboveBase), and a mark's ink can reach the
+  // ascender, so line ink can rise that far above the line top too. The box
+  // spans the full width: a negative text-indent puts ink left of x, and in
+  // portrait the strip bands run along logical X.
+  const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
+    return;
+  }
 
   // Resolve ruby positions. Layout (extractLine) has already reserved extraStartOffset on the
   // left and extraEndOffset on the right, so the centered rubyX is always within the page margins.
@@ -357,10 +396,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       flushDecoration(line);
     }
   };
-
-  // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
 
   for (uint16_t i = 0; i < numWords; i++) {
     const char* word = wordText(i);
@@ -514,7 +549,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (blockStyle.isHeading ? FLAG_HEADING : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -579,7 +615,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_HEADING)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -693,6 +729,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   serialization::readPod(file, blockStyle.directionDefined);
   serialization::readPod(file, blockStyle.characterSpacing);
   serialization::readPod(file, blockStyle.fontId);
+  blockStyle.isHeading = (flags & FLAG_HEADING) != 0;
 
   uint8_t hasWordFonts = 0;
   serialization::readPod(file, hasWordFonts);
