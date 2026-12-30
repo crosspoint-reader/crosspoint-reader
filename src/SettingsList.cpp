@@ -202,6 +202,7 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     choice(StrId::STR_ORIENTATION, &S::orientation, ORIENTATION_IDS, "orientation", StrId::STR_CAT_READER),
     toggle(StrId::STR_EXTRA_SPACING, &S::extraParagraphSpacing, "extraParagraphSpacing", StrId::STR_CAT_READER,
            TEXT_SETTINGS),
+    toggle(StrId::STR_FILL_PAGES, &S::fillPages, "fillPages", StrId::STR_CAT_READER, TEXT_SETTINGS),
     // UI callers replace this entry with buildParagraphIndentSetting(); CrossPointSettings saves it manually.
     choice(StrId::STR_PARAGRAPH_INDENTATION, nullptr, {}, "paragraphIndentSpaces", StrId::STR_CAT_READER,
            TEXT_SETTINGS),

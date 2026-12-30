@@ -333,6 +333,18 @@ TEST(ClippingHighlight, LegacySignatureIncludesParagraphIndent) {
   EXPECT_NE(zero, bookStyle);
 }
 
+TEST(ClippingHighlight, FillPagesInvalidatesLayoutAndRestoresDefaultSignature) {
+  ReaderRenderSpec spec;
+  const auto original = readerRenderSpecSignature(spec);
+  // The value from before fillPages existed; saved clippings store it.
+  // Update it together with LAYOUT_SIGNATURE_VERSION.
+  EXPECT_EQ(original, 767806770U);
+  spec.fillPages = true;
+  EXPECT_NE(readerRenderSpecSignature(spec), original);
+  spec.fillPages = false;
+  EXPECT_EQ(readerRenderSpecSignature(spec), original);
+}
+
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {
   EXPECT_EQ(selectionGeometry::keepVisible(0, 20, 40, 700), 40);
   EXPECT_EQ(selectionGeometry::keepVisible(735, 20, 40, 700), -15);

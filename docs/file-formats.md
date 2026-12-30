@@ -91,6 +91,14 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Version 86 adds a `bool fillPages` after `publisherFonts` in the section header.
+The setting disables automatic widow, orphan, and heading grouping; explicit book
+page breaks and indivisible content still apply. Changing it invalidates completed
+and partial section caches. Older sections rebuild; book metadata and saved
+progress are kept.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its
@@ -476,15 +484,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
-rejects partial Sections marked `0xC7`.
+ImHex pattern for completed Sections. This pattern accepts version 86 only and
+rejects partial Sections marked `0xC4`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 86
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -712,6 +720,7 @@ struct SectionBin {
     s8 characterSpacing;
     u8 wordSpacingPercent;
     u8 publisherFonts; // 0 off, 1 ignore body font, 2 all
+    bool fillPages;
 
     u16 pageCount;
     u32 pageLutOffset;
