@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -33,7 +34,7 @@ constexpr size_t NAME_BUFFER_SIZE = 500;
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    prefix = "epub_";
+    return Epub::findCachePath(path, "/.crosspoint");
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
   } else {
@@ -156,9 +157,13 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
   const std::string& entry = self->files[index];
   formatFileName(entry, self->rowNameBuf, sizeof(self->rowNameBuf));
   item.label = self->rowNameBuf;
-  formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
-  if (self->rowExtBuf[0] != '\0') {
-    item.value = self->rowExtBuf;
+  // With extensions hidden the row has no value column, so the name gets the full width. A name that is only an
+  // extension (".epub", " .epub") keeps it, or the row would have no visible text.
+  if (SETTINGS.showFileExtensions || self->rowNameBuf[strspn(self->rowNameBuf, " ")] == '\0') {
+    formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
+    if (self->rowExtBuf[0] != '\0') {
+      item.value = self->rowExtBuf;
+    }
   }
   item.icon = listIconFor(UITheme::getFileIcon(entry));
   item.actionValue = static_cast<int16_t>(index);
@@ -360,17 +365,19 @@ void FileBrowserActivity::activateSelected() {
   // buildScreen() runs on the render task and reads basepath plus `files`
   // through the row provider; mutate only under the render lock.
   RenderLock lock(*this);
-  if (basepath.back() != '/') basepath += "/";
+  // A file open can fail and leave this screen up, so only a directory change edits basepath.
+  std::string dir = basepath;
+  if (dir.back() != '/') dir += "/";
 
   if (isDirectory) {
-    basepath += entry.substr(0, entry.length() - 1);
+    basepath = dir + entry.substr(0, entry.length() - 1);
     loadFiles();
     nav.selected = 0;
     nav.top = 0;
     lock.unlock();
     requestUpdate();
   } else {
-    const std::string fullPath = basepath + entry;
+    const std::string fullPath = dir + entry;
     lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
     onSelectBook(fullPath);
   }
@@ -419,24 +426,32 @@ void FileBrowserActivity::showEntryActions() {
 
   // The popup copies the labels; the actions travel with the callback.
   std::vector<Action> chosen(actions, actions + count);
-  optionPopup.show(tr(STR_FILENAME), labels, count, 0, [this, chosen, fullPath, stem](const int index) {
-    if (index < 0 || index >= static_cast<int>(chosen.size())) return;
-    switch (chosen[static_cast<size_t>(index)]) {
-      case Action::Open:
-        activateSelected();
-        break;
-      case Action::Favorite:
-        // toggle() refuses an add that does not fit (the "full" entry).
-        FAVORITES.toggle(fullPath, stem, "", false);
-        break;
-      case Action::Delete:
-        deleteSelected();
-        break;
-      case Action::Rename:
-        startRename();
-        break;
-    }
-  });
+  // The render task may be drawing the popup; set it up where it cannot see
+  // the strings half written.
+  RenderLock lock(*this);
+  const int nameLength = static_cast<int>(isDirectory ? entry.size() - 1 : entry.size());
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", nameLength, entry.c_str());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+  optionPopup.show("", fileNameBuffer.get(), labels, count, /*currentIndex=*/0,
+                   [this, chosen, fullPath, stem](const int index) {
+                     if (index < 0 || index >= static_cast<int>(chosen.size())) return;
+                     switch (chosen[static_cast<size_t>(index)]) {
+                       case Action::Open:
+                         activateSelected();
+                         break;
+                       case Action::Favorite:
+                         // toggle() refuses an add that does not fit (the "full" entry).
+                         FAVORITES.toggle(fullPath, stem, "", false);
+                         break;
+                       case Action::Delete:
+                         deleteSelected();
+                         break;
+                       case Action::Rename:
+                         startRename();
+                         break;
+                     }
+                   });
+  lock.unlock();
   requestUpdate();
 }
 
@@ -528,7 +543,10 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   }
 
   const std::string oldCachePath = getBookCachePath(oldPath);
-  const std::string newCachePath = getBookCachePath(newPath);
+  // Key only: an old path-only cache for newPath belongs to a different book.
+  const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
+                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
+                                       : getBookCachePath(newPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
@@ -546,6 +564,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
+  sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   FAVORITES.updatePath(oldPath.c_str(), newPath.c_str());
   if (APP_STATE.openEpubPath == oldPath) {
@@ -650,10 +669,7 @@ std::string getFileExtension(const std::string& filename) {
 
 void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
@@ -690,7 +706,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     return;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.rowProvider = &FileBrowserActivity::provideRow;
   props.rowProviderCtx = this;
   props.count = static_cast<uint16_t>(files.size());

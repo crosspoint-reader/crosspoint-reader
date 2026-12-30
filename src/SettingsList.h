@@ -6,6 +6,7 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -128,6 +130,10 @@ inline constexpr char DICTIONARY_SETTING_KEY[] = "dictionaryName";
 // name persists in SETTINGS.dictionaryName (saved/loaded manually in
 // CrossPointSettings::toJson/fromJson — the generic loop skips dynamic entries).
 inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& dictionaries) {
+  // Every listed folder name must fit the settings field whole: a name stored
+  // cut short no longer names a folder, so its dictionary is never found.
+  static_assert(sizeof(CrossPointSettings::dictionaryName) >= DictionaryRegistry::MAX_NAME_BYTES,
+                "dictionaryName must hold any folder name DictionaryRegistry lists");
   std::vector<std::string> folderNames;
   folderNames.reserve(dictionaries.size());
   std::transform(dictionaries.begin(), dictionaries.end(), std::back_inserter(folderNames),
@@ -144,9 +150,7 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
 
   s.valueGetter = [folderNames]() -> uint8_t {
     for (size_t i = 0; i < folderNames.size(); i++) {
-      // Compare within the settings field capacity: an over-long folder name is
-      // stored truncated, and must still match its list entry.
-      if (strncmp(folderNames[i].c_str(), SETTINGS.dictionaryName, sizeof(SETTINGS.dictionaryName) - 1) == 0) {
+      if (folderNames[i] == SETTINGS.dictionaryName) {
         return static_cast<uint8_t>(i + 1);
       }
     }
@@ -216,8 +220,9 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
   } else {
     options.push_back({StrId::STR_SAVE_CLIPPING, CrossPointSettings::CREATE_CLIPPING});
   }
-  // Touch boards without a home key have no button for these shortcuts.
-  if (BoardConfig::hasTouch() && !BoardConfig::hasHomeKey()) {
+  // Touch boards without a home key have no button for these shortcuts; the
+  // EEGO A4 offers them on the power button as well.
+  if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {
     options.push_back({StrId::STR_BOOKMARK_OPTION, CrossPointSettings::PWR_BOOKMARK});
     options.push_back({StrId::STR_KOSYNC, CrossPointSettings::PWR_SYNC});
     options.push_back({StrId::STR_READER_MENU, CrossPointSettings::PWR_READER_MENU});
@@ -251,7 +256,7 @@ inline SettingInfo buildShortPowerButtonSetting() {
 
 inline std::vector<ShortPowerButtonOption> doublePowerButtonOptions() {
   auto options = shortPowerButtonOptions();
-  options.push_back({StrId::STR_FRONTLIGHT, CrossPointSettings::PWR_FRONTLIGHT});
+  if (Frontlight.present()) options.push_back({StrId::STR_FRONTLIGHT, CrossPointSettings::PWR_FRONTLIGHT});
   return options;
 }
 
@@ -273,13 +278,6 @@ inline SettingInfo buildDoublePowerButtonSetting() {
         SETTINGS.doublePwrBtn = value < options.size() ? options[value].value : CrossPointSettings::IGNORE;
       },
       "doublePwrBtn", StrId::STR_CAT_CONTROLS);
-}
-
-inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                     StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
-  return {VALUES, VALUES + count};
 }
 
 using SettingVisitor = void (*)(void* context, SettingInfo& info);
@@ -304,12 +302,25 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Frontlit and lightless variants of a board share one binary (EEGO A4);
     // presence is the I2C probe result from Frontlight.begin(). The slide
     // switch's position owns its bound function (the light at boot too).
+#if FREEINK_CAP_FRONTLIGHT
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+#endif
+    case StrId::STR_BRIGHTNESS:
+    case StrId::STR_FRONTLIGHT:
+    case StrId::STR_EDGE_LIGHT_SWIPES:
+      return !Frontlight.present();
+    case StrId::STR_WARMTH:
+      return !Frontlight.present() || !Frontlight.hasColorTemperature();
+    // Persisted on every button board, but only the X3/X4 renderer uses it.
+    case StrId::STR_SUNLIGHT_FADING_FIX:
+      return !CrossPointSettings::fadingFixSupported();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
+#if FREEINK_CAP_TOUCH
     case StrId::STR_TOUCH_READER_CONTROLS:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
+#endif
     // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
@@ -331,8 +342,30 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   }
 }
 
-// Replaces the font family and size entries with options built from the fonts
-// present; other entries are left unchanged.
+// Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
+inline std::vector<std::string> paragraphIndentOptionLabels() {
+  std::vector<std::string> options;
+  options.reserve(7);
+  options.push_back(I18N.get(StrId::STR_BOOK_S_STYLE));
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
+    options.push_back(std::to_string(spaces));
+  }
+  return options;
+}
+
+inline SettingInfo buildParagraphIndentSetting() {
+  SettingInfo s;
+  s.nameId = StrId::STR_PARAGRAPH_INDENTATION;
+  s.type = SettingType::ENUM;
+  s.enumStringValues = paragraphIndentOptionLabels();
+  s.key = "paragraphIndentSpaces";
+  s.category = StrId::STR_CAT_READER;
+  s.inTextSettings = true;
+  s.valueGetter = []() -> uint8_t { return paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces); };
+  s.valueSetter = [](uint8_t idx) { SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx); };
+  return s;
+}
+
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
   if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
     s = buildFontFamilySetting(registry);
@@ -340,6 +373,8 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
     // Unconditional: even with no SD fonts installed the sizes come from the
     // built-in family rather than a fixed Small/Medium/Large/XL enum.
     s = buildFontSizeSetting(registry);
+  } else if (s.nameId == StrId::STR_PARAGRAPH_INDENTATION) {
+    s = buildParagraphIndentSetting();
   }
 }
 

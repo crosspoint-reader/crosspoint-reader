@@ -26,6 +26,15 @@ browser-only plugin (no `device.json`) can explain how to use it from the web
 UI; without a README the row does nothing. `title`/`description` are read from
 `manifest.json`, with `device.json` overriding when present.
 
+In builds with Dessen enabled, selecting a plugin with an `app.bin` runs the
+app. The app takes precedence over the catalog and README. A plugin with
+`"home": true` in its `manifest.json` can be selected in
+**Settings → Display → Home Launcher**.
+CrossPoint opens its built-in Home when the selected launcher is unavailable,
+is being installed, fails to load, or Plugins is disabled. To leave a custom
+launcher, hold Back for one second, or on touch devices long-press the top-left
+header Back area.
+
 `<root>` is any of `/.crosspoint/plugins`, `/plugins`, or `/.plugins` — the
 first two-dot-free options exist so plugins are easy to copy onto the card
 from a computer. All three roots are scanned; on a name collision the earlier
@@ -474,6 +483,12 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
   With `resolve_urls`, server-relative URLs resolve against the browse URL's
   origin. A `config.file` lets values like a server URL and credentials be
   user-entered (via a browser `plugin.js`) rather than baked into the manifest.
+- **Failed download**: when the server answered with an error, the error
+  screen adds the HTTP status, for example "Download failed (HTTP 404)". When
+  `url_path` is set and the download request fails with a JSON body, its
+  `error` string, or `message` when `error` is empty or missing, follows the
+  status (cut to 120 bytes), so a service can explain the failure. The body of
+  a failed file GET is not read.
 - **After download**: the book's layout cache is invalidated and the optional
   sidecar is written. Use the `{dest}.meta.json` convention so the fields ride
   KOSync progress uploads and event handlers (see `plugin-events.md`).

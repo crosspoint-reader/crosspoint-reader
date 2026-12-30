@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -42,6 +41,9 @@ constexpr size_t READ_BUFFER_SIZE = 512;
 // Flat rule-store caps. The index is 12KB at MAX_RULES, selector text is
 // bounded to 32KB, and deduplicated style bodies are bounded to about 26KB.
 constexpr size_t MAX_RULES = 1500;
+// @font-face rules kept per book; each holds a short source path.
+constexpr size_t MAX_FONT_FACES = 32;
+constexpr size_t MAX_FONT_FACE_HREF = 255;
 constexpr size_t SELECTOR_POOL_CAP = 32 * 1024;
 constexpr size_t MAX_UNIQUE_STYLES = 256;
 
@@ -56,6 +58,13 @@ constexpr std::string_view CONTEXT_SEPARATOR{"\x1f", 1};
 constexpr std::string_view ID_MARKER = "#";
 constexpr std::string_view CLASS_MARKER = ".";
 constexpr std::string_view FIRST_LETTER_MARKER = "::first-letter";
+constexpr std::string_view FIRST_LINE_MARKER = "::first-line";
+
+constexpr std::string_view pseudoMarker(const CssPseudo pseudo) {
+  return pseudo == CssPseudo::FirstLetter ? FIRST_LETTER_MARKER
+         : pseudo == CssPseudo::FirstLine ? FIRST_LINE_MARKER
+                                          : std::string_view{};
+}
 // A stored key is the (reordered) selector plus the context separator.
 constexpr size_t MAX_STORED_KEY_LENGTH = MAX_SELECTOR_LENGTH + 1;
 
@@ -232,17 +241,26 @@ void forEachDelimitedToken(std::string_view s, Pred isDelimiter, F&& fn) {
   }
 }
 
-// Parse the entirety of s as a number into `out`. Accepts an optional leading
-// '+' (which std::from_chars rejects by spec) so callers can pass CSS-style
-// signed numbers without manual trimming. Returns false on empty input, a
-// non-numeric suffix, or any from_chars error.
-template <typename T>
-bool tryParseNumber(std::string_view s, T& out) {
-  const char* begin = s.data();
-  const char* end = s.data() + s.size();
-  if (begin < end && *begin == '+') ++begin;
-  const auto r = std::from_chars(begin, end, out);
-  return r.ec == std::errc{} && r.ptr == end;
+constexpr std::string_view unquoteCss(std::string_view s) {
+  s = trimAsciiWhitespace(s);
+  if (s.size() >= 2 && (s.front() == '"' || s.front() == '\'') && s.back() == s.front()) {
+    s = trimAsciiWhitespace(s.substr(1, s.size() - 2));
+  }
+  return s;
+}
+
+// Hash of the first family in a font-family list; 0 when it is a generic family or
+// keyword, which leaves the text in the reader font.
+uint32_t firstFontFamily(const std::string_view value) {
+  const size_t comma = value.find(',');
+  const std::string_view name = unquoteCss(comma == std::string_view::npos ? value : value.substr(0, comma));
+  constexpr std::string_view GENERIC[] = {"serif",   "sans-serif", "monospace", "cursive",  "fantasy",
+                                          "inherit", "initial",    "unset",     "system-ui"};
+  if (name.empty()) return 0;
+  for (const std::string_view generic : GENERIC) {
+    if (iequalsAscii(name, generic)) return 0;
+  }
+  return CssParser::hashFontFamily(name);
 }
 
 // Collect up to 4 whitespace-separated tokens for a CSS edge-value shorthand
@@ -425,9 +443,8 @@ constexpr std::array STYLE_LENGTH_FIELDS = {
     &CssStyle::paddingRight, &CssStyle::imageHeight, &CssStyle::imageWidth,    &CssStyle::fontSize,
 };
 constexpr size_t STYLE_LENGTH_FIELD_COUNT = STYLE_LENGTH_FIELDS.size();
-constexpr size_t STYLE_WIRE_BYTES =
-    5 + STYLE_LENGTH_FIELD_COUNT * (sizeof(decltype(CssLength::value)) + 1) + 6 + 13 + sizeof(uint32_t);
-constexpr uint32_t CSS_DEFINED_BITS_MASK = (1u << 31) - 1;
+constexpr size_t STYLE_WIRE_BYTES = 5 + STYLE_LENGTH_FIELD_COUNT * (sizeof(decltype(CssLength::value)) + 1) + 6 + 14 +
+                                    sizeof(uint32_t) + sizeof(uint32_t);
 constexpr uint8_t MAX_INITIAL_LETTER = 6;
 
 void encodeStyleWire(const CssStyle& style, uint8_t (&out)[STYLE_WIRE_BYTES]) {
@@ -461,40 +478,12 @@ void encodeStyleWire(const CssStyle& style, uint8_t (&out)[STYLE_WIRE_BYTES]) {
   out[offset++] = style.floatLeft ? 1 : 0;
   out[offset++] = style.initialLetter;
   out[offset++] = style.preserveWhitespace ? 1 : 0;
+  out[offset++] = static_cast<uint8_t>(style.textTransform);
 
-  uint32_t definedBits = 0;
-  if (style.defined.textAlign) definedBits |= 1 << 0;
-  if (style.defined.fontStyle) definedBits |= 1 << 1;
-  if (style.defined.fontWeight) definedBits |= 1 << 2;
-  if (style.defined.textDecoration) definedBits |= 1 << 3;
-  if (style.defined.textIndent) definedBits |= 1 << 4;
-  if (style.defined.marginTop) definedBits |= 1 << 5;
-  if (style.defined.marginBottom) definedBits |= 1 << 6;
-  if (style.defined.marginLeft) definedBits |= 1 << 7;
-  if (style.defined.marginRight) definedBits |= 1 << 8;
-  if (style.defined.paddingTop) definedBits |= 1 << 9;
-  if (style.defined.paddingBottom) definedBits |= 1 << 10;
-  if (style.defined.paddingLeft) definedBits |= 1 << 11;
-  if (style.defined.paddingRight) definedBits |= 1 << 12;
-  if (style.defined.imageHeight) definedBits |= 1 << 13;
-  if (style.defined.imageWidth) definedBits |= 1 << 14;
-  if (style.defined.display) definedBits |= 1 << 15;
-  if (style.defined.direction) definedBits |= 1 << 16;
-  if (style.defined.verticalAlign) definedBits |= 1 << 17;
-  if (style.defined.listStyleType) definedBits |= 1 << 18;
-  if (style.defined.fontSize) definedBits |= 1 << 19;
-  if (style.defined.smallCaps) definedBits |= 1 << 20;
-  if (style.defined.pageBreakBefore) definedBits |= 1 << 21;
-  if (style.defined.pageBreakAfter) definedBits |= 1 << 22;
-  if (style.defined.borderTop) definedBits |= 1 << 23;
-  if (style.defined.borderRight) definedBits |= 1 << 24;
-  if (style.defined.borderBottom) definedBits |= 1 << 25;
-  if (style.defined.borderLeft) definedBits |= 1 << 26;
-  if (style.defined.shaded) definedBits |= 1 << 27;
-  if (style.defined.floatLeft) definedBits |= 1 << 28;
-  if (style.defined.initialLetter) definedBits |= 1 << 29;
-  if (style.defined.whiteSpace) definedBits |= 1u << 30;
+  const uint32_t definedBits = style.defined.bits();
   memcpy(out + offset, &definedBits, sizeof(definedBits));
+  offset += sizeof(definedBits);
+  memcpy(out + offset, &style.fontFamily, sizeof(style.fontFamily));
 }
 
 bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
@@ -520,7 +509,7 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
     memcpy(&value, in + offset, sizeof(value));
     offset += sizeof(length.value);
     const uint8_t unit = in[offset++];
-    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Percent)) return false;
+    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Auto)) return false;
     length.value = value;
     length.unit = static_cast<CssUnit>(unit);
     return true;
@@ -567,41 +556,15 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
   const uint8_t preserveWhitespace = in[offset++];
   if (preserveWhitespace > 1) return false;
   style.preserveWhitespace = preserveWhitespace != 0;
+  const uint8_t textTransform = in[offset++];
+  if (textTransform > static_cast<uint8_t>(CssTextTransform::Unset)) return false;
+  style.textTransform = static_cast<CssTextTransform>(textTransform);
 
   uint32_t definedBits = 0;
   memcpy(&definedBits, in + offset, sizeof(definedBits));
-  if ((definedBits & ~CSS_DEFINED_BITS_MASK) != 0) return false;
-  style.defined.textAlign = (definedBits & 1 << 0) != 0;
-  style.defined.fontStyle = (definedBits & 1 << 1) != 0;
-  style.defined.fontWeight = (definedBits & 1 << 2) != 0;
-  style.defined.textDecoration = (definedBits & 1 << 3) != 0;
-  style.defined.textIndent = (definedBits & 1 << 4) != 0;
-  style.defined.marginTop = (definedBits & 1 << 5) != 0;
-  style.defined.marginBottom = (definedBits & 1 << 6) != 0;
-  style.defined.marginLeft = (definedBits & 1 << 7) != 0;
-  style.defined.marginRight = (definedBits & 1 << 8) != 0;
-  style.defined.paddingTop = (definedBits & 1 << 9) != 0;
-  style.defined.paddingBottom = (definedBits & 1 << 10) != 0;
-  style.defined.paddingLeft = (definedBits & 1 << 11) != 0;
-  style.defined.paddingRight = (definedBits & 1 << 12) != 0;
-  style.defined.imageHeight = (definedBits & 1 << 13) != 0;
-  style.defined.imageWidth = (definedBits & 1 << 14) != 0;
-  style.defined.display = (definedBits & 1 << 15) != 0;
-  style.defined.direction = (definedBits & 1 << 16) != 0;
-  style.defined.verticalAlign = (definedBits & 1 << 17) != 0;
-  style.defined.listStyleType = (definedBits & 1 << 18) != 0;
-  style.defined.fontSize = (definedBits & 1 << 19) != 0;
-  style.defined.smallCaps = (definedBits & 1 << 20) != 0;
-  style.defined.pageBreakBefore = (definedBits & 1 << 21) != 0;
-  style.defined.pageBreakAfter = (definedBits & 1 << 22) != 0;
-  style.defined.borderTop = (definedBits & 1 << 23) != 0;
-  style.defined.borderRight = (definedBits & 1 << 24) != 0;
-  style.defined.borderBottom = (definedBits & 1 << 25) != 0;
-  style.defined.borderLeft = (definedBits & 1 << 26) != 0;
-  style.defined.shaded = (definedBits & 1 << 27) != 0;
-  style.defined.floatLeft = (definedBits & 1 << 28) != 0;
-  style.defined.initialLetter = (definedBits & 1 << 29) != 0;
-  style.defined.whiteSpace = (definedBits & 1u << 30) != 0;
+  offset += sizeof(definedBits);
+  style.defined = CssPropertyFlags::fromBits(definedBits);
+  memcpy(&style.fontFamily, in + offset, sizeof(style.fontFamily));
   return true;
 }
 
@@ -721,7 +684,7 @@ void CssParser::noteRuleShape(const std::string_view storedKey) {
   const std::string_view subject = storedKey.substr(0, separator);
   hasIdRules_ = hasIdRules_ || subject.find('#') != std::string_view::npos;
   hasCompoundRules_ = hasCompoundRules_ || std::count(subject.begin(), subject.end(), '.') >= 2;
-  hasFirstLetterRules_ = hasFirstLetterRules_ || subject.find(':') != std::string_view::npos;
+  hasPseudoElementRules_ = hasPseudoElementRules_ || subject.find(':') != std::string_view::npos;
 }
 
 CssParser::RuleInsertResult CssParser::insertOrMerge(const KeyPieces& key, const CssStyle& style) {
@@ -882,6 +845,14 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
   return true;
 }
 
+bool CssParser::tryInterpretImageSize(const std::string_view val, CssLength& out) {
+  if (iequalsAscii(trimAsciiWhitespace(val), "auto")) {
+    out = CssLength{0.0f, CssUnit::Auto};
+    return true;
+  }
+  return tryInterpretLength(val, out);
+}
+
 bool CssParser::tryInterpretFontSize(std::string_view val, CssLength& out) {
   val = trimAsciiWhitespace(val);
 
@@ -1015,13 +986,13 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     }
   } else if (iequalsAscii(name, "height")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageHeight = len;
       style.defined.imageHeight = 1;
     }
   } else if (iequalsAscii(name, "width")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageWidth = len;
       style.defined.imageWidth = 1;
     }
@@ -1050,6 +1021,9 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.fontSize = size;
       style.defined.fontSize = 1;
     }
+  } else if (iequalsAscii(name, "font-family")) {
+    style.fontFamily = firstFontFamily(value);
+    style.defined.fontFamily = 1;
   } else if (iequalsAscii(name, "font-variant") || iequalsAscii(name, "font-variant-caps")) {
     bool smallCaps = false;
     forEachDelimitedToken(value, isAsciiWhitespace, [&](const std::string_view token) {
@@ -1057,6 +1031,18 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     });
     style.smallCaps = smallCaps;
     style.defined.smallCaps = 1;
+  } else if (iequalsAscii(name, "text-transform")) {
+    // An unsupported value is ignored, so an earlier valid declaration stands.
+    const std::string_view v = trimAsciiWhitespace(value);
+    if (iequalsAscii(v, "uppercase")) {
+      style.textTransform = CssTextTransform::Uppercase;
+    } else if (iequalsAscii(v, "lowercase")) {
+      style.textTransform = CssTextTransform::Lowercase;
+    } else if (iequalsAscii(v, "capitalize")) {
+      style.textTransform = CssTextTransform::Capitalize;
+    } else if (iequalsAscii(v, "none")) {
+      style.textTransform = CssTextTransform::None;
+    }
   } else if (iequalsAscii(name, "page-break-before") || iequalsAscii(name, "break-before")) {
     style.pageBreakBefore = interpretForcedBreak(value);
     style.defined.pageBreakBefore = 1;
@@ -1163,7 +1149,7 @@ CssStyle CssParser::parseDeclarations(std::string_view declBlock) {
 
 void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const CssStyle& style) {
   // Skip rules that don't define any supported properties to save RAM.
-  if (!style.defined.anySet()) {
+  if (!style.defined.anySet() && !style.hasTextTransform()) {
     return;
   }
 
@@ -1177,13 +1163,16 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
           return;
         }
 
-        // ::first-letter (or legacy :first-letter) rules are stored under their own key.
-        bool firstLetter = false;
-        for (const std::string_view suffix : {FIRST_LETTER_MARKER, FIRST_LETTER_MARKER.substr(1)}) {
-          if (!firstLetter && sel.size() > suffix.size() &&
-              iequalsAscii(sel.substr(sel.size() - suffix.size()), suffix)) {
-            sel.remove_suffix(suffix.size());
-            firstLetter = true;
+        // ::first-letter and ::first-line (or legacy single-colon) rules are stored under their own key.
+        CssPseudo pseudo = CssPseudo::None;
+        for (const CssPseudo candidate : {CssPseudo::FirstLetter, CssPseudo::FirstLine}) {
+          const std::string_view marker = pseudoMarker(candidate);
+          for (const std::string_view suffix : {marker, marker.substr(1)}) {
+            if (pseudo == CssPseudo::None && sel.size() > suffix.size() &&
+                iequalsAscii(sel.substr(sel.size() - suffix.size()), suffix)) {
+              sel.remove_suffix(suffix.size());
+              pseudo = candidate;
+            }
           }
         }
 
@@ -1217,7 +1206,7 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
           key.add(CLASS_MARKER);
           key.add(subject.classes[i]);
         }
-        if (firstLetter) key.add(FIRST_LETTER_MARKER);
+        if (pseudo != CssPseudo::None) key.add(pseudoMarker(pseudo));
         if (hasAncestor) {
           key.add(CONTEXT_SEPARATOR);
           key.add(context);
@@ -1243,7 +1232,7 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
 
 // Main parsing entry point
 
-CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
+CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::string_view baseDir) {
   if (!source) {
     LOG_ERR("CSS", "Cannot read from invalid file");
     return ParseResult::Error;
@@ -1261,6 +1250,12 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
 
   bool inAtRule = false;
   int atDepth = 0;
+  // The at-rule's keyword ("font-face", "media", ...) and whether its body is being
+  // collected into declBuffer as an @font-face.
+  char atKeyword[16];
+  size_t atKeywordLen = 0;
+  bool atKeywordDone = false;
+  bool inFontFace = false;
 
   int bodyDepth = 0;
   bool skippingRule = false;
@@ -1273,11 +1268,30 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
     if (inAtRule) {
       if (c == '{') {
         ++atDepth;
+        if (atDepth == 1 && std::string_view(atKeyword, atKeywordLen) == "font-face") {
+          inFontFace = true;
+          declBuffer.clear();
+          declarationTruncated = false;
+        }
       } else if (c == '}') {
         if (atDepth > 0) --atDepth;
-        if (atDepth == 0) inAtRule = false;
+        if (atDepth == 0) {
+          if (inFontFace && !declarationTruncated) parseFontFace(declBuffer, baseDir);
+          inFontFace = false;
+          declBuffer.clear();
+          declarationTruncated = false;
+          inAtRule = false;
+        }
       } else if (c == ';' && atDepth == 0) {
         inAtRule = false;
+      } else if (atDepth == 0 && !atKeywordDone) {
+        if (isIdentChar(c) && atKeywordLen < sizeof(atKeyword)) {
+          atKeyword[atKeywordLen++] = asciiToLower(c);
+        } else {
+          atKeywordDone = true;
+        }
+      } else if (inFontFace && atDepth == 1 && !declBuffer.push_back(c)) {
+        declarationTruncated = true;
       }
       return;
     }
@@ -1289,6 +1303,8 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
       if (c == '@' && selector.empty()) {
         inAtRule = true;
         atDepth = 0;
+        atKeywordLen = 0;
+        atKeywordDone = false;
         return;
       }
       if (c == '{') {
@@ -1400,6 +1416,60 @@ CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
   return ruleGrowthStopped_ || inputTruncated || incompleteInput ? ParseResult::Partial : ParseResult::Complete;
 }
 
+uint32_t CssParser::hashFontFamily(const std::string_view name) { return hashIgnoringAsciiCase(name); }
+
+void CssParser::parseFontFace(const std::string_view declBlock, const std::string_view baseDir) {
+  CssFontFace face;
+  std::string_view src;
+  forEachDelimitedToken(
+      declBlock, [](const char c) { return c == ';'; },
+      [&](const std::string_view decl) {
+        const size_t colon = decl.find(':');
+        if (colon == std::string_view::npos) return;
+        const std::string_view name = trimAsciiWhitespace(decl.substr(0, colon));
+        const std::string_view value = trimAsciiWhitespace(decl.substr(colon + 1));
+        if (iequalsAscii(name, "font-family")) {
+          const std::string_view family = unquoteCss(value);
+          if (!family.empty()) face.family = hashFontFamily(family);
+        } else if (iequalsAscii(name, "font-weight")) {
+          face.bold = interpretFontWeight(value) == CssFontWeight::Bold;
+        } else if (iequalsAscii(name, "font-style")) {
+          face.italic = !iequalsAscii(value, "normal");
+        } else if (iequalsAscii(name, "src")) {
+          src = value;
+        }
+      });
+  if (face.family == 0) return;
+
+  // The first url() FreeType reads without gzip: .woff/.woff2 and .svg files are skipped.
+  for (size_t pos = 0; (pos = src.find("url(", pos)) != std::string_view::npos;) {
+    const size_t close = src.find(')', pos);
+    if (close == std::string_view::npos) break;
+    const std::string_view url = unquoteCss(src.substr(pos + 4, close - pos - 4));
+    const size_t dot = url.find_last_of('.');
+    const std::string_view extension = dot == std::string_view::npos ? std::string_view{} : url.substr(dot + 1);
+    const bool skipped = iequalsAscii(extension, "woff") || iequalsAscii(extension, "woff2") ||
+                         iequalsAscii(extension, "svg") || url.empty() || url.substr(0, 5) == "data:";
+    if (!skipped) {
+      if (baseDir.size() + url.size() > MAX_FONT_FACE_HREF) {
+        LOG_ERR("CSS", "Ignoring @font-face with long src (%zu bytes)", baseDir.size() + url.size());
+        return;
+      }
+      if (fontFaces_.size() >= MAX_FONT_FACES) {
+        LOG_ERR("CSS", "Ignoring @font-face past %zu faces", MAX_FONT_FACES);
+        return;
+      }
+      if (fontFaces_.empty()) fontFaces_.reserve(8);
+      face.href.reserve(baseDir.size() + url.size());
+      face.href.assign(baseDir.data(), baseDir.size());
+      face.href.append(url.data(), url.size());
+      fontFaces_.push_back(std::move(face));
+      return;
+    }
+    pos = close;
+  }
+}
+
 // Style resolution
 
 CssAncestor CssParser::makeAncestor(const std::string_view tagName, const std::string_view classAttr,
@@ -1417,10 +1487,10 @@ CssAncestor CssParser::makeAncestor(const std::string_view tagName, const std::s
 
 CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::string_view classAttr,
                                  const std::string_view idAttr, const CssAncestor* ancestors,
-                                 const size_t ancestorCount, const bool firstLetter) const {
+                                 const size_t ancestorCount, const CssPseudo pseudo) const {
   // Lookup borrows the stored rules and merges scalar fields without allocating.
   CssStyle result;
-  if (entryCount_ == 0 || (firstLetter && !hasFirstLetterRules_)) return result;
+  if (entryCount_ == 0 || (pseudo != CssPseudo::None && !hasPseudoElementRules_)) return result;
 
   std::string_view classes[MAX_ELEMENT_CLASSES];
   size_t classCount = 0;
@@ -1491,7 +1561,7 @@ CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::stri
         }
         const KeyPieces base = key;
         const auto addPseudo = [&] {
-          if (firstLetter) key.add(FIRST_LETTER_MARKER);
+          if (pseudo != CssPseudo::None) key.add(pseudoMarker(pseudo));
         };
         if (withTag || withId) {
           addPseudo();
@@ -1544,6 +1614,7 @@ CssStyle CssParser::parseInlineStyle(std::string_view styleValue) { return parse
 constexpr char rulesCache[] = "/css_rules.cache";
 constexpr char rulesCacheTmp[] = "/css_rules.cache.tmp";
 constexpr char rulesCacheBackup[] = "/css_rules.cache.bak";
+constexpr char fontFacesCache[] = "/css_fonts.cache";
 constexpr uint8_t CSS_CACHE_FLAG_PARTIAL = 1 << 0;
 constexpr uint8_t CSS_CACHE_KNOWN_FLAGS = CSS_CACHE_FLAG_PARTIAL;
 
@@ -1575,6 +1646,7 @@ bool CssParser::restoreCacheBackupIfNeeded() const {
 
 void CssParser::deleteCache() const {
   if (hasCache()) Storage.remove((cachePath + rulesCache).c_str());
+  Storage.remove((cachePath + fontFacesCache).c_str());
   Storage.remove((cachePath + rulesCacheTmp).c_str());
   Storage.remove((cachePath + rulesCacheBackup).c_str());
 }
@@ -1718,6 +1790,71 @@ bool CssParser::saveToCache(const bool complete) const {
   Storage.remove(backupPath.c_str());
 
   LOG_DBG("CSS", "Saved %u rules to %s cache", ruleCount, complete ? "complete" : "partial");
+  return true;
+}
+
+// Layout: version, face count, then per face: family hash, flags (bit 0 bold, bit 1
+// italic), href length, href bytes.
+bool CssParser::saveFontFaces() const {
+  if (cachePath.empty()) return false;
+  const std::string path = cachePath + fontFacesCache;
+  Storage.remove(path.c_str());
+  if (fontFaces_.empty()) return true;
+
+  HalFile file;
+  if (!Storage.openFileForWrite("CSS", path, file)) return false;
+  bool ok = true;
+  const auto put = [&file, &ok](const void* data, const size_t size) { ok = ok && file.write(data, size) == size; };
+  const uint8_t header[] = {CSS_CACHE_VERSION, static_cast<uint8_t>(fontFaces_.size())};
+  put(header, sizeof(header));
+  for (const CssFontFace& face : fontFaces_) {
+    const uint8_t flags = (face.bold ? 1 : 0) | (face.italic ? 2 : 0);
+    const auto len = static_cast<uint8_t>(std::min(face.href.size(), MAX_FONT_FACE_HREF));
+    put(&face.family, sizeof(face.family));
+    put(&flags, sizeof(flags));
+    put(&len, sizeof(len));
+    put(face.href.data(), len);
+  }
+  if (!ok || !file.close()) {
+    LOG_ERR("CSS", "Failed to write font faces");
+    file.close();
+    Storage.remove(path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool CssParser::loadFontFaces(const std::string& cachePath, std::vector<CssFontFace>& out) {
+  out.clear();
+  HalFile file;
+  if (!Storage.exists((cachePath + fontFacesCache).c_str()) ||
+      !Storage.openFileForRead("CSS", cachePath + fontFacesCache, file)) {
+    return false;
+  }
+  uint8_t header[2];
+  if (file.read(header, sizeof(header)) != sizeof(header) || header[0] != CSS_CACHE_VERSION ||
+      header[1] > MAX_FONT_FACES) {
+    return false;
+  }
+  out.reserve(header[1]);
+  for (uint8_t i = 0; i < header[1]; ++i) {
+    CssFontFace face;
+    uint8_t flags = 0;
+    uint8_t len = 0;
+    if (file.read(&face.family, sizeof(face.family)) != sizeof(face.family) ||
+        file.read(&flags, sizeof(flags)) != sizeof(flags) || file.read(&len, sizeof(len)) != sizeof(len)) {
+      out.clear();
+      return false;
+    }
+    face.bold = (flags & 1) != 0;
+    face.italic = (flags & 2) != 0;
+    face.href.resize(len);
+    if (file.read(face.href.data(), len) != len) {
+      out.clear();
+      return false;
+    }
+    out.push_back(std::move(face));
+  }
   return true;
 }
 

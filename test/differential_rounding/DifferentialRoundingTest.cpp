@@ -1,3 +1,4 @@
+#include <Utf8.h>
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -6,6 +7,7 @@
 
 #include "lib/EpdFont/EpdFont.h"
 #include "lib/EpdFont/EpdFontData.h"
+#include "lib/EpdFont/EpdFontFamily.h"
 
 // ============================================================================
 // Synthetic test font
@@ -332,18 +334,19 @@ TEST(EpdFont, KernLookupEmptyRowIsZero) {
 }
 
 TEST(EpdFont, GlyphLookup) {
-  ASSERT_NE(testFont().getGlyph('T'), nullptr);
-  ASSERT_NE(testFont().getGlyph('a'), nullptr);
-  ASSERT_NE(testFont().getGlyph('o'), nullptr);
-  ASSERT_NE(testFont().getGlyph('x'), nullptr);
-  EXPECT_EQ(testFont().getGlyph('T')->advanceX, 137);
-  EXPECT_EQ(testFont().getGlyph('a')->advanceX, 130);
-  EXPECT_EQ(testFont().getGlyph('o')->advanceX, 145);
-  EXPECT_EQ(testFont().getGlyph('x')->advanceX, 136);
+  EpdGlyph scratch;
+  ASSERT_NE(testFont().getGlyph('T', scratch), nullptr);
+  ASSERT_NE(testFont().getGlyph('a', scratch), nullptr);
+  ASSERT_NE(testFont().getGlyph('o', scratch), nullptr);
+  ASSERT_NE(testFont().getGlyph('x', scratch), nullptr);
+  EXPECT_EQ(testFont().getGlyph('T', scratch)->advanceX, 137);
+  EXPECT_EQ(testFont().getGlyph('a', scratch)->advanceX, 130);
+  EXPECT_EQ(testFont().getGlyph('o', scratch)->advanceX, 145);
+  EXPECT_EQ(testFont().getGlyph('x', scratch)->advanceX, 136);
 
   // No U+FFFD in font, so unknown codepoints return nullptr
-  EXPECT_EQ(testFont().getGlyph('Z'), nullptr);
-  EXPECT_EQ(testFont().getGlyph('b'), nullptr);
+  EXPECT_EQ(testFont().getGlyph('Z', scratch), nullptr);
+  EXPECT_EQ(testFont().getGlyph('b', scratch), nullptr);
 }
 
 // Known-value regression tests.  Expected widths are computed by hand using
@@ -497,6 +500,7 @@ TEST(EpdFont, EmptyFontStillMeasuresSolidSymbols) {
 }
 
 TEST(EpdFont, MissingTurnedCommaUsesQuoteAndNativeGlyphWins) {
+  EpdGlyph scratch;
   const EpdGlyph glyphs[] = {{3, 5, 64, 0, 8, 1, 0}, {4, 6, 80, 0, 9, 1, 1}};
   const EpdUnicodeInterval intervals[] = {{0x02BB, 0x02BB, 0}, {0x2018, 0x2018, 1}};
   EpdFontData data{};
@@ -504,8 +508,114 @@ TEST(EpdFont, MissingTurnedCommaUsesQuoteAndNativeGlyphWins) {
   data.intervals = intervals + 1;
   data.intervalCount = 1;
   const EpdFont font(&data);
-  EXPECT_EQ(font.getGlyph(0x02BB), &glyphs[1]);
+  EXPECT_EQ(font.getGlyph(0x02BB, scratch), &glyphs[1]);
   data.intervals = intervals;
   data.intervalCount = 2;
-  EXPECT_EQ(font.getGlyph(0x02BB), &glyphs[0]);
+  EXPECT_EQ(font.getGlyph(0x02BB, scratch), &glyphs[0]);
+}
+
+TEST(UiFontFallback, MixesGlyphsAndOmitsUnsupportedCharacters) {
+  EpdFontData customData = kTestFontData;
+  customData.intervals = kIntervals + 1;
+  customData.intervalCount = 1;  // Only 'a'.
+  EpdFont custom(&customData);
+  EpdFontFamily builtin(10, &testFont());
+  EpdFontFamily family(10, &custom);
+  family.setGlyphFallback(&builtin);
+
+  EpdGlyph solid;
+  GlyphBitmapSource source;
+  EXPECT_EQ(family.getGlyphMetrics('T', solid, EpdFontFamily::REGULAR, &source), &kGlyphs[0]);
+  EXPECT_EQ(source.font, &kTestFontData);
+  EXPECT_EQ(family.getGlyphMetrics('a', solid, EpdFontFamily::REGULAR, &source), &kGlyphs[1]);
+  EXPECT_EQ(source.font, &customData);
+  EXPECT_EQ(family.getGlyphMetrics('?', solid), nullptr);
+  EXPECT_EQ(family.getKerning('T', 'a'), 0);
+  int width = 0;
+  int height = 0;
+  family.getTextDimensions("T?a", &width, &height);
+  EXPECT_EQ(width, fp4::toPixel(kGlyphs[0].advanceX) + kGlyphs[1].width);
+  EXPECT_EQ(height, kGlyphs[0].height);
+}
+
+TEST(BookFontFallback, DrawsReplacementGlyphWhenBothFontsMiss) {
+  static constexpr EpdGlyph glyphs[] = {
+      {8, 10, fp4::fromPixel(9), 0, 10, 0, 0},  // 'T'
+      {6, 8, fp4::fromPixel(7), 0, 8, 0, 0},    // 'a'
+      {7, 9, fp4::fromPixel(8), 0, 9, 0, 0},    // U+FFFD
+  };
+  static constexpr EpdUnicodeInterval builtinIntervals[] = {
+      {'T', 'T', 0}, {0x2588, 0x2588, 0}, {REPLACEMENT_GLYPH, REPLACEMENT_GLYPH, 2}};
+  static constexpr EpdUnicodeInterval customIntervals[] = {{'a', 'a', 1}};
+  EpdFontData builtinData = kTestFontData;
+  builtinData.glyph = glyphs;
+  builtinData.intervals = builtinIntervals;
+  builtinData.intervalCount = 3;
+  EpdFontData customData = kTestFontData;
+  customData.glyph = glyphs;
+  customData.intervals = customIntervals;
+  customData.intervalCount = 1;
+
+  EpdFont builtinFace(&builtinData);
+  EpdFont customFace(&customData);
+  EpdFontFamily builtin(10, &builtinFace);
+  EpdFontFamily family(10, &customFace);
+  family.setGlyphFallback(&builtin, /*omitMissing=*/false);
+
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  EXPECT_EQ(family.getGlyphMetrics('?', scratch, EpdFontFamily::REGULAR, &source), &glyphs[2]);
+  EXPECT_EQ(source.font, &builtinData);
+  // A real fallback block wins; a block neither font has is synthesized, not replaced.
+  EXPECT_EQ(family.getGlyphMetrics(0x2588, scratch, EpdFontFamily::REGULAR, &source), &glyphs[0]);
+  ASSERT_EQ(family.getGlyphMetrics(0x25A0, scratch, EpdFontFamily::REGULAR, &source), &scratch);
+  EXPECT_EQ(source.index, GlyphBitmapSource::SOLID);
+  EXPECT_EQ(source.font, &customData);
+  int width = 0;
+  int height = 0;
+  family.getTextDimensions("T?a", &width, &height);
+  EXPECT_EQ(width, fp4::toPixel(glyphs[0].advanceX) + fp4::toPixel(glyphs[2].advanceX) + glyphs[1].width);
+  EXPECT_EQ(height, glyphs[0].height);
+}
+
+TEST(UiFontFallback, SwitchesToBuiltinsWhenGlyphLoadFails) {
+  EpdFontData customData = kTestFontData;
+  customData.ascender = 20;
+  EpdFont custom(&customData);
+  EpdFontFamily builtin(10, &testFont());
+  EpdFontFamily family(10, &custom);
+  std::atomic<bool> failed = false;
+  family.setGlyphFallback(&builtin);
+  family.setGlyphLoadFailureFlag(&failed);
+  EXPECT_EQ(family.getData(), &customData);
+  failed = true;
+  EXPECT_EQ(family.getData(), &kTestFontData);
+  EpdGlyph solid;
+  GlyphBitmapSource source;
+  EXPECT_EQ(family.getGlyphMetrics('a', solid, EpdFontFamily::REGULAR, &source), &kGlyphs[1]);
+  EXPECT_EQ(source.font, &kTestFontData);
+  EXPECT_EQ(family.getGlyphMetrics('?', solid), nullptr);
+}
+
+TEST(CompactGlyphs, NativeBitmapAndSyntheticSolidHaveDistinctSources) {
+  const EpdBuiltinGlyph glyphs[] = {{1, 1, 16, 0, 1, 0}, {9, 3, 147, -2, 7, 531}};
+  const EpdUnicodeInterval intervals[] = {{'M', 'M', 0}, {0x25A0, 0x25A0, 1}};
+  EpdFontData data{};
+  data.builtinGlyphs = glyphs;
+  data.intervals = intervals;
+  data.intervalCount = 2;
+  data.is2Bit = true;
+  EpdFont font(&data);
+  EpdFontFamily family(12, &font);
+  EpdGlyph scratch;
+  GlyphBitmapSource source;
+  ASSERT_EQ(family.getGlyphMetrics(0x25A0, scratch, EpdFontFamily::REGULAR, &source), &scratch);
+  EXPECT_EQ(source.font, &data);
+  EXPECT_EQ(source.index, 1u);
+  EXPECT_EQ(scratch.dataLength, 7);
+  EXPECT_EQ(scratch.dataOffset, 531u);
+  EXPECT_EQ(scratch.left, -2);
+  ASSERT_EQ(family.getGlyphMetrics(0x2588, scratch, EpdFontFamily::REGULAR, &source), &scratch);
+  EXPECT_EQ(source.index, GlyphBitmapSource::SOLID);
+  EXPECT_EQ(scratch.dataLength, 0);
 }

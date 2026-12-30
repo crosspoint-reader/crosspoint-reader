@@ -36,6 +36,7 @@ struct Profile {
   size_t startFreeBytes;    // stackBytes plus the reader's room
   size_t minimumLargest;    // the largest block needed before and after the stack
   size_t homeStartLargest;  // 0: the radio does not start at Home; else the largest block Home must have
+  bool buildsBesideStack;   // a chapter build may run with the radio up (buildFitsBesideRadio)
 };
 inline constexpr size_t kS3StackBytes = 46508 + 4096;  // measured, plus a margin of one allocator page
 inline constexpr size_t kS3StackLargestDrop = 45056;
@@ -47,10 +48,42 @@ inline constexpr size_t kS3StackLargestDrop = 45056;
 // is six of the largest request (24,576 B), wider than the four the census alone would justify.
 inline constexpr size_t kS3InternalAllocMax = 4096;
 inline constexpr size_t kS3MinimumLargest = 6 * kS3InternalAllocMax;
-inline constexpr Profile kX3Profile{kStackBytes, kStartFreeBytes, kMinimumLargestBlockBytes, 0};
+// S31 (Metalio Plus, FREEINK_BLE_STACK_S31): ESP-IDF's prebuilt host and the controller blocks it marks
+// safe go to PSRAM (src/platform/S31NimbleMemory.cpp). Measured 02/11/2026 on the Bluetooth screen: free
+// 126,904 / largest 94,196 before the stack, 91,564 / 61,428 after, so it took 35,340 B of internal RAM
+// and 32,768 B of the largest block. Malloc and new above 4,096 B go to PSRAM as on the S3 (the same
+// CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), so the reader keeps the S3's room.
+inline constexpr size_t kS31StackBytes = 35340 + 4096;  // measured, plus a margin of one allocator page
+inline constexpr size_t kS31StackLargestDrop = 32768;
+// A chapter build next to a running stack (S31 only): the build's internal requests fit in the reader's
+// room (minimumLargest, above), and the heap must hold 64 KiB in all, more than the 55 KB an X3 build ran
+// out of memory in with its radio up (that reader also needed a 32 KiB internal block; the S31's goes to
+// PSRAM). Measured 02/11/2026 in a book with the S31 radio up: free 90,484 / largest 55,284. The X3 and
+// the S3 still stop the radio for every build.
+inline constexpr size_t kBuildBesideRadioFreeBytes = 65536;
+inline constexpr Profile kX3Profile{kStackBytes, kStartFreeBytes, kMinimumLargestBlockBytes, 0, false};
 inline constexpr Profile kS3Profile{kS3StackBytes, kS3StackBytes + kS3MinimumLargest, kS3MinimumLargest,
-                                    kS3MinimumLargest + kS3StackLargestDrop + 2048};
-#ifdef FREEINK_BLE_STACK_IN_PSRAM
+                                    kS3MinimumLargest + kS3StackLargestDrop + 2048, false};
+inline constexpr Profile kS31Profile{kS31StackBytes, kS31StackBytes + kS3MinimumLargest, kS3MinimumLargest,
+                                     kS3MinimumLargest + kS31StackLargestDrop + 2048, true};
+
+constexpr bool buildFitsBesideRadio(const Heap& heap, const Profile& profile) {
+  return profile.buildsBesideStack && heap.largestBlock >= profile.minimumLargest &&
+         heap.freeBytes >= kBuildBesideRadioFreeBytes;
+}
+// C61 (OnePage, FREEINK_BLE_PROFILE_C61), measured 18/11/2026 on the settings screen: the stack took 36,620 to
+// 37,244 B of internal RAM, most of it from IDF's 64 KiB internal pool (CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL).
+// Malloc and new take internal RAM for requests up to 4,096 B and fall back to PSRAM once it runs out, so the
+// reader needs no internal block of its own. The block kept after the start is for two more 4 KiB task stacks
+// or DMA buffers.
+inline constexpr size_t kC61StackBytes = 37244 + 4096;  // measured, plus a margin of one allocator page
+inline constexpr size_t kC61MinimumLargest = 2 * 4096;
+inline constexpr Profile kC61Profile{kC61StackBytes, kC61StackBytes + kC61MinimumLargest, kC61MinimumLargest, 0, false};
+#if defined(FREEINK_BLE_STACK_S31)
+inline constexpr const Profile& activeProfile() { return kS31Profile; }
+#elif defined(FREEINK_BLE_PROFILE_C61)
+inline constexpr const Profile& activeProfile() { return kC61Profile; }
+#elif defined(FREEINK_BLE_STACK_IN_PSRAM)
 inline constexpr const Profile& activeProfile() { return kS3Profile; }
 #else
 inline constexpr const Profile& activeProfile() { return kX3Profile; }
@@ -111,7 +144,7 @@ constexpr Why radioVerdict(const RadioInputs& in, const Profile& profile = activ
       // A book still building its index needs the heap the radio would take; its keys work.
       if (in.bookIndexing) return Why::Indexing;
       return Why::Ok;
-    case Phase::BeforeStart:
+    case Phase::BeforeStart: {
       if (in.storageBusy) return Why::StorageBusy;
       // A start at Home needs the block the reader will want after the stack; a refusal there is HeapLow, which
       // never asks for a restart into the book (there is none to restart into).
@@ -123,7 +156,10 @@ constexpr Why radioVerdict(const RadioInputs& in, const Profile& profile = activ
       // block beside the stack: the same verdict the rollback right after the start gave before
       // 07/10/2026, so the restart comes as it did. A heap short in total is not this: a restart
       // cannot give back bytes the book really uses.
-      return in.heap.freeBytes >= kMinimumFreeBytes ? Why::HeapInPieces : Why::HeapLow;
+      const size_t restartFloor =
+          profile.startFreeBytes < kMinimumFreeBytes ? profile.startFreeBytes : kMinimumFreeBytes;
+      return in.heap.freeBytes >= restartFloor ? Why::HeapInPieces : Why::HeapLow;
+    }
     case Phase::JustStarted:
       if (in.storageBusy) return Why::StorageBusy;
       // The stack may come up and take the reader's last large block. The check before the start

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <bit>
 #include <cstdint>
 
 // Matches order of PARAGRAPH_ALIGNMENT in CrossPointSettings
 enum class CssTextAlign : uint8_t { Justify = 0, Left = 1, Center = 2, Right = 3, None = 4 };
-enum class CssUnit : uint8_t { Pixels = 0, Em = 1, Rem = 2, Points = 3, Percent = 4 };
+// Auto: only for image width/height, where it replaces the size of a less specific rule.
+enum class CssUnit : uint8_t { Pixels = 0, Em = 1, Rem = 2, Points = 3, Percent = 4, Auto = 5 };
 enum class CssTextDirection : uint8_t { Ltr = 0, Rtl = 1 };
 
 // Represents a CSS length value with its unit, allowing deferred resolution to pixels
@@ -14,9 +16,6 @@ struct CssLength {
 
   CssLength() = default;
   CssLength(const float v, const CssUnit u) : value(v), unit(u) {}
-
-  // Convenience constructor for pixel values (most common case)
-  explicit CssLength(const float pixels) : value(pixels) {}
 
   // Returns true if this length can be resolved to pixels with the given context.
   // Percentage units require a non-zero containerWidth to resolve.
@@ -75,6 +74,9 @@ enum class CssVerticalAlign : uint8_t { Baseline = 0, Super = 1, Sub = 2 };
 // list-style-type — only None and Disc (bullet) are relevant for rendering
 enum class CssListStyleType : uint8_t { Disc = 0, None = 1 };
 
+// Unset: no declaration (CssPropertyFlags has no bit left for a defined flag).
+enum class CssTextTransform : uint8_t { None = 0, Uppercase = 1, Lowercase = 2, Capitalize = 3, Unset = 4 };
+
 enum class CssBorderStyle : uint8_t { None = 0, Solid = 1, Double = 2, Dotted = 3, Dashed = 4 };
 
 // One box edge. Width is in CSS pixels; a side draws only when both width and style are set.
@@ -85,7 +87,9 @@ struct CssBorderSide {
   [[nodiscard]] bool visible() const { return width > 0 && style != CssBorderStyle::None; }
 };
 
-// Bitmask for tracking which properties have been explicitly set
+// Bitmask for tracking which properties have been explicitly set.
+// Declaration order is the bit order in the CSS cache: reordering needs a CSS_CACHE_VERSION bump.
+// A new flag also needs its line in CssStyle::applyOver(), or its value is not merged.
 struct CssPropertyFlags {
   uint16_t textAlign : 1;
   uint16_t fontStyle : 1;
@@ -118,54 +122,20 @@ struct CssPropertyFlags {
   uint16_t floatLeft : 1;
   uint16_t initialLetter : 1;
   uint16_t whiteSpace : 1;
+  uint16_t fontFamily : 1;
 
-  CssPropertyFlags()
-      : textAlign(0),
-        fontStyle(0),
-        fontWeight(0),
-        textDecoration(0),
-        textIndent(0),
-        marginTop(0),
-        marginBottom(0),
-        marginLeft(0),
-        marginRight(0),
-        paddingTop(0),
-        paddingBottom(0),
-        paddingLeft(0),
-        paddingRight(0),
-        imageHeight(0),
-        imageWidth(0),
-        display(0),
-        direction(0),
-        verticalAlign(0),
-        listStyleType(0),
-        fontSize(0),
-        smallCaps(0),
-        pageBreakBefore(0),
-        pageBreakAfter(0),
-        borderTop(0),
-        borderRight(0),
-        borderBottom(0),
-        borderLeft(0),
-        shaded(0),
-        floatLeft(0),
-        initialLetter(0),
-        whiteSpace(0) {}
-
-  [[nodiscard]] bool anySet() const {
-    return textAlign || fontStyle || fontWeight || textDecoration || textIndent || marginTop || marginBottom ||
-           marginLeft || marginRight || paddingTop || paddingBottom || paddingLeft || paddingRight || imageHeight ||
-           imageWidth || display || direction || verticalAlign || listStyleType || fontSize || smallCaps ||
-           pageBreakBefore || pageBreakAfter || borderTop || borderRight || borderBottom || borderLeft || shaded ||
-           floatLeft || initialLetter || whiteSpace;
+  [[nodiscard]] constexpr uint32_t bits() const { return std::bit_cast<uint32_t>(*this); }
+  [[nodiscard]] static constexpr CssPropertyFlags fromBits(const uint32_t bits) {
+    return std::bit_cast<CssPropertyFlags>(bits);
   }
+  [[nodiscard]] bool anySet() const { return bits() != 0; }
 };
 
-// Cache serializes defined flags as uint32_t with bit indices 0..30.
-static_assert(sizeof(CssPropertyFlags) <= sizeof(uint32_t),
-              "CssPropertyFlags exceeds 32 bits; update cache read/write in CssParser.cpp");
-static_assert(sizeof(CssPropertyFlags) * 8 >= 31,
-              "CssPropertyFlags has fewer bits than properties; update bitfield widths");
+static_assert(sizeof(CssPropertyFlags) == sizeof(uint32_t), "The CSS cache stores exactly 32 property flags");
+#ifndef __clang__  // Clang cannot evaluate a bit_cast of bit-fields at compile time.
+static_assert(CssPropertyFlags::fromBits(1u).textAlign && CssPropertyFlags::fromBits(1u << 31).fontFamily,
+              "The CSS cache needs the first flag in bit 0 and the last in bit 31");
+#endif
 
 // Represents a collection of CSS style properties
 // Only stores properties relevant to e-ink text rendering
@@ -193,6 +163,7 @@ struct CssStyle {
   CssVerticalAlign verticalAlign = CssVerticalAlign::Baseline;  // vertical-align (super/sub positioning)
   CssListStyleType listStyleType = CssListStyleType::Disc;      // list-style-type (Disc or None)
   bool smallCaps = false;                                       // font-variant(-caps): small-caps
+  CssTextTransform textTransform = CssTextTransform::Unset;     // text-transform
   bool pageBreakBefore = false;                                 // (page-)break-before forces a new page
   bool pageBreakAfter = false;                                  // (page-)break-after forces a new page
   CssBorderSide borderTop, borderRight, borderBottom, borderLeft;
@@ -203,142 +174,58 @@ struct CssStyle {
   uint8_t initialLetter = 0;  // initial-letter: lines a drop cap spans, 0 = normal
 
   bool preserveWhitespace = false;  // white-space: pre, pre-wrap or break-spaces
+  // First font-family name, hashed case-insensitively (CssParser::hashFontFamily); 0 for a
+  // generic family, which selects the reader font.
+  uint32_t fontFamily = 0;
 
-  CssPropertyFlags defined;  // Tracks which properties were explicitly set
+  CssPropertyFlags defined{};  // Tracks which properties were explicitly set
 
   // Apply properties from another style, only overwriting if the other style
   // has that property explicitly defined
   void applyOver(const CssStyle& base) {
-    if (base.hasTextAlign()) {
-      textAlign = base.textAlign;
-      defined.textAlign = 1;
-    }
-    if (base.hasFontStyle()) {
-      fontStyle = base.fontStyle;
-      defined.fontStyle = 1;
-    }
-    if (base.hasFontWeight()) {
-      fontWeight = base.fontWeight;
-      defined.fontWeight = 1;
-    }
-    if (base.hasTextDecoration()) {
-      textDecoration = base.textDecoration;
-      defined.textDecoration = 1;
-    }
-    if (base.hasTextIndent()) {
-      textIndent = base.textIndent;
-      defined.textIndent = 1;
-    }
-    if (base.hasMarginTop()) {
-      marginTop = base.marginTop;
-      defined.marginTop = 1;
-    }
-    if (base.hasMarginBottom()) {
-      marginBottom = base.marginBottom;
-      defined.marginBottom = 1;
-    }
-    if (base.hasMarginLeft()) {
-      marginLeft = base.marginLeft;
-      defined.marginLeft = 1;
-    }
-    if (base.hasMarginRight()) {
-      marginRight = base.marginRight;
-      defined.marginRight = 1;
-    }
-    if (base.hasPaddingTop()) {
-      paddingTop = base.paddingTop;
-      defined.paddingTop = 1;
-    }
-    if (base.hasPaddingBottom()) {
-      paddingBottom = base.paddingBottom;
-      defined.paddingBottom = 1;
-    }
-    if (base.hasPaddingLeft()) {
-      paddingLeft = base.paddingLeft;
-      defined.paddingLeft = 1;
-    }
-    if (base.hasPaddingRight()) {
-      paddingRight = base.paddingRight;
-      defined.paddingRight = 1;
-    }
-    if (base.hasImageHeight()) {
-      imageHeight = base.imageHeight;
-      defined.imageHeight = 1;
-    }
-    if (base.hasImageWidth()) {
-      imageWidth = base.imageWidth;
-      defined.imageWidth = 1;
-    }
-    if (base.hasDisplay()) {
-      display = base.display;
-      defined.display = 1;
-    }
-    if (base.hasDirection()) {
-      direction = base.direction;
-      defined.direction = 1;
-    }
-    if (base.hasVerticalAlign()) {
-      verticalAlign = base.verticalAlign;
-      defined.verticalAlign = 1;
-    }
-    if (base.hasListStyleType()) {
-      listStyleType = base.listStyleType;
-      defined.listStyleType = 1;
-    }
-    if (base.hasFontSize()) {
-      fontSize = base.fontSize;
-      defined.fontSize = 1;
-    }
-    if (base.hasSmallCaps()) {
-      smallCaps = base.smallCaps;
-      defined.smallCaps = 1;
-    }
-    if (base.hasPageBreakBefore()) {
-      pageBreakBefore = base.pageBreakBefore;
-      defined.pageBreakBefore = 1;
-    }
-    if (base.hasPageBreakAfter()) {
-      pageBreakAfter = base.pageBreakAfter;
-      defined.pageBreakAfter = 1;
-    }
+    const CssPropertyFlags set = base.defined;
+    if (set.textAlign) textAlign = base.textAlign;
+    if (set.fontStyle) fontStyle = base.fontStyle;
+    if (set.fontWeight) fontWeight = base.fontWeight;
+    if (set.textDecoration) textDecoration = base.textDecoration;
+    if (set.textIndent) textIndent = base.textIndent;
+    if (set.marginTop) marginTop = base.marginTop;
+    if (set.marginBottom) marginBottom = base.marginBottom;
+    if (set.marginLeft) marginLeft = base.marginLeft;
+    if (set.marginRight) marginRight = base.marginRight;
+    if (set.paddingTop) paddingTop = base.paddingTop;
+    if (set.paddingBottom) paddingBottom = base.paddingBottom;
+    if (set.paddingLeft) paddingLeft = base.paddingLeft;
+    if (set.paddingRight) paddingRight = base.paddingRight;
+    if (set.imageHeight) imageHeight = base.imageHeight;
+    if (set.imageWidth) imageWidth = base.imageWidth;
+    if (set.display) display = base.display;
+    if (set.direction) direction = base.direction;
+    if (set.verticalAlign) verticalAlign = base.verticalAlign;
+    if (set.listStyleType) listStyleType = base.listStyleType;
+    if (set.fontSize) fontSize = base.fontSize;
+    if (set.smallCaps) smallCaps = base.smallCaps;
+    if (set.pageBreakBefore) pageBreakBefore = base.pageBreakBefore;
+    if (set.pageBreakAfter) pageBreakAfter = base.pageBreakAfter;
+    if (set.shaded) shaded = base.shaded;
+    if (set.floatLeft) floatLeft = base.floatLeft;
+    if (set.initialLetter) initialLetter = base.initialLetter;
+    if (set.whiteSpace) preserveWhitespace = base.preserveWhitespace;
+    if (set.fontFamily) fontFamily = base.fontFamily;
+    if (base.hasTextTransform()) textTransform = base.textTransform;
+
     const auto applyBorder = [&](CssBorderSide& side, const CssBorderSide& incoming, const uint8_t bit) {
       if (base.borderWidthsDefined & bit) side.width = incoming.width;
       if (base.borderStylesDefined & bit) side.style = incoming.style;
     };
+    if (set.borderTop) applyBorder(borderTop, base.borderTop, 1);
+    if (set.borderRight) applyBorder(borderRight, base.borderRight, 2);
+    if (set.borderBottom) applyBorder(borderBottom, base.borderBottom, 4);
+    if (set.borderLeft) applyBorder(borderLeft, base.borderLeft, 8);
     borderWidthsDefined |= base.borderWidthsDefined;
     borderStylesDefined |= base.borderStylesDefined;
-    if (base.defined.borderTop) {
-      applyBorder(borderTop, base.borderTop, 1);
-      defined.borderTop = 1;
-    }
-    if (base.defined.borderRight) {
-      applyBorder(borderRight, base.borderRight, 2);
-      defined.borderRight = 1;
-    }
-    if (base.defined.borderBottom) {
-      applyBorder(borderBottom, base.borderBottom, 4);
-      defined.borderBottom = 1;
-    }
-    if (base.defined.borderLeft) {
-      applyBorder(borderLeft, base.borderLeft, 8);
-      defined.borderLeft = 1;
-    }
-    if (base.defined.shaded) {
-      shaded = base.shaded;
-      defined.shaded = 1;
-    }
-    if (base.defined.floatLeft) {
-      floatLeft = base.floatLeft;
-      defined.floatLeft = 1;
-    }
-    if (base.defined.whiteSpace) {
-      preserveWhitespace = base.preserveWhitespace;
-      defined.whiteSpace = 1;
-    }
-    if (base.defined.initialLetter) {
-      initialLetter = base.initialLetter;
-      defined.initialLetter = 1;
-    }
+
+    defined = CssPropertyFlags::fromBits(defined.bits() | set.bits());
   }
 
   [[nodiscard]] bool hasTextAlign() const { return defined.textAlign; }
@@ -354,14 +241,15 @@ struct CssStyle {
   [[nodiscard]] bool hasPaddingBottom() const { return defined.paddingBottom; }
   [[nodiscard]] bool hasPaddingLeft() const { return defined.paddingLeft; }
   [[nodiscard]] bool hasPaddingRight() const { return defined.paddingRight; }
-  [[nodiscard]] bool hasImageHeight() const { return defined.imageHeight; }
-  [[nodiscard]] bool hasImageWidth() const { return defined.imageWidth; }
+  [[nodiscard]] bool hasImageHeight() const { return defined.imageHeight && imageHeight.unit != CssUnit::Auto; }
+  [[nodiscard]] bool hasImageWidth() const { return defined.imageWidth && imageWidth.unit != CssUnit::Auto; }
   [[nodiscard]] bool hasDisplay() const { return defined.display; }
   [[nodiscard]] bool hasDirection() const { return defined.direction; }
   [[nodiscard]] bool hasVerticalAlign() const { return defined.verticalAlign; }
   [[nodiscard]] bool hasListStyleType() const { return defined.listStyleType; }
   [[nodiscard]] bool hasFontSize() const { return defined.fontSize; }
   [[nodiscard]] bool hasSmallCaps() const { return defined.smallCaps; }
+  [[nodiscard]] bool hasTextTransform() const { return textTransform != CssTextTransform::Unset; }
   [[nodiscard]] bool hasPageBreakBefore() const { return defined.pageBreakBefore; }
   [[nodiscard]] bool hasPageBreakAfter() const { return defined.pageBreakAfter; }
   [[nodiscard]] bool hasVisibleBorder() const {

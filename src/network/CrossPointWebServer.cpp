@@ -19,6 +19,7 @@
 #include <SecureHttpClient.h>
 #include <Utf8.h>
 #include <Util.h>
+#include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <WolfsslCrypto.h>
 #include <base64.h>
@@ -37,6 +38,7 @@
 #include <cstring>
 #include <string_view>
 
+#include "ChunkedReply.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "FavoritesStore.h"
@@ -48,6 +50,7 @@
 #include "WebDAVHandler.h"
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
+#include "activities/RenderLock.h"
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
@@ -122,7 +125,6 @@ void releaseRequestArguments(WebServer* server) {
   static_cast<CrossPointHttpServer*>(server)->releaseRequestArguments();
 }
 
-constexpr uint16_t UDP_PORTS[] = {54982, 48123, 39001, 44044, 59678};
 constexpr uint16_t LOCAL_UDP_PORT = 8134;
 
 // Static pointer for WebSocket callback (WebSocketsServer requires C-style callback)
@@ -166,71 +168,9 @@ void closeIdleWsClients(WebSocketsServer& ws) {
   }
 }
 
-String normalizeWebPath(const String& inputPath) {
-  if (inputPath.isEmpty() || inputPath == "/") {
-    return "/";
-  }
-  std::string normalized = FsHelpers::normalisePath(inputPath.c_str());
-  String result = normalized.c_str();
-  if (result.isEmpty()) {
-    return "/";
-  }
-  if (!result.startsWith("/")) {
-    result = "/" + result;
-  }
-  if (result.length() > 1 && result.endsWith("/")) {
-    result = result.substring(0, result.length() - 1);
-  }
-  return result;
-}
+using FsHelpers::normalizeWebPath;
 
-bool isProtectedItemName(const String& name) {
-  if (name.startsWith(".")) {
-    return true;
-  }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (name.equals(item)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// Collects a streamed reply into ~1 KB chunks. Each sendContent() is three
-// socket writes; hundreds of tiny writes fill lwIP's send queue (errno 11) and
-// stall the single-threaded server for seconds while other requests wait.
-// A Print, so serializeJson() writes straight into the chunk buffer.
-class ChunkedReply final : public Print {
- public:
-  explicit ChunkedReply(WebServer& server) : server_(server) {}
-  using Print::write;
-  size_t write(uint8_t c) override { return write(&c, 1); }
-  size_t write(const uint8_t* data, size_t len) override {
-    if (used_ + len > sizeof(buffer_)) flush();
-    if (len >= sizeof(buffer_)) {
-      server_.sendContent(reinterpret_cast<const char*>(data), len);
-      return len;
-    }
-    memcpy(buffer_ + used_, data, len);
-    used_ += len;
-    return len;
-  }
-  void flush() override {
-    if (used_ == 0) return;
-    server_.sendContent(buffer_, used_);
-    used_ = 0;
-  }
-  // Ends the chunked stream after the buffered data.
-  void end() {
-    flush();
-    server_.sendContent("");
-  }
-
- private:
-  WebServer& server_;
-  char buffer_[1024];
-  size_t used_ = 0;
-};
+bool isProtectedItemName(const String& name) { return protectedpaths::isProtectedName(name.c_str()); }
 
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
@@ -371,7 +311,7 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
   CrossPointWebServer& owner_;
 };
 
-void CrossPointWebServer::begin() {
+void CrossPointWebServer::begin(GfxRenderer& renderer) {
   if (running) {
     LOG_DBG("WEB", "Web server already running");
     return;
@@ -380,11 +320,17 @@ void CrossPointWebServer::begin() {
   // Check if we have a valid network connection (either STA connected or AP mode)
   const wifi_mode_t wifiMode = WiFi.getMode();
   const bool isStaConnected = (wifiMode & WIFI_MODE_STA) && (WiFi.status() == WL_CONNECTED);
-  const bool isInApMode = (wifiMode & WIFI_MODE_AP) && (WiFi.softAPgetStationNum() >= 0);  // AP is running
+  const bool isInApMode = (wifiMode & WIFI_MODE_AP) != 0;
 
   if (!isStaConnected && !isInApMode) {
     LOG_DBG("WEB", "Cannot start webserver - no valid network (mode=%d, status=%d)", wifiMode, WiFi.status());
     return;
+  }
+
+  {
+    RenderLock lock;
+    // Any transfer route can replace or delete a file that a loaded font reads.
+    sdFontSystem.releaseForStorage(renderer);
   }
 
   // Store AP mode flag for later use (e.g., in handleStatus)
@@ -728,6 +674,8 @@ void CrossPointWebServer::handleStatus() const {
   doc["rssi"] = apMode ? 0 : WiFi.RSSI();
   doc["freeHeap"] = ESP.getFreeHeap();
   doc["uptime"] = millis() / 1000;
+  // Tells the EPUB optimizer to keep the book's TTF/OTF fonts (BookFontSystem).
+  doc["embeddedFonts"] = CROSSPOINT_VECTOR_FONTS != 0;
   // ?plugin=<name> adds a stable device ID for that plugin: sha256(secret ||
   // name). Not reversible to any hardware ID, and different per plugin.
   String plugin = server->arg("plugin");
@@ -749,6 +697,10 @@ void CrossPointWebServer::handleStatus() const {
 #else
   doc["device"] = BoardConfig::ACTIVE.name;
 #endif
+  // Portrait short x long edge, so the EPUB optimizer can size images for
+  // panels it has no built-in profile for.
+  doc["screenWidth"] = std::min(BoardConfig::ACTIVE.displayWidth, BoardConfig::ACTIVE.displayHeight);
+  doc["screenHeight"] = std::max(BoardConfig::ACTIVE.displayWidth, BoardConfig::ACTIVE.displayHeight);
 
   char snBuf[33] = {0};
   bool valid = false;
@@ -797,18 +749,7 @@ void CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     file.getName(name, sizeof(name));
     auto fileName = String(name);
 
-    // Skip hidden items (starting with ".")
-    bool shouldHide = !SETTINGS.showHiddenFiles && fileName.startsWith(".");
-
-    // Check against explicitly hidden items list
-    if (!shouldHide) {
-      for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-        if (fileName.equals(item)) {
-          shouldHide = true;
-          break;
-        }
-      }
-    }
+    const bool shouldHide = (!SETTINGS.showHiddenFiles && fileName.startsWith(".")) || FsHelpers::isHiddenItem(name);
 
     if (!shouldHide) {
       FileInfo info;
@@ -847,9 +788,8 @@ void CrossPointWebServer::handleFileListData() const {
     currentPath = normalizeWebPath(server->arg("path"));
   }
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   reply.write("[");
   bool seenFirst = false;
   JsonDocument doc;
@@ -915,15 +855,9 @@ void CrossPointWebServer::handleDownload() const {
   }
 
   const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
-  if (itemName.startsWith(".") || protectedpaths::isSensitivePath(itemPath.c_str())) {
+  if (isProtectedItemName(itemName) || protectedpaths::isSensitivePath(itemPath.c_str())) {
     server->send(403, "text/plain", "Cannot access system files");
     return;
-  }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (itemName.equals(item)) {
-      server->send(403, "text/plain", "Cannot access protected items");
-      return;
-    }
   }
 
   if (!Storage.exists(itemPath.c_str())) {
@@ -1181,6 +1115,7 @@ void CrossPointWebServer::handleUpload(UploadState& state) const {
         if (!filePath.endsWith("/")) filePath += "/";
         filePath += state.fileName;
         clearBookCache(filePath.c_str());
+        sleepImageChanged(filePath.c_str());
         if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
       }
     }
@@ -1342,6 +1277,7 @@ void CrossPointWebServer::handleRename() const {
   const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
 
   if (success) {
+    sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     FAVORITES.updatePath(itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
@@ -1441,6 +1377,7 @@ void CrossPointWebServer::handleMove() const {
   const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
 
   if (success) {
+    sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     FAVORITES.updatePath(itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
@@ -1504,22 +1441,9 @@ void CrossPointWebServer::handleDelete() const {
     // Security check: prevent deletion of protected items
     const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
 
-    // Credential stores are protected. Hidden (dot-named) items can be deleted.
-    if (protectedpaths::isSensitivePath(itemPath.c_str())) {
-      failedItems += itemPath + " (protected file); ";
-      allSuccess = false;
-      continue;
-    }
-
-    // Check against explicitly protected items
-    bool isProtected = false;
-    for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-      if (itemName.equals(item)) {
-        isProtected = true;
-        break;
-      }
-    }
-    if (isProtected) {
+    // Credential stores and system folders are protected. Hidden (dot-named) items can be deleted.
+    if (protectedpaths::isSensitivePath(itemPath.c_str()) ||
+        FsHelpers::isHiddenItem(protectedpaths::openedName(itemName.c_str()))) {
       failedItems += itemPath + " (protected file); ";
       allSuccess = false;
       continue;
@@ -1582,9 +1506,8 @@ void CrossPointWebServer::handleGetSettings() const {
   const String keys = server->arg("keys");
   const auto wants = [&keys](const char* key) { return key && (keys.isEmpty() || listContainsKey(keys, key)); };
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   reply.write("[");
 
   bool seenFirst = false;
@@ -1598,7 +1521,8 @@ void CrossPointWebServer::handleGetSettings() const {
     doc.clear();
     doc["key"] = s.key;
     doc["name"] = I18N.get(s.nameId);
-    doc["category"] = I18N.get(s.category);
+    // No category: persisted and readable by plugins, but not a row on the settings page.
+    if (s.category != StrId::STR_NONE_OPT) doc["category"] = I18N.get(s.category);
 
     switch (s.type) {
       case SettingType::TOGGLE: {
@@ -1679,24 +1603,27 @@ void CrossPointWebServer::handleGetSettings() const {
 }
 
 void CrossPointWebServer::handlePostSettings() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::vector<DictionaryEntry> dictionaries;
   DictionaryRegistry::discover(dictionaries);
   const auto& settings = getSettingsList(&sdFontSystem.registry(), &dictionaries);
-  int applied = 0;
 
+  // Checked before any setting changes: the copy into a fixed buffer would silently cut a
+  // long value, or one with an embedded NUL.
+  for (const auto& s : settings) {
+    if (!s.key || s.webHidden || s.type != SettingType::STRING || s.stringSetter || s.stringMaxLen == 0) continue;
+    if (!doc[s.key].is<const char*>()) continue;
+    const std::string val = doc[s.key].as<std::string>();
+    if (val.size() >= s.stringMaxLen || val.find('\0') != std::string::npos) {
+      server->send(400, "text/plain",
+                   String(I18N.get(s.nameId)) + ": at most " + String(s.stringMaxLen - 1) + " bytes, no NUL");
+      return;
+    }
+  }
+
+  int applied = 0;
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
     if (!doc[s.key].is<JsonVariant>()) continue;
@@ -1763,12 +1690,10 @@ void CrossPointWebServer::handleGetOpdsServers() const {
   const auto& servers = OPDS_STORE.getServers();
 
   // Stream JSON array incrementally to avoid allocating the full response in memory
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
-  server->sendContent("[");
+  ChunkedReply reply(*server);
+  if (!reply.begin()) return;
+  reply.write("[");
 
-  char output[512];
-  constexpr size_t outputSize = sizeof(output);
   JsonDocument doc;
 
   for (size_t i = 0; i < servers.size(); i++) {
@@ -1787,33 +1712,26 @@ void CrossPointWebServer::handleGetOpdsServers() const {
       h["hasValue"] = !header.value.empty();
     }
 
-    const size_t written = serializeJson(doc, output, outputSize);
-    if (written >= outputSize) continue;
-
-    if (i > 0) server->sendContent(",");
-    server->sendContent(output);
+    if (doc.overflowed()) {
+      // Leave the JSON unterminated: the page edits entries by position, so a gap would change the wrong one.
+      LOG_ERR("WEB", "OOM: OPDS server JSON");
+      reply.end();
+      return;
+    }
+    if (i > 0) reply.write(',');
+    serializeJson(doc, reply);
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
+    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
   }
 
-  server->sendContent("]");
-  server->sendContent("");
+  reply.write("]");
+  reply.end();
   LOG_DBG("WEB", "Served OPDS servers API (%zu servers)", servers.size());
 }
 
 void CrossPointWebServer::handlePostOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   OpdsServer opdsServer;
   opdsServer.name = doc["name"] | std::string("");
@@ -1894,18 +1812,8 @@ void CrossPointWebServer::handlePostOpdsServer() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");
@@ -1929,12 +1837,10 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
   const auto credentials = WIFI_STORE.getCredentialSummaries();
 
   // Stream JSON array incrementally to avoid allocating the full response in memory
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
-  server->sendContent("[");
+  ChunkedReply reply(*server);
+  if (!reply.begin()) return;
+  reply.write("[");
 
-  char output[320];
-  constexpr size_t outputSize = sizeof(output);
   JsonDocument doc;
 
   for (size_t i = 0; i < credentials.size(); i++) {
@@ -1945,33 +1851,26 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
     doc["hasPassword"] = credentials[i].hasPassword;
     doc["isLastConnected"] = credentials[i].isLastConnected;
 
-    const size_t written = serializeJson(doc, output, outputSize);
-    if (written >= outputSize) continue;
-
-    if (i > 0) server->sendContent(",");
-    server->sendContent(output);
+    if (doc.overflowed()) {
+      // Leave the JSON unterminated: the page edits entries by position, so a gap would change the wrong one.
+      LOG_ERR("WEB", "OOM: Wi-Fi network JSON");
+      reply.end();
+      return;
+    }
+    if (i > 0) reply.write(',');
+    serializeJson(doc, reply);
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
+    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
   }
 
-  server->sendContent("]");
-  server->sendContent("");
+  reply.write("]");
+  reply.end();
   LOG_DBG("WEB", "Served Wi-Fi credentials API (%zu network(s))", credentials.size());
 }
 
 void CrossPointWebServer::handlePostWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::string ssid = doc["ssid"] | std::string("");
   if (ssid.empty()) {
@@ -2027,18 +1926,8 @@ void CrossPointWebServer::handlePostWifiNetwork() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");
@@ -2087,16 +1976,21 @@ const char* pluginContentType(const String& file) {
 
 }  // namespace
 
-bool CrossPointWebServer::readJsonBody(JsonDocument& out) const {
+bool CrossPointWebServer::readJsonBody(JsonDocument& out, const ErrorFormat format) const {
+  const bool text = format == ErrorFormat::Text;
   if (!server->hasArg("plain")) {
-    server->send(400, "application/json", "{\"error\":\"missing body\"}");
+    server->send(400, text ? "text/plain" : "application/json",
+                 text ? "Missing JSON body" : "{\"error\":\"missing body\"}");
     return false;
   }
-  if (deserializeJson(out, server->arg("plain")) != DeserializationError::Ok) {
+  const DeserializationError err = deserializeJson(out, server->arg("plain"));
+  if (!err) return true;
+  if (text) {
+    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
+  } else {
     server->send(400, "application/json", "{\"error\":\"bad json\"}");
-    return false;
   }
-  return true;
+  return false;
 }
 
 void CrossPointWebServer::sendJson(const JsonDocument& doc) const {
@@ -2116,30 +2010,39 @@ bool CrossPointWebServer::rejectIfPluginsDisabled() const {
   return true;
 }
 
-// GET /api/plugins -> [{ "name", "title", "mount" }, ...]. Only plugins with a
-// plugin.js are listed (the page loads it); optional manifest.json supplies the
-// title and mount point.
+// GET /api/plugins -> all installed plugins, including native-only plugins.
+// Browser hosts check hasPluginJs before loading a script.
 void CrossPointWebServer::handlePluginList() const {
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
+  JsonDocument filter;
+  for (const char* field : {"title", "version", "author", "mount"}) filter[field] = true;
 
   for (const auto& e : PluginLocations::scanPlugins()) {
-    if (!e.hasPluginJs) continue;
     JsonObject obj = arr.add<JsonObject>();
     obj["name"] = e.name;
     obj["dir"] = e.dir;         // the plugin keeps its own files here
     obj["title"] = e.name;      // overridden by manifest below
     obj["mount"] = "settings";  // default mount point
-    std::string manifest;
-    if (e.hasManifest && Storage.readFileToString("WEB", e.dir + "/manifest.json", 64 * 1024, manifest)) {
-      JsonDocument m;
-      if (deserializeJson(m, manifest) == DeserializationError::Ok) {
-        if (m["title"].is<const char*>()) obj["title"] = m["title"];
-        if (m["mount"].is<const char*>()) obj["mount"] = m["mount"];
+    obj["hasPluginJs"] = e.hasPluginJs;
+    const auto readMetadata = [&](const char* filename) {
+      std::string raw;
+      const size_t maxBytes = strcmp(filename, "manifest.json") == 0 ? 64 * 1024 : 8192;
+      if (!Storage.readFileToString("WEB", e.dir + "/" + filename, maxBytes, raw)) return;
+      JsonDocument metadata;
+      if (deserializeJson(metadata, raw, DeserializationOption::Filter(filter)) != DeserializationError::Ok) return;
+      for (const char* field : {"title", "version", "author", "mount"}) {
+        if (metadata[field].is<const char*>()) obj[field] = metadata[field].as<String>();
       }
-    }
+    };
+    if (e.hasManifest) readMetadata("manifest.json");
+    if (e.hasDevice) readMetadata("device.json");
   }
 
+  if (doc.overflowed()) {
+    server->send(503, "application/json", "{\"error\":\"out of memory\"}");
+    return;
+  }
   sendJson(doc);
 }
 
@@ -2570,7 +2473,6 @@ void CrossPointWebServer::handleFetch() {
   size_t nextHeapLog = written;
   bool sdFull = false;
   bool segmentBoundary = false;
-  bool rangeUnsupported = false;
   const unsigned long fetchStartedAt = millis();
   unsigned long lastBrowserHeartbeat = fetchStartedAt;
   bool browserResponseStarted = false;
@@ -2629,14 +2531,16 @@ void CrossPointWebServer::handleFetch() {
     return true;
   };
   sink.rewind = [&] {
-    // Range ignored: the body restarts from byte 0, which only a transfer
-    // that has not yet reported progress to the browser can follow.
+    // Range ignored: the body restarts from byte 0, so rewrite the .part from
+    // this one response. A later segment would restart again, so finish the
+    // whole body in this request.
     if (requestedOffset > 0) {
-      rangeUnsupported = true;
-      return false;
+      LOG_INF("WEB", "Fetch Range ignored at %u; downloading the whole body", (unsigned)requestedOffset);
+      segmentLimit = 0;
     }
     file.close();
     written = 0;
+    nextHeapLog = 0;
     return Storage.openFileForWrite("PLG", part, file);
   };
   // A failed single request's first bytes, so the plugin can tell why. The
@@ -2721,7 +2625,7 @@ void CrossPointWebServer::handleFetch() {
   if (!complete && ok2xx && !midSegment) {
     Storage.remove(part.c_str());
     char msg[96];
-    const char* error = sdFull ? "sd write failed" : rangeUnsupported ? "range unsupported" : "download truncated";
+    const char* error = sdFull ? "sd write failed" : "download truncated";
     // complete:false matters once the heartbeat has committed HTTP 200 chunked:
     // it is the only signal fetchToSd()'s resume loop still sees on this path
     // (it then detects zero progress and throws instead of returning success).
@@ -2746,8 +2650,9 @@ void CrossPointWebServer::handleFetch() {
     FAVORITES.forgetIfGone(dest.c_str());
     complete = false;
     resp["error"] = "sd write failed";
-  } else if (complete && library::isLibraryBookFile(dest)) {
-    library::markLibraryIndexDirty();
+  } else if (complete) {
+    sleepImageChanged(dest.c_str());
+    if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
   }
   resp["status"] = status;
   resp["bytes"] = written;
@@ -2832,8 +2737,9 @@ void CrossPointWebServer::handlePluginFsUpload() {
         fail(500, "sd write failed");
         // As in handleFetch: the replaced file may be gone now.
         FAVORITES.forgetIfGone(st.path.c_str());
-      } else if (library::isLibraryBookFile(st.path)) {
-        library::markLibraryIndexDirty();
+      } else {
+        sleepImageChanged(st.path.c_str());
+        if (library::isLibraryBookFile(st.path)) library::markLibraryIndexDirty();
       }
       return;
     case UPLOAD_FILE_ABORTED:
@@ -3273,9 +3179,8 @@ void CrossPointWebServer::handleFontList() const {
 
   // Serialize one family at a time: with many families, the whole document plus
   // its serialized copy does not fit in the heap of a DRAM-only board.
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   char head[80];
   // Vector (.ttf/.otf) fonts need PSRAM to stay resident; DRAM-only boards
   // only take pre-rendered .cpfont uploads.

@@ -1,0 +1,35 @@
+#pragma once
+
+#include <BoardConfig.h>
+
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+
+#include <cstdint>
+
+class GfxRenderer;
+class MappedInputManager;
+
+// A vertical drag that starts and stays inside the left screen-edge band sets
+// the frontlight brightness; inside the right band it sets the warmth. The
+// level follows the finger: up raises it, down lowers it. It works only while
+// the light is on and never switches the light on or off.
+class EdgeLightSlide {
+ public:
+  // Call once per input frame, before the activity reads the touch.
+  void update(const MappedInputManager& mappedInput, const GfxRenderer& renderer);
+  // Ends a slide in progress and keeps the level it reached.
+  void cancel(const MappedInputManager& mappedInput);
+
+ private:
+  void finish();
+
+  bool tracking = false;  // a contact is down
+  bool eligible = false;  // it started inside an edge band and has not left it
+  bool active = false;    // it travelled far enough to own the contact
+  bool left = false;      // left band: brightness; right band: warmth
+  int startX = 0;
+  int startY = 0;
+  int initialValue = 0;
+};
+
+#endif

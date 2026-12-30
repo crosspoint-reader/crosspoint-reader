@@ -21,9 +21,9 @@
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/CatalogScreens.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
-#include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/search32.h"
 #include "fontIds.h"
@@ -200,18 +200,39 @@ int LibraryListActivity::selectedEntry() const {
 // list the reader narrowed down on purpose, and the ascending toggle asks for
 // oldest-first, which pinned fresh reads would contradict.
 int LibraryListActivity::pinnedCount() const {
+  if (openedOnly()) return pinnedTotal;
   if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
   return pinnedTotal;
 }
 
+// With the setting on, the unfiltered Recent tab is the store alone, in either
+// direction. Search still covers the whole index.
+bool LibraryListActivity::openedOnly() const {
+  return SETTINGS.libraryRecentOpenedOnly != 0 && activeTabIndex == RECENT_TAB && query.empty();
+}
+
+// Store book behind a visible pin; ascending reads the filtered pins backwards.
+const RecentBook* LibraryListActivity::storeBook(const int entry) const {
+  if (entry < 0 || entry >= pinnedTotal) return nullptr;
+  const auto& books = RECENT_BOOKS.getBooks();
+  const size_t pinIndex = static_cast<size_t>(isDescending(sortOrder) ? entry : pinnedTotal - 1 - entry);
+  const size_t storeIndex = pinnedStoreIndices[pinIndex];
+  return storeIndex < books.size() ? &books[storeIndex] : nullptr;
+}
+
 void LibraryListActivity::resolvePinned() {
   const auto& books = RECENT_BOOKS.getBooks();
-  pinnedTotal = static_cast<uint8_t>(std::min<size_t>(books.size(), RecentBooksStore::MAX_RECENT_BOOKS));
-  for (int i = 0; i < pinnedTotal; i++) pinnedAscRows[i] = 0xFFFF;
+  pinnedTotal = 0;
+  const size_t count = std::min<size_t>(books.size(), RecentBooksStore::MAX_RECENT_BOOKS);
+  for (size_t i = 0; i < count; i++) {
+    if (!library::isLibraryBookFile(books[i].path)) continue;
+    pinnedStoreIndices[pinnedTotal] = static_cast<uint8_t>(i);
+    pinnedAscRows[pinnedTotal++] = 0xFFFF;
+  }
   if (pinnedTotal > 0 && index.isOpen()) {
     library::BookIdentity identities[RecentBooksStore::MAX_RECENT_BOOKS];
     for (int i = 0; i < pinnedTotal; i++) {
-      const std::string& path = books[static_cast<size_t>(i)].path;
+      const std::string& path = books[pinnedStoreIndices[i]].path;
       identities[i].pathHash = library::clixPathHash(path.data(), path.size());
       // Size is only a lookup prefilter; 0 (stat failed, e.g. the index handle
       // is the card's one open reader) falls back to hash-only matching.
@@ -380,9 +401,9 @@ void LibraryListActivity::openSelectedBook() {
     if (fav < 0) return;
     path = FAVORITES.at(static_cast<size_t>(fav)).path;
   } else if (selectedEntry() < pinnedCount()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (selectedEntry() >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(selectedEntry())].path;
+    const RecentBook* book = storeBook(selectedEntry());
+    if (!book) return;
+    path = book->path;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(selectedEntry())));
@@ -455,11 +476,11 @@ void LibraryListActivity::showBookOptions(const int entry) {
     author = book.author;
     fromIndex = book.resolved;
   } else if (isStoreRow) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(entry)].path;
-    title = books[static_cast<size_t>(entry)].title;
-    author = books[static_cast<size_t>(entry)].author;
+    const RecentBook* book = storeBook(entry);
+    if (!book) return;
+    path = book->path;
+    title = book->title;
+    author = book->author;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -553,8 +574,8 @@ void LibraryListActivity::swipeDelete(const int entry) {
     const auto& book = FAVORITES.at(static_cast<size_t>(fav));
     promptDeleteBookByPath(book.path, book.title);
   } else if (isRecentSort(sortOrder) && entry < pinnedCount()) {
-    const auto& book = RECENT_BOOKS.getBooks()[static_cast<size_t>(entry)];
-    promptDeleteBookByPath(book.path, book.title);
+    const RecentBook* book = storeBook(entry);
+    if (book) promptDeleteBookByPath(book->path, book->title);
   } else {
     promptDeleteBook(entry);
   }
@@ -657,7 +678,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
         // Only a book that is really gone stops being a favorite.
         FAVORITES.forgetIfGone(path.c_str());
-        if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
+        RECENT_BOOKS.removeByPath(path);  // saves on removal
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
@@ -755,6 +776,7 @@ fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
 int LibraryListActivity::bookRowCount() const {
   if (!query.empty()) return static_cast<int>(filteredCount);
   if (favoritesShelf()) return static_cast<int>(favCount);
+  if (openedOnly()) return pinnedTotal;
   // Pinned books already in the index are skipped below the pins, not doubled;
   // pinned books the index missed still show, so the difference stays split.
   const int pinned = pinnedCount();
@@ -966,12 +988,11 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     return true;
   }
   if (entry < pinnedCount()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry < 0 || entry >= static_cast<int>(books.size())) return false;
-    const auto& book = books[static_cast<size_t>(entry)];
-    title = book.title;
-    author = book.author;
-    if (fileName) *fileName = book.path;
+    const RecentBook* book = storeBook(entry);
+    if (!book) return false;
+    title = book->title;
+    author = book->author;
+    if (fileName) *fileName = book->path;
     return true;
   }
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -1089,12 +1110,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // The Favorites shelf is a short flat list: no initial-letter headings.
   const bool grouped = !isRecentSort(sortOrder) && !favoritesShelf();
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.count = static_cast<uint16_t>(count);
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch | fui::InputLongPress;
   props.labelText = screen.theme().bodyText;
-  props.labelText.maxLines = 1;
+  props.labelText.maxLines = 2;
   // Breathing room between rows; the dense theme default packs the two-line
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
@@ -1197,47 +1218,14 @@ void LibraryListActivity::formatAuthorHeading(const std::string& author, std::st
 }
 
 void LibraryListActivity::buildHeader(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto& theme = screen.theme();
-  fui::HeaderProps header;
-  header.title = headerTitle();
-  header.titleText = theme.titleText;
-  header.titleText.align = theme.headerTitleAlign;
-  header.sidePadding = theme.headerSidePadding;
-  header.minTouchSize = theme.minTouchSize;
-  header.styles = theme.popup;
-  if (header.styles.normal.border.kind == fui::PaintKind::None && theme.headerUnderline > 0) {
-    header.styles.normal.border = fui::Paint::solid(fui::Color::Black);
-    header.styles.normal.borderWidth = theme.headerUnderline;
-  }
-  header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-  header.borderEdges = fui::EdgeBottom;
-  // Same battery/clock band as every GUI.drawHeader screen; the header
-  // heights are unified across themes, so the buttons derive from the band.
-  GUI.applyHeaderStatus(renderer, header);
-  if (mappedInput.hasTouch()) {
-    header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
-    header.leadingAction = ACTION_BACK;
-  }
+  CatalogHeaderButton search;
+  CatalogHeaderButton rebuild;
   if (!degraded) {
-    // Keep both touch actions together on the right; button boards reach
-    // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
-    header.trailingAction = ACTION_SEARCH;
-    if (mappedInput.hasTouch()) {
-      header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);
-      header.trailingAdjacentAction = ACTION_REBUILD;
-    }
-    // Vertical placement comes from applyHeaderStatus: buttons center on the
-    // unified band.
+    search = {fui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
+    // Button boards reach rebuild through the row options menu.
+    if (mappedInput.hasTouch()) rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};
   }
-  const auto frameRect = screen.frame().screen();
-  // Header and tabs share a screen-relative boundary, independent of bezel insets.
-  const fui::Rect band = BaseTheme::headerBand(renderer,
-                                               fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
-                                                         frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
-                                               header);
-  fui::header(screen.frame(), band, header);
+  catalogScreenHeader(screen, renderer, headerTitle(), search, rebuild, ACTION_BACK);
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {
@@ -1260,6 +1248,8 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
       message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
     } else if (favoritesShelf()) {
       message = tr(STR_LIBRARY_NO_FAVORITES);
+    } else if (openedOnly() && index.bookCount() > 0) {
+      message = tr(STR_LIBRARY_NO_OPENED);
     } else if (query.empty()) {
       message = tr(STR_LIBRARY_EMPTY);
     }
