@@ -97,6 +97,7 @@ class HomeActivity final : public Activity {
       : Activity("Home", renderer, mappedInput),
         initialMenuItem(initialMenuItemValue),
         cleanInitialRefresh(cleanInitialRefresh) {}
+  static bool isProfileTap(const GfxRenderer& renderer, int x, int y);
   void onEnter() override;
   void onExit() override;
   void loop() override;

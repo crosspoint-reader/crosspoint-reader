@@ -2,7 +2,9 @@
 
 #include "DeviceSettings.h"
 #include "ReaderProfile.h"
+#include "activities/home/ProfilePicker.h"
 #include "activities/reader/ProgressFile.h"
+#include "components/HomeProfileSlot.h"
 
 namespace {
 constexpr char SELECTOR[] = "/.crosspoint/profiles.json";
@@ -21,6 +23,72 @@ void checkPosition(const uint8_t (&expected)[10]) {
 bool boot() {
   if (!ReaderProfile::loadAtBoot()) return false;
   return ReaderProfile::setInitialName("Standard");
+}
+
+TEST(ProfilePicker, HeaderLeavesBothStatusCornersAvailable) {
+  for (int width : {320, 480, 600, 800}) {
+    for (int inset : {0, 7, 18}) {
+      const auto slot = profile_picker::headerSlot(inset, width, 0, 10, 20);
+      EXPECT_EQ(slot.statusTop, 10);
+      EXPECT_EQ(slot.statusShift, 0);
+      EXPECT_TRUE(slot.contains(inset + width / 2, 20));
+      EXPECT_TRUE(slot.contains(slot.left, slot.statusTop));
+      EXPECT_FALSE(slot.contains(slot.left - 1, 20));
+      EXPECT_FALSE(slot.contains(slot.left + slot.width, 20));
+      EXPECT_FALSE(slot.contains(inset + 32, 20));
+      EXPECT_FALSE(slot.contains(inset + width - 32, 20));
+    }
+  }
+}
+
+TEST(ProfilePicker, EegoA4SharesStatusRowAndClearsTheBezelInEveryOrientation) {
+  struct Layout {
+    int top, left, right, screenWidth, expectedCenter;
+  };
+  for (const auto [top, left, right, width, center] :
+       {Layout{24, 8, 8, 552, 34}, Layout{16, 8, 8, 552, 26}, Layout{8, 16, 24, 768, 26}, Layout{8, 24, 16, 768, 26}}) {
+    const auto slot = profile_picker::headerSlot(left, width - left - right, top, 16, 20);
+    EXPECT_EQ(slot.statusTop + 10, center);
+    EXPECT_EQ(16 + slot.statusShift, slot.statusTop);
+    EXPECT_GE(slot.statusTop, top);
+    EXPECT_LT(slot.statusTop + 20, slot.bottom - 2);
+    EXPECT_EQ(slot.bottom, std::max(top, 13) + 26);
+    EXPECT_TRUE(slot.contains(width / 2, center));
+    EXPECT_TRUE(slot.contains(width / 2, slot.bottom - 1));
+    EXPECT_FALSE(slot.contains(width / 2, slot.bottom));
+    EXPECT_FALSE(slot.contains(left + 40, center));
+    EXPECT_FALSE(slot.contains(width - right - 40, center));
+    EXPECT_LE(slot.bottom, 50);
+    EXPECT_GE(80 - slot.bottom, 30);
+  }
+}
+
+TEST(ProfilePicker, EveryPageListsActiveThenOtherReadersThenAddBeforeNavigation) {
+  using profile_picker::Page;
+  for (uint32_t count = 1; count <= 129; ++count) {
+    for (uint32_t active = 0; active < count; ++active) {
+      uint32_t expected = 0;
+      for (uint32_t first = 0;; first += Page::SIZE) {
+        Page page{first, active, count};
+        ASSERT_TRUE(page.load(count, [](uint32_t) { return true; }));
+        ASSERT_EQ(Page::ACTIVE_ROW, 0u);
+        ASSERT_EQ(page.idAt(Page::ACTIVE_ROW), active);
+        ASSERT_EQ(page.visible(), 1 + std::min(count - 1 - first, Page::SIZE));
+        ASSERT_EQ(page.hasNext(), first + Page::SIZE < count - 1);
+        for (uint32_t row = 1; row < page.visible(); ++row) {
+          if (expected == active) ++expected;
+          ASSERT_EQ(page.idAt(row), expected++);
+        }
+        int action = static_cast<int>(page.visible());
+        ASSERT_EQ(page.addRow(), action++);
+        ASSERT_EQ(page.previousRow(), first > 0 ? action++ : -1);
+        ASSERT_EQ(page.nextRow(), page.hasNext() ? action++ : -1);
+        if (!page.hasNext()) break;
+      }
+      if (expected == active) ++expected;
+      ASSERT_EQ(expected, count);
+    }
+  }
 }
 
 TEST(ReaderProfile, FreshCardRetriesTheInitialNameWithoutReplacingSettings) {
@@ -564,6 +632,25 @@ TEST(ReaderProfile, PowerCutAfterMarkerKeepsOtherReaderBootableAndNeverSelectsRe
   EXPECT_FALSE(Storage.exists("/.crosspoint/profiles/0/epub_2"));
   EXPECT_TRUE(Storage.exists("/.crosspoint/profiles/0/deleted.id"));
   EXPECT_STREQ(ReaderProfile::name(), "Alice");
+}
+
+TEST(ProfilePicker, PagesKeepTheDisplayedIdsAcrossGaps) {
+  using profile_picker::Page;
+  const auto contains = [](uint32_t id) { return id != 0 && id != 3 && id != 8; };
+  Page first{0, 5, 7};
+  ASSERT_TRUE(first.load(10, contains));
+  EXPECT_EQ(first.idAt(0), 5u);
+  EXPECT_EQ(first.idAt(1), 1u);
+  EXPECT_EQ(first.idAt(2), 2u);
+  EXPECT_EQ(first.idAt(3), 4u);
+  EXPECT_EQ(first.idAt(4), 6u);
+  EXPECT_TRUE(first.hasNext());
+  Page last{4, 5, 7};
+  ASSERT_TRUE(last.load(10, contains));
+  EXPECT_EQ(last.idAt(1), 7u);
+  EXPECT_EQ(last.idAt(2), 9u);
+  EXPECT_FALSE(last.hasNext());
+  EXPECT_FALSE(last.load(9, contains));
 }
 
 TEST(ReaderProfile, FailedSwitchKeepsPreviousSelection) {

@@ -31,6 +31,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "ProfileSource.h"
 #include "ReaderProfile.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
@@ -39,6 +40,7 @@
 #include "StatusBarSettingsActivity.h"
 #include "TapZonesSettingsActivity.h"
 #include "TextSettingsActivity.h"
+#include "activities/home/ProfileActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
@@ -223,6 +225,7 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
 
+  addAction(SettingsSection::Library, StrId::STR_READER_PROFILE, SettingAction::Profiles);
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
@@ -247,7 +250,7 @@ void SettingsActivity::rebuildSettings() {
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                    const SettingsSection section, const ControlsGroup controlsGroup)
-    : UiListActivity("Settings", renderer, mappedInput), section(section), controlsGroup(controlsGroup) {}
+    : SettingsSourceList("Settings", renderer, mappedInput), section(section), controlsGroup(controlsGroup) {}
 
 void SettingsActivity::onEnter() {
   UiListActivity::onEnter();
@@ -314,8 +317,44 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
   resetUi();
 }
 
-bool SettingsActivity::handleCustomInput() {
-  return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+SettingsSourceList::SourceRow SettingsActivity::sourceRow(int index) const {
+  const auto& setting = settings[index];
+  if (setting.action == SettingAction::Network)
+    return {&rowItems_[index], setting.nameId, SETTINGS.useDeviceWifi, ProfileSource::setWifi};
+  if (setting.action == SettingAction::OPDSBrowser)
+    return {&rowItems_[index], setting.nameId, SETTINGS.useDeviceOpds, ProfileSource::setOpds};
+  return {};
+}
+
+void SettingsActivity::manageNetworkList(SettingAction action) {
+  if (action == SettingAction::OPDSBrowser) {
+    auto activity = makeUniqueNoThrow<OpdsServerListActivity>(renderer, mappedInput);
+    if (!activity) {
+      LOG_ERR("SETTINGS", "OOM: OpdsServerListActivity");
+      return;
+    }
+    startActivityForResult(std::move(activity), [](const ActivityResult&) { SETTINGS.saveToFile(); });
+    return;
+  }
+  auto activity = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
+  if (!activity) {
+    LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
+    return;
+  }
+  startActivityForResult(std::move(activity), [](const ActivityResult&) {
+    SETTINGS.saveToFile();
+    // Every other WiFi consumer hands the radio to a session it owns;
+    // these rows only save credentials, so nothing here would ever
+    // release the driver's heap. The scan alone brings it up, so tear
+    // down whether or not the user joined a network.
+    if (WiFi.getMode() == WIFI_MODE_NULL) return;
+    WiFi.disconnect(false);
+    delay(30);
+    // Unlike the onExit() teardowns, this runs from the loop task with
+    // no lock held; the restart popup paints straight to the panel.
+    RenderLock lock;
+    silentRestartToSettings();
+  });
 }
 
 void SettingsActivity::toggleSelectedSetting() {
@@ -456,30 +495,9 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::OPDSBrowser:
-        startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
+      case SettingAction::Network:
+        manageNetworkList(setting.action);
         break;
-      case SettingAction::Network: {
-        auto activity = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
-        if (!activity) {
-          LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
-          return;
-        }
-        startActivityForResult(std::move(activity), [](const ActivityResult&) {
-          SETTINGS.saveToFile();
-          // Every other WiFi consumer hands the radio to a session it owns;
-          // these rows only save credentials, so nothing here would ever
-          // release the driver's heap. The scan alone brings it up, so tear
-          // down whether or not the user joined a network.
-          if (WiFi.getMode() == WIFI_MODE_NULL) return;
-          WiFi.disconnect(false);
-          delay(30);
-          // Unlike the onExit() teardowns, this runs from the loop task with
-          // no lock held; the restart popup paints straight to the panel.
-          RenderLock lock;
-          silentRestartToSettings();
-        });
-        break;
-      }
       case SettingAction::Bluetooth: {
         auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
         if (!activity) {
@@ -492,6 +510,26 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::ClearCache:
         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
         break;
+      case SettingAction::Profiles: {
+        auto picker = makeUniqueNoThrow<ProfileActivity>(renderer, mappedInput);
+        if (!picker) {
+          LOG_ERR("SET", "OOM: profile picker");
+          return;
+        }
+        startActivityForResult(
+            std::move(picker), [this, shared = ReaderProfile::sharedDevice()](const ActivityResult&) {
+              if (shared == ReaderProfile::sharedDevice()) return;
+              // Removing the last other reader restores the automatic move setting.
+              RenderLock lock(*this);
+              rebuildSettings();
+              const auto row = std::find_if(settings.begin(), settings.end(), [](const SettingInfo& item) {
+                return item.action == SettingAction::Profiles;
+              });
+              if (row != settings.end()) nav.selected = static_cast<int>(row - settings.begin());
+              nav.follow(listCount());
+            });
+        break;
+      }
       case SettingAction::RefreshLibrary: {
         // Blocking, like the Library screen's own rebuild: the walk needs the
         // card to itself, so the render task stays locked out.
@@ -518,7 +556,11 @@ void SettingsActivity::toggleSelectedSetting() {
                                  rebuildSettings();
                                });
         break;
-      case SettingAction::TextSettings:
+      case SettingAction::TextSettings: {
+        // A source change can select a different SD font before a book opens.
+        RenderLock lock;
+        sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
+      }
         startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
                                                                       TextSettingsActivity::Tab::Family),
                                [this](const ActivityResult&) {
@@ -732,6 +774,10 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     const char* name = sdFontSystem.activeUiFontName();
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
   }
+  if (setting.action == SettingAction::Network)
+    return SETTINGS.useDeviceWifi ? tr(STR_SCOPE_DEVICE) : tr(STR_SCOPE_PROFILE);
+  if (setting.action == SettingAction::OPDSBrowser)
+    return SETTINGS.useDeviceOpds ? tr(STR_SCOPE_DEVICE) : tr(STR_SCOPE_PROFILE);
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
 #if CROSSPOINT_DESSEN_APPS
   if (setting.action == SettingAction::HomeApp) {
@@ -784,6 +830,10 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   // rowValues_ strings (no vector growth).
   for (size_t i = 0; i < settings.size(); i++) {
     const auto& setting = settings[i];
+    if (setting.action == SettingAction::Profiles) {
+      rowItems_[i].value = ReaderProfile::name();
+      continue;
+    }
     const auto labels = setting.enumLabels();
     const bool checkbox = setting.type == SettingType::TOGGLE ||
                           (setting.type == SettingType::ENUM && setting.enumStringValues.empty() &&
@@ -802,7 +852,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.valueInset = 8;  // air between the value and the row edge
+  props.valueInset = VALUE_INSET;  // air between the value and the row edge
   // Touch uses the standard list sizing, as in Bluetooth; buttons keep compact labels.
   // maxLines also marks smallText as explicit so the list does not replace it with bodyText.
   props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
@@ -819,14 +869,4 @@ void SettingsActivity::drawFooter() {
   const auto labels =
       mappedInput.mapLabels(tr(STR_BACK), picker ? tr(STR_SELECT) : tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-}
-
-void SettingsActivity::render(RenderLock&& lock) {
-  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
-    renderer.clearScreen();
-    drawChrome();
-    renderUi();
-  }
-  if (optionPopup.processRender(renderer, mappedInput)) return;
-  UiListActivity::render(std::move(lock));
 }

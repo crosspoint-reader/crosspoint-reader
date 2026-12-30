@@ -23,7 +23,7 @@ constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
 
 SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const SettingsSection openSection)
-    : UiListActivity("SettingsList", renderer, mappedInput), pendingSection(openSection) {}
+    : SettingsSourceList("SettingsList", renderer, mappedInput), pendingSection(openSection) {}
 
 void SettingsListActivity::onEnter() {
   UiListActivity::onEnter();
@@ -56,13 +56,29 @@ void SettingsListActivity::rebuildRows() {
   }
 }
 
+SettingsSourceList::SourceRow SettingsListActivity::sourceRow(int index) const {
+  const auto section = static_cast<SettingsSection>(index);
+  if (section == SettingsSection::Reader)
+    return {&rowItems_[index], SETTINGS_SECTION_TITLES[index], SETTINGS.useDeviceReader,
+            [](bool device) { return SETTINGS.setGroupSource(SettingsGroup::Reader, device); }};
+  if (section == SettingsSection::Controls)
+    return {&rowItems_[index], SETTINGS_SECTION_TITLES[index], SETTINGS.useDeviceControls,
+            [](bool device) { return SETTINGS.setGroupSource(SettingsGroup::Controls, device); }};
+  return {};
+}
+
 void SettingsListActivity::buildScreen(UiScreen& screen) {
+  for (size_t i = 0; i < rowItems_.size(); ++i) {
+    const auto row = sourceRow(i);
+    if (row.item) rowItems_[i].value = row.useDevice ? tr(STR_SCOPE_DEVICE) : tr(STR_SCOPE_PROFILE);
+  }
   screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
+  props.valueInset = VALUE_INSET;
   // Rows are as tall as a label plus a small second line, giving the icons air.
   const auto& theme = screen.theme();
   const int16_t textHeight = static_cast<int16_t>(screen.target().lineHeight(theme.bodyText.font) +

@@ -82,6 +82,33 @@ for band_y, band_h, clock_h, title_h, title_line_h, title_ink_y in (
     if target == clock_top + clock_h + 12:
         assert target - (clock_top + clock_h) == 12
 
+# The profile shares the top band. Keep the themed title within the space
+# below its focus underline with the clock both visible and hidden.
+home = source("src/activities/home/HomeActivity.cpp")
+assert "drawHomeHeader(coverTop, title);" in home
+assert "drawHomeHeader(slot.statusTop + BaseTheme::HEADER_STATUS_HEIGHT, nullptr);" in home
+assert "metrics.topPadding + slot.statusShift" in home
+assert "GUI.drawHeader(renderer, Rect{0, top, pageWidth, bottom - top}" in home
+assert "slot.statusTop + (height - ink.height) / 2 - ink.y" in home
+assert "slot.statusTop + height / 2" in home
+assert "renderer.fillRect(left, slot.bottom - 2, width + arrowSpace, 2)" in home
+assert "GUI.drawHeader(" not in source("src/components/CoverGridHomeUi.cpp")
+assert "props.titleOffsetY, slot.bottom - lineTop," in base
+assert "band.bottom() - lineHeight - lineTop" in base
+for top in (8, 16, 24):
+    band_y = max(top, 16)
+    bottom = max(top, 16 - 3) + 26
+    for ink_y, ink_h in ((2, 13), (4, 12), (1, 17), (0, 20)):
+        text_y = band_y + (20 - ink_h) // 2 - ink_y
+        assert text_y + ink_y + (ink_h + 1) // 2 == band_y + 10
+        assert top <= text_y + ink_y and text_y + ink_y + ink_h < bottom - 2
+    for height in (18, 24, 30, 36):
+        line_h = height if height <= 80 - bottom else 18
+        line_top = band_y + (80 - band_y - line_h) // 2
+        for offset in (0, 7, 18):
+            adjusted = min(max(offset, bottom - line_top), 80 - line_h - line_top)
+            assert bottom <= line_top + adjusted <= 80 - line_h
+
 # RoundedRaff's Home screen must not suppress the shared status line when
 # it draws a header without a book title.
 header = rounded.split("void RoundedRaffTheme::drawHeader(", 1)[1].split(

@@ -106,6 +106,7 @@ class ActivityManager {
               bool forceDefaultHome = false);
 
   // This will move current activity to stack instead of deleting it
+  void pushProfiles();
   void pushActivity(std::unique_ptr<Activity>&& activity);
 
   // Remove the currentActivity, returning the last one on stack

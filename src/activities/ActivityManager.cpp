@@ -25,6 +25,7 @@
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
+#include "home/ProfileActivity.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -192,7 +193,14 @@ void ActivityManager::loop(bool recoveryMode) {
       int tx = 0;
       int ty = 0;
       // The header back button shares this band; its taps stay Back.
-      statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
+      if (mappedInput.wasScreenTapped(tx, ty) && !HeaderBackTapTarget::contains(tx, ty)) {
+        if (currentActivity->isHomeActivity() && HomeActivity::isProfileTap(renderer, tx, ty)) {
+          haptic_feedback::touchAction();
+          pushProfiles();
+          return;
+        }
+        statusBarTap = ty < 44;
+      }
     }
     if (!recoveryMode && mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
@@ -479,6 +487,15 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
+
+void ActivityManager::pushProfiles() {
+  auto picker = makeUniqueNoThrow<ProfileActivity>(renderer, mappedInput);
+  if (!picker) {
+    LOG_ERR("ACT", "OOM: profile picker");
+    return;
+  }
+  pushActivity(std::move(picker));
+}
 
 void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
   mappedInput.resetHomeButtonInput();

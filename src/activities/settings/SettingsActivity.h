@@ -9,8 +9,7 @@
 
 #include "CrossPointSettings.h"
 #include "SettingsSection.h"
-#include "activities/UiListActivity.h"
-#include "components/OptionPopup.h"
+#include "SettingsSourceList.h"
 
 struct ButtonGestureSettings;
 
@@ -27,6 +26,7 @@ enum class SettingAction {
   Bluetooth,
   ClearCache,
   RefreshLibrary,
+  Profiles,
   CheckForUpdates,
   SdFirmwareUpdate,
   Language,
@@ -131,16 +131,13 @@ enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
 
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
-class SettingsActivity final : public UiListActivity {
+class SettingsActivity final : public SettingsSourceList {
   const SettingsSection section;
   const ControlsGroup controlsGroup;
   std::vector<SettingInfo> settings;
 
   bool preserveQuickResumeTimeoutOn = false;
   bool quickResumeTimeoutAutoEnabled = false;
-
-  OptionPopup optionPopup;
-  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every
@@ -155,6 +152,8 @@ class SettingsActivity final : public UiListActivity {
   void openButtonGestures(const ButtonGestureSettings& gestures);
 #endif
   void openSleepTimeoutPicker();
+  SourceRow sourceRow(int index) const override;
+  void manageNetworkList(SettingAction action);
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
@@ -162,7 +161,6 @@ class SettingsActivity final : public UiListActivity {
   int listCount() const override { return static_cast<int>(settings.size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
-  bool handleCustomInput() override;
   const char* headerTitle() const override;
   void drawFooter() override;
 
@@ -170,5 +168,4 @@ class SettingsActivity final : public UiListActivity {
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
                    ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;
-  void render(RenderLock&& lock) override;
 };
