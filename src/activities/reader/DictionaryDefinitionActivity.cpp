@@ -633,8 +633,7 @@ void DictionaryDefinitionActivity::loop() {
 
   // Page navigation must keep polling input while the render task refreshes the display.
   auto currentPage = std::atomic_ref(content.currentPage);
-  // Definitions have no reader menu, so center taps remain page turns.
-  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, false, /*reserveReaderMenuTap=*/false);
+  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
   if (touch.prev || touch.next) {
     const bool canTurn = touch.prev ? currentPage > 0 : currentPage + 1 < totalPages;
     if (canTurn) {

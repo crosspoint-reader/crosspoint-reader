@@ -198,6 +198,33 @@ void expectPageBitmaps(SdCardFont& font, uint32_t first, uint32_t count) {
 }
 }  // namespace
 
+TEST(SdCardFontTest, FullWidthRecordsKeepTheirOverflowAndResidentBitmaps) {
+  makeFont();
+  constexpr size_t glyphOffset = 64 + 24;
+  put16(glyphOffset + 4, static_cast<uint16_t>(-160));
+  put16(glyphOffset + 6, 180);
+  sdFontTestFile.back() = 0xA5;  // Last byte of FIRST's bitmap, at file-relative bitmap offset 65536.
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  EpdGlyph scratch;
+  const auto* cold = font.getEpdFont()->getGlyph(FIRST, scratch);
+  ASSERT_NE(cold, nullptr);
+  EXPECT_EQ(cold->left, -160);
+  EXPECT_EQ(cold->top, 180);
+  EXPECT_EQ(cold->dataOffset, 65536U);
+  ASSERT_TRUE(font.isOverflowGlyph(cold));
+  const auto* bitmap = font.getOverflowBitmap(cold);
+  ASSERT_NE(bitmap, nullptr);
+  EXPECT_EQ(bitmap[BITMAP_BYTES - 1], 0xA5);
+  ASSERT_EQ(0, font.prewarm(page(FIRST, 1).c_str(), 1));
+  const auto* resident = font.getEpdFont()->getGlyph(FIRST, scratch);
+  ASSERT_NE(resident, nullptr);
+  EXPECT_EQ(resident, font.getEpdFont()->data->glyph);
+  EXPECT_EQ(resident->left, -160);
+  EXPECT_EQ(resident->top, 180);
+  EXPECT_EQ(font.getEpdFont()->data->bitmap[resident->dataOffset + BITMAP_BYTES - 1], 0xA5);
+}
+
 TEST(SdCardFontTest, CompletePagesReplaceEarlierGlyphs) {
   makeFont();
   SdCardFont font;
@@ -590,6 +617,8 @@ TEST(SdCardFontTest, SmallCapsPrepareOriginalAndUppercasePackedMetricsWithoutBit
     ASSERT_TRUE(font.load("fixture"));
     const char* segments[] = {fixture.words};
     const size_t lengths[] = {fixture.bytes};
+    const size_t bitmapOffset = 64 + 24 + (fixture.last - fixture.first + 2) * sizeof(EpdGlyph);
+    sdFontTestReadEnd = 0;
     ASSERT_EQ(font.buildAdvanceTablePacked(segments, lengths, 1, false, false, 1), 0);
     auto* cursor = reinterpret_cast<const uint8_t*>(fixture.words);
     EXPECT_EQ(font.getAdvance(utf8SmallCapsUpper(utf8NextCodepoint(&cursor)), 0), 0);
@@ -606,7 +635,7 @@ TEST(SdCardFontTest, SmallCapsPrepareOriginalAndUppercasePackedMetricsWithoutBit
       const uint32_t upper = utf8SmallCapsUpper(cp);
       EXPECT_EQ(font.getAdvance(upper, 0), (10 + upper - fixture.first) << 4);
     }
-    EXPECT_EQ(font.getStats().bitmapBytes, 0u);
+    EXPECT_LE(sdFontTestReadEnd, bitmapOffset);
     sdFontTestReads = 0;
     ASSERT_EQ(font.buildAdvanceTablePacked(segments, lengths, 1, false, false, 1, nullptr, true), 0);
     EXPECT_EQ(sdFontTestReads, 0u);
@@ -664,6 +693,18 @@ TEST(SdCardFontTest, ACorruptGlyphEntryDrawsAsMissing) {
       EXPECT_EQ(BITMAP_BYTES, found->dataLength);
     }
   }
+}
+
+TEST(SdCardFontTest, MetadataOnlyPrewarmClearsExposedBitmapPointerWhenRetainingArena) {
+  makeFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  ASSERT_EQ(0, font.prewarm(page(FIRST, 4).c_str(), 1, false, false, false));
+  ASSERT_NE(nullptr, font.getEpdFont()->data->bitmap);
+  // A non-accumulating metadata-only rebuild retains the arena buffer but must not expose
+  // it alongside un-remapped file offsets.
+  ASSERT_EQ(0, font.prewarm(page(FIRST + 10, 4).c_str(), 1, true, false, false));
+  EXPECT_EQ(nullptr, font.getEpdFont()->data->bitmap);
 }
 
 #ifdef BOARD_HAS_PSRAM

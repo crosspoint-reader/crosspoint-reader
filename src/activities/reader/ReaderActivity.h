@@ -1,5 +1,7 @@
 #pragma once
 
+#include <BoardConfig.h>
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -8,6 +10,7 @@
 #include "EndOfBookOptions.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
+#include "util/TapZones.h"
 
 class ReaderActivity : public Activity {
   friend class ActivityManager;  // turns pages for a Bluetooth remote (ActivityManager::remoteTurn)
@@ -54,18 +57,34 @@ class ReaderActivity : public Activity {
   virtual bool remoteShortcut(bool /*readerMenu*/) { return false; }
   virtual bool isAtEndOfBook() const = 0;
   virtual void onReturnFromEndOfBook() {}
+  // Called when a plugin "replaces: end of book" handler actually took the
+  // end-of-book handoff (so the firmware menu is skipped). The book is finished;
+  // a subclass commits its finished-book handling here. No-op by default.
+  virtual void onEndOfBookReplaced() {}
 
   virtual void renderBook() = 0;
   virtual void applyInitialOrientation();
   virtual void onEndOfBookRendered() {}
 
   bool handleBackNavigation();
+#if FREEINK_CAP_TOUCH
+  // Runs the tapped grid cell's action when it is not a page turn or menu open
+  // (those use the regular touch paths). True when the tap was consumed.
+  bool handleTapZone(bool rtlBook = false);
+  // Per-reader actions; the base handles Back and Refresh.
+  virtual bool onTapZoneAction(tap_zones::Action action);
+#endif
   /** True while the end-of-book suggestion menu is on screen and owning input. */
   bool endOfBookMenuActive() const;
   /** True while a toolbar, panel or menu over the page owns the device keys: a remote turn is refused. */
   virtual bool inputOverPage() const { return endOfBookMenuActive(); }
   bool handleEndOfBookMenu(bool suppressConfirmRelease = false);
   bool handleEndOfBookPageTurn(bool prevTriggered, bool nextTriggered);
+  // Fires reader.end once on reaching the last page (and, when a plugin replaces
+  // the EOB screen, steps back off EOB so the armed app opens over the last page
+  // instead of the firmware menu). True when it took over this frame.
+  bool handleEndOfBookReached();
+  bool readerEndEmitted = false;  // one-shot guard for the reader.end emit
   void clearEndOfBookOptionsIfNeeded();
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);

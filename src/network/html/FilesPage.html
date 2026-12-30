@@ -1313,7 +1313,7 @@
 
   async function hydrate() {
     // Fetch CrossPoint version
-    fetchVersion();
+    ensureDeviceStatus();
 
     // Load any SD-hosted plugins that mount on the File Manager page.
     // File Manager plugins may use the page's JSZip (docs/sd-plugins.md).
@@ -2722,6 +2722,7 @@ const DEFAULT_ENABLE_AUTO_CROP = false;
 // Dynamic conversion settings (updated by UI)
 let DEVICE_TARGET = 'auto';      // 'auto' | 'X4' | 'X3'
 let DETECTED_DEVICE = null;      // populated from /api/status
+let DEVICE_EMBEDDED_FONTS = false; // populated from /api/status; keep usable book fonts when true
 let ACTIVE_DEVICE = DEFAULT_DEVICE;
 let MAX_WIDTH = DEFAULT_MAX_WIDTH;
 let MAX_HEIGHT = DEFAULT_MAX_HEIGHT;
@@ -2822,21 +2823,45 @@ const exportLogCheckbox = document.getElementById('export-log-checkbox');
 // CrossPoint version (fetched from API)
 let crosspointVersion = 'Unknown';
 
-// Fetch version from API
+// Fetch version from API; resolves true once /api/status has been read.
 async function fetchVersion() {
+  // A stalled request would otherwise block uploads and Cancel indefinitely.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SCRIPT_LOAD_TIMEOUT_MS);
   try {
-    const response = await fetch('/api/status');
+    const response = await fetch('/api/status', { signal: controller.signal });
     if (response.ok) {
       const data = await response.json();
       crosspointVersion = data.version || 'Unknown';
+      DEVICE_EMBEDDED_FONTS = data.embeddedFonts === true;
       if (data.device === 'X3' || data.device === 'X4') {
         DETECTED_DEVICE = data.device;
         applyDeviceTarget();
+      } else if (data.device && data.screenWidth > 0 && data.screenHeight > 0) {
+        // No built-in profile: size images for the screen the device reports.
+        DEVICE_PROFILES[data.device] = { width: data.screenWidth, height: data.screenHeight, label: data.device };
+        DETECTED_DEVICE = data.device;
+        applyDeviceTarget();
       }
+      return true;
     }
   } catch (e) {
     console.error('Failed to fetch version:', e);
+  } finally {
+    clearTimeout(timer);
   }
+  return false;
+}
+
+// Conversion awaits this so DEVICE_EMBEDDED_FONTS is known; a failed read is
+// retried on the next call and otherwise leaves the strip-all default.
+let deviceStatusPromise = null;
+function ensureDeviceStatus() {
+  if (!deviceStatusPromise) {
+    deviceStatusPromise = fetchVersion();
+    deviceStatusPromise.then(ok => { if (!ok) deviceStatusPromise = null; });
+  }
+  return deviceStatusPromise;
 }
 
 // Resolve DEVICE_TARGET ('auto' | 'X4' | 'X3') to a concrete profile and update UI.
@@ -3335,7 +3360,15 @@ function getWsUrl() {
 // Upload file via WebSocket (faster, binary protocol)
 function uploadFileWebSocket(file, onProgress, onComplete, onError) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(getWsUrl());
+    let ws;
+    try {
+      ws = new WebSocket(getWsUrl());
+    } catch (err) {
+      // A browser refuses ws:// from an HTTPS page; the caller then uploads over HTTP.
+      console.error('[WS] Could not open:', err);
+      reject(new Error('WebSocket connection failed'));
+      return;
+    }
     currentUploadWs = ws;
     let uploadStarted = false;
     let sendingChunks = false;
@@ -3699,6 +3732,7 @@ async function uploadFile() {
 
         try {
           await ensureEpubTools();
+          await ensureDeviceStatus();
           const convertedBlob = await convertEpubFile(file, (percent) => {
             // Pass current quality setting to converter
             progressFill.style.width = (percent * 0.5) + '%'; // Conversion takes first 50%
@@ -3745,11 +3779,6 @@ async function uploadFile() {
     } catch (error) {
       if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
       console.error('Upload error:', error);
-      // Log upload error if conversion succeeded but upload failed
-      if (conversionSucceeded) {
-        logError(`Upload failed: ${error.message}`);
-      }
-
       if (useWebSocket && error.message === 'WebSocket connection failed') {
         // Fall back to HTTP for all subsequent uploads
         console.log('WebSocket failed, falling back to HTTP');
@@ -3759,9 +3788,18 @@ async function uploadFile() {
           await uploadFileHTTP(file, onProgress, null, null);
           onComplete();
         } catch (httpError) {
+          if (operationCancelled) { if (uploadGeneration === myGeneration) restoreAfterCancel(); return; }
+          // Log upload error if conversion succeeded but upload failed
+          if (conversionSucceeded) {
+            logError(`Upload failed: ${httpError.message}`);
+          }
           onError(httpError.message);
         }
       } else {
+        // Log upload error if conversion succeeded but upload failed
+        if (conversionSucceeded) {
+          logError(`Upload failed: ${error.message}`);
+        }
         onError(error.message);
       }
     }

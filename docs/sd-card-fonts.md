@@ -7,6 +7,10 @@ If CrossPoint enables external RAM on your device, you can load `.ttf`, `.otf`,
 and `.ttc` files directly. Otherwise, convert them to `.cpfont` files first.
 All devices can use `.cpfont` files.
 
+In the reader’s Text panel, the font-size popup shows as many sizes as fit on screen.
+Swipe up or down to scroll, then tap a size. Navigation buttons move the selection
+and scroll it into view; Select applies it.
+
 The font releases include a `LICENSE` file with the original font notices.
 If you distribute font copies, keep the applicable notices with those copies.
 The source notices are in [licenses/fonts.txt](../licenses/fonts.txt).
@@ -83,10 +87,17 @@ file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
-Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
-with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
-uploads as well as `.cpfont` files. To remove a loose font file, delete that
-file from the SD card. The Fonts page can delete families stored in subfolders.
+**Manage Fonts** shows a direct font family as installed when its name matches a
+downloadable family. It does not offer to update it with `.cpfont` files, or to
+delete a loose font file.
+
+Direct fonts offer every whole point size from 8 pt up to a device-dependent
+maximum. The maximum is 22 pt at the standard UI scale and increases on boards
+with a larger UI scale.
+
+On devices with external RAM, the **Fonts** tab in File Transfer accepts `.ttf`
+and `.otf` uploads as well as `.cpfont` files. To remove a loose font file, delete
+that file from the SD card. The Fonts page can delete families stored in subfolders.
 
 ## Menu Fonts
 
@@ -291,11 +302,11 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `vietnamese` | Vietnamese subset (ơ/ư and combining marks) |
 | `ipa-chars` | IPA Extensions + Spacing Modifier Letters (phonetic transcription) |
 | `punctuation` | General punctuation (U+2000–U+206F) |
-| `cjk` | CJK Unified Ideographs + Hiragana + Katakana + Fullwidth |
+| `cjk` | CJK Unified Ideographs + Hiragana + Katakana + Fullwidth, plus kanbun marks ㆑, small katakana ㇰ, enclosed ㈱ ㉑ ㋐, ㍉ ㎡, sesame dots ﹅﹆ and 𠮟 |
 | `hangul` | Korean Hangul syllables + Jamo + Compatibility Jamo |
 | `cherokee` | Cherokee (historic + supplement block) |
 | `tifinagh` | Tifinagh |
-| `symbols` | Math, currency, arrows, box-drawing, misc symbols, dingbats |
+| `symbols` | Math, currency, letterlike (℃ №), circled numbers and letters (① Ⓐ), arrows, box-drawing, misc symbols, dingbats |
 | `reading` | Literary fiction coverage: Latin, Greek, Cyrillic, math/symbol blocks, supplemental punctuation, and CJK quote marks |
 | `builtin` | Matches the firmware's built-in font conversion intervals |
 
@@ -311,5 +322,7 @@ To list all presets with codepoint counts:
 ### Additional options
 
 `--force-autohint` — force FreeType's auto-hinter instead of the font's native hinting (useful when a font's built-in hints produce poor results at small sizes).
+
+`--fallback-regular`, `--fallback-bold`, `--fallback-italic`, `--fallback-bolditalic` — a second font that fills the code points the style's font lacks. In `sd-fonts.yaml`, set this per family with `fallback:`. The device loads at most 4096 intervals per style, and each gap of missing code points between two supported code points adds one interval. A CJK font that covers only part of the kanji block can exceed that limit; a fuller fallback such as Noto Sans/Serif CJK closes the gaps. The converted font includes the fallback's glyphs, so for a catalog font the fallback's license notice must also be in `licenses/fonts.txt`.
 
 Install custom fonts via the web interface or manual SD card copy.

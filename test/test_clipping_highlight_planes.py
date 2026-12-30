@@ -28,6 +28,9 @@ struct GfxRenderer {
   }
   void fillRectDither(int, int, int, int, Color) { ++ditherRects; }
 };
+namespace EpubReaderUtils {
+void renderPage(GfxRenderer& renderer, auto& page, int fontId, int x, int y) { page.render(renderer, fontId, x, y); }
+}
 int main() {
   GfxRenderer renderer;
 """ + fill + r"""

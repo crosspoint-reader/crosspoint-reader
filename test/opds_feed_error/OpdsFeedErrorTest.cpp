@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "OpdsFeedError.h"
+#include "OpdsTruncationNotice.h"
 
 namespace {
 
@@ -41,6 +42,22 @@ TEST(OpdsFeedError, OtherStatusesKeepTheGenericMessage) {
   EXPECT_EQ(classifyFeedFailure(400), OpdsFeedError::Other);
   EXPECT_EQ(classifyFeedFailure(404), OpdsFeedError::Other);
   EXPECT_EQ(classifyFeedFailure(499), OpdsFeedError::Other);
+}
+
+TEST(OpdsTruncationNotice, ShowsCountOrGenericNoticeAndClearsOnRelease) {
+  constexpr auto format = "Showing first %u of %u feed entries";
+  constexpr auto generic = "Feed reached the display limit";
+  char text[80];
+  OpdsTruncationNotice notice{true, 62, 77};
+  EXPECT_STREQ(notice.text(text, sizeof(text), format, generic), "Showing first 62 of 77 feed entries");
+  EXPECT_STREQ(notice.text(text, 8, format, generic), generic);
+  notice = {true, 62, 0};
+  EXPECT_STREQ(notice.text(text, sizeof(text), format, generic), generic);
+  notice = {false, 62, 77};
+  EXPECT_EQ(notice.text(text, sizeof(text), format, generic), nullptr);
+  notice = {true, 62, 77};
+  notice.clear();
+  EXPECT_EQ(notice.text(text, sizeof(text), format, generic), nullptr);
 }
 
 }  // namespace
