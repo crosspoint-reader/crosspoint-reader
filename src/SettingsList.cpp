@@ -1,7 +1,5 @@
 #include "SettingsList.h"
 
-#include <HalPowerManager.h>
-
 #include <array>
 #include <string_view>
 
@@ -22,7 +20,6 @@ enum Flag : uint8_t {
   BUTTONS_ONLY = 1 << 4,
   HOME_KEY_ONLY = 1 << 5,
   DOUBLE_CLICK_ONLY = 1 << 6,
-  CHARGE_WAKE_ONLY = 1 << 7,
 };
 
 // One row of SETTINGS_TABLE: plain data that stays in flash until expand().
@@ -280,8 +277,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
           StrId::STR_CAT_SYSTEM),
     toggle(StrId::STR_SHOW_HIDDEN_FILES, &S::showHiddenFiles, "showHiddenFiles", StrId::STR_CAT_SYSTEM),
     toggle(StrId::STR_SHOW_FILE_EXTENSIONS, &S::showFileExtensions, "showFileExtensions", StrId::STR_CAT_SYSTEM),
-    toggle(StrId::STR_WAKE_ON_USB_PLUG_IN, &S::wakeOnUsbPlugIn, "wakeOnUsbPlugIn", StrId::STR_CAT_SYSTEM,
-           CHARGE_WAKE_ONLY),
+    // Always persisted; isHiddenOnDevice() hides it on boards that cannot wake on a plug-in.
+    toggle(StrId::STR_WAKE_ON_USB_PLUG_IN, &S::wakeOnUsbPlugIn, "wakeOnUsbPlugIn", StrId::STR_CAT_SYSTEM),
     toggle(StrId::STR_LIBRARY_USE_METADATA, &S::libraryUseMetadata, "libraryUseMetadata", StrId::STR_CAT_SYSTEM),
     toggle(StrId::STR_LIBRARY_RECENT_OPENED_ONLY, &S::libraryRecentOpenedOnly, "libraryRecentOpenedOnly",
            StrId::STR_CAT_SYSTEM),
@@ -436,7 +433,6 @@ bool isOnBoard(const SettingDef& d) {
   if ((d.flags & TOUCH_ONLY) && !BoardConfig::hasTouch()) return false;
   if ((d.flags & BUTTONS_ONLY) && BoardConfig::hasTouch()) return false;
   if ((d.flags & HOME_KEY_ONLY) && !BoardConfig::hasHomeKey()) return false;
-  if ((d.flags & CHARGE_WAKE_ONLY) && !HalPowerManager::supportsChargeWake()) return false;
   return !(d.flags & DOUBLE_CLICK_ONLY) || CrossPointSettings::hasPowerDoubleClick();
 }
 

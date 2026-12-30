@@ -3,6 +3,7 @@
 #include <BoardConfig.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>
+#include <HalPowerManager.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <SdCardFontRegistry.h>
@@ -315,6 +316,9 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Persisted on every button board, but only the X3/X4 renderer uses it.
     case StrId::STR_SUNLIGHT_FADING_FIX:
       return !CrossPointSettings::fadingFixSupported();
+    // Needs a charge-status line that can wake deep sleep.
+    case StrId::STR_WAKE_ON_USB_PLUG_IN:
+      return !HalPowerManager::supportsChargeWake();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
 #if FREEINK_CAP_TOUCH
