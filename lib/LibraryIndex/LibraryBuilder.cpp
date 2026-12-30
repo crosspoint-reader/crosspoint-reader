@@ -106,9 +106,10 @@ bool recoverInterruptedInstall() {
 
   // Both names exist when power was lost after the new index became live but
   // before backup cleanup. Validate them one at a time (SdFat has one reader)
-  // before deciding which copy is stale.
+  // before deciding which copy is stale. An old fold version is accepted in both:
+  // the rebuild still reads arrival history from it.
   LibraryIndexFile candidate;
-  if (candidate.open(INDEX_PATH)) {
+  if (candidate.openForReconciliation(INDEX_PATH)) {
     candidate.close();
     if (Storage.remove(BACKUP_PATH)) return true;
     LOG_ERR("LIBIDX", "cannot remove stale backup; rebuild deferred");
@@ -120,7 +121,7 @@ bool recoverInterruptedInstall() {
   }
   candidate.close();
 
-  if (candidate.open(BACKUP_PATH)) {
+  if (candidate.openForReconciliation(BACKUP_PATH)) {
     candidate.close();
     if (!Storage.remove(INDEX_PATH) || !Storage.rename(BACKUP_PATH, INDEX_PATH)) {
       LOG_ERR("LIBIDX", "validated backup could not replace an invalid live index");
@@ -707,7 +708,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
       ClixRecord r{};
       if (!readStageAt(static_cast<uint64_t>(order[i]) * STAGE_STRIDE, &r, sizeof(r))) break;
       if (r.authorKeyLen == 0) {
-        // 0xFF outranks every folded byte, so unknown authors land at the end.
+        // authorKey() never starts with 0xFF, so unknown authors land at the end.
         memset(authorSort[i].key, 0xFF, sizeof(authorSort[i].key));
       } else {
         memset(authorSort[i].key, 0, sizeof(authorSort[i].key));
@@ -729,8 +730,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // --- one spelling per person --------------------------------------------
   //
   // The author KEY already merges "Xun, Lu", "Lu Xun_" and
-  // "Lu Xun [Xun, Lu]" into one identity, because its tokens are
-  // sorted. The displayed STRING is still whatever each filename happened to
+  // "Lu Xun [Xun, Lu]" into one identity, because word order does
+  // not change it. The displayed STRING is still whatever each filename happened to
   // carry, so one person appears under several spellings in the same list.
   //
   // Fix: within each key group show the spelling that occurs most often, ties
@@ -847,9 +848,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   // --- re-sort by surname --------------------------------------------------
   //
   // The pass above had to run in authorKey order, because that is what puts one
-  // author's books in a single run for the spelling vote. But authorKey sorts a
-  // name's WORDS — the property that lets "Victor Hugo" and "Hugo Victor" be
-  // recognised as one person — so ordering by it files Herman Melville under B.
+  // author's books in a single run for the spelling vote. authorKey is a hash, so
+  // that order carries no meaning on the shelf.
   //
   // Now that every book carries its canonical display name, the shelf is ordered
   // by surname, as a library would. Keying off the canonical name rather than the
@@ -886,7 +886,16 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     }
     if (!ioFailed) {
       delay(1);
-      std::sort(authorSort.get(), authorSort.get() + n, sortKeyLess);
+      // surnameKey is cut to the key width, so two authors can tie on it
+      // ("sanderson br"). Breaking the tie on the group's canonical book keeps
+      // each author's books contiguous; title order applies within the group.
+      std::sort(authorSort.get(), authorSort.get() + n,
+                [canon = canonicalFrom.get()](const SortKey& a, const SortKey& b) {
+                  const int cmp = memcmp(a.key, b.key, sizeof(a.key));
+                  if (cmp != 0) return cmp < 0;
+                  if (canon[a.ordinal] != canon[b.ordinal]) return canon[a.ordinal] < canon[b.ordinal];
+                  return a.ordinal < b.ordinal;
+                });
       delay(1);
     }
   }
@@ -1234,8 +1243,8 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && st.books == priorCount && st.reused == priorCount && stats.metadataReused == priorCount &&
-      st.unreadableSkipped == 0) {
+  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION && st.books == priorCount &&
+      st.reused == priorCount && stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
