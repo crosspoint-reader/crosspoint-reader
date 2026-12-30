@@ -1,5 +1,7 @@
 #include "ContentOpfParser.h"
 
+#include <AsciiText.h>
+#include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <Logging.h>
 #include <Serialization.h>
@@ -7,7 +9,6 @@
 
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 
 #include "Epub/BookMetadataCache.h"
@@ -103,10 +104,8 @@ std::string stripMetadataPrefix(const std::string& value, const char* prefix) {
 }
 
 std::optional<float> parseFiniteFloat(const std::string& value) {
-  if (value.empty()) return std::nullopt;
-  char* end = nullptr;
-  const float parsed = std::strtof(value.c_str(), &end);
-  if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+  float parsed = 0.0f;
+  if (!tryParseNumber(trimAsciiWhitespace(value), parsed) || !std::isfinite(parsed)) return std::nullopt;
   return parsed;
 }
 }  // namespace
@@ -328,7 +327,7 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
     // Record index entry for fast lookup later
     if (self->tempItemStore) {
       ItemIndexEntry entry;
-      entry.idHash = fnvHash(itemId);
+      entry.idHash = fnv1a::hash(itemId.data(), itemId.size());
       entry.idLen = static_cast<uint16_t>(itemId.size());
       entry.fileOffset = static_cast<uint32_t>(self->tempItemStore.position());
       self->itemIndex.push_back(entry);
@@ -394,7 +393,7 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
 
           if (self->useItemIndex) {
             // Fast path: binary search
-            uint32_t targetHash = fnvHash(idref);
+            uint32_t targetHash = fnv1a::hash(idref.data(), idref.size());
             uint16_t targetLen = static_cast<uint16_t>(idref.size());
 
             auto it = std::lower_bound(self->itemIndex.begin(), self->itemIndex.end(),

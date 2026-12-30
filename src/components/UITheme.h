@@ -46,10 +46,18 @@ class UITheme {
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);
+  // Thumbs are generated at physical pixels: a logical cover height times the
+  // board's UI scale. getCoverThumbPath() names the file by that size too.
+  static int coverThumbPixels(int coverHeight);
   static std::string getCoverThumbPath(std::string coverBmpPath, int coverHeight);
   static UIIcon getFileIcon(const std::string& filename);
   static int getStatusBarHeight();
   static int getProgressBarHeight();
+  static int getReaderStatusBarHeight();
+  // The board's statusBarOffsetY for the current orientation. The drop is tuned
+  // for the panel's bottom edge; an edge with a smaller inset gets less, so the
+  // status line keeps the same distance from the screen edge.
+  static int getStatusBarOffsetY(const GfxRenderer& renderer);
 
  private:
   BaseTheme fallbackTheme;
@@ -57,7 +65,7 @@ class UITheme {
   std::unique_ptr<BaseTheme> currentTheme;
   mutable ThemeMetrics adjustedMetrics;
   mutable bool metricsValid = false;
-  mutable bool metricsForTouch = false;
+  mutable bool metricsForHiddenHints = false;
 };
 
 // Helper macro to access current theme

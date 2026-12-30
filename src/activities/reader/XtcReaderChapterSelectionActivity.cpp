@@ -92,14 +92,7 @@ bool XtcReaderChapterSelectionActivity::handleButtons() {
 }
 
 void XtcReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  // Content: the safe area minus the header band drawChrome paints the title in.
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(safeAreaContentMargin(renderer));
 
   if (!xtc) {
     return;
@@ -111,11 +104,10 @@ void XtcReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
 
   // rowItems is built once in onEnter() (see buildRowItems()) and reused
   // here on every repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems.data();
   props.count = static_cast<uint16_t>(rowItems.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   syncListViewport(screen, props);
   screen.list(props);
 }

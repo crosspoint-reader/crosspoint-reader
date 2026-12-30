@@ -1,7 +1,6 @@
 #include "CalibreConnectActivity.h"
 
 #include <ESPmDNS.h>
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -53,6 +52,7 @@ void CalibreConnectActivity::onEnter() {
 void CalibreConnectActivity::onExit() {
   Activity::onExit();
 
+  webServer.reset();
   MDNS.end();
 
   if (WiFi.getMode() != WIFI_MODE_NULL) {
@@ -81,18 +81,8 @@ void CalibreConnectActivity::startWebServer() {
     LOG_DBG("CAL", "mDNS started: http://%s.local/", HOSTNAME);
   }
 
-  // Heap-critical allocation: SD-font caches retained for the CJK UI fallback
-  // are rebuildable — release them (again: the WiFi selection screen may have
-  // repopulated them rendering a CJK SSID) so the server object doesn't abort
-  // on OOM. See CrossPointWebServerActivity::startWebServer().
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    LOG_DBG("CAL", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
-    fcm->releaseSdFontCaches();
-    LOG_DBG("CAL", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
-  }
-
   webServer.reset(new CrossPointWebServer());
-  webServer->begin();
+  webServer->begin(renderer);
 
   if (webServer->isRunning()) {
     state = CalibreConnectState::SERVER_RUNNING;
@@ -161,7 +151,13 @@ void CalibreConnectActivity::loop() {
       // Note: we DON'T reset lastProcessedCompleteAt here, so we won't re-process the old server value
       changed = true;
     }
-    if (changed) {
+    // Upload progress changes on every chunk, and each fast repaint drives the
+    // screen's black pixels again; repaint at most every kMinRepaintMs.
+    constexpr unsigned long kMinRepaintMs = 5000;
+    if (changed) repaintPending = true;
+    if (repaintPending && millis() - lastRepaintAt >= kMinRepaintMs) {
+      repaintPending = false;
+      lastRepaintAt = millis();
       requestUpdate();
     }
   }
@@ -177,9 +173,11 @@ void CalibreConnectActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
-  renderer.clearScreen();
-
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
+  const bool statusOnly = state == CalibreConnectState::SERVER_RUNNING && serverScreenVisit == activityManager.visit();
+  if (!statusOnly) {
+    renderer.clearScreen();
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
+  }
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - height) / 2;
 
@@ -188,22 +186,32 @@ void CalibreConnectActivity::render(RenderLock&&) {
   } else if (state == CalibreConnectState::ERROR) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
-    GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                      connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
+    const int headingHeight = renderer.getTextHeight(UI_12_FONT_ID) + metrics.verticalSpacing * 2;
+    const int setupY = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;
+    const int instructionsY = setupY + headingHeight;
+    const int statusY = instructionsY + height * 3 + metrics.verticalSpacing * 4;
+    const int statusTop = statusY + headingHeight;
+    int y = statusTop;
+    if (statusOnly) {
+      renderer.fillRect(0, statusTop, pageWidth, pageHeight - statusTop, false);
+    } else {
+      GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
+                        connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
 
-    int y = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;
-    const auto heightText12 = renderer.getTextHeight(UI_12_FONT_ID);
-    renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_SETUP), true, EpdFontFamily::BOLD);
-    y += heightText12 + metrics.verticalSpacing * 2;
+      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, setupY, tr(STR_CALIBRE_SETUP), true,
+                        EpdFontFamily::BOLD);
 
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_INSTRUCTION_1));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height, tr(STR_CALIBRE_INSTRUCTION_2));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height * 2, tr(STR_CALIBRE_INSTRUCTION_3));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height * 3, tr(STR_CALIBRE_INSTRUCTION_4));
+      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY, tr(STR_CALIBRE_INSTRUCTION_1));
+      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height,
+                        tr(STR_CALIBRE_INSTRUCTION_2));
+      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 2,
+                        tr(STR_CALIBRE_INSTRUCTION_3));
+      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 3,
+                        tr(STR_CALIBRE_INSTRUCTION_4));
 
-    y += height * 3 + metrics.verticalSpacing * 4;
-    renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_STATUS), true, EpdFontFamily::BOLD);
-    y += heightText12 + metrics.verticalSpacing * 2;
+      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, statusY, tr(STR_CALIBRE_STATUS), true,
+                        EpdFontFamily::BOLD);
+    }
 
     if (lastProgressTotal > 0 && lastProgressReceived <= lastProgressTotal) {
       std::string label = tr(STR_CALIBRE_RECEIVING);
@@ -229,6 +237,11 @@ void CalibreConnectActivity::render(RenderLock&&) {
 
     const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (statusOnly) {
+      renderer.displayWindow(0, statusTop, pageWidth, pageHeight - statusTop);
+      return;
+    }
   }
+  serverScreenVisit = state == CalibreConnectState::SERVER_RUNNING ? activityManager.visit() : 0;
   renderer.displayBuffer();
 }

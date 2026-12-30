@@ -25,6 +25,7 @@ class HttpDownloader {
     FILE_ERROR,
     ABORTED,
     UNAUTHORIZED,  // 401/403: callers holding a refreshable credential can retry
+    TOO_BIG,       // response exceeds the requested file size limit
   };
 
   // Pre-flight floor for starting a TLS transfer. Below this the session or
@@ -52,11 +53,11 @@ class HttpDownloader {
   static bool lastAnswerRedirected();
 
   /**
-   * Fetch text content from a URL with optional credentials. `headers` are
-   * added to the request, as for downloadToFile().
+   * Content-Disposition header of the last downloadToFile() response whose
+   * body arrived, or "" when the server sent none. Like lastStatus(), valid
+   * until the next request.
    */
-  static bool fetchUrl(const std::string& url, Stream& stream, const std::string& username = "",
-                       const std::string& password = "", const std::vector<Header>& headers = {});
+  static const std::string& lastContentDisposition();
 
   /**
    * Stream the response body to onData as it arrives, without buffering it.
@@ -85,10 +86,17 @@ class HttpDownloader {
     // Extra headers (per-server custom headers), sent to the starting origin only.
     std::vector<Header> headers;
     int* statusOut = nullptr;
+    std::string* wwwAuthenticateOut = nullptr;
     bool captureErrorBody = false;
   };
 
   static bool fetchUrl(const std::string& url, const DataCallback& onData, const FetchOptions& options);
+
+#if CROSSPOINT_DESSEN_APPS
+  // Send one request and stream the response body. Returns 0 on transport failure.
+  static int request(const char* method, const std::string& url, const std::vector<Header>& headers,
+                     const uint8_t* body, size_t bodySize, const DataCallback& onData);
+#endif
 
   /**
    * POST an application/x-www-form-urlencoded body (e.g. an OAuth token
@@ -106,11 +114,17 @@ class HttpDownloader {
    * downgradeRedirectsToHttp rewrites followed redirect targets from https to
    * http so the bulk transfer skips a second TLS session (and its ~17KB record
    * buffer — the OOM site on low-heap C3 boards).
+   * The staged file is limited to maxBytes. bytesOut receives the installed byte count.
+   * shouldAbort, unlike progress, is also asked while the client waits (connect,
+   * TLS handshake, headers, a stalled body), so a caller reading input there can
+   * stop a silent server at once; true aborts (ABORTED), as cancelFlag does.
    */
   static DownloadError downloadToFile(const std::string& url, const std::string& destPath,
                                       ProgressCallback progress = nullptr, const bool* cancelFlag = nullptr,
                                       const std::string& username = "", const std::string& password = "",
-                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false);
+                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false,
+                                      size_t* bytesOut = nullptr, size_t maxBytes = SIZE_MAX,
+                                      const std::function<bool()>& shouldAbort = nullptr);
 
   /**
    * POST a body (e.g. an LCP license to the fulfillment service) and stream

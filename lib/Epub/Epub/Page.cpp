@@ -6,6 +6,8 @@
 #include <Serialization.h>
 #include <Utf8.h>
 
+#include <algorithm>
+
 namespace {
 
 template <typename Predicate>
@@ -226,7 +228,10 @@ std::unique_ptr<PageDropCap> PageDropCap::deserialize(HalFile& file) {
 }
 
 void PageBorderBox::renderBackground(GfxRenderer& renderer, const int xOffset, const int yOffset) const {
-  if (shaded) renderer.fillRectDither(xPos + xOffset, yPos + yOffset, width, height, Color::LightGray);
+  // The B/W base already contains the fill when grayscale is an overlay.
+  if (shaded && (renderer.getRenderMode() == GfxRenderer::BW || renderer.grayPlanesAreAbsolute())) {
+    renderer.fillRectDither(xPos + xOffset, yPos + yOffset, width, height, Color::LightGray);
+  }
 }
 
 void PageBorderBox::render(GfxRenderer& renderer, const int, const int xOffset, const int yOffset) {
@@ -292,6 +297,22 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset, isBorderBox);
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset,
                              [](const PageElement& element) { return !isBorderBox(element); });
+}
+
+void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                            const int bodyWidth) const {
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
+    const int offset = line.guidelineOffset(renderer, fontId);
+    if (offset == 0) continue;
+    const int left = xOffset + element->xPos;
+    // A negative CSS margin can end past the screen, where drawLine logs every pixel.
+    const int right = std::min(xOffset + bodyWidth - line.getBlockStyle().rightInset(), renderer.getScreenWidth()) - 1;
+    const int y = yOffset + element->yPos + offset;
+    // Not fillRect: under a fractional UI scale its height depends on y.
+    if (left <= right) renderer.drawLine(left, y, right, y, 1, true);
+  }
 }
 
 void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) const {
