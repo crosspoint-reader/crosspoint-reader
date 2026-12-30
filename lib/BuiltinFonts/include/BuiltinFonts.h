@@ -62,7 +62,7 @@ inline bool finishGrayPage(bool) { return false; }
 void reservePage(const EpdFontData* data, const char* text);
 
 // Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
-// stand at the middle of the line in both. Chinese also uses full-width double quotes.
+// stand at the middle of the line in both. Chinese uses full-width single and double curly quotes.
 // Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
 

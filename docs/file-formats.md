@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 97
+
+In Chinese books, the built-in fonts give ‘ and ’ the same full cell as “ and ”.
+This can change line breaks, so the reader rebuilds complete and partial sections.
+The binary layout is unchanged.
+
 ### Version 96
 
 Kerning between Hebrew letters can change line breaks. The reader rebuilds complete
@@ -528,15 +534,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-The ImHex pattern below accepts completed version 96 sections and rejects
-partial sections marked `0xBA`.
+The ImHex pattern below accepts completed version 97 sections and rejects
+partial sections marked `0xB9`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 96
+#define EXPECTED_VERSION 97
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

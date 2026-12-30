@@ -597,8 +597,8 @@ TEST(UiFontFallback, SwitchesToBuiltinsWhenGlyphLoadFails) {
 TEST(ComputedGlyphs, NativeAndSyntheticSolidsHaveDistinctSources) {
   const EpdUnicodeInterval intervals[] = {{'M', 'M', 0}, {0x25A0, 0x25A0, 1}};
   EpdFontData data{};
-  data.metricsHandler = [](void*, const unsigned index, EpdGlyph& out) {
-    if (index == 1) out = {9, 3, 147, -2, 7, 7, 531};
+  data.metricsHandler = [](void*, const uint32_t cp, const unsigned index, EpdGlyph& out) {
+    if (cp == 0x25A0 && index == 1) out = {9, 3, 147, -2, 7, 7, 531};
   };
   data.intervals = intervals;
   data.intervalCount = 2;

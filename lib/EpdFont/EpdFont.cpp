@@ -273,7 +273,7 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
       if (cp <= interval.last) {
         const uint32_t i = interval.offset + (cp - interval.first);
         if (index) *index = i;
-        return &data->glyphAt(i, scratch);
+        return &data->glyphAt(cp, i, scratch);
       }
     }
   }

@@ -329,35 +329,60 @@ TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
   }
 }
 
-TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
+TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthCurlyQuotes) {
   builtinFonts::beginPage();
   for (const bool serif : {false, true}) {
     for (const Style style : {Style::REGULAR, Style::BOLD, Style::ITALIC, Style::BOLD_ITALIC}) {
       const EpdFont font(builtinFonts::readerFamily(serif, 14).getData(style));
       const auto width = font.getAdvance(U'中');
-      const auto latin = font.getAdvance(U'“');
-      const auto single = font.getAdvance(U'’');
-      const auto kern = font.getKerning(U'“', 'A');
-      EXPECT_LT(latin, width);
+      const auto apostrophe = font.getAdvance('\'');
+      const auto latinOpen = font.getAdvance(U'‘'), latinClose = font.getAdvance(U'’');
+      const auto latinDouble = font.getAdvance(U'“');
+      const auto singleKern = font.getKerning(U'‘', 'A'), doubleKern = font.getKerning(U'“', 'A');
+      EXPECT_LT(latinOpen, width);
+      EXPECT_LT(latinClose, width);
+      EXPECT_LT(latinDouble, width);
       for (const char* language : {"zh", "zh-Hans", "ZH_hANT", "cmn-TW", "yue-HK"}) {
         const builtinFonts::LanguageScope scope(language);
-        EXPECT_EQ(font.getAdvance(U'“'), width) << language;
-        EXPECT_EQ(font.getAdvance(U'”'), width) << language;
-        EXPECT_EQ(font.getAdvance(U'’'), single);
-        EXPECT_EQ(font.getKerning(U'“', 'A'), 0);
-        EXPECT_EQ(font.getKerning('A', U'”'), 0);
-        const auto opening = draw(font.data, U'“');
-        const auto closing = draw(font.data, U'”');
+        EXPECT_EQ(font.getAdvance('\''), apostrophe);
+        for (const auto cp : {U'‘', U'’', U'“', U'”'}) {
+          EXPECT_EQ(font.getAdvance(cp), width) << language << " " << std::hex << uint32_t(cp);
+          EXPECT_EQ(font.getKerning(cp, 'A'), 0);
+          EXPECT_EQ(font.getKerning('A', cp), 0);
+        }
+        const auto opening = draw(font.data, U'‘'), closing = draw(font.data, U'’');
+        const auto doubleOpen = draw(font.data, U'“'), doubleClose = draw(font.data, U'”');
         EXPECT_GT(ink(opening), 0);
         EXPECT_GT(ink(closing), 0);
         EXPECT_NE(opening, closing);
+        EXPECT_NE(doubleOpen, doubleClose);
+        EXPECT_LT(ink(opening), ink(doubleOpen));
+        EXPECT_LT(ink(closing), ink(doubleClose));
       }
       for (const char* language : {"", "en", "ja", "ko-KR", "zho"}) {
         const builtinFonts::LanguageScope scope(language);
-        EXPECT_EQ(font.getAdvance(U'“'), latin) << language;
-        EXPECT_EQ(font.getKerning(U'“', 'A'), kern) << language;
+        EXPECT_EQ(font.getAdvance(U'‘'), latinOpen) << language;
+        EXPECT_EQ(font.getAdvance(U'’'), latinClose) << language;
+        EXPECT_EQ(font.getAdvance(U'“'), latinDouble) << language;
+        EXPECT_EQ(font.getKerning(U'‘', 'A'), singleKern) << language;
+        EXPECT_EQ(font.getKerning(U'“', 'A'), doubleKern) << language;
       }
     }
+  }
+}
+
+TEST_F(BuiltinFontsTest, ChineseKeepsModifierLettersNarrow) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(Style::REGULAR);
+  const EpdFont font(data);
+  builtinFonts::beginPage();
+  for (const auto letter : {U'\u02BB', U'\u02BC'}) {
+    const auto advance = font.getAdvance(letter);
+    const auto pixels = draw(data, letter);
+    ASSERT_LT(advance, font.getAdvance(U'中'));
+    ASSERT_GT(ink(pixels), 0);
+    const builtinFonts::LanguageScope scope("zh");
+    EXPECT_EQ(font.getAdvance(letter), advance);
+    EXPECT_EQ(draw(data, letter), pixels);
   }
 }
 

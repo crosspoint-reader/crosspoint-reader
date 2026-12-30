@@ -126,7 +126,6 @@ Punctuation punctuation = Punctuation::Latin;
 enum class PageInk : uint8_t { Monochrome, Gray, GrayWithBoldHan };
 PageInk pageInk = PageInk::Monochrome;
 #endif
-constexpr unsigned DASHES = noto::glyphFor(0x2014), DOTS = noto::glyphFor(0x2025), QUOTES = noto::glyphFor(0x201C);
 
 constexpr unsigned symbolGlyph(const uint32_t codepoint) {
   for (const auto& range : noto::symbols::ranges) {
@@ -136,10 +135,23 @@ constexpr unsigned symbolGlyph(const uint32_t codepoint) {
   }
   return 0;
 }
-constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025), CJK_QUOTES = symbolGlyph(0x201C);
-static_assert(CJK_DASHES && CJK_DOTS && CJK_QUOTES);
-static_assert(symbolGlyph(0x2015) == CJK_DASHES + 1 && symbolGlyph(0x2026) == CJK_DOTS + 1 &&
-              symbolGlyph(0x201D) == CJK_QUOTES + 1);
+constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025);
+constexpr unsigned CJK_SINGLE_QUOTES = symbolGlyph(0x2018), CJK_DOUBLE_QUOTES = symbolGlyph(0x201C);
+static_assert(CJK_DASHES != 0 && CJK_DOTS != 0 && CJK_SINGLE_QUOTES != 0 && CJK_DOUBLE_QUOTES != 0);
+static_assert(symbolGlyph(0x2015) == CJK_DASHES + 1 && symbolGlyph(0x2026) == CJK_DOTS + 1);
+static_assert(symbolGlyph(0x2019) == CJK_SINGLE_QUOTES + 1 && symbolGlyph(0x201D) == CJK_DOUBLE_QUOTES + 1);
+
+// The modifier letters U+02BB and U+02BC share Latin drawings with ‘ and ’.
+unsigned fullWidthGlyph(const uint32_t cp) {
+  if (punctuation == Punctuation::Latin) return 0;
+  if (cp - 0x2014u < 2) return CJK_DASHES + (cp - 0x2014u);
+  if (cp - 0x2025u < 2) return CJK_DOTS + (cp - 0x2025u);
+  if (punctuation == Punctuation::Chinese) {
+    if (cp - 0x2018u < 2) return CJK_SINGLE_QUOTES + (cp - 0x2018u);
+    if (cp - 0x201Cu < 2) return CJK_DOUBLE_QUOTES + (cp - 0x201Cu);
+  }
+  return 0;
+}
 #endif
 
 // Drawn glyphs of one page. Latin and other small glyphs are stored as they are from the start.
@@ -286,13 +298,9 @@ bool cacheWanted = false;
 size_t cacheReserve = READER_RESERVE;
 noto::HanRegion hanRegion = noto::HanRegion::Simplified;
 
-void metrics(void* context, unsigned index, EpdGlyph& out) {
+void metrics(void* context, [[maybe_unused]] const uint32_t cp, unsigned index, EpdGlyph& out) {
 #if FREEINK_NOTO_CJK
-  if (punctuation != Punctuation::Latin) {
-    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
-    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
-    if (punctuation == Punctuation::Chinese && index - QUOTES < 2) index += CJK_QUOTES - QUOTES;
-  }
+  if (const auto replacement = fullWidthGlyph(cp)) index = replacement;
 #endif
   const auto& face = *static_cast<const Face*>(context);
   if (onPage && index < noto::han::first) {
@@ -445,12 +453,7 @@ std::optional<int8_t> kerning(void* context, const uint32_t left, const uint32_t
   }
 #if FREEINK_NOTO_CJK
   // A Latin pair adjustment would shorten the full-width cell next to an English word.
-  if (punctuation != Punctuation::Latin) {
-    const auto fullWidth = [](uint32_t cp) {
-      return cp - 0x2014u < 2 || cp - 0x2025u < 2 || (punctuation == Punctuation::Chinese && cp - 0x201Cu < 2);
-    };
-    if (fullWidth(left) || fullWidth(right)) return 0;
-  }
+  if (fullWidthGlyph(left) || fullWidthGlyph(right)) return 0;
 #endif
   return std::nullopt;
 }

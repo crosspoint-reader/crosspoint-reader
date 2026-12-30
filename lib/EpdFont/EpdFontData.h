@@ -267,9 +267,9 @@ struct EpdFontData {
   /// zero-init this).
   bool (*shapeHandler)(void* ctx, const char* utf8, std::string* out);
 
-  /// Computes a glyph's metrics (BuiltinFonts). When non-null, `glyph` is null and intervals map
-  /// codepoints to the indices passed here. Shares glyphMissCtx.
-  void (*metricsHandler)(void* ctx, unsigned index, EpdGlyph& out) = nullptr;
+  /// Built-in fonts use the codepoint to distinguish letters and punctuation that share an index.
+  /// When set, replaces the glyph array and shares glyphMissCtx.
+  void (*metricsHandler)(void* ctx, uint32_t codepoint, unsigned index, EpdGlyph& out) = nullptr;
   /// Whether a mapped glyph has a drawing (set with metricsHandler). Rare Han characters have a
   /// width but only a box to show, so another font that has them is used when there is one.
   bool (*drawnHandler)(unsigned index) = nullptr;
@@ -278,9 +278,9 @@ struct EpdFontData {
   uint16_t (*advanceHandler)(void* ctx, unsigned codepoint) = nullptr;
 
   // SD caches identify resident glyphs by their original addresses.
-  const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded) const {
+  const EpdGlyph& glyphAt(uint32_t codepoint, uint32_t index, EpdGlyph& decoded) const {
     if (metricsHandler) {
-      metricsHandler(glyphMissCtx, index, decoded);
+      metricsHandler(glyphMissCtx, codepoint, index, decoded);
       return decoded;
     }
     return glyph[index];
