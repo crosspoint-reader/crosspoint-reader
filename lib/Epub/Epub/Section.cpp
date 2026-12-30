@@ -97,7 +97,8 @@ namespace {
 // v83: Lines store whether they are a heading and, in tables, their cell's right edge, for reading guidelines.
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
 // v85: Footnotes are stored on the page their reference is drawn on, also after hyphenated words.
-constexpr uint8_t SECTION_FILE_VERSION = 85;
+// v86: Headings follow the font weight of the book's CSS.
+constexpr uint8_t SECTION_FILE_VERSION = 86;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

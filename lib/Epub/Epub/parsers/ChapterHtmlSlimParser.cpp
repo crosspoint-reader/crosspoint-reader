@@ -1683,6 +1683,12 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     cssStyle.defined.whiteSpace = 1;
   }
 
+  // Headings are bold unless the book says otherwise.
+  if (!cssStyle.hasFontWeight() && matches(name, HEADER_TAGS, std::size(HEADER_TAGS))) {
+    cssStyle.fontWeight = CssFontWeight::Bold;
+    cssStyle.defined.fontWeight = 1;
+  }
+
   // HTML hidden attribute overrides CSS display.
   if (hasHiddenAttr) {
     cssStyle.display = CssDisplay::None;
@@ -2340,7 +2346,6 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->pushBlockTextStyleEntry(cssStyle);
     self->armFirstLetterDropCap(name, classAttr, idAttr);
     self->applyFirstLineStyle(name, classAttr, idAttr);
-    self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
     self->updateEffectiveInlineStyle();
   } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
     if (strcmp(name, "br") == 0) {
