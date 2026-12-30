@@ -158,8 +158,9 @@ One handler per event. A handler is either:
 
 Optional per handler:
 
-- **`toast`** — a template shown as the standard popup after the request
-  succeeds, when a screen is available (sleep entry, web-server session).
+- **`toast`** — a template shown as the standard popup after a successful
+  request while the reader is awake. Sleep delivery skips popups so they
+  don't stay on the page in Quick Resume or transparent sleep modes.
 - **`require_meta`** — a sidecar key, e.g. `"require_meta": "bookfusion_id"`.
   The event is queued for this handler only when the event's book (`book`, or
   `path` for `book.downloaded`) has a metadata sidecar where that key holds a
@@ -183,11 +184,12 @@ something queued, not only handlers subscribed to `sleep.enter`. So a
 `reader.session` handler that declares `"connect": true` is delivered on the same
 sleep that ends the reading turn.
 
-If WiFi is not already up, the device brings it up for the drain: with battery at
-least 20% and a saved network in range (the last-connected one is preferred;
-with several saved networks a scan picks one), it shows a popup, joins with a
-10-second deadline, drains, and proceeds to sleep. Both
-sleep paths use a per-drain budget shared across plugins: four caller HTTP
+If WiFi is not already up, the device tries up to two saved networks, with a
+10-second deadline per network. It prefers the last connected network and
+skips the join if the battery is known to be below 20%. Whether already
+connected or joining at sleep, the device delivers events without drawing a
+loading popup or plugin toast. Both paths share the same per-drain budget
+across plugins: four caller HTTP
 operations and a 15-second **cooperative** window measured from the start of
 the drain, after joining.
 A delivery request, password-token mint after 401/403, and its retry consume
@@ -303,9 +305,7 @@ belongs on the service's server, keyed by the id in the sidecar.
 
 A sync plugin writes a service id to the sidecar when it fetches a book, and
 binds a request to `reader.session` with `"connect": true`. The user reads
-offline for a week and
-presses sleep: the device queues the event with the current percent, joins the
-saved network for a few seconds, POSTs
-the compact active-session summary to the plugin's server, shows
-"Synced", and goes to sleep. Nothing was tapped, no browser was involved, and
-the firmware contains no mention of the service.
+offline for a week and presses sleep: the device queues the event with the
+current percent, joins the saved network, POSTs the compact active-session
+summary to the plugin's server, and goes to sleep without a sync popup. No browser
+is involved, and the firmware contains no mention of the service.

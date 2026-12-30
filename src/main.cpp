@@ -442,7 +442,7 @@ static std::vector<WifiCredential> pickSleepNetworks() {
 // Bounded by a 10-second deadline per network, two networks at most, and
 // skipped below 20% battery; every reason
 // for not connecting is logged, because sleep itself never reports a failure.
-static bool joinWifiForSleep(const bool showPopup) {
+static bool joinWifiForSleep() {
   if (WiFi.status() == WL_CONNECTED) return true;
   // Plugin delivery and book sync both call this; a failed join is not repeated in the same sleep.
   if (sleepJoinFailed) return false;
@@ -457,7 +457,6 @@ static bool joinWifiForSleep(const bool showPopup) {
   }
   // Sleep can be the first WiFi use since boot or deep-sleep wake.
   WIFI_STORE.loadFromFile();
-  if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   WiFi.mode(WIFI_STA);
   const std::vector<WifiCredential> networks = pickSleepNetworks();
   if (networks.empty()) {
@@ -530,18 +529,16 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: network not allowed");
     return;
   }
-  if (WiFi.status() == WL_CONNECTED) {
-    pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
-    return;
+  if (WiFi.status() != WL_CONNECTED) {
+    // A queued reader.session can request a connection even without a sleep.enter handler.
+    if (!pluginevents::wantsConnectAny()) {
+      LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
+      return;
+    }
+    if (!joinWifiForSleep()) return;
   }
-  // Any connect-flagged queued event justifies the join, not only
-  // sleep.enter: reader.session is queued while reading and delivered on this
-  // same sleep, and a progress-sync plugin usually subscribes to it alone.
-  if (!pluginevents::wantsConnectAny()) {
-    LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
-    return;
-  }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
+  // Quick Resume and transparent sleep screens keep the page, including any plugin toast drawn on it.
+  pluginevents::drain(nullptr, 4, SLEEP_DRAIN_LIMITS);
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
@@ -559,7 +556,7 @@ static void syncBookOnSleep(const bool allowNetwork) {
     return;
   }
 #endif
-  if (!joinWifiForSleep(false)) return;
+  if (!joinWifiForSleep()) return;
   {
     RenderLock lock;
     GfxRenderer::FrameBufferLoan loan(renderer);
