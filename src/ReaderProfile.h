@@ -61,7 +61,7 @@ class ReaderProfile {
  private:
   static inline uint32_t currentId = 0;
   static inline uint32_t nextId = 1;
-  static inline uint32_t profileCount = 1;
+  static uint32_t profileCount;
   static inline Name username{};
   static inline Paths bound{};
   static void bindPaths();

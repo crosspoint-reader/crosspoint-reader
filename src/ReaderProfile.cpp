@@ -13,6 +13,8 @@
 
 #include "ProfileMigration.h"
 
+uint32_t ReaderProfile::profileCount = 1;
+
 namespace {
 constexpr char DIR[] = "/.crosspoint/profiles";
 constexpr char INDEX[] = "/.crosspoint/profiles.json";

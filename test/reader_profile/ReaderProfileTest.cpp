@@ -552,9 +552,11 @@ TEST(ReaderProfile, RemovingFirstLeavesOnlyActiveAndDoesNotRunMigrationAgain) {
   ASSERT_TRUE(boot());
   ASSERT_TRUE(ReaderProfile::addOnRestart("Alice", seed));
   ASSERT_TRUE(boot());
+  EXPECT_TRUE(ReaderProfile::sharedDevice());
   ASSERT_EQ(ReaderProfile::removeInactive(0, "Standard"), ReaderProfile::Removal::Removed);
   EXPECT_FALSE(ReaderProfile::sharedDevice());
   ASSERT_TRUE(boot());
+  EXPECT_FALSE(ReaderProfile::sharedDevice());
   EXPECT_FALSE(ReaderProfile::contains(0));
   EXPECT_FALSE(ReaderProfile::selectOnRestart(0));
   EXPECT_TRUE(Storage.exists("/.crosspoint/profiles/0/deleted.id"));
