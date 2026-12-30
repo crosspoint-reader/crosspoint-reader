@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -264,19 +263,6 @@ uint32_t firstFontFamily(const std::string_view value) {
   return CssParser::hashFontFamily(name);
 }
 
-// Parse the entirety of s as a number into `out`. Accepts an optional leading
-// '+' (which std::from_chars rejects by spec) so callers can pass CSS-style
-// signed numbers without manual trimming. Returns false on empty input, a
-// non-numeric suffix, or any from_chars error.
-template <typename T>
-bool tryParseNumber(std::string_view s, T& out) {
-  const char* begin = s.data();
-  const char* end = s.data() + s.size();
-  if (begin < end && *begin == '+') ++begin;
-  const auto r = std::from_chars(begin, end, out);
-  return r.ec == std::errc{} && r.ptr == end;
-}
-
 // Collect up to 4 whitespace-separated tokens for a CSS edge-value shorthand
 // (margin, padding, and the border-* family). Returns the number of tokens
 // written; extras are silently dropped. Callers apply the 1/2/3/4-value
@@ -523,7 +509,7 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
     memcpy(&value, in + offset, sizeof(value));
     offset += sizeof(length.value);
     const uint8_t unit = in[offset++];
-    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Percent)) return false;
+    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Auto)) return false;
     length.value = value;
     length.unit = static_cast<CssUnit>(unit);
     return true;
@@ -859,6 +845,14 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
   return true;
 }
 
+bool CssParser::tryInterpretImageSize(const std::string_view val, CssLength& out) {
+  if (iequalsAscii(trimAsciiWhitespace(val), "auto")) {
+    out = CssLength{0.0f, CssUnit::Auto};
+    return true;
+  }
+  return tryInterpretLength(val, out);
+}
+
 bool CssParser::tryInterpretFontSize(std::string_view val, CssLength& out) {
   val = trimAsciiWhitespace(val);
 
@@ -992,13 +986,13 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     }
   } else if (iequalsAscii(name, "height")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageHeight = len;
       style.defined.imageHeight = 1;
     }
   } else if (iequalsAscii(name, "width")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageWidth = len;
       style.defined.imageWidth = 1;
     }

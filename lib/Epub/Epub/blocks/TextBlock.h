@@ -60,6 +60,7 @@ class TextBlock final : public Block {
 
   struct LinkSpan {
     char href[FOOTNOTE_HREF_LEN];
+    uint16_t reference;  // the <a> element, to tell apart links with the same href
     int16_t x;
     int16_t width;
     int16_t topLift;

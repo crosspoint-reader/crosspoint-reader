@@ -91,6 +91,15 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 85
+
+Binary layout unchanged from Version 77. Each footnote is stored on the page its
+reference is drawn on; words hyphenated earlier in the paragraph used to put it one page
+too early. Completed and partial sections rebuild.
+
+CSS cache version 23 stores `auto` for an image's `width` or `height` as length unit 5, so it
+replaces the size set by a less specific rule. Older CSS caches and their sections are rebuilt.
+
 ### Version 84
 
 Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
@@ -772,6 +781,7 @@ filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
+Fold version 6 stores `authorKey` as a hash of all the name's words except initials.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -782,9 +792,9 @@ offset table, and read a screenful in one 4 KB block. `static_assert` enforces i
 
 Each record carries `fold[96]`, the title normalised for search and sorting —
 accents stripped, case dropped, leading articles preserved — and `authorKey[12]`,
-the author's words folded and sorted so that "Victor Hugo" and "Hugo Victor" group as
-one person. `authorKey` is a GROUPING key, not an ordering one: the shelf orders by
-surname, derived separately from the display name.
+an 8-byte sum of the hashes of the author's folded words, skipping initials and
+zero-padded, so that "Victor Hugo" and "Hugo Victor" group as one person. `authorKey`
+is a GROUPING key, not an ordering one: the shelf orders by surname, derived separately from the display name.
 
 The byte before the folded title records metadata extraction status: not
 attempted, extracted, or failed. The final four bytes contain the packed FAT
