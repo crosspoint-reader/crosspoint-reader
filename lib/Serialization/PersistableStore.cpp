@@ -8,6 +8,10 @@
 #include <limits>
 
 bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& doc) {
+  if (doc.overflowed()) {
+    LOG_ERR("PERSIST", "Incomplete JSON document for %s", path);
+    return false;
+  }
   Storage.mkdir("/.crosspoint");
   String json;
   serializeJson(doc, json);
@@ -23,8 +27,13 @@ bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& 
   return true;
 }
 
+bool PersistableStoreBase::hasSavedFile(const char* path) {
+  return Storage.exists(path) || Storage.exists((std::string(path) + ".bak").c_str());
+}
+
 bool PersistableStoreBase::readDocFromFile(const char* path, JsonDocument& doc) {
-  if (!Storage.exists(path)) {
+  // readFile can recover a missing main file from writeFile's reserved backup.
+  if (!hasSavedFile(path)) {
     return false;  // Expected on first boot — not an error.
   }
   String json = Storage.readFile(path);
