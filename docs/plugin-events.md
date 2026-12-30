@@ -90,8 +90,8 @@ may report whole-percent steps. The file is hashed only for an emit-worthy
 summary, and only when a subscriber exists or KOSync document matching is
 set to Binary.
 
-The firmware also appends every emit-worthy summary to its own history,
-`/.crosspoint/reading_sessions.jsonl`, with or without a subscriber. That
+The firmware appends each qualifying summary to the active profile’s history,
+`/.crosspoint/profiles/<id>/reading_sessions.jsonl`, with or without a subscriber. That
 history is what **Sync Progress** uploads to a CrossPoint Sync server. Its
 `doc` field follows the KOSync document matching setting, so it can differ
 from the binary `document` that plugins receive. Each line also stores the
@@ -152,9 +152,9 @@ One handler per event. A handler is either:
   fetches a fresh sleep image: the sleep-entry drain runs before the sleep
   screen renders, and the CUSTOM sleep mode reads `/sleep.bmp` first, so the
   fetched image appears on that very sleep. Downloading a book file (`.epub`,
-  `.txt`, `.md`, `.xtc`) also marks the Library index stale, so the book
-  appears the next time the Library opens. Hidden files and folders don't
-  mark it.
+  `.txt`, `.md`, `.xtc`) marks the active profile's Library index stale. Hidden
+  files and folders don't mark it. Open a new book in **Browse Files** to
+  add it to the Library.
 
 Optional per handler:
 

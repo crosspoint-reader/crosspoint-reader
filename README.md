@@ -38,6 +38,8 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
+- **[Reader profiles](./USER_GUIDE.md#reader-profiles)**. Share books on one SD card while keeping separate libraries, reading positions, annotations and Sync accounts. Back up the entire card before upgrading.
+
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
@@ -265,29 +267,32 @@ CrossPoint Reader is pretty aggressive about caching data down to the SD card to
 
 ### Data caching
 
-The first time chapters of a book are loaded, they are cached to the SD card. Subsequent loads are served from the
-cache. This cache directory exists at `.crosspoint` on the SD card. The structure is as follows:
+CrossPoint caches chapters on the SD card as you read. Each profile has its own cache, even when two readers open the same book. The book file itself is shared.
 
 ```text
 .crosspoint/
-├── epub_<hash>_<size>_<mtime>/ # one directory per book path and source identity
-│   ├── progress.bin     # reading position (chapter, page, etc.)
-│   ├── cover.bmp        # generated cover image
-│   ├── book.bin         # metadata: title, author, spine, TOC
-│   ├── css_rules.cache  # parsed CSS rule cache
-│   ├── img_*            # rendered image cache files
-│   └── sections/        # per-chapter layout cache
-│       ├── 0.bin
-│       ├── 1.bin
-│       └── ...
-├── settings.json        # device settings
-├── state.json           # resume/runtime state
-└── recent.json          # recent books list
+├── settings.json              # shared device settings
+├── profiles.json              # active profile and next ID
+└── profiles/<id>/
+    ├── profile.name           # display name
+    ├── settings.json          # personal settings and source choices
+    ├── state.json             # startup and resume state
+    ├── recent.json            # recently opened books
+    ├── library.books          # books in this profile's Library
+    ├── bookmarks/
+    ├── clippings/
+    └── epub_<hash>_<size>_<mtime>/
+        ├── progress.bin       # reading position
+        ├── cover.bmp          # generated cover
+        ├── book.bin           # metadata, spine and table of contents
+        ├── css_rules.cache    # parsed CSS rules
+        ├── img_*              # rendered images
+        └── sections/          # chapter layouts
 ```
 
-CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay available after an upgrade. The first time CrossPoint uses a book after upgrading, it moves its older `epub_<hash>` cache to the new size-and-date key and keeps the reading position. Chapter layout is rebuilt once. Replacing a book outside CrossPoint selects a new cache when the file size or modification time changes.
+The first upgrade moves existing reading data into profile 0. Changing a book's size or modification time outside CrossPoint selects a new cache. Keep a backup of the entire card, including the hidden `/.crosspoint` directory. Older firmware needs the matching pre-upgrade backup.
 
-To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, and device settings.
+**Settings → Reader → Clear Reading Cache** clears the active profile's cached books and saved reading positions. Bookmarks and clippings remain. Never delete `/.crosspoint` to clear the cache.
 
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 

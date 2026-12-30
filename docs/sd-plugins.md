@@ -29,7 +29,9 @@ UI; without a README the row does nothing. `title`/`description` are read from
 In builds with Dessen enabled, selecting a plugin with an `app.bin` runs the
 app. The app takes precedence over the catalog and README. A plugin with
 `"home": true` in its `manifest.json` can be selected in
-**Settings → Display → Home Launcher**.
+**Settings → Display → Home Launcher**. The selected launcher is shared.
+Each reader enables Plugins separately. To switch profiles from a custom
+launcher, return to the built-in Home and select the active name.
 CrossPoint opens its built-in Home when the selected launcher is unavailable,
 is being installed, fails to load, or Plugins is disabled. To leave a custom
 launcher, hold Back for one second, or on touch devices long-press the top-left
@@ -492,8 +494,9 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
 - **After download**: the book's layout cache is invalidated and the optional
   sidecar is written. Use the `{dest}.meta.json` convention so the fields ride
   KOSync progress uploads and event handlers (see `plugin-events.md`).
-  Downloading a book file (`.epub`, `.txt`, `.md`, `.xtc`) also marks the
-  Library index stale, so the book appears the next time the Library opens.
+  Downloading a book file (`.epub`, `.txt`, `.md`, `.xtc`) marks the active
+  profile's Library index stale. Open a new book in **Browse Files** to add it
+  to the Library.
   Hidden files and folders (names that start with `.`) don't mark it, because
   the Library never lists them.
 

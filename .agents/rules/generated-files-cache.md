@@ -53,7 +53,7 @@ release conversion downloads source fonts, so verify asset hashes before publish
 
 ### Cache Structure on SD Card
 
-Book data uses `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`.
+Book data uses `/.crosspoint/profiles/<id>/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`.
 The directory key combines the path hash with the source file size and FAT modification time.
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.
@@ -91,7 +91,7 @@ completed and partial caches after a format change.
 
 - TXT/Markdown use `lib/Txt/TxtToHtml` and the EPUB layout/reader pipeline.
   Include them in parser, layout, progress, and cache verification.
-- `/.crosspoint/library.idx` has independent format/fold versions, freshness,
+- `/.crosspoint/profiles/<id>/library.idx` has independent format/fold versions, freshness,
   and rebuild rules: see the CLX1 section of [file-formats.md](../../docs/file-formats.md)
   and `lib/LibraryIndex/`.
 - Plugin manifests, outboxes, metadata sidecars, and per-book keys follow

@@ -102,7 +102,8 @@ Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden/protected.
 
 The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
-`koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
+`koreader.json`, `opds_tokens.json`, `lcp_passphrases.json`), the `profiles.json` index, `profile.name`
+and the `profiles/` tree can never be downloaded, uploaded, renamed, moved, deleted or
 written by a plugin over the network, however the path is spelled.
 
 ### `GET /download`
@@ -155,9 +156,9 @@ Notes:
   request fails with `400` "A folder with this name already exists: <name>".
 - EPUB cache data for the uploaded path is cleared after a successful upload.
 - Uploading a book file (`.epub`, `.txt`, `.md`, `.xtc`), here or through the
-  WebSocket upload, marks the Library index stale, so the book appears the next
-  time the Library opens. Hidden files and folders (names that start with `.`)
-  don't mark it.
+  WebSocket upload, marks the active profile's Library index stale. Open a new
+  book in **Browse Files** to add it to that profile's Library. Hidden files and
+  folders (names that start with `.`) don't mark the index stale.
 - HTTP upload uses a 4 KB write buffer before flushing to the SD card.
 
 ### `POST /mkdir`
@@ -191,7 +192,7 @@ Form parameters:
 | `name` | Yes | New file name, not a path |
 
 Only files can be renamed through this endpoint. The old EPUB cache path is
-cleared before the rename.
+cleared before the rename. With multiple reader profiles, renaming a book returns `403` before any cache change.
 
 ### `POST /move`
 
@@ -209,7 +210,7 @@ Form parameters:
 | `dest` | Yes | Existing destination folder |
 
 Only files can be moved through this endpoint. The old EPUB cache path is
-cleared before the move.
+cleared before the move. With multiple reader profiles, moving a book returns `403` before any cache change.
 
 ### `POST /delete`
 
@@ -232,6 +233,8 @@ deleted. Hidden items (names that start with `.`) can be deleted. Non-empty
 folders are rejected. EPUB cache data for deleted files is cleared.
 
 ## Settings API
+
+System, Display and Library settings apply to everyone. Reader, Controls, Wi-Fi and OPDS each use the Device or Profile source selected on the reader. Sync always uses the active profile. Changes to a device source affect every reader who uses it. With multiple profiles the automatic move of finished books is disabled and omitted from settings.
 
 ### `GET /api/settings`
 
@@ -425,6 +428,8 @@ curl -X POST \
 
 ## Wi-Fi Credential API
 
+The server loads the selected Wi-Fi list even in hotspot mode. If an existing list cannot be read, these endpoints return HTTP 503 until you fix the file and restart file transfer.
+
 ### `GET /api/wifi`
 
 Lists saved Wi-Fi networks. Passwords are never returned.
@@ -532,6 +537,7 @@ OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK
 
 Notes:
 
+- With multiple reader profiles, `MOVE` returns `403` for directories, books and operations that would replace a book.
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
 - Protected paths are rejected.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server
@@ -674,7 +680,8 @@ plus optional `"method"` (`GET`, `POST`, `PUT`, `PATCH`, or `DELETE`; default
 - The transfer is staged in `<dest>.part` and replaces `dest` only when the
   whole body has arrived, so a failed update keeps the previous file.
 - Installing a book file (`.epub`, `.txt`, `.md`, `.xtc`) marks the Library
-  index stale, so the book appears the next time the Library opens. Requests
+  index stale for the active profile. Open a new book in **Browse Files** to
+  add it to the Library. Requests
   that end with `complete:false`, failed transfers, other file types, and
   hidden files or folders (names that start with `.`) don't mark it.
 - A GET without a body follows up to 5 redirects. `headers` (typically the plugin's
@@ -714,7 +721,8 @@ Writes one small file to SD. The content is sent as a multipart file part
 intact. It streams to `<path>.tmp` and replaces `path` only after a complete,
 non-empty body. `path` must be absolute, without `..`, and not a credential
 store. A plugin keeps its own files in its install folder (`api.dir`). As with
-`/api/fetch`, writing a book file marks the Library index stale.
+`/api/fetch`, writing a book file marks the active profile's Library index stale.
+Open a new book in **Browse Files** to add it to the Library.
 
 - **Success:** `200 {"ok":true,"bytes":N}`.
 - **Errors:** `400` (`bad path`, `empty body`, `missing file part`,

@@ -40,7 +40,12 @@ python3 scripts/debugging_monitor.py
 - Exact steps to reproduce
 - Expected vs actual behavior
 - Serial logs from boot through failure
-- Whether issue reproduces after clearing `.crosspoint/` cache on SD card
+- Active profile and relevant Device or Profile settings, without account details
+- For cache issues, whether a fresh cache on a copy of the card reproduces the problem
+
+Back up the entire SD card first. **Settings → Reader → Clear Reading Cache** removes
+saved positions for the active profile. Deleting `/.crosspoint/` also removes every
+profile, local annotations and device settings.
 
 ## Common troubleshooting references
 

@@ -1,9 +1,77 @@
 # File Formats
 
-These formats describe the SD-card cache files under
-`/.crosspoint/epub_<hash>_<size>_<mtime>/`.
+Book caches use `epub_<hash>_<size>_<mtime>/` under the profile folder.
+Every profile uses `/.crosspoint/profiles/<id>/`, starting at ID 0.
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
+
+## `/.crosspoint/profiles.json`
+
+Version 2 stores `active` (current numeric ID), `count` (next unused ID),
+`pending` and `migrating` (booleans), and `crc32`. The IEEE CRC-32 covers five
+little-endian 32-bit integers in order, active, count, pending, version and
+migrating. Booleans are 0 or 1. Version 1 covers only the first three integers.
+The reader writes compact JSON under 128 bytes. Each live profile folder contains
+a UTF-8 `profile.name` file of up to 24 bytes. Renaming leaves the ID unchanged.
+
+On first startup with a version 1 index or a card without profiles, the reader
+writes a version 2 index with `migrating` set. It saves the first reader’s private
+settings before replacing the old combined settings file. It moves the name,
+reading data, credentials for Sync and protected books, and book caches into
+`profiles/0/`. Old section files contain absolute image paths. They remain in
+`sections.v1/` while the reader rebuilds sections on demand. This uses extra space.
+The reader clears `migrating` after the moves. A restart can resume between steps.
+Conflicting source and destination files stop the upgrade. Back up the entire card
+before upgrading and restore the matching backup when reverting to older firmware.
+
+The SDK reserves `.tmp` and `.bak` siblings for replacement. Creation reserves
+the next ID by setting `pending` before writing that folder. Only after the
+settings, Sync configuration and name are saved does the reader publish the new count and active
+ID. On interruption the previous profile remains active. Startup discards the
+unfinished seed files. A missing index with an existing profiles directory
+stops startup to avoid using the wrong account.
+
+After confirmation, the reader writes the original folder path including a
+terminating zero byte into `deleted.id` inside the inactive profile. A complete
+marker matching the folder ID retires the ID. An incomplete marker does not
+authorize cleanup. The reader removes the other contents of the folder and
+retries interrupted cleanup at startup. Keep the folder and marker together.
+The reader subtracts retired IDs from `count` to get the number of readers.
+IDs are never reused. Older firmware expects consecutive IDs and cannot
+reliably use this layout. Restore the matching card backup before downgrading.
+
+## Profile settings
+
+`/.crosspoint/settings.json` holds shared System, Display and Library settings.
+Each profile keeps its personal settings in its own `settings.json`. On load the device
+keys listed in `DeviceSettings.h` override any copies left by older builds. Saving
+writes changed device settings first, then personal settings without those keys.
+The two replacements are separate. Bluetooth, plugin activation and Sync stay personal.
+
+Each profile stores independent booleans `useDeviceReader` and `useDeviceControls`.
+The initial split of legacy settings marks the first profile with `initializeDeviceGroups`.
+On boot the reader applies board defaults and legacy conversions, writes missing
+`reader` and `controls` objects to the device file, then replaces the marker with
+both source flags set to true. A retry preserves any device groups already written.
+New profiles also start with both flags true and keep a personal copy of the
+creator's effective settings. Existing profiles keep their selections. Absent flags
+in older profiles without the marker still mean Profile. Only selected groups overlay
+the profile at boot. Their original personal values stay in the profile file even
+when edits are saved to the shared object. If an older firmware removes an object,
+the reader falls back to the personal group at boot. A source change saves the
+current settings before publishing the new flag. A failed profile write can leave
+a seeded device group but keeps the previous source active.
+
+All profiles select Wi-Fi and OPDS lists with `useDeviceWifi` and `useDeviceOpds`.
+New profiles start with both device lists. Private catalogs stay with their owner.
+Device lists live in `/.crosspoint/`. Private lists live in the active profile folder.
+Changing the source loads the target list and, for OPDS, its corresponding tokens before
+publishing the selection. Missing files mean empty lists. The old files stay in place.
+
+Each new profile gets a one-time copy of the active reader's Sync settings in
+`koreader.json`. The two entries in `headers` keep their `name` and slot.
+The initial file omits `value_obf` for both headers, along with `username` and
+`password_obf`. Sync skips headers with an empty name or value.
 
 ## `book.bin`
 
@@ -755,11 +823,24 @@ if (parsedSize != fileSize) {
 }
 ```
 
-## CLX1 — library index (`.crosspoint/library.idx`)
+## CPB1 — profile membership (`.crosspoint/profiles/<id>/library.books`)
 
-Written by `lib/LibraryIndex/LibraryBuilder.cpp`, read by `LibraryIndexFile`. One
-file describing every book on the card, so the shelf can sort and search
-thousands of titles without opening any of them.
+The first start imports eligible paths into profile 0, even when another profile
+is active. Other profiles start empty. This file is persistent user data. Back
+it up with the profile. A missing first-profile file triggers a fresh import while profile 0 exists.
+Deleting profile 0 disables this import for all remaining readers.
+The 12-byte header contains the four ASCII bytes `CPB1`, a little-endian u32
+count and a u32 FNV-1a checksum of the payload. The payload is at most 4,096
+sorted, unique little-endian u64 CLX path hashes. A matching path identifies
+a book, so changing the file at that path can affect every profile using it.
+The writer stages a replacement in `.tmp` and recovers a pending `.bak` first.
+
+## CLX1 — library index (`.crosspoint/profiles/<id>/library.idx`)
+
+Written by `lib/LibraryIndex/LibraryBuilder.cpp`, read by `LibraryIndexFile`.
+The builder filters paths by profile membership before collecting metadata.
+Each profile keeps its own index, backup and dirty marker. The previous global
+index is ignored. The index is disposable. A complete root scan drops missing paths from membership. A partial or failed scan does not.
 
 Format version 2. An index written by another version fails validation on open
 and is rebuilt; that is the entire migration mechanism.
@@ -944,7 +1025,7 @@ Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
 run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
 `u8` lookup flags, `u8` reserved, `u32` mask).
 
-## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
+## Clipping store (`clippings/epub_<path-hash>.bin` in the active profile)
 
 Version 4 retains the version 3 header and page-local range fields. After each
 record's layout signature it stores `startOffset` and `endOffset` (uint32 chapter
@@ -961,7 +1042,13 @@ Clipping header strings are limited to 4 KiB on both reads and writes. A failed
 load leaves no usable index and disables writes until a successful load. The
 index is allocated with checked, bounded growth and released on unload.
 
-Book moves rename the store and its `.deleted` journal (plus recovery sidecars)
+On a single-profile reader, book moves rename the store and its `.deleted` journal (plus recovery sidecars)
 together. The stored source path is informational and is refreshed on the next
-save; the current file path selects the store. Local book deletion cleans up all
-of these sidecars but preserves the independent `My Clippings.txt` export.
+save; the current file path selects the store. Local book deletion cleans up these
+sidecars for the active reader and preserves the active profile’s `My Clippings.txt` export.
+
+The text export is a sibling of `clippings/` and `bookmarks/` under `/.crosspoint/profiles/<id>/`.
+It is append-only and never used to rebuild or sync the structured store. During the initial
+profile 0 migration, a single-reader card moves the root export into profile 0. If both files
+exist, migration stops until the conflict is resolved. An existing multi-reader export has
+no reliable per-entry owner and stays at the root. Normal boots leave root files alone.
