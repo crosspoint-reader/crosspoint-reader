@@ -15,7 +15,7 @@ struct SyncCredentials {
   DocumentMatchMethod getMatchMethod() const { return DocumentMatchMethod::FILENAME; }
   std::vector<Header> customHeaders;
   bool getSyncClippings() const { return enabled; }
-  bool hasCredentials() const { return true; }
+  bool hasCredentials() const { return !username.empty(); }
   const std::vector<Header>& getCustomHeaders() const { return customHeaders; }
   std::string username = "reader";
   std::string getUsername() const { return username; }

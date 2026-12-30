@@ -40,6 +40,7 @@ enum class KOReaderServerType : uint8_t {
 
 class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore> {
  private:
+  static inline const char* filePath = "/.crosspoint/koreader.json";
   std::string username;
   std::string password;
   std::string serverUrl;                                            // Custom sync server URL (empty = default)
@@ -50,9 +51,10 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
   KOReaderServerType serverType = KOReaderServerType::CROSSPOINT;
 
-  // Fixed-size to avoid vector growth on the settings edit path; an empty
-  // name marks an unused slot.
+  // A new profile can have header names before the reader enters any values.
   std::array<HttpHeader, KOREADER_MAX_CUSTOM_HEADERS> customHeaders;
+
+  void writeSettings(JsonDocument& doc) const;
 
   // Private constructor for singleton
   KOReaderCredentialStore() = default;
@@ -63,8 +65,11 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
  public:
   static constexpr size_t MAX_CUSTOM_HEADERS = KOREADER_MAX_CUSTOM_HEADERS;
 
-  static const char* getFilePath() { return "/.crosspoint/koreader.json"; }
+  // Bind once at boot before loading credentials. The path must have static lifetime.
+  static void setFilePath(const char* path) { filePath = path; }
+  static const char* getFilePath() { return filePath; }
   void toJson(JsonDocument& doc) const;
+  bool saveForNewProfile(const char* path) const;
   bool fromJson(JsonVariantConst doc);
 
   // Credential management
@@ -112,7 +117,7 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   void setSyncBehavior(KOReaderSyncBehavior behavior);
   KOReaderSyncBehavior getSyncBehavior() const { return syncBehavior; }
 
-  // Custom headers sent with every sync request (index must be < MAX_CUSTOM_HEADERS)
+  // Sync sends only headers with both a name and a value.
   void setCustomHeader(size_t index, const std::string& name, const std::string& value);
   const std::array<HttpHeader, MAX_CUSTOM_HEADERS>& getCustomHeaders() const { return customHeaders; }
 };

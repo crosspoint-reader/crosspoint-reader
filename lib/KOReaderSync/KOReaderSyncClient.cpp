@@ -37,7 +37,7 @@ void applyAuthHeaders(freeink::SecureHttpClient& http) {
 // KOSync credentials yet.
 void applyCustomHeaders(freeink::SecureHttpClient& http) {
   for (const auto& header : KOREADER_STORE.getCustomHeaders()) {
-    if (!header.name.empty()) http.addHeader(header.name, header.value);
+    if (!header.name.empty() && !header.value.empty()) http.addHeader(header.name, header.value);
   }
 }
 

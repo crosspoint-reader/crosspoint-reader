@@ -12,3 +12,10 @@ target_include_directories(reader_profile_test_support SYSTEM INTERFACE ${arduin
 add_executable(ReaderProfileTest ReaderProfileTest.cpp)
 target_link_libraries(ReaderProfileTest PRIVATE crosspoint_test_common reader_profile_test_support GTest::gtest_main)
 gtest_discover_tests(ReaderProfileTest)
+
+add_executable(SyncSettingsTest SyncSettingsTest.cpp ${REPO_ROOT}/lib/KOReaderSync/KOReaderCredentialStore.cpp)
+target_include_directories(SyncSettingsTest PRIVATE stubs ../library_builder/stubs
+  ${REPO_ROOT}/lib/HttpHeader ${REPO_ROOT}/lib/KOReaderSync ${REPO_ROOT}/lib/Serialization)
+target_include_directories(SyncSettingsTest SYSTEM PRIVATE ${arduinojson_SOURCE_DIR}/src)
+target_link_libraries(SyncSettingsTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(SyncSettingsTest)

@@ -38,6 +38,7 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
 
   OpdsServerStore() = default;
 
+  friend class ProfileSource;
   friend class PersistableStore<OpdsServerStore>;
 
  public:

@@ -35,6 +35,7 @@ class OpdsTokenStore : public PersistableStore<OpdsTokenStore> {
   static constexpr size_t MAX_SERVERS = 8;
 
   OpdsTokenStore() = default;
+  friend class ProfileSource;
   friend class PersistableStore<OpdsTokenStore>;
 
  public:

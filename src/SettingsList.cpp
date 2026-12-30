@@ -3,6 +3,7 @@
 #include <array>
 #include <string_view>
 
+#include "DeviceSettings.h"
 #include "SettingLabels.h"
 
 namespace {
@@ -479,3 +480,35 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 }
 
 size_t countBaseSettings() { return std::count_if(std::begin(SETTINGS_TABLE), std::end(SETTINGS_TABLE), isOnBoard); }
+
+bool copySettingsGroup(SettingsGroup group, JsonObject target, JsonObjectConst source, bool& changed) {
+  if (target.isNull() || source.isNull()) return false;
+  const auto copy = [&](const char* key) {
+    const JsonVariantConst value = source[key];
+    if (target[key] == value) return true;
+    changed = true;
+    if (!value.isNull()) return target[key].set(value);
+    // Optional keys are omitted for the built-in font and default tap zones.
+    target.remove(key);
+    return true;
+  };
+
+  const bool reader = group == SettingsGroup::Reader;
+  const auto category = reader ? StrId::STR_CAT_READER : StrId::STR_CAT_CONTROLS;
+  for (const SettingDef& row : SETTINGS_TABLE) {
+    if (!row.key || !isOnBoard(row)) continue;
+    if (reader && row.category == StrId::STR_CUSTOMISE_STATUS_BAR) {
+      // Clock configuration is on the System screen.
+      if (std::find(std::begin(device_settings::KEYS), std::end(device_settings::KEYS), std::string_view(row.key)) !=
+          std::end(device_settings::KEYS))
+        continue;
+    } else if (row.category != category) {
+      continue;
+    }
+    if (!copy(row.key)) return false;
+  }
+  // These keys are serialized outside the static setting table.
+  if (reader) return copy("sdFontFamilyName") && copy("dictionaryName");
+  return copy("frontButtonBack") && copy("frontButtonConfirm") && copy("frontButtonLeft") && copy("frontButtonRight") &&
+         copy("shortPwrBtn") && copy("doublePwrBtn") && copy("longPressMenuFunction") && copy("tapZones");
+}

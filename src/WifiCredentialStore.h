@@ -38,6 +38,7 @@ class WifiCredentialStore : public PersistableStore<WifiCredentialStore> {
   // Private constructor for singleton
   WifiCredentialStore() = default;
 
+  friend class ProfileSource;
   friend class PersistableStore<WifiCredentialStore>;
 
  public:

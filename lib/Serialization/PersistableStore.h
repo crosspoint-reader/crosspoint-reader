@@ -108,6 +108,9 @@ class PersistableStore : public PersistableStoreBase {
     return writeDocToFile(T::getFilePath(), doc);
   }
 
+  // For a fresh store, absence is valid. An unreadable existing file must block edits.
+  bool loadIfPresent() { return !hasSavedFile(T::getFilePath()) || loadFromFile(); }
+
   bool loadFromFile() {
     bool ok;
     bool doResave;

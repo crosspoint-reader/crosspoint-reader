@@ -20,9 +20,23 @@ constexpr uint8_t CONFIG_VERSION = 3;
 }  // namespace
 
 void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
-  doc["cfgVersion"] = CONFIG_VERSION;
+  writeSettings(doc);
   doc["username"] = getUsername();
   doc["password_obf"] = obfuscation::obfuscateToBase64(getPassword());
+  for (size_t i = 0; i < customHeaders.size(); ++i) {
+    doc["headers"][i]["value_obf"] = obfuscation::obfuscateToBase64(customHeaders[i].value);
+  }
+}
+
+bool KOReaderCredentialStore::saveForNewProfile(const char* path) const {
+  std::lock_guard<std::mutex> lock(storeMutex);
+  JsonDocument doc;
+  writeSettings(doc);
+  return writeDocToFile(path, doc);
+}
+
+void KOReaderCredentialStore::writeSettings(JsonDocument& doc) const {
+  doc["cfgVersion"] = CONFIG_VERSION;
   doc["serverUrl"] = getServerUrl();
   doc["serverType"] = static_cast<uint8_t>(getServerType());
   doc["matchMethod"] = static_cast<uint8_t>(getMatchMethod());
@@ -34,7 +48,6 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   for (const auto& header : customHeaders) {
     JsonObject headerObj = headers.add<JsonObject>();
     headerObj["name"] = header.name;
-    headerObj["value_obf"] = obfuscation::obfuscateToBase64(header.value);
   }
 }
 

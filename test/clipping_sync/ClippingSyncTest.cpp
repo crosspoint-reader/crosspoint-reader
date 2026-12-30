@@ -114,7 +114,7 @@ void everyRequestSendsAuthHeaders(const SyncCredentials::Header& custom, const s
   for (const auto& headers : fake::headers) {
     assert(hasHeader(headers, "x-auth-user", "reader"));
     assert(hasHeader(headers, "x-auth-key", "key"));
-    if (!custom.name.empty()) assert(hasHeader(headers, custom.name, custom.value));
+    if (!custom.name.empty()) assert(hasHeader(headers, custom.name, custom.value) == !custom.value.empty());
     std::vector<std::string> values;
     for (const auto& [name, value] : headers) {
       if (strcasecmp(name.c_str(), "Authorization") == 0) values.push_back(value);
@@ -129,6 +129,8 @@ int main() {
   maximumTextRoundTrip();
   const std::string basic = "Basic cmVhZGVyOnBhc3M=";
   everyRequestSendsAuthHeaders({}, basic);
+  everyRequestSendsAuthHeaders({"Authorization", ""}, basic);
+  everyRequestSendsAuthHeaders({"CF-Access-Client-Id", ""}, basic);
   everyRequestSendsAuthHeaders({"CF-Access-Client-Id", "client"}, basic);
   for (const char* name : {"Authorization", "authorization", "AuThOrIzAtIoN"}) {
     everyRequestSendsAuthHeaders({name, "Bearer fixture"}, "Bearer fixture");
