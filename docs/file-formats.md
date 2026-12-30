@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged from Version 77. Adjoining vertical margins
+overlap as in CSS instead of adding up, and the bottom margin of a container is placed
+at its end; it used to land one paragraph later. Older sections rebuild.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its

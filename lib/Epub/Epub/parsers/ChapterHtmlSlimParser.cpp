@@ -491,9 +491,49 @@ void ChapterHtmlSlimParser::emitCurrentPage() {
   recentLineCount = 0;
   keepWithNextLines = 0;
   paragraphLinesOnPage = 0;
+  trailingMargin = 0;
+}
+
+int ChapterHtmlSlimParser::remainingTopMargin(const int marginTop) const {
+  return std::max(0, marginTop - trailingMargin);
+}
+
+// Top spacing left to add for a block: its margin overlaps the bottom margin above it, padding does not.
+int ChapterHtmlSlimParser::collapsedTopSpacing(const BlockStyle& style) const {
+  return remainingTopMargin(style.marginTop) + std::max<int>(0, style.paddingTop);
+}
+
+void ChapterHtmlSlimParser::addBottomSpacing(const int margin, const int padding) {
+  // Any position past the page forces a break; the limit keeps runs of empty containers in range.
+  // It is not the page height because a carried heading takes its full bottom margin along.
+  const int limit = std::max<int>(currentPageNextY, 2 * viewportHeight);
+  int nextY = currentPageNextY;
+  if (padding > 0) {
+    nextY += padding;
+    trailingMargin = 0;
+  }
+  if (margin > trailingMargin) {
+    nextY += margin - trailingMargin;
+    trailingMargin = static_cast<int16_t>(margin);
+  }
+  currentPageNextY = static_cast<int16_t>(std::min(nextY, limit));
+}
+
+// Bottom spacing of a container whose last content is already laid out.
+void ChapterHtmlSlimParser::closeContainerSpacing(const int margin, const int padding) {
+  if (currentPage && !currentPage->elements.empty()) {
+    addBottomSpacing(margin, padding);
+    return;
+  }
+  // Nothing on the page yet: the spacing belongs above the first content.
+  if (!currentTextBlock) return;
+  BlockStyle& pending = currentTextBlock->getBlockStyle();
+  pending.marginTop = static_cast<int16_t>(std::max<int>(pending.marginTop, margin));
+  pending.paddingTop = static_cast<int16_t>(pending.paddingTop + padding);
 }
 
 void ChapterHtmlSlimParser::noteContent(const int top, const int bottom) {
+  trailingMargin = 0;
   for (BoxScope& box : boxScopes) {
     if (box.top < 0) box.top = static_cast<int16_t>(top);
     box.bottom = static_cast<int16_t>(std::max<int>(box.bottom, bottom));
@@ -548,7 +588,7 @@ void ChapterHtmlSlimParser::openBoxScope(BlockStyle& ownStyle, const CssStyle& c
   box.padTop = ownStyle.paddingTop;
   box.padBottom = ownStyle.paddingBottom;
   // The frame starts below the previous line's glyphs; the box's top margin can cover them.
-  const int raise = lastLineGlyphBottom() - currentPageNextY - ownStyle.marginTop;
+  const int raise = lastLineGlyphBottom() - currentPageNextY - remainingTopMargin(ownStyle.marginTop);
   if (raise > 0) currentPageNextY = static_cast<int16_t>(currentPageNextY + raise);
   boxScopes.push_back(box);
 }
@@ -564,12 +604,10 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     applyPendingPageBreak();
     if (stopRequested) return;
     int above = 0;
-    int below = 0;
     if (currentTextBlock && currentTextBlock->isEmpty()) {
       BlockStyle& pending = currentTextBlock->getBlockStyle();
-      above = pending.marginTop;
-      below = pending.marginBottom;
-      pending.marginTop = pending.paddingTop = pending.marginBottom = pending.paddingBottom = 0;
+      above = remainingTopMargin(pending.marginTop);
+      pending.marginTop = pending.paddingTop = 0;
     }
     if (!currentPage) {
       currentPage.reset(new Page());
@@ -584,22 +622,18 @@ void ChapterHtmlSlimParser::closeBoxScope() {
     const int top = currentPageNextY + above;
     box.top = static_cast<int16_t>(top + box.padTop);
     box.bottom = box.top;
-    currentPageNextY = static_cast<int16_t>(top + height + below);
+    currentPageNextY = static_cast<int16_t>(top + height);
     setCurrentPageVisibleOffset(visibleTextOffset);
     flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
     noteContent(top, top + height);
   }
   emitBoxSegment(box, true);
   // Glyphs can reach below tightly spaced lines; what follows starts below the frame.
-  const int raise = std::min<int>(viewportHeight, box.bottom + box.padBottom) - currentPageNextY;
-  if (box.top >= 0 && raise > 0) {
-    currentPageNextY = static_cast<int16_t>(currentPageNextY + raise);
-    // A block child leaves this padding pending on the next block; the frame used it.
-    if (currentTextBlock && currentTextBlock->isEmpty()) {
-      BlockStyle& pending = currentTextBlock->getBlockStyle();
-      pending.paddingBottom = static_cast<int16_t>(pending.paddingBottom - std::min<int>(pending.paddingBottom, raise));
-    }
-  }
+  if (box.top < 0) return;
+  const int frameBottom = std::min<int>(viewportHeight, box.bottom + box.padBottom);
+  currentPageNextY = static_cast<int16_t>(std::max<int>(currentPageNextY, frameBottom));
+  // Only the part of a child's margin below the frame can overlap the next margin.
+  trailingMargin = static_cast<int16_t>(std::min<int>(trailingMargin, currentPageNextY - frameBottom));
 }
 
 void ChapterHtmlSlimParser::emitBoxSegment(const BoxScope& box, const bool closing) {
@@ -750,9 +784,7 @@ void ChapterHtmlSlimParser::layoutCurrentBlock(const bool includeLastLine) {
   bool topSpacingApplied = wordsExtractedInBlock != 0;
   const auto applyTopSpacing = [this, &topSpacingApplied]() {
     if (topSpacingApplied) return;
-    const auto& style = currentTextBlock->getBlockStyle();
-    if (style.marginTop > 0) currentPageNextY += style.marginTop;
-    if (style.paddingTop > 0) currentPageNextY += style.paddingTop;
+    currentPageNextY = static_cast<int16_t>(currentPageNextY + collapsedTopSpacing(currentTextBlock->getBlockStyle()));
     topSpacingApplied = true;
   };
   const auto emitLine = [this, &applyTopSpacing](std::unique_ptr<TextBlock> textBlock, const uint32_t offset) {
@@ -989,6 +1021,7 @@ void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
   if (!hasText && currentPage && !currentPage->elements.empty()) {
     const int lineHeight = renderer.getLineHeight(fontId, lineCompression);
     currentPageNextY = static_cast<int16_t>(std::min<int>(viewportHeight, currentPageNextY + lineHeight));
+    trailingMargin = 0;
   }
   startNewTextBlock(style, false);
   if (currentTextBlock && (hasText || effectivePreserveWhitespace)) currentTextBlock->suppressFirstLineIndent();
@@ -1078,12 +1111,11 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
 
   const int16_t lineHeight = static_cast<int16_t>(renderer.getLineHeight(fontId, lineCompression));
   const int16_t defaultVerticalSpacing = static_cast<int16_t>(lineHeight / 2);
-  const int16_t topSpacing =
-      static_cast<int16_t>((blockStyle.marginTop > 0 ? blockStyle.marginTop : defaultVerticalSpacing) +
-                           (blockStyle.paddingTop > 0 ? blockStyle.paddingTop : 0));
-  const int16_t bottomSpacing =
-      static_cast<int16_t>((blockStyle.marginBottom > 0 ? blockStyle.marginBottom : defaultVerticalSpacing) +
-                           (blockStyle.paddingBottom > 0 ? blockStyle.paddingBottom : 0));
+  BlockStyle spacing = blockStyle;
+  if (spacing.marginTop <= 0) spacing.marginTop = defaultVerticalSpacing;
+  if (spacing.marginBottom <= 0) spacing.marginBottom = defaultVerticalSpacing;
+  const int16_t topSpacing = static_cast<int16_t>(collapsedTopSpacing(spacing));
+  const int16_t bottomSpacing = static_cast<int16_t>(spacing.marginBottom + std::max<int>(0, spacing.paddingBottom));
   constexpr uint8_t ruleThickness = 2;
   const int16_t availableWidth =
       std::max<int16_t>(1, static_cast<int16_t>(viewportWidth - blockStyle.totalHorizontalInset()));
@@ -1118,7 +1150,8 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
   setCurrentPageVisibleOffset(visibleTextOffset);
   noteContent(currentPageNextY, currentPageNextY + ruleThickness);
   keepWithNextLines = 0;
-  currentPageNextY = static_cast<int16_t>(currentPageNextY + ruleThickness + bottomSpacing);
+  currentPageNextY = static_cast<int16_t>(currentPageNextY + ruleThickness);
+  addBottomSpacing(spacing.marginBottom, spacing.paddingBottom);
 
   flushPendingAnchorsToPage(static_cast<uint16_t>(completedPageCount));
 }
@@ -1171,7 +1204,7 @@ void ChapterHtmlSlimParser::closeTableCell() {
     if (!currentTextBlock->isEmpty()) {
       makePages();
     } else {
-      currentPageNextY += bottomPadding;
+      addBottomSpacing(0, bottomPadding);
     }
     currentTextBlock.reset();
     return;
@@ -1198,6 +1231,7 @@ void ChapterHtmlSlimParser::addTableRowSeparator() {
   }
   currentPage->elements.push_back(std::move(separator));
   currentPageNextY = static_cast<int16_t>(top + TABLE_ROW_SEPARATOR_GAP);
+  trailingMargin = 0;
 }
 
 // Streams a table's raw markup from its opening tag and measures each column's
@@ -2072,13 +2106,12 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
                 // Apply vertical margins from the container to the image.
                 // Top margin lives on the empty text block (deposited via vertical merge
-                // in startNewTextBlock). Bottom margin was stripped by withoutBottom() for
-                // deferred application at element close, so read it from the stack.
-                int16_t imageMarginTop = 0;
+                // in startNewTextBlock). Bottom margin is applied when the container closes;
+                // read it from the stack so the image leaves room for it.
+                BlockStyle imageSpacing;
                 int16_t imageMarginBottom = 0;
                 if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
-                  const auto& bs = self->currentTextBlock->getBlockStyle();
-                  imageMarginTop = bs.topInset();
+                  imageSpacing = self->currentTextBlock->getBlockStyle();
                   if (self->blockStyleStack.size() > 1) {
                     imageMarginBottom = self->blockStyleStack.back().bottomInset();
                   }
@@ -2087,8 +2120,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 self->promoteTocPageBreak();
                 self->applyPendingPageBreak();
                 if (self->stopRequested) return;
-                const int clearMarginTop =
-                    std::max<int>(imageMarginTop, self->lastLineGlyphBottom() - self->currentPageNextY);
+                const int clearMarginTop = std::max<int>(self->collapsedTopSpacing(imageSpacing),
+                                                         self->lastLineGlyphBottom() - self->currentPageNextY);
                 // Create page for image - only break if image won't fit remaining space
                 if (self->currentPage && !self->currentPage->elements.empty() &&
                     (self->currentPageNextY + clearMarginTop + displayHeight + imageMarginBottom >
@@ -2121,8 +2154,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 // thin reserve it crosses the physical screen edge and fails
                 // ImageBlock::render's bounds check, dropping the image entirely.
                 // The image starts below the previous line's glyphs; its top margin can cover them.
-                imageMarginTop = static_cast<int16_t>(
-                    std::max<int>(imageMarginTop, self->lastLineGlyphBottom() - self->currentPageNextY));
+                int16_t imageMarginTop = static_cast<int16_t>(std::max<int>(
+                    self->collapsedTopSpacing(imageSpacing), self->lastLineGlyphBottom() - self->currentPageNextY));
                 if (self->currentPageNextY + imageMarginTop + displayHeight > self->viewportHeight) {
                   const int room = self->viewportHeight - displayHeight - self->currentPageNextY;
                   imageMarginTop = static_cast<int16_t>(room > 0 ? room : 0);
@@ -2150,7 +2183,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 self->flushPendingAnchorsToPage(static_cast<uint16_t>(self->completedPageCount));
                 self->noteContent(self->currentPageNextY, self->currentPageNextY + displayHeight);
                 self->keepWithNextLines = 0;
-                self->currentPageNextY += displayHeight + imageMarginBottom;
+                self->currentPageNextY += displayHeight;
 
                 // The image consumed the empty block's accumulated vertical spacing.
                 // Reset the block so the Vertical merge in startNewTextBlock doesn't
@@ -3032,14 +3065,14 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
     // br is self-closing and not a container — it doesn't push/pop the stack.
     if (strcmp(name, "br") != 0 && self->blockStyleStack.size() > 1) {
-      // Apply closing element's bottom margin to the current text block so
-      // container spacing appears after the element's content (on the last child),
-      // not on the first child via the empty-block merge in startNewTextBlock.
-      if (self->currentTextBlock) {
+      // Bottom spacing goes on the text still to be laid out, or straight onto the page
+      // when the last child already ended.
+      const BlockStyle closing = self->blockStyleStack.back();
+      const bool hasPendingText = self->currentTextBlock && !self->currentTextBlock->isEmpty();
+      if (hasPendingText) {
         const auto style = self->currentTextBlock->getBlockStyle();
-        self->currentTextBlock->setBlockStyle(style.addBottom(self->blockStyleStack.back()));
+        self->currentTextBlock->setBlockStyle(style.addBottom(closing));
       }
-      const bool breakAfter = self->blockStyleStack.back().pageBreakAfter;
       self->blockStyleStack.pop_back();
       // Start a new text block with the parent style to prevent subsequent bare text
       // from inheriting the closed block style (e.g. alignment or margins).
@@ -3050,9 +3083,12 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       }
       self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom());
       self->updateEffectiveInlineStyle();
-      if (!self->boxScopes.empty() && self->boxScopes.back().depth == self->depth) self->closeBoxScope();
+      const bool framed = !self->boxScopes.empty() && self->boxScopes.back().depth == self->depth;
+      if (framed) self->closeBoxScope();
+      // The frame already covers its padding.
+      if (!hasPendingText) self->closeContainerSpacing(closing.marginBottom, framed ? 0 : closing.paddingBottom);
       // Set after the closing element's own text was laid out above.
-      if (breakAfter) self->pendingPageBreak = true;
+      if (closing.pageBreakAfter) self->pendingPageBreak = true;
     }
 
     // </li> closes: if the bullet never got inline text (empty <li> or <li> with only
@@ -3390,6 +3426,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   std::vector<PageLink> carriedLinks;
   int16_t carriedTop = 0;
   const int16_t carriedBottom = currentPageNextY;
+  const int16_t carriedMargin = trailingMargin;
   for (size_t i = 0; i < carry; ++i) {
     carried[carry - 1 - i] = std::move(currentPage->elements.back());
     currentPage->elements.pop_back();
@@ -3437,6 +3474,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   if (carry > 0) {
     currentPageNextY = static_cast<int16_t>(carriedBottom - carriedTop);
     noteContent(0, currentPageNextY);
+    trailingMargin = carriedMargin;
   }
   for (const PageLink& link : carriedLinks) {
     currentPage->addLink(link.href, link.x, static_cast<int16_t>(link.y - carriedTop), link.width, link.height);
@@ -3463,7 +3501,13 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
 
   if (currentPageNextY + contentHeight > viewportHeight) {
     size_t paragraphLines = 0;
-    const size_t carry = linesToCarry(paragraphLines);
+    size_t carry = linesToCarry(paragraphLines);
+    if (carry > 0) {
+      // Lines carried with too much space below them would leave no room for this one.
+      const auto& elements = currentPage->elements;
+      const int carriedHeight = currentPageNextY - elements[elements.size() - carry]->yPos;
+      if (carriedHeight + contentHeight > viewportHeight) carry = paragraphLines = 0;
+    }
     breakPageCarryingLines(carry, paragraphLines, visibleOffset);
     if (stopRequested) return;
   }
@@ -3572,12 +3616,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     if (!paragraphEnd) return;
 
     // Apply bottom spacing after the paragraph (stored in pixels)
-    if (blockStyle.marginBottom > 0) {
-      currentPageNextY += blockStyle.marginBottom;
-    }
-    if (blockStyle.paddingBottom > 0) {
-      currentPageNextY += blockStyle.paddingBottom;
-    }
+    addBottomSpacing(blockStyle.marginBottom, blockStyle.paddingBottom);
 
     // Extra paragraph spacing if enabled (default behavior)
     if (extraParagraphSpacing) {

@@ -52,6 +52,9 @@ class ChapterHtmlSlimParser {
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;
   int16_t currentPageNextY = 0;
+  // Bottom margin already in currentPageNextY that the next top margin overlaps. Extra paragraph
+  // spacing comes on top. noteContent() resets it; blank lines and table separators do so themselves.
+  int16_t trailingMargin = 0;
   int fontId;
   float lineCompression;
   bool extraParagraphSpacing;
@@ -276,6 +279,10 @@ class ChapterHtmlSlimParser {
   void completeCurrentPage();
   void emitCurrentPage();
   void noteContent(int top, int bottom);
+  int remainingTopMargin(int marginTop) const;
+  int collapsedTopSpacing(const BlockStyle& style) const;
+  void addBottomSpacing(int margin, int padding);
+  void closeContainerSpacing(int margin, int padding);
   int lastLineGlyphBottom() const;
   void openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle);
   void closeBoxScope();

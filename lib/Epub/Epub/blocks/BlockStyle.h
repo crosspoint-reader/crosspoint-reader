@@ -24,8 +24,8 @@ struct BlockStyle {
   int16_t marginBottom = 0;
   int16_t marginLeft = 0;
   int16_t marginRight = 0;
-  int16_t paddingTop = 0;     // treated same as margin for rendering
-  int16_t paddingBottom = 0;  // treated same as margin for rendering
+  int16_t paddingTop = 0;     // unlike margins, never overlaps neighbouring spacing
+  int16_t paddingBottom = 0;  // unlike margins, never overlaps neighbouring spacing
   int16_t paddingLeft = 0;    // treated same as margin for rendering
   int16_t paddingRight = 0;   // treated same as margin for rendering
   int16_t textIndent = 0;

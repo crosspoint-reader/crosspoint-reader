@@ -909,6 +909,69 @@ TEST_F(ChapterBlockDecorationTest, RepeatedSectionBreaksEachAddOneLine) {
   }
 }
 
+TEST_F(ChapterBlockDecorationTest, AdjoiningVerticalMarginsCollapse) {
+  const auto paragraph = [this](const char* style) {
+    open("p", style);
+    text("Text");
+    close("p");
+  };
+  paragraph("margin: 16px 0");
+  paragraph("margin: 16px 0");
+  paragraph("margin: 24px 0 5px");
+  // The container's bottom margin separates it from what follows, not the paragraph after that.
+  open("blockquote", "margin: 20px 0");
+  paragraph("margin: 5px 0");
+  close("blockquote");
+  paragraph("margin: 8px 0 0");
+  // Padding keeps the margins on its two sides apart.
+  open("blockquote", "margin-bottom: 20px; padding-bottom: 6px");
+  paragraph("margin-bottom: 5px");
+  close("blockquote");
+  paragraph("margin: 8px 0 7px");
+  // An empty line between two paragraphs is content, so nothing collapses through it.
+  open("br", nullptr);
+  close("br");
+  paragraph("margin-top: 7px");
+
+  const int lineHeight = renderer.getLineHeight(0);
+  const int expectedGaps[] = {16, 24, 20, 20, 0, 5 + 6 + 20, 7 + lineHeight + 7};
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), std::size(expectedGaps) + 1);
+  for (size_t i = 0; i < std::size(expectedGaps); ++i) {
+    EXPECT_EQ(lines[i + 1]->yPos - lines[i]->yPos - lineHeight, expectedGaps[i]) << "after line " << i;
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, SpacingOfAnEmptyLeadingContainerStaysAboveTheText) {
+  open("div", "margin-bottom: 30px");
+  close("div");
+  open("p", nullptr);
+  text("First");
+  close("p");
+  open("p", nullptr);
+  text("Second");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(lines[0]->yPos, 30);
+  EXPECT_EQ(lines[1]->yPos, 30 + renderer.getLineHeight(0));
+}
+
+TEST_F(ChapterBlockDecorationTest, FrameMarginCollapsesOnlyBelowTheFrame) {
+  open("div", "border: 1px solid; padding-bottom: 10px; margin-bottom: 12px");
+  open("p", "margin-bottom: 15px");
+  text("Framed");
+  close("p");
+  close("div");
+  open("p", "margin-top: 4px");
+  text("After");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  const int framePadding = 10 + 1;  // padding and border below the framed line
+  EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, renderer.getLineHeight(0) + framePadding + 12);
+}
+
 TEST_F(ChapterBlockDecorationTest, InlineBreakDoesNotAddParagraphSpacing) {
   parser.extraParagraphSpacing = true;
   open("p", "margin-top: 1px; margin-bottom: 9px");
@@ -920,6 +983,74 @@ TEST_F(ChapterBlockDecorationTest, InlineBreakDoesNotAddParagraphSpacing) {
   const auto lines = elementsWithTag(TAG_PageLine);
   ASSERT_EQ(lines.size(), 2u);
   EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, renderer.getLineHeight(0));
+}
+
+TEST_F(ChapterBlockDecorationTest, ImageContainerMarginsApplyOnce) {
+  parser.epub = std::make_shared<Epub>();
+  parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 0x90, 0x01, 0x2C, 0x01};  // 400x300
+  parser.imageRendering = 0;
+  const ScopedTempDir tempDir;
+  parser.imageBasePath = (tempDir.path() / "image-").string();
+  Epub::enableGifProbeForTest = true;
+  parser.viewportHeight = 2000;
+  open("p", "margin-bottom: 10px");
+  text("Before");
+  close("p");
+  open("div", "margin: 16px 0 20px");
+  const XML_Char* attributes[] = {"src", "logo.gif", "style", "width: 40px", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "img", attributes);
+  close("img");
+  close("div");
+  for (int i = 0; i < 2; ++i) {
+    open("p", "margin-top: 5px");
+    text("After");
+    close("p");
+  }
+  const auto images = elementsWithTag(TAG_PageImage);
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(images.size(), 1u);
+  ASSERT_EQ(lines.size(), 3u);
+  const int lineHeight = renderer.getLineHeight(0);
+  EXPECT_EQ(images[0]->yPos - lines[0]->yPos, lineHeight + 16);
+  EXPECT_EQ(lines[1]->yPos - images[0]->yPos, 30 + 20);
+  EXPECT_EQ(lines[2]->yPos - lines[1]->yPos, lineHeight + 5);
+}
+
+TEST_F(ChapterBlockDecorationTest, ManyEmptyPaddedContainersStillBreakThePage) {
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  for (int i = 0; i < 1000; ++i) {
+    open("div", "padding-bottom: 40px");
+    close("div");
+  }
+  open("p", nullptr);
+  text("After");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(pages.size(), 2u);
+  EXPECT_EQ(lines[1]->yPos, 0);
+}
+
+TEST_F(ChapterBlockDecorationTest, HugeMarginBelowACarriedHeadingKeepsTextOnThePage) {
+  parser.viewportHeight = 200;
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  open("div", "margin-bottom: 190px");
+  open("h1", nullptr);
+  text("Title");
+  close("h1");
+  close("div");
+  for (const char* line : {"One", "Next"}) {
+    open("p", nullptr);
+    text(line);
+    close("p");
+  }
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 4u);
+  for (const auto* line : lines) EXPECT_LE(line->yPos + renderer.getLineHeight(0), parser.viewportHeight);
 }
 
 TEST_F(ChapterBlockDecorationTest, LeadingBreakDoesNotAddBlankSpace) {
@@ -1562,7 +1693,7 @@ TEST_F(ChapterBlockDecorationTest, BoxFrameUsesOnlyThePaddingItNeeds) {
   const auto lines = elementsWithTag(TAG_PageLine);
   ASSERT_EQ(lines.size(), 3u);
   EXPECT_EQ(lines[1]->yPos, lines[0]->yPos + 16 + 5);
-  EXPECT_EQ(lines[2]->yPos, lines[1]->yPos + 16 + 2);  // the margin already covered 2 px of the padding
+  EXPECT_EQ(lines[2]->yPos, lines[1]->yPos + 16);  // no frame spacing left over for later paragraphs
 }
 
 TEST_F(ChapterBlockDecorationTest, EmptyBorderedBlockDrawsARule) {
