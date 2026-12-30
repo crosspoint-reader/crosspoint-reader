@@ -6,7 +6,6 @@
 #include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <Serialization.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -518,7 +517,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int logicalX, const int log
   LOG_DBG("IMG", "Decode successful");
 }
 
-bool ImageBlock::serialize(HalFile& file) {
+bool ImageBlock::serialize(serialization::BufferedFileWriter& file) {
   serialization::writeString(file, imagePath);
   serialization::writeString(file, srcPath);
   serialization::writePod(file, width);
@@ -526,7 +525,7 @@ bool ImageBlock::serialize(HalFile& file) {
   return true;
 }
 
-std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file) {
+std::unique_ptr<ImageBlock> ImageBlock::deserialize(serialization::BufferedFileReader& file) {
   std::string path;
   std::string src;
   serialization::readString(file, path);
