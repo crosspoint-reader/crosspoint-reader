@@ -221,7 +221,7 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
   if (BoardConfig::hasTouch() || powerIsSeparate) {
     options.push_back({StrId::STR_CONFIRM, CrossPointSettings::PWR_CONFIRM});
   }
-  if (powerIsSeparate) options.push_back({StrId::STR_PWR_BACK, CrossPointSettings::PWR_BACK});
+  if (powerIsSeparate) options.push_back({StrId::STR_BACK, CrossPointSettings::PWR_BACK});
   // Touch boards without a home key have no button for these shortcuts; the
   // EEGO A4 offers them on the power button as well.
   if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {
