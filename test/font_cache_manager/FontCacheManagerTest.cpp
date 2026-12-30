@@ -141,6 +141,25 @@ TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   EXPECT_EQ(1, manager.getIdleLookaheadPages(7));
 }
 
+TEST(FontCacheManagerTest, FinishingBeforePackingDoesNotReleaseTheNextPageTwice) {
+  const std::map<int, EpdFontFamily> fonts;
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
+  const int start = builtinFonts::pagesLeft;
+  {
+    auto current = manager.createPrewarmScope();
+    EXPECT_TRUE(current.endScanAndPrewarm());
+    current.finish();
+    EXPECT_EQ(start + 1, builtinFonts::pagesLeft);
+    {
+      auto packed = manager.createPrewarmScope();
+      EXPECT_TRUE(packed.endScanAndPrewarm());
+    }
+    EXPECT_EQ(start + 2, builtinFonts::pagesLeft);
+  }
+  EXPECT_EQ(start + 2, builtinFonts::pagesLeft);
+}
+
 TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
   const EpdFontData data;
   builtinFonts::builtin = &data;

@@ -48,6 +48,16 @@ void enterPage();
 void releaseLetters();
 void leavePage();
 
+// Gray text can use bold Han. A packed page already has its black plane.
+// Finish returns whether its weight must be redrawn if the gray pass fails.
+#if FREEINK_NOTO_CJK
+void prepareGrayPage(bool packedHit);
+bool finishGrayPage(bool packed);
+#else
+inline void prepareGrayPage(bool) {}
+inline bool finishGrayPage(bool) { return false; }
+#endif
+
 // Empties the cache now if the characters of `text` do not fit, instead of halfway through a page.
 void reservePage(const EpdFontData* data, const char* text);
 

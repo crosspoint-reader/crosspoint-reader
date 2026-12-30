@@ -75,9 +75,11 @@ class EpubReaderActivity final : public ReaderActivity {
     HalMemory::PsramBuffer bw;
     size_t planeBytes = 0;
     bool valid = false;
+    bool boldHan = false;
     int page = -1;
-    bool packed = false;     // In FontCacheManager::nextPage(), on boards without room for the whole page
-    uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+    bool packed = false;          // In FontCacheManager::nextPage(), on boards without room for the whole page
+    bool packedGrayText = false;  // Bold Han also changes the black plane.
+    uint16_t pageCount = 0;       // highlights saved without text offsets match on the chapter's page count
   };
   PagePrerender pagePrerender;
   // Boards with a panel driver that can leave the waveform time free; false

@@ -122,6 +122,7 @@ class ParsedText {
   std::vector<uint16_t> visualOrderScratch;
 
   std::string_view wordAt(const size_t i) const { return wordStore.view(words[i]); }
+  int continuationKerning(const GfxRenderer& renderer, int fontId, size_t from, size_t to) const;
   bool storeWord(std::string_view text, WordStore::StoredWord& out);
   uint32_t visibleOffsetBaseAt(size_t wordIndex) const;
   uint32_t visibleOffsetAt(size_t wordIndex) const;

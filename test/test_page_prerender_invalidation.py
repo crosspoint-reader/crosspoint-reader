@@ -43,6 +43,9 @@ struct FontCacheManager {
   PackedPage& nextPage() { return page; }
 } fontCaches;
 struct Renderer {
+  bool gray = true;
+  bool supported() const { return gray; }
+  const Renderer& grayscaleCapabilities() const { return *this; }
   FontCacheManager* getFontCacheManager() { return &fontCaches; }
   size_t getBufferSize() const { return 100; }
   bool hasFrameBuffer() const { return true; }
@@ -59,6 +62,7 @@ struct Reader {
     int page = 0, pageCount = 0;
     size_t planeBytes = 0;
     bool packed = false;
+    bool packedGrayText = false;
   } pagePrerender;
   int pageFontId = 7, pageMarginLeft = 5, pageMarginTop = 6;
   int fontId = 7, orientedMarginLeft = 5, orientedMarginTop = 6;
@@ -86,7 +90,8 @@ struct Reader {
 
   // What prerenderAdjacentPage() leaves behind, and what a page turn sets.
   void prerenderNextPageAndTurn() {
-    pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize(), !PRERENDER_BUILT};
+    pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize(), !PRERENDER_BUILT,
+                     SETTINGS.textAntiAliasing && renderer.gray};
     fontCaches.page.bytes = PRERENDER_BUILT ? 0 : renderer.getBufferSize();
     pendingTurnDirection = 1;
   }
@@ -97,6 +102,14 @@ void check() {
   Reader<PRERENDER_BUILT> reader;
   reader.prerenderNextPageAndTurn();
   assert(reader.renderTakesPrerender());
+
+  // An inverted panel can lose grayscale support while the user's AA setting stays on.
+  reader.prerenderNextPageAndTurn();
+  renderer.gray = false;
+  assert(!reader.renderTakesPrerender());
+  if (!PRERENDER_BUILT) reader.prerenderNextPageAndTurn();
+  renderer.gray = true;
+  if (!PRERENDER_BUILT) assert(!reader.renderTakesPrerender());
 
   // A text setting changes between the turn and its render, from the toolbar
   // (applyReaderTextSettings) or the classic menu (a bare section.reset()).
@@ -128,6 +141,14 @@ void check() {
   assert(!reader.renderTakesPrerender());
 
   if (PRERENDER_BUILT) return;
+  // Bold Han changes the packed black plane even before any gray ink is added.
+  for (bool aa : {true, false}) {
+    SETTINGS.textAntiAliasing = aa;
+    reader.prerenderNextPageAndTurn();
+    SETTINGS.textAntiAliasing = !aa;
+    assert(!reader.renderTakesPrerender());
+    assert(fontCaches.page.length() == 0);
+  }
   // Nor does a page that was packed for another font or margin, or only in part.
   reader.prerenderNextPageAndTurn();
   reader.fontId = 8;

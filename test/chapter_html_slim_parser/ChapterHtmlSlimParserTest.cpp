@@ -3049,6 +3049,52 @@ INSTANTIATE_TEST_SUITE_P(ClippingBoundaries, ClippingParagraphTest,
                                            "one<div>two</div>", "<div>one<div>two</div></div>",
                                            "<div>one<p>two</p></div>", "<div>one<h3>two</h3></div>"));
 
+TEST(TextSpacingLayout, HebrewInlineStyleUsesTheTwoLettersAtTheSplit) {
+  GfxRenderer renderer;
+  renderer.pairKerning = [](int fontId, uint32_t left, uint32_t right) {
+    if (left == 0x05D1 && right == 0x05D9) return fontId == 22 ? -3 : -1;
+    return left == 0x05E1 && right == 0x05D1 ? -1 : 0;
+  };
+  BlockStyle style;
+  style.isRtl = true;
+  style.directionDefined = true;
+  style.alignment = CssTextAlign::Right;
+  for (bool hyphenate : {false, true}) {
+    auto check = [&](const char* first, const char* second, int secondWidth, bool large = false) {
+      ParsedText text(hyphenate, false, style, 0);
+      const uint8_t slot = large ? text.sizeSlotFor(3.0f) : 0;
+      if (large) text.setSizeSlotFontId(slot, 22);
+      text.addWord(first, EpdFontFamily::REGULAR, false, false, 0, 0, slot);
+      text.addWord(second, EpdFontFamily::UNDERLINE, false, /*attachToPrevious=*/true, 0, 0, slot);
+      text.addWord("א", EpdFontFamily::REGULAR);
+      const int width = 8 + secondWidth + 4 + 8;  // An exact fit, including one space.
+      unsigned lines = 0;
+      auto inspect = [&](std::unique_ptr<TextBlock> line, auto) {
+        ++lines;
+        ASSERT_EQ(line->wordCount(), 3);
+        EXPECT_STREQ(line->wordText(1), second);
+        EXPECT_EQ(line->wordXpos(2) - line->wordXpos(1), secondWidth);
+      };
+      text.layoutAndExtractLines(renderer, 0, width, inspect);
+      EXPECT_EQ(lines, 1u);
+    };
+    check("ב", "בסיס", 32);  // Bet meets bet. The final samekh is on the far side.
+    check("ב", "סל", 15);
+    check("בּ", "סל", 15);      // A dagesh does not separate the pair.
+    check("י", "ב", 5, true);  // Use the inline font's adjustment.
+    ParsedText compound(hyphenate, false, style, 0);
+    compound.addWord("יום-טוב", EpdFontFamily::REGULAR);
+    unsigned lines = 0;
+    compound.layoutAndExtractLines(renderer, 0, 56, [&](std::unique_ptr<TextBlock> line, auto) {
+      ++lines;
+      ASSERT_EQ(line->wordCount(), 2);
+      EXPECT_STREQ(line->wordText(0), "טוב");
+      EXPECT_EQ(line->wordXpos(1) - line->wordXpos(0), 24);  // No pair across a visible hyphen.
+    });
+    EXPECT_EQ(lines, 1u);
+  }
+}
+
 TEST(TextSpacingLayout, ParagraphMarkerSurvivesBidiAndOnlyMarksFirstExtractedLine) {
   GfxRenderer renderer;
   for (const bool focus : {false, true}) {

@@ -2407,7 +2407,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const int turnDirection = std::exchange(pendingTurnDirection, 0);
   if (turnDirection == 0) pagePrerender.valid = false;
   auto* fcm = renderer.getFontCacheManager();
+  const bool needsTextGrayscale = SETTINGS.textAntiAliasing && renderer.grayscaleCapabilities().supported();
   const bool packedHit = !PRERENDER_BUILT && pagePrerender.valid && pagePrerender.packed && section &&
+                         pagePrerender.packedGrayText == needsTextGrayscale &&
                          pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
                          fcm->nextPage().length() == renderer.getBufferSize() && renderer.hasFrameBuffer() &&
                          fontId == pageFontId && orientedMarginLeft == pageMarginLeft &&
@@ -2417,12 +2419,13 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   pageMarginLeft = orientedMarginLeft;
   pageMarginTop = orientedMarginTop;
   const bool prerenderHit =
-      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+      PRERENDER_BUILT && pagePrerender.valid && section && needsTextGrayscale &&
       pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
 
   auto scope = fcm->createPrewarmScope();
+  if (needsTextGrayscale) builtinFonts::prepareGrayPage(packedHit);
   // A prerendered page already has its glyphs drawn; only the status bar is new.
   if (!prerenderHit && !packedHit) page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
@@ -2454,7 +2457,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
-  const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
   const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
   const bool absoluteImageGrayscale =
       pageHasImages && !gpio.deviceIsX3() &&
@@ -2508,11 +2510,31 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   const auto tBwRender = millis();
 
+  // The black plane may already be visible when a gray buffer allocation fails.
+  const auto showMonochrome = [&](bool baseVisible) {
+    pageShownWithGrays = false;
+#if FREEINK_NOTO_CJK
+    if (builtinFonts::finishGrayPage(false) || ((packedHit || prerenderHit) && pagePrerender.boldHan)) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      renderer.setDitherImagesInBw(true);
+      renderer.clearScreen();
+      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+      EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
+      renderStatusBar();
+      baseVisible = false;
+    }
+#endif
+    if (!baseVisible) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+    }
+  };
+
   if (absoluteImageGrayscale) {
     const auto baseMode = cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
     if (!renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute, baseMode)) {
       LOG_ERR("ERS", "Could not start absolute image page; displaying B/W");
-      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+      showMonochrome(false);
       return;
     }
     LOG_DBG("ERS", "Image page: absolute grayscale waveform");
@@ -2677,13 +2699,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         const int target = section->currentPage + step;
         constexpr unsigned long REFRESH_MS = 500, BAND_MS = 60;
         const unsigned long spent = tGrayRender - tDisplay;
-        if (target >= 0 && target < static_cast<int>(section->pageCount) && spent + BAND_MS < REFRESH_MS &&
-            // Otherwise try again when the gray planes are freed
-            packPage(target, RENDER_MIN_FREE_HEAP + 4 * 1024, REFRESH_MS - BAND_MS - spent)) {
-          idlePrewarmSpine = currentSpineIndex;
-          idlePrewarmPage = section->currentPage;
-          idlePrewarmBackward = step < 0;
-          idlePrewarmOffset = 1;
+        if (target >= 0 && target < static_cast<int>(section->pageCount) && spent + BAND_MS < REFRESH_MS) {
+          scope.finish();  // The next page takes ownership of the glyph cache.
+          if (packPage(target, RENDER_MIN_FREE_HEAP + 4 * 1024, REFRESH_MS - BAND_MS - spent)) {
+            idlePrewarmSpine = currentSpineIndex;
+            idlePrewarmPage = section->currentPage;
+            idlePrewarmBackward = step < 0;
+            idlePrewarmOffset = 1;
+          }
         }
         renderer.setRenderMode(GfxRenderer::BW);
       }
@@ -2722,6 +2745,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         // B/W buffer are free for the neighbouring page while the waveform runs.
         renderer.setRenderMode(GfxRenderer::BW);
         page.reset();
+        scope.finish();
         renderer.displayGrayBuffer(
             [](void* ctx) {
               const auto* c = static_cast<HookContext*>(ctx);
@@ -2761,11 +2785,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
           // page reaches the panel even without its grays.
           renderer.cleanupGrayscaleWithFrameBuffer();
         }
-        if (absoluteImageGrayscale) {
-          // The absolute base may not have shown the page; cancel it and show B/W.
-          renderer.setRenderMode(GfxRenderer::BW);
-          ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-        }
+        showMonochrome(!absoluteImageGrayscale);
       } else {
         renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
         for (int y = 0; y < gh; y += STRIP_ROWS) {
@@ -2808,10 +2828,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     if (needsAnyGrayscale) {
       if (!renderer.storeBwBuffer()) {
         LOG_ERR("ERS", "Failed to store BW buffer for grayscale render; skipping grayscale this page");
-        if (absoluteImageGrayscale) {
-          renderer.setRenderMode(GfxRenderer::BW);
-          ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-        }
+        showMonochrome(!absoluteImageGrayscale);
         return;
       }
       const auto tBwStore = millis();
@@ -2880,6 +2897,8 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
   };
   // This first replaces the letters of the shown page if there is no room for both.
   auto scope = fcm->createPrewarmScope();
+  const bool grayText = SETTINGS.textAntiAliasing && renderer.grayscaleCapabilities().supported();
+  if (grayText) builtinFonts::prepareGrayPage(false);
   p->render(renderer, pageFontId, pageMarginLeft, pageMarginTop);
   if (!scope.endScanAndPrewarm()) return false;
   if (stop()) return false;
@@ -2902,6 +2921,8 @@ bool EpubReaderActivity::packPage(const int target, const size_t reserve, const 
   pagePrerender.page = target;
   pagePrerender.pageCount = section->pageCount;
   pagePrerender.packed = true;
+  pagePrerender.packedGrayText = grayText;
+  pagePrerender.boldHan = grayText && builtinFonts::finishGrayPage(true);
   pagePrerender.valid = true;
   LOG_DBG("ERS", "Packed page %d into %u bytes in %lums", target, static_cast<unsigned>(plane.memory()), millis() - t0);
   return true;
@@ -2933,6 +2954,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   // The scope lives until the planes are drawn: ending it drops the warmed
   // glyph cache, as it does in renderContents().
   auto scope = fcm->createPrewarmScope();
+  builtinFonts::prepareGrayPage(false);  // Only prerenderNext with text grays reaches this path.
   p->render(renderer, fontId, marginLeft, marginTop);
   // Glyphs that could not be cached may be missing from the planes.
   if (!scope.endScanAndPrewarm()) return;
@@ -2956,6 +2978,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 
   pre.page = target;
   pre.pageCount = section->pageCount;
+  pre.boldHan = builtinFonts::finishGrayPage(false);
   pre.valid = true;
   // The adjacent page's glyphs are now cached, so the idle prewarm starts one
   // page further on in the same direction.

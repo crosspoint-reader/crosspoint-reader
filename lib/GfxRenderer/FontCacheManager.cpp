@@ -220,13 +220,15 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   return ok;
 }
 
-FontCacheManager::PrewarmScope::~PrewarmScope() {
-  if (active_) {
-    endScanAndPrewarm();  // no-op if already called
-    if (!accumulate_) {
-      builtinFonts::leavePage();
-      manager_->clearOtherCaches();
-    }
+FontCacheManager::PrewarmScope::~PrewarmScope() { finish(); }
+
+void FontCacheManager::PrewarmScope::finish() {
+  if (!active_) return;
+  endScanAndPrewarm();
+  active_ = false;
+  if (!accumulate_) {
+    builtinFonts::leavePage();
+    manager_->clearOtherCaches();
   }
 }
 

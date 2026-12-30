@@ -16,6 +16,7 @@
 #include "FontScratch.h"
 #include "FreeInkNoto.h"
 #include "ScriptLayout.h"
+#include "noto/HanBold.h"
 #include "noto/MarkAnchors.h"
 #include "noto/Menu.h"
 #include "noto/Sunuwar.h"
@@ -96,12 +97,13 @@ constexpr unsigned faceIndex(const bool serif, const unsigned size, const unsign
 // Sans and Serif share the extension glyphs, so they share a range of keys. Serif letters go after them.
 constexpr unsigned SERIF_KEYS = noto::marksFirst;
 constexpr unsigned KEYS_PER_FACE = SERIF_KEYS + noto::extensionFirst + 13;
+constexpr unsigned FIRST_UI_KEY = 1 + SIZE_COUNT * STYLE_COUNT * KEYS_PER_FACE;
 
 constexpr Face makeFace(const unsigned index) {
   if (index >= UI_FIRST) {
     const bool serif = index >= UI_SERIF_FIRST;
     const unsigned i = (index - UI_FIRST) % UI_FACE_COUNT;
-    const uint32_t firstKey = 1 + (SIZE_COUNT * STYLE_COUNT + i) * KEYS_PER_FACE;
+    const uint32_t firstKey = FIRST_UI_KEY + i * KEYS_PER_FACE;
     const auto& ui = UI_SIZES[i];
     return {noto::menu::font(serif, ui.style, ui.size.pixels), firstKey, firstKey + serif * SERIF_KEYS};
   }
@@ -120,6 +122,10 @@ constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 #if FREEINK_NOTO_CJK
 enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
 Punctuation punctuation = Punctuation::Latin;
+#if FREEINK_NOTO_CJK
+enum class PageInk : uint8_t { Monochrome, Gray, GrayWithBoldHan };
+PageInk pageInk = PageInk::Monochrome;
+#endif
 constexpr unsigned DASHES = noto::glyphFor(0x2014), DOTS = noto::glyphFor(0x2025), QUOTES = noto::glyphFor(0x201C);
 
 constexpr unsigned symbolGlyph(const uint32_t codepoint) {
@@ -343,10 +349,26 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
   if (!glyph->width || !glyph->height) return nullptr;
   const auto& face = *static_cast<const Face*>(context);
   const unsigned index = glyph->dataOffset, size = glyph->dataLength;
+#if FREEINK_NOTO_CJK
+  static BandWorkspace<2> slowBands;
+  const bool boldHan = pageInk != PageInk::Monochrome && face.firstKey < FIRST_UI_KEY && face.font.isBold() &&
+                       noto::han::bold::supports(index);
+  if (boldHan) pageInk = PageInk::GrayWithBoldHan;
+#else
   static BandWorkspace<1> slowBands;
+#endif
   static uint8_t pixels[CANVAS_BYTES];
   auto* bands = scratch ? scratch->raster() : nullptr;
   auto paint = [&](uint8_t* out, const size_t capacity) -> const uint8_t* {
+#if FREEINK_NOTO_CJK
+    if (boldHan) {
+      const auto draw = [&](auto& work) {
+        return noto::han::bold::draw(index, hanRegion, face.font.size, glyph->top, glyph->width, glyph->height, work,
+                                     out, capacity);
+      };
+      return (bands ? draw(*bands) : draw(slowBands)) == int(size) ? out : nullptr;
+    }
+#endif
     const int drawn = bands ? noto::draw(face.font, index, *glyph, hanRegion, *bands, out, capacity)
                             : noto::draw(face.font, index, *glyph, hanRegion, slowBands, out, capacity);
     return drawn == int(size) ? out : nullptr;
@@ -372,7 +394,12 @@ const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
     if (cache && bands) {
       cache->usedOnPage = true;
       if (han) cache->keep = true;
-      unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
+      unsigned variant = face.font.size;
+#if FREEINK_NOTO_CJK
+      // Six variants per size fit in the one-byte cache tag. Menu sizes start at the same 17 px.
+      static_assert((noto::maxPixels - SIZES[0].pixels + 1) * 6 <= 256);
+      if (han) variant = (face.font.size - SIZES[0].pixels) * 6 + 2 * unsigned(hanRegion) + boldHan;
+#endif
       if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | (face.font.hint.boldX != 0) << 6;
       image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, CANVAS_BYTES); });
     } else {
@@ -413,6 +440,9 @@ bool shape(void* context, const char* text, std::string* out) {
 std::optional<int8_t> kerning(void* context, const uint32_t left, const uint32_t right) {
   const auto& face = *static_cast<const Face*>(context);
   if (left - 0x11BC0u < 58) return noto::sunuwar::kerning(face.font.size, left, right);
+  if (left - 0x05D0u < 27 && right - 0x05D0u < 27) {
+    return noto::kerning::hebrew(left, right, face.font.size, face.font.isBold());
+  }
 #if FREEINK_NOTO_CJK
   // A Latin pair adjustment would shorten the full-width cell next to an English word.
   if (punctuation != Punctuation::Latin) {
@@ -587,9 +617,28 @@ void enterPage() {
 }
 
 void leavePage() {
+#if FREEINK_NOTO_CJK
+  pageInk = PageInk::Monochrome;
+#endif
   onPage = false;
   keepCache(cache && cache->usedOnPage && cache->keep);
 }
+
+#if FREEINK_NOTO_CJK
+bool finishGrayPage(const bool packed) {
+  const bool boldHan = pageInk == PageInk::GrayWithBoldHan;
+  pageInk = PageInk::Monochrome;
+  // Even part of a packed page is worth keeping. leavePage still checks the memory reserve.
+  if (packed && cache && cache->keep && cache->floor != sizeof(cache->pixels)) cache->full = false;
+  return boldHan;
+}
+
+void prepareGrayPage(const bool packedHit) {
+  pageInk = PageInk::Gray;
+  // The first miss (often the status bar) must not evict the body of this same page.
+  if (packedHit && cache && cache->resident && cache->floor != sizeof(cache->pixels)) cache->resident = false;
+}
+#endif
 
 void reservePage(const EpdFontData* data, const char* text) {
   if (!cache || !cache->resident || !cache->used || cache->floor != sizeof(cache->pixels)) return;

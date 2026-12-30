@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 96
+
+Kerning between Hebrew letters can change line breaks. The reader rebuilds complete
+and partial sections. The binary layout is unchanged.
+
 ### Version 95
 
 Focus Reading no longer separates a letter from its marks, and words in Arabic script stay regular. The
@@ -523,15 +528,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-The ImHex pattern below accepts completed version 95 sections and rejects
-partial sections marked `0xBB`.
+The ImHex pattern below accepts completed version 96 sections and rejects
+partial sections marked `0xBA`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 95
+#define EXPECTED_VERSION 96
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

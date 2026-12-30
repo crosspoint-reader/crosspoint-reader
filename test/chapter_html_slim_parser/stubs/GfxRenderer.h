@@ -153,7 +153,7 @@ class GfxRenderer {
     int width = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
-      if (utf8IsCombiningMark(cp)) continue;
+      if (utf8IsCombiningMark(cp) || isHebrewMark(cp)) continue;
       const uint32_t measured = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       const bool fromCompanion = measured != cp && smallCapsCompanion != 0;
       const int measuredFont = fromCompanion ? smallCapsCompanion : fontId;
@@ -171,8 +171,9 @@ class GfxRenderer {
                       TextMeasureMode mode = TextMeasureMode::Layout) const {
     return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking, baseDir, mode);
   }
-  int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
-    return trackingBetween(left, right, tracking);
+  int (*pairKerning)(int, uint32_t, uint32_t) = nullptr;
+  int getKerning(int fontId, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
+    return trackingBetween(left, right, tracking) + (pairKerning ? pairKerning(fontId, left, right) : 0);
   }
   int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style) const { return 4; }
   bool isSdCardFont(int) const { return sdFont; }

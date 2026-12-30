@@ -30,7 +30,7 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     // Fonts have a box for the combining grapheme joiner, but drawText never draws it.
     if (cp == 0x034F) continue;
     const bool isShaped = shaping::isGlyphToken(cp);
-    const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
+    const bool isCombining = !isShaped && (utf8IsCombiningMark(cp) || isHebrewMark(cp));
 
     if (!isCombining && !isShaped && (!fallback || hasCodepoint(cp))) {
       cp = applyLigatures(cp, string);

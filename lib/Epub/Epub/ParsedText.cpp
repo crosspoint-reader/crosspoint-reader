@@ -36,28 +36,28 @@ constexpr size_t RTL_PARAGRAPH_PROBE_WORDS = 3;
 constexpr int RTL_PER_WORD_PROBE_DEPTH = 64;
 constexpr size_t MIN_JUSTIFY_GAPS = 1;
 
-// Returns the first rendered codepoint of a word (skipping leading soft hyphens).
+// Soft hyphens and Hebrew points do not take part in a kerning pair.
 uint32_t firstCodepoint(const std::string_view word) {
   const auto* ptr = reinterpret_cast<const unsigned char*>(word.data());
   const auto* const end = ptr + word.size();
   while (ptr < end) {
     const uint32_t cp = utf8NextCodepoint(&ptr);
     if (cp == 0) return 0;
-    if (cp != 0x00AD) return cp;  // skip soft hyphens
+    if (cp != 0x00AD && !isHebrewMark(cp)) return cp;
   }
   return 0;
 }
 
-// Returns the last codepoint of a word by scanning backward for the start of the last UTF-8 sequence.
 uint32_t lastCodepoint(const std::string_view word) {
-  if (word.empty()) return 0;
-  // UTF-8 continuation bytes start with 10xxxxxx; scan backward to find the leading byte.
-  size_t i = word.size() - 1;
-  while (i > 0 && (static_cast<uint8_t>(word[i]) & 0xC0) == 0x80) {
+  size_t i = word.size();
+  while (i > 0) {
     --i;
+    while (i > 0 && (static_cast<uint8_t>(word[i]) & 0xC0) == 0x80) --i;
+    const auto* ptr = reinterpret_cast<const unsigned char*>(word.data() + i);
+    const uint32_t cp = utf8NextCodepoint(&ptr);
+    if (cp != 0x00AD && !isHebrewMark(cp)) return cp;
   }
-  const auto* ptr = reinterpret_cast<const unsigned char*>(word.data() + i);
-  return utf8NextCodepoint(&ptr);
+  return 0;
 }
 
 bool containsSoftHyphen(const std::string_view word) { return word.find(SOFT_HYPHEN_UTF8) != std::string_view::npos; }
@@ -935,6 +935,20 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   }
 }
 
+int ParsedText::continuationKerning(const GfxRenderer& renderer, const int fontId, const size_t from,
+                                    const size_t to) const {
+  // Always take the two neighbors at the logical split, even after bidi has
+  // reversed the words. A Hebrew pair already needs its visual order during fitting.
+  const size_t earlier = std::min(from, to), later = std::max(from, to);
+  const auto left = lastCodepoint(wordAt(earlier)), right = firstCodepoint(wordAt(later));
+  const bool hebrew = left >= 0x05D0 && left <= 0x05EA && right >= 0x05D0 && right <= 0x05EA;
+  if (from > to || hebrew) {
+    return renderer.getKerning(wordFontId(later, fontId), right, left, getWordStyleAt(later),
+                               blockStyle.characterSpacing);
+  }
+  return renderer.getKerning(fontId, left, right, getWordStyleAt(from), blockStyle.characterSpacing);
+}
+
 // The first word of a line may have its ruby characters wider than the word (the base text). In that case, we need to
 // move the base text to the right a bit so that ruby text doesn't overflow the left border, and it is still centered
 // over the base text. This function calculates how much we need to move the base text to the right.
@@ -1208,8 +1222,7 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
       int gap = 0;
       if (j > static_cast<size_t>(i) && continuesVec[j]) {
         // Attached and breakable-attached boundaries both use kerning when kept on one line.
-        gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
-                                  getWordStyleAt(j - 1), blockStyle.characterSpacing);
+        gap = continuationKerning(renderer, fontId, j - 1, j);
       } else if (j > static_cast<size_t>(i) && noSpaceBeforeVec[j]) {
         gap = blockStyle.characterSpacing;
       } else if (j > static_cast<size_t>(i)) {
@@ -1321,9 +1334,7 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
       int spacing = 0;
       if (!isFirstWord && continuesVec[currentIndex]) {
         // Attached and breakable-attached boundaries both use kerning when kept on one line.
-        spacing =
-            renderer.getKerning(fontId, lastCodepoint(wordAt(currentIndex - 1)), firstCodepoint(wordAt(currentIndex)),
-                                getWordStyleAt(currentIndex - 1), blockStyle.characterSpacing);
+        spacing = continuationKerning(renderer, fontId, currentIndex - 1, currentIndex);
       } else if (!isFirstWord && noSpaceBeforeVec[currentIndex]) {
         spacing = blockStyle.characterSpacing;
       } else if (!isFirstWord) {
@@ -1595,9 +1606,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
       actualGapCount++;
     }
     if (continuesVec[boundaryIdx]) {
-      totalNaturalGaps +=
-          renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx - 1]), firstCodepoint(lineWords[wordIdx]),
-                              lineWordStyles[wordIdx - 1], blockStyle.characterSpacing);
+      totalNaturalGaps += continuationKerning(renderer, fontId, boundaryIdx - 1, boundaryIdx);
     } else if (noSpaceBeforeVec[boundaryIdx]) {
       totalNaturalGaps += blockStyle.characterSpacing;
     } else {
@@ -1700,9 +1709,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
             reorderedContinuesScratch[wordIdx + 1]) {
           reorderedGapCount++;
         }
-        reorderedNaturalGaps += renderer.getKerning(fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
-                                                    firstCodepoint(reorderedWordsScratch[wordIdx]),
-                                                    reorderedStylesScratch[wordIdx - 1], blockStyle.characterSpacing);
+        reorderedNaturalGaps += continuationKerning(renderer, fontId, lastBreakAt + visualOrderScratch[wordIdx - 1],
+                                                    lastBreakAt + visualOrderScratch[wordIdx]);
       }
     }
 
@@ -1740,9 +1748,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
       const bool nextIsContinuation =
           wordIdx + 1 < reorderedWidthsScratch.size() && reorderedContinuesScratch[wordIdx + 1];
       if (nextIsContinuation) {
-        int advance = renderer.getKerning(fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
-                                          firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
-                                          reorderedStylesScratch[wordIdx], blockStyle.characterSpacing);
+        int advance = continuationKerning(renderer, fontId, lastBreakAt + visualOrderScratch[wordIdx],
+                                          lastBreakAt + visualOrderScratch[wordIdx + 1]);
         // wordIdx > 0 mirrors the gap accounting above (which skips index 0): a leading
         // no-break space must not receive justifyExtra, or the line over-stretches by one
         // gap and the last word is pushed past the right margin (issue #2185).
@@ -1788,9 +1795,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         const bool nextIsContinuation = wordIdx + 1 < lineWordCount && continuesVec[lastBreakAt + wordIdx + 1];
         if (nextIsContinuation) {
           // Cross-boundary kerning for continuation words
-          int advance =
-              renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx]), firstCodepoint(lineWords[wordIdx + 1]),
-                                  lineWordStyles[wordIdx], blockStyle.characterSpacing);
+          int advance = continuationKerning(renderer, fontId, lastBreakAt + wordIdx, lastBreakAt + wordIdx + 1);
           // wordIdx > 0: see the LTR branch — a leading no-break space is not a justifiable gap.
           if (wordIdx > 0 && lineWords[wordIdx] == " " && continuesVec[lastBreakAt + wordIdx] &&
               effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
@@ -1829,9 +1834,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         const bool nextIsContinuation = wordIdx + 1 < lineWordCount && continuesVec[lastBreakAt + wordIdx + 1];
         if (nextIsContinuation) {
           int advance = wordWidths[lastBreakAt + wordIdx];
-          advance +=
-              renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx]), firstCodepoint(lineWords[wordIdx + 1]),
-                                  lineWordStyles[wordIdx], blockStyle.characterSpacing);
+          advance += continuationKerning(renderer, fontId, lastBreakAt + wordIdx, lastBreakAt + wordIdx + 1);
           // wordIdx > 0 mirrors the gap accounting above (which skips index 0): a leading
           // no-break space must not receive justifyExtra, or the line over-stretches by one
           // gap and the last word is pushed past the right margin (issue #2185).

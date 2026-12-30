@@ -113,21 +113,25 @@ The reader uses the built-in font for any characters missing from the selected
 font. If neither font covers a character, the reader skips it. USB Drive uses
 built-in fonts. File Transfer switches to built-in fonts when the web server starts.
 
-All builds include **FreeInk Sans** (the default). The standard and `fonts_full`
-builds also include **FreeInk Serif**. You can choose different fonts for menus
-and books. Both families draw letters at the requested size and reuse the
-results in RAM. Neither requires files on the card.
+Every board uses **FreeInk Sans** for menus and books by default. You can
+choose a different font for each. The reader draws built-in letters at the
+requested size and reuses the results in RAM. Built-in fonts need no card files.
 
-In the standard build, FreeInk Serif includes Latin letters and accents,
-digits, common punctuation and ligatures in regular, bold, italic and bold
-italic. The two families use the same spacing in books, so switching families
-at the same size keeps line breaks in place. Black and white menus adjust the
-spacing for each face. Characters outside the Serif set use the Sans drawings,
-including Chinese, Japanese and Korean.
+Two optional builds add **FreeInk Serif**. The `fonts_serif` build includes
+Latin letters and accents, digits, common punctuation and ligatures in
+regular, bold, italic and bold italic. The `fonts_full` build adds a wider
+Serif character set and Indic scripts. Characters outside the Serif set use
+Sans, including Chinese, Japanese and Korean.
+
+On pages with antialiased text, bold and bold italic also thicken most
+built-in Han ideographs. The reader uses the same character widths and
+regional forms. Menus, monochrome text, kana and Hangul keep their usual
+weight. The built-in fonts adjust Hebrew letter spacing in regular and
+bold text.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The standard, `fonts_sans` and `fonts_full` builds cover all 11,172 modern
+The standard, `fonts_serif` and `fonts_full` builds cover all 11,172 modern
 Korean syllables and over 10,300 Han characters, including common written
 Cantonese. They also cover kana, Bopomofo, Korean jamo and punctuation.
 The `fonts_slim` build omits Chinese, Japanese and Korean. Only `fonts_full`

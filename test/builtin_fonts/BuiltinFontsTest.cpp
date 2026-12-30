@@ -182,6 +182,92 @@ TEST_F(BuiltinFontsTest, CachedPhoneticLettersKeepTheirWeight) {
   EXPECT_NE(plain[0], plain[1]);
 }
 
+TEST_F(BuiltinFontsTest, BoldHanIsForGrayBookTextOnly) {
+  const auto book = builtinFonts::readerFamily(false, 10);
+  const auto* regular = book.getData(Style::REGULAR);
+  const auto* bold = book.getData(Style::BOLD);
+  const auto* menu = builtinFonts::uiFamily(false, 10).getData(Style::BOLD);
+  const auto* scaled = builtinFonts::scaledUiFamily(false, 15).getData(Style::BOLD);
+  const auto ordinary = draw(regular, U'中');
+  const auto title = draw(menu, U'中');
+  const auto large = draw(scaled, U'中');
+  ASSERT_FALSE(ordinary.empty());
+  EXPECT_EQ(draw(bold, U'中'), ordinary);
+  EXPECT_EQ(book.getAdvance(U'中'), book.getAdvance(U'中', Style::BOLD));
+
+  builtinFonts::enterPage();
+  builtinFonts::prepareGrayPage(false);
+  builtinFonts::beginPage();
+  EXPECT_EQ(draw(regular, U'中'), ordinary);
+  const auto heavy = draw(bold, U'中');
+  EXPECT_GT(ink(heavy), ink(ordinary));
+  EXPECT_EQ(draw(book.getData(Style::BOLD_ITALIC), U'中'), heavy);
+  EXPECT_EQ(draw(book.getData(Style::ITALIC), U'中'), ordinary);
+  EXPECT_EQ(draw(menu, U'中'), title);
+  EXPECT_EQ(draw(scaled, U'中'), large);
+  EXPECT_EQ(draw(regular, U'か'), draw(bold, U'か'));
+  EXPECT_EQ(draw(regular, U'한'), draw(bold, U'한'));
+  const auto simplified = draw(bold, U'骨');
+  {
+    const builtinFonts::LanguageScope language("ja");
+    EXPECT_NE(draw(bold, U'骨'), simplified);
+  }
+  EXPECT_TRUE(builtinFonts::finishGrayPage(true));
+  builtinFonts::leavePage();
+  builtinFonts::enterPage();
+  builtinFonts::prepareGrayPage(true);
+  builtinFonts::beginPage();
+  EXPECT_EQ(draw(bold, U'骨'), simplified);
+  EXPECT_EQ(draw(bold, U'中'), heavy);
+  EXPECT_EQ(draw(regular, U'中'), ordinary);
+  // Even a cache hit must request a redraw if allocating the gray planes fails.
+  EXPECT_TRUE(builtinFonts::finishGrayPage(false));
+  EXPECT_EQ(draw(bold, U'中'), ordinary);
+  EXPECT_FALSE(builtinFonts::finishGrayPage(false));
+  builtinFonts::leavePage();
+  EXPECT_EQ(draw(bold, U'中'), ordinary);
+
+  builtinFonts::endPage();
+  HalMemory::internalHeap.freeBytes = 0;
+  builtinFonts::setScratch(nullptr);
+  builtinFonts::enterPage();
+  builtinFonts::prepareGrayPage(false);
+  builtinFonts::beginPage();
+  EXPECT_EQ(draw(bold, U'中'), heavy);
+  builtinFonts::leavePage();
+}
+
+TEST_F(BuiltinFontsTest, FullHanCacheSurvivesOnlyForAPackedPageWithMemoryToSpare) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(Style::BOLD);
+  auto check = [&](bool packed, HalMemory::Heap heap, bool retained) {
+    builtinFonts::enterPage();
+    builtinFonts::prepareGrayPage(false);
+    builtinFonts::beginPage();
+    unsigned count = 0;
+    for (uint32_t cp = 0x4E00; cp < 0x5200 && count < 140; ++cp) {
+      if (!draw(data, cp).empty()) ++count;
+    }
+    EXPECT_EQ(count, 140u);  // More than the 128 cache slots.
+    if (packed) EXPECT_TRUE(builtinFonts::finishGrayPage(true));
+    HalMemory::internalHeap = heap;
+    builtinFonts::leavePage();
+    HalMemory::internalHeap = {};
+    builtinFonts::enterPage();
+    builtinFonts::prepareGrayPage(packed);
+    builtinFonts::beginPage();
+    const auto before = HalMemory::heapChecks;
+    EXPECT_FALSE(draw(data, U'中').empty());
+    // Only a new allocation checks the heap on the first draw.
+    EXPECT_EQ(before == HalMemory::heapChecks, retained);
+    builtinFonts::leavePage();
+    builtinFonts::endPage();
+  };
+  check(true, {}, true);
+  check(false, {}, false);
+  check(true, {builtinFonts::MENU_RESERVE - 1, 20000}, false);
+  check(true, {100000, 16383}, false);
+}
+
 TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
   builtinFonts::beginPage();
@@ -337,6 +423,30 @@ TEST_F(BuiltinFontsTest, ShapesComplexScripts) {
     EXPECT_FALSE(shaped.empty());
     EXPECT_NE(shaped, text);
   }
+}
+
+TEST_F(BuiltinFontsTest, HebrewPairsFollowVisualOrderAndWeight) {
+  for (bool serif : {false, true}) {
+    const auto book = builtinFonts::readerFamily(serif, 14);
+    // Logical bet-samekh. HarfBuzz moves the bet by -32 or -25 units at 1000 units per em.
+    EXPECT_EQ(book.getKerning(0x05E1, 0x05D1, Style::REGULAR), -15);
+    EXPECT_EQ(book.getKerning(0x05E1, 0x05D1, Style::BOLD), -12);
+    EXPECT_EQ(book.getKerning(0x05E1, 0x05D1, Style::ITALIC), -15);
+    EXPECT_EQ(book.getKerning(0x05E1, 0x05D1, Style::BOLD_ITALIC), -12);
+    EXPECT_EQ(book.getKerning(0x05D1, 0x05E1), 0);
+    EXPECT_EQ(book.getKerning(0x05D1, 'A'), 0);
+    EXPECT_EQ(book.getKerning(0x05D1, 0x05B4), 0);
+  }
+}
+
+TEST_F(BuiltinFontsTest, HebrewTitleBoundsKeepKerningAcrossDagesh) {
+  const auto book = builtinFonts::readerFamily(false, 14);
+  // Input is already in visual order. The dagesh sits inside bet.
+  ASSERT_LT(book.getKerning(0x05D1, 0x05D9), 0);
+  int plain, pointed, height;
+  book.getTextDimensions("\u05D1\u05D9", &plain, &height);
+  book.getTextDimensions("\u05D1\u05BC\u05D9", &pointed, &height);
+  EXPECT_EQ(plain, pointed);
 }
 
 // Positions HarfBuzz gives with Noto Sans Hebrew and Noto Sans Arabic, in font units from the letter's pen position.

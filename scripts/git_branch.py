@@ -80,7 +80,7 @@ def inject_version(env):
     # Only applies to development environments; release envs set the
     # version via build_flags in platformio.ini and are unaffected.
     if env['PIOENV'] not in (
-        'default', 'fonts_full', 'fonts_sans', 'fonts_slim', 'sticky', 'ws397', 'x4pro', 'x4c', 'metalio_eink4', 'papermono', 'eego_a4',
+        'default', 'fonts_full', 'fonts_serif', 'fonts_slim', 'sticky', 'ws397', 'x4pro', 'x4c', 'metalio_eink4', 'papermono', 'eego_a4',
         'picco', 'onepage', 'm5paper_v11', 'lilygo_t5s3', 'papers3', 'metalio_eink4_plus'
     ):
         return

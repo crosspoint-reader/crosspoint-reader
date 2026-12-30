@@ -48,6 +48,8 @@ class FontCacheManager {
     explicit PrewarmScope(FontCacheManager& manager, bool accumulate = false);
     ~PrewarmScope();
     bool endScanAndPrewarm();
+    // End this page before drawing another one during the panel refresh.
+    void finish();
     PrewarmScope(PrewarmScope&& other) noexcept;
     PrewarmScope& operator=(PrewarmScope&&) = delete;
     PrewarmScope(const PrewarmScope&) = delete;
