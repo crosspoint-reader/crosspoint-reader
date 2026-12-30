@@ -843,3 +843,37 @@ TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
     }
   }
 }
+
+TEST_F(CssParserTest, AutoSizeReplacesTheSizeOfALessSpecificRule) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "img { width: 100%; height: 50%; }\n"
+                    "span.inline img { height: 1em; width: auto; }\n"
+                    "img.tall { height: AUTO !important; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+
+  const CssAncestor inlineSpan[] = {CssParser::makeAncestor("span", "inline", "")};
+  for (const CssParser* parser : {&writer, &reader}) {
+    const CssStyle plain = parser->resolveStyle("img", "");
+    EXPECT_TRUE(plain.hasImageWidth());
+    EXPECT_TRUE(plain.hasImageHeight());
+
+    const CssStyle inlined = parser->resolveStyle("img", "", "", inlineSpan, 1);
+    EXPECT_FALSE(inlined.hasImageWidth());
+    ASSERT_TRUE(inlined.hasImageHeight());
+    EXPECT_EQ(inlined.imageHeight.unit, CssUnit::Em);
+
+    const CssStyle tall = parser->resolveStyle("img", "tall");
+    EXPECT_TRUE(tall.hasImageWidth());
+    EXPECT_FALSE(tall.hasImageHeight());
+  }
+
+  CssStyle style = writer.resolveStyle("img", "");
+  style.applyOver(CssParser::parseInlineStyle("width: auto"));
+  EXPECT_FALSE(style.hasImageWidth());
+  style.applyOver(CssParser::parseInlineStyle("width: 40%"));
+  EXPECT_TRUE(style.hasImageWidth());
+}

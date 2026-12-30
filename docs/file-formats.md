@@ -97,6 +97,9 @@ Binary layout unchanged from Version 77. Each footnote is stored on the page its
 reference is drawn on; words hyphenated earlier in the paragraph used to put it one page
 too early. Completed and partial sections rebuild.
 
+CSS cache version 23 stores `auto` for an image's `width` or `height` as length unit 5, so it
+replaces the size set by a less specific rule. Older CSS caches and their sections are rebuilt.
+
 ### Version 84
 
 Binary layout unchanged from Version 77. Invalidates cached completed and partial section anchor maps
