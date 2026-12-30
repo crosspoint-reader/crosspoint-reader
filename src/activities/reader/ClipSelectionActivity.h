@@ -38,13 +38,15 @@ class ClipSelectionActivity final : public Activity {
 
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
-  // Buttons a touch selection offers, in display order. A long-press applies the Hold on text settings; if none of
-  // the enabled actions is usable, every usable action is offered.
+  // Buttons a touch selection offers, in display order. A long-press applies the Hold on text settings,
+  // which can leave none.
   static uint8_t availableActions(bool lookupAvailable, bool fromLongPress, std::array<ClippingResult::Action, 3>& out);
   // True when a long-press runs its only action at once instead of showing the buttons.
   static bool longPressRunsAtOnce(bool lookupAvailable);
   // True when Look Up is the only action the Hold on text settings turn on.
   static bool longPressOnlyLooksUp();
+  // True when the Hold on text settings turn every action off.
+  static bool longPressDoesNothing();
 
   void onEnter() override;
   void loop() override;

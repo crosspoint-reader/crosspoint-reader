@@ -368,7 +368,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   char dictionaryName[128] = "";
   // Save successful dictionary lookups to vocabulary history (default off).
   uint8_t vocabularyHistoryEnabled = 0;
-  // Touch: actions offered after a long-press selects text (default all on). With exactly one on, it runs at once.
+  // Touch: actions offered after a long-press selects text (default all on). With all off, it does nothing.
   uint8_t longPressLookupAction = 1;
   uint8_t longPressClipAction = 1;
   uint8_t longPressBookmarkAction = 1;

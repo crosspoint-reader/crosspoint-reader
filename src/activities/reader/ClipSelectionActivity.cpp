@@ -492,8 +492,7 @@ uint8_t ClipSelectionActivity::availableActions(const bool lookupAvailable, cons
     if (fromLongPress && !(SETTINGS.*entry.longPressSetting)) continue;
     out[count++] = entry.action;
   }
-  // Every usable action is turned off: offer them all rather than none.
-  return count == 0 && fromLongPress ? availableActions(lookupAvailable, false, out) : count;
+  return count;
 }
 
 bool ClipSelectionActivity::longPressRunsAtOnce(const bool lookupAvailable) {
@@ -504,6 +503,11 @@ bool ClipSelectionActivity::longPressRunsAtOnce(const bool lookupAvailable) {
 bool ClipSelectionActivity::longPressOnlyLooksUp() {
   std::array<ClippingResult::Action, 3> actions{};
   return availableActions(true, true, actions) == 1 && actions[0] == ClippingResult::Action::Lookup;
+}
+
+bool ClipSelectionActivity::longPressDoesNothing() {
+  std::array<ClippingResult::Action, 3> actions{};
+  return availableActions(true, true, actions) == 0;
 }
 
 void ClipSelectionActivity::buildActions(const bool fromLongPress) {

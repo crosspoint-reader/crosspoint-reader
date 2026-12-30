@@ -9,7 +9,7 @@ options depend on the device.
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
 - **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
-- **Hold on text** contains **Look Up**, **Clip** and **Bookmark**, the buttons shown after pressing and holding a word (Look Up only when the selected dictionary is installed).
+- **Hold on text** contains **Look Up**, **Clip** and **Bookmark**, which choose the buttons shown after pressing and holding a word. The Look Up button appears only when the selected dictionary is installed. With all three off, pressing and holding does nothing.
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness

@@ -378,17 +378,8 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
   }
 }
 
-// Hold on text > Look Up is shown only while the selected dictionary is installed. Only screens that list
-// settings check this: a save must keep the value even when the row is hidden.
-inline bool isHiddenWithoutDictionary(const SettingInfo& s, const std::vector<DictionaryEntry>& dictionaries) {
-  return s.valuePtr == &CrossPointSettings::longPressLookupAction &&
-         std::none_of(dictionaries.begin(), dictionaries.end(),
-                      [](const DictionaryEntry& d) { return d.name == SETTINGS.dictionaryName; });
-}
-
-// Visits the settings this device supports in list order, one at a time, for
-// callers that need not hold the whole list in memory. Callers that list them
-// also check isHiddenWithoutDictionary(). Entries whose key
+// Visits the settings shown on this device in list order, one at a time, for
+// callers that need not hold the whole list in memory. Entries whose key
 // wants(key) rejects are skipped before their options are built; wants gets
 // nullptr for entries without a key (actions). The visited entry is valid only
 // during the callback; move from it to keep it.

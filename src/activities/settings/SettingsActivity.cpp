@@ -119,19 +119,14 @@ void SettingsActivity::rebuildSettings() {
   sdFontSystem.refreshIfDirty();
 
   // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
-  // SD card since the last visit. Reader shows the Dictionary row; Hold on text
-  // shows Look Up only when the selected one is installed.
+  // SD card since the last visit. Only the Reader section shows the row.
   std::vector<DictionaryEntry> dictionaries;
-  if (section == SettingsSection::Reader ||
-      (section == SettingsSection::Controls && controlsGroup == ControlsGroup::HoldOnText)) {
-    DictionaryRegistry::discover(dictionaries);
-  }
+  if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
 
   auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
 
-  const auto include = [this, &dictionaries](const SettingInfo& setting) {
+  const auto include = [this](const SettingInfo& setting) {
     return sectionFor(setting) == section && showOnDevice(setting) &&
-           !isHiddenWithoutDictionary(setting, dictionaries) &&
            (section != SettingsSection::Controls || belongsToControlsGroup(setting, controlsGroup));
   };
   const size_t count = std::count_if(all.begin(), all.end(), include);

@@ -589,7 +589,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   // A long-press that runs its only action at once does that on a highlighted word instead of removing the clipping.
   const bool longPressRemovesClipping =
       initialX >= 0 && CLIPPINGS.hasClippings() && !ClipSelectionActivity::longPressRunsAtOnce(lookupAvailable);
-  // Only Look Up is on but it cannot run: say so rather than offer the actions the user turned off.
+  // Only Look Up is on but it cannot run: say so rather than open a selection with no buttons.
   // A long-press on a highlighted clipping still removes it first.
   const bool lookupOnlyUnavailable = initialX >= 0 && !lookupAvailable && ClipSelectionActivity::longPressOnlyLooksUp();
   const auto showNoDictionary = [this] {
@@ -936,6 +936,8 @@ void EpubReaderActivity::loop() {
   int selectionX = 0;
   int selectionY = 0;
   if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.wasScreenLongPress(selectionX, selectionY)) {
+    // The press is used up either way, so lifting the finger cannot turn the page.
+    if (ClipSelectionActivity::longPressDoesNothing()) return;
     automaticPageTurnActive = false;
     pendingManualTurn = 0;
     startClipSelection(selectionX, selectionY);
