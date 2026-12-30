@@ -64,7 +64,11 @@ class ParsedText {
   int32_t sizeSlotFontIds[MAX_SIZE_SLOTS] = {};
   uint8_t sizeSlotCount = 1;
   int wordFontId(size_t wordIndex, int blockFontId) const;
-  std::vector<std::string> linkTargets;
+  struct LinkTarget {
+    std::string href;
+    uint16_t reference;
+  };
+  std::vector<LinkTarget> linkTargets;
   // Zero-based visible Unicode-codepoint offsets in the spine body, stored as
   // uint16_t deltas from a shared base to keep this layout-only metadata small.
   // Pathological spans wider than uint16_t use sparse rebases; rendered
@@ -159,8 +163,8 @@ class ParsedText {
 
   void addWord(std::string word, EpdFontFamily::Style fontStyle, bool underline = false, bool attachToPrevious = false,
                uint32_t visibleTextOffset = 0, uint8_t linkId = 0, uint8_t sizeSlot = 0, bool noSpaceBefore = false);
-  uint8_t addLinkTarget(const char* href);
-  bool linkTargetMatches(uint8_t linkId, const char* href) const;
+  uint8_t addLinkTarget(const char* href, uint16_t reference);
+  bool linkTargetMatches(uint8_t linkId, uint16_t reference) const;
   void setRubyForWordAt(size_t index, const std::string& ruby);
   void setRubyGroupAt(size_t startIndex, size_t count, const std::string& ruby);
   // The word's renderer style: stored flags removed, small caps restored from its size slot.

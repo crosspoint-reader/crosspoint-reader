@@ -20,8 +20,8 @@
 //   * Some letters have no canonical decomposition at all — U+00F8 (ø) is a
 //     distinct letter, not o-with-stroke — so a decompose-only fold turns
 //     "Søren" into "Sren". Those need an explicit map.
-//   * The author KEY sorts its tokens, so for identity purposes name order
-//     stops mattering and no First/Last guess is needed there. Display-side
+//   * The author KEY ignores word order, so for identity purposes name order
+//     does not matter and no First/Last guess is needed there. Display-side
 //     helpers do use narrow rules — cleanPersonName inverts a single-comma
 //     "Last, First", surnameKey takes the last word — because showing
 //     "Austen, Jane" and "Jane Austen" as two people is worse than the guess.
@@ -32,9 +32,8 @@
 
 namespace library {
 
-// Longest author key written into an index record. Sized so a key fits the
-// record's fixed field; measured to collide 0 times over a 69-book library.
-inline constexpr size_t AUTHOR_KEY_MAX_BYTES = 12;
+// Size of the author key stored in an index record's authorKey field.
+inline constexpr size_t AUTHOR_KEY_BYTES = 8;
 
 // Join an indexed folder with its basename using exactly one separator. The
 // root folder is stored as "/"; treating it like a normal directory would
@@ -70,15 +69,13 @@ uint32_t foldedGroupInitial(std::string_view folded);
 // which needs the whole library and so belongs to the index build.
 std::string cleanPersonName(std::string_view author);
 
-// Order-insensitive identity for one person, at most AUTHOR_KEY_MAX_BYTES.
+// Order-insensitive identity for one person: exactly AUTHOR_KEY_BYTES of binary
+// hash, or empty when the name carries no identity.
 //
 // Drops bracketed spans and everything after ';' (multi-author separator), folds,
-// drops single-character tokens (initials), sorts the remaining tokens and joins
-// them. "Lu, Xun", "Xun, Lu" and "Lu Xun [Xun, Lu]" all
-// collapse to one key. Truncation uses the longest complete UTF-8 byte prefix,
-// not a token boundary: the sort puts a short forename first, so a whole-token cut would reduce
-// "Wollstonecraft, Mary" to "alex" and merge every Alex in the library; the byte
-// cut keeps "mary wollsto", still a prefix of the full key.
+// drops single-character words (initials) and adds up a hash of each remaining
+// word. "Lu, Xun", "Xun, Lu" and "Lu Xun [Xun, Lu]" all collapse to one key.
+// The key is only compared for equality; never order by it.
 std::string authorKey(std::string_view author);
 
 // Does a book match what has been typed so far?
@@ -102,8 +99,8 @@ bool matchesQuery(std::string_view haystack, std::string_view needle);
 // "Herman Melville" becomes "melville herman", so the shelf reads C where a library
 // would put it.
 //
-// Deliberately NOT the same key as authorKey(). That one sorts a name's words so
-// that "Victor Hugo" and "Hugo Victor" hash alike and are recognised as one person;
+// Deliberately NOT the same key as authorKey(). That one ignores word order, so
+// "Victor Hugo" and "Hugo Victor" hash alike and are recognised as one person;
 // it is a GROUPING key and would be wrong to order by. This is derived from the
 // DISPLAY name instead, which is safe because the spelling vote has already made
 // every book by one author show the same name — so a group cannot split across
