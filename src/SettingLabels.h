@@ -18,6 +18,10 @@ inline constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_L
                                           StrId::STR_ALIGN_RIGHT, StrId::STR_BOOK_S_STYLE};
 static_assert(std::size(ALIGNMENT_IDS) == CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT);
 
+// Indexed by VerticalJustification.
+inline constexpr StrId VERTICAL_JUSTIFICATION_IDS[] = {StrId::STR_STATE_OFF, StrId::STR_UP_TO_1_PX, StrId::STR_ALWAYS};
+static_assert(std::size(VERTICAL_JUSTIFICATION_IDS) == static_cast<size_t>(VerticalJustification::Always) + 1);
+
 inline constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
                                                   StrId::STR_SPACING_ZERO, StrId::STR_SPACING_PLUS_1,
                                                   StrId::STR_SPACING_PLUS_2};

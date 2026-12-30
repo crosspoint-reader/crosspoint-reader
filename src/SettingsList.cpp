@@ -188,6 +188,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
           TEXT_SETTINGS),
     choice(StrId::STR_PARA_ALIGNMENT, &S::paragraphAlignment, ALIGNMENT_IDS, "paragraphAlignment",
            StrId::STR_CAT_READER, TEXT_SETTINGS),
+    choice(StrId::STR_VERTICAL_JUSTIFICATION, &S::verticalJustification, VERTICAL_JUSTIFICATION_IDS,
+           "verticalJustification", StrId::STR_CAT_READER, TEXT_SETTINGS),
     toggle(StrId::STR_EMBEDDED_STYLE, &S::embeddedStyle, "embeddedStyle", StrId::STR_CAT_READER, TEXT_SETTINGS),
 #if CROSSPOINT_VECTOR_FONTS
     choice(StrId::STR_PUBLISHER_FONTS, &S::publisherFonts,

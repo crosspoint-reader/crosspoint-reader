@@ -59,6 +59,7 @@ class ChapterHtmlSlimParser {
   int8_t characterSpacing = 0;
   uint8_t wordSpacingPercent = 100;
   PublisherFonts publisherFonts = PublisherFonts::Off;
+  VerticalJustification verticalJustification = VerticalJustification::Off;
   uint8_t paragraphAlignment;
   uint16_t viewportWidth;
   uint16_t viewportHeight;
@@ -166,6 +167,7 @@ class ChapterHtmlSlimParser {
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
+  void justifyCurrentPage(int flowBottom);
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   // ponytail: buffer at most 160 tokens / 2 KB per row; larger rows use stacked flow.
@@ -359,6 +361,7 @@ class ChapterHtmlSlimParser {
   }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
   void setPublisherFonts(const PublisherFonts mode) { publisherFonts = mode; }
+  void setVerticalJustification(const VerticalJustification mode) { verticalJustification = mode; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();

@@ -355,6 +355,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t embeddedStyle = 1;
   // Book-embedded @font-face fonts (PublisherFonts); PSRAM boards only.
   uint8_t publisherFonts = 1;
+  // Sharing unused page height between lines (VerticalJustification).
+  uint8_t verticalJustification = 1;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
   // Reading Guidelines - draws a thin line under each line of body text

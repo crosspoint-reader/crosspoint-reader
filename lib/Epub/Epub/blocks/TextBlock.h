@@ -148,6 +148,8 @@ class TextBlock final : public Block {
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
   // Extra height the line needs beyond its block font for taller words.
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
+  // True when every font the line is measured in is already loaded; never loads one.
+  bool fontsLoaded(const GfxRenderer& renderer, int sectionFontId) const;
   // Offset from the line top to its reading guideline, or 0 for headings and blank lines.
   int guidelineOffset(const GfxRenderer& renderer, int sectionFontId) const;
   bool isEmpty() override { return numWords == 0; }

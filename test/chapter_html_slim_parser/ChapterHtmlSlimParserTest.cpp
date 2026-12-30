@@ -2288,6 +2288,145 @@ TEST_F(ChapterWidowOrphanTest, TwoLineParagraphMovesWhole) {
   EXPECT_EQ(linesOnPage(0), 4u);
 }
 
+TEST_F(ChapterWidowOrphanTest, FullPagesJustifyTextAndLinksButShortEndingsKeepSpacing) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  parser.viewportHeight = 89;
+  open("p", nullptr);
+  const XML_Char* attrs[] = {"href", "#target", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "a", attrs);
+  text(words(13 * 8));
+  close("a");
+  close("p");
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(linesOnPage(0), 5u);
+  ASSERT_EQ(pages[0]->links.size(), 5u);
+  const int expectedY[] = {0, 18, 36, 54, 73};
+  for (size_t i = 0; i < 5; ++i) {
+    EXPECT_EQ(pages[0]->elements[i]->yPos, expectedY[i]);
+    EXPECT_EQ(pages[0]->links[i].y, expectedY[i]);
+    EXPECT_EQ(pages[0]->links[i].height, 16);
+  }
+  ASSERT_TRUE(parser.finishParse());
+  ASSERT_EQ(pages.size(), 2u);
+  ASSERT_EQ(linesOnPage(1), 3u);
+  for (size_t i = 0; i < 3; ++i) EXPECT_EQ(pages[1]->elements[i]->yPos, i * 16);
+}
+
+TEST_F(ChapterWidowOrphanTest, JustificationModesLimitHowFarLinesMove) {
+  // Five 16 px lines have four gaps; returns the last line's position (64 when unmoved).
+  const auto lastLineY = [&](const VerticalJustification mode, const int spareHeight) {
+    parser.setVerticalJustification(mode);
+    parser.viewportHeight = 5 * 16 + spareHeight;
+    for (size_t i = 0; i < 5; ++i) parser.currentPage->elements[i]->yPos = static_cast<int16_t>(i * 16);
+    parser.justifyCurrentPage(parser.currentPageNextY);
+    return parser.currentPage->elements.back()->yPos;
+  };
+  paragraph(13 * 5);
+  ASSERT_EQ(parser.currentPage->elements.size(), 5u);
+
+  EXPECT_EQ(lastLineY(VerticalJustification::Off, 4), 64);
+  EXPECT_EQ(lastLineY(VerticalJustification::UpToOnePixel, 0), 64);
+  for (int spare = 1; spare <= 4; ++spare) {
+    EXPECT_EQ(lastLineY(VerticalJustification::UpToOnePixel, spare), 64 + spare);
+    for (size_t i = 1; i < 5; ++i) {
+      EXPECT_LE(parser.currentPage->elements[i]->yPos - parser.currentPage->elements[i - 1]->yPos, 17);
+    }
+  }
+  EXPECT_EQ(lastLineY(VerticalJustification::UpToOnePixel, 5), 64);
+  EXPECT_EQ(lastLineY(VerticalJustification::Always, 5), 69);
+  EXPECT_EQ(lastLineY(VerticalJustification::Always, 200), 264);
+}
+
+TEST_F(ChapterWidowOrphanTest, JustificationDoesNotMoveCarriedLines) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  parser.viewportHeight = 136;
+  paragraph(13 * 9);
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(linesOnPage(0), 7u);
+  for (size_t i = 0; i < 7; ++i) EXPECT_EQ(pages[0]->elements[i]->yPos, i * 20);
+  ASSERT_EQ(parser.currentPage->elements.size(), 2u);
+  EXPECT_EQ(parser.currentPage->elements[0]->yPos, 0);
+  EXPECT_EQ(parser.currentPage->elements[1]->yPos, 16);
+}
+
+TEST_F(ChapterWidowOrphanTest, JustificationPreservesTrailingBlockAndSectionSpacing) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  parser.viewportHeight = 105;
+  open("p", "margin-bottom: 8px; padding-bottom: 8px");
+  text(words(13 * 4));
+  close("p");
+  open("br", "display: block");
+  close("br");
+  paragraph(13 * 3);
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(linesOnPage(0), 4u);
+  EXPECT_EQ(pages[0]->elements.front()->yPos, 0);
+  EXPECT_EQ(pages[0]->elements.back()->yPos + 16, parser.viewportHeight - 32);
+  ASSERT_EQ(parser.currentPage->elements.size(), 3u);
+  EXPECT_EQ(parser.currentPage->elements.front()->yPos, 0);
+}
+
+TEST_F(ChapterTightSpacingTest, JustificationReservesGlyphsAndBlankLinesAndMovesRaisedLinks) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  parser.viewportHeight = 136;
+  open("p", nullptr);
+  text(words(13 * 4));
+  close("p");
+  ASSERT_EQ(parser.currentPage->elements.size(), 4u);
+  ASSERT_TRUE(parser.currentPage->addLink("#target", 0, 19, 8, 27));
+  open("br", nullptr);
+  close("br");
+  parser.justifyCurrentPage(parser.currentPageNextY);
+  EXPECT_EQ(parser.currentPage->elements.front()->yPos, 0);
+  EXPECT_EQ(parser.currentPage->elements.back()->yPos + GLYPH_HEIGHT, parser.viewportHeight - 23);
+  EXPECT_EQ(parser.currentPage->links[0].y, 22);
+}
+
+TEST_F(ChapterWidowOrphanTest, JustificationNeverLoadsFonts) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  constexpr int VARIANT = 777;
+  static int loads;
+  loads = 0;
+  renderer.setFontVariantProvider({&renderer, [](void*, const int fontId, float) { return fontId; },
+                                   [](void* ctx, const int fontId) {
+                                     ++loads;
+                                     static_cast<GfxRenderer*>(ctx)->fontMap.emplace(fontId,
+                                                                                     EpdFontFamily(12, nullptr));
+                                     return true;
+                                   }});
+  parser.viewportHeight = 89;
+  paragraph(13 * 5);
+  ASSERT_EQ(parser.currentPage->elements.size(), 5u);
+  auto& block = *static_cast<const PageLine&>(*parser.currentPage->elements[2]).getBlock();
+  const std::vector<uint8_t> slots(block.wordCount(), 1);
+  const int32_t fonts[TextBlock::MAX_WORD_FONTS] = {VARIANT};
+  ASSERT_TRUE(const_cast<TextBlock&>(block).setWordFonts(slots.data(), fonts));
+
+  // A line in an evicted font leaves the page as laid out.
+  parser.justifyCurrentPage(parser.currentPageNextY);
+  EXPECT_EQ(loads, 0);
+  EXPECT_EQ(parser.currentPage->elements.back()->yPos, 64);
+
+  renderer.fontMap.emplace(VARIANT, EpdFontFamily(12, nullptr));
+  parser.justifyCurrentPage(parser.currentPageNextY);
+  EXPECT_EQ(loads, 0);
+  EXPECT_EQ(parser.currentPage->elements.back()->yPos, 73);
+}
+
+TEST_F(ChapterWidowOrphanTest, JustificationKeepsMixedContentAndColumnsInPlace) {
+  parser.setVerticalJustification(VerticalJustification::Always);
+  parser.viewportHeight = 89;
+  paragraph(13 * 5);
+  ASSERT_NE(parser.currentPage, nullptr);
+  parser.currentPage->elements.push_back(std::make_unique<PageHorizontalRule>(20, 1, 0, 80));
+  parser.justifyCurrentPage(parser.currentPageNextY);
+  for (size_t i = 0; i < 5; ++i) EXPECT_EQ(parser.currentPage->elements[i]->yPos, i * 16);
+  parser.currentPage->elements.pop_back();
+  parser.currentPage->elements[1]->yPos = 0;
+  parser.justifyCurrentPage(parser.currentPageNextY);
+  EXPECT_EQ(parser.currentPage->elements.back()->yPos, 64);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
   for (bool extraSpacing : {false, true}) {
     parser.extraParagraphSpacing = extraSpacing;

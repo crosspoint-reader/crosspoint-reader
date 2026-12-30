@@ -285,6 +285,13 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Reader Paragraph Alignment**: Set the alignment of paragraphs; options are "Justified" (default), "Left", "Center", or "Right".
 
+- **Vertical Justification** (Text Settings → Layout): A full page of text often has a little unused height at the bottom. This setting shares it between the lines, so the text fills more of the page. Blank lines and paragraph space at the bottom of the page are kept. It applies to EPUB, TXT, and Markdown books and to formatted dictionary pages.
+  - "Off" - Lines keep their normal spacing.
+  - "Up to 1 px" (default) - Share the height only when each gap between lines grows by at most 1 pixel. Other pages keep their normal spacing.
+  - "Always" - Share the height however large it is. Pages with few lines, for example before a large image, can look very loose.
+
+  Spacing does not change on the last page of a chapter, before a page break set by the book, or on pages with images, tables, drop caps, frames, or horizontal lines. It may also stay the same on a page just before a table or horizontal line, or on a page that mixes several fonts.
+
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
 
 - **Publisher Fonts**: On devices with external RAM, open **Text Settings → Style** to choose how fonts embedded in an EPUB are used. **Embedded Style** must be on, and the book must contain supported font files.

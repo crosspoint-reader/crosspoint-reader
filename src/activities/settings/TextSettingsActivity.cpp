@@ -27,9 +27,14 @@ namespace {
 // Tab labels for Font | Size | Layout | Style.
 constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE};
 
-constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
-    StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING,   StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
-    StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_PARA_ALIGNMENT, StrId::STR_SCREEN_MARGIN};
+constexpr StrId LAYOUT_ROW_NAME_IDS[] = {StrId::STR_LINE_SPACING,
+                                         StrId::STR_WORD_SPACING,
+                                         StrId::STR_CHARACTER_SPACING,
+                                         StrId::STR_EXTRA_SPACING,
+                                         StrId::STR_PARAGRAPH_INDENTATION,
+                                         StrId::STR_PARA_ALIGNMENT,
+                                         StrId::STR_VERTICAL_JUSTIFICATION_NO_PREVIEW,
+                                         StrId::STR_SCREEN_MARGIN};
 constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING,          StrId::STR_READING_GUIDELINES,
                                         StrId::STR_HYPHENATION_NO_PREVIEW, StrId::STR_EMBEDDED_STYLE_NO_PREVIEW,
                                         StrId::STR_TEXT_AA_NO_PREVIEW,
@@ -430,6 +435,15 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
                         });
       requestUpdate();
       break;
+    case LayoutRow::VerticalJustification:
+      optionPopup_.show(StrId::STR_VERTICAL_JUSTIFICATION, VERTICAL_JUSTIFICATION_IDS,
+                        static_cast<int>(std::size(VERTICAL_JUSTIFICATION_IDS)), SETTINGS.verticalJustification,
+                        [](int idx) {
+                          SETTINGS.verticalJustification = static_cast<uint8_t>(idx);
+                          SETTINGS.saveToFile();
+                        });
+      requestUpdate();
+      break;
     case LayoutRow::WordSpacing: {
       const int cur = (std::clamp<int>(SETTINGS.wordSpacing, WORD_SPACING_MIN, WORD_SPACING_MAX) - WORD_SPACING_MIN) /
                       WORD_SPACING_STEP;
@@ -480,6 +494,10 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
     case LayoutRow::Alignment: {
       const uint8_t v = SETTINGS.paragraphAlignment;
       return v < std::size(ALIGNMENT_IDS) ? I18N.get(ALIGNMENT_IDS[v]) : I18N.get(StrId::STR_JUSTIFY);
+    }
+    case LayoutRow::VerticalJustification: {
+      const uint8_t v = SETTINGS.verticalJustification;
+      return I18N.get(v < std::size(VERTICAL_JUSTIFICATION_IDS) ? VERTICAL_JUSTIFICATION_IDS[v] : StrId::STR_STATE_OFF);
     }
     case LayoutRow::WordSpacing:
       return std::to_string(SETTINGS.wordSpacing) + "%";

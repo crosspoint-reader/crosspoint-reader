@@ -233,6 +233,20 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
+bool TextBlock::fontsLoaded(const GfxRenderer& renderer, const int sectionFontId) const {
+  const auto loaded = [&](const int fontId) {
+    return fontId == sectionFontId || renderer.getFontMap().count(fontId) != 0;
+  };
+  if (!loaded(blockFontId(sectionFontId))) return false;
+  if (!wordFontData) return true;
+  for (uint8_t slot = 0; slot < MAX_WORD_FONTS; ++slot) {
+    int32_t font = 0;
+    memcpy(&font, wordFontData.get() + sizeof(int32_t) * slot, sizeof(font));
+    if (font != 0 && !loaded(font)) return false;
+  }
+  return true;
+}
+
 int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFontId) const {
   const auto isBlank = [this] {
     for (uint16_t i = 0; i < numWords; ++i) {
