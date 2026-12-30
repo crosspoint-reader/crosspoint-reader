@@ -12,7 +12,8 @@ def between(start, end):
     return start + source.split(start, 1)[1].split(end, 1)[0]
 
 
-load = between("  bool progressLoaded = false;", "  // A finished book reopens on its last page.")
+read = between("  uint8_t data[10];", "  epub = std::move(loadedEpub);")
+load = between("  if (dataSize > 0) {", "  // A finished book reopens on its last page.")
 save = between("bool EpubReaderActivity::saveProgress(", "void EpubReaderActivity::rememberCurrentContentOffset(")
 save_after_render = between("  if (currentSpineIndex != lastSavedSpineIndex ||", "  showPendingSyncSaveError();")
 
@@ -25,27 +26,7 @@ harness = r"""
 #include <memory>
 #include <optional>
 #include <string>
-#define LOG_ERR(...) ((void)0)
-#define LOG_DBG(...) ((void)0)
-struct HalFile {
-  std::string data;
-  int read(void* out, size_t size) {
-    const size_t count = std::min(size, data.size());
-    std::memcpy(out, data.data(), count);
-    return static_cast<int>(count);
-  }
-};
-struct FakeStorage {
-  std::optional<std::string> file;
-  bool cardFails = false;
-  // A card error looks the same as a missing file, as on the device.
-  bool exists(const char*) const { return file && !cardFails; }
-  bool openFileForRead(const char*, const std::string&, HalFile& out) const {
-    if (!file || cardFails) return false;
-    out.data = *file;
-    return true;
-  }
-} Storage;
+#include "ProgressFile.h"
 struct Epub {
   int textSpine = 0;
   std::string getCachePath() const { return "/cache"; }
@@ -84,8 +65,10 @@ struct EpubReaderActivity {
   bool lastSavedAtEnd = false;
   bool onLastPageOfBook() const { return currentSpineIndex == 4 && section->currentPage == 9; }
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
-  void load() {
-""" + load + r"""
+  bool load() {
+    auto loadedEpub = epub;
+""" + read + load + r"""
+    return true;
   }
   void paint() {
     if (!section) {
@@ -107,7 +90,7 @@ EpubReaderActivity open(int textSpine, bool loadFails = false) {
   EpubReaderActivity reader;
   reader.epub->textSpine = textSpine;
   Storage.cardFails = loadFails;
-  reader.load();
+  assert(reader.load());
   Storage.cardFails = false;
   reader.paint();
   return reader;
@@ -172,12 +155,18 @@ void check(const int textSpine) {
   assert(reader.saveProgress(textSpine, 0, 10));
   assert(Storage.file == saved(textSpine, 0, 10));
 
-  // A file of the wrong size is kept on open and replaced after a move.
+  // An interrupted replacement restores the last complete position.
+  Storage.file.reset();
+  Storage.backup = deep;
+  reader = open(textSpine, true);
+  assert(!Storage.file && Storage.backup == deep);
+  assert(at(open(textSpine), 3, 7));
+  Storage.backup.reset();
+
+  // A damaged position stops the open before the first paint can overwrite it.
   Storage.file = "x";
-  reader = open(textSpine);
-  assert(at(reader, textSpine, 0) && Storage.file == "x");
-  reader.show(textSpine, 2);
-  assert(Storage.file == saved(textSpine, 2, 10));
+  EpubReaderActivity broken;
+  assert(!broken.load() && Storage.file == "x");
 }
 int main() {
   check(0);
@@ -189,6 +178,9 @@ with tempfile.TemporaryDirectory(prefix="epub-saved-page-") as directory:
     path = Path(directory)
     (path / "test.cpp").write_text(harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                    "-I", str(ROOT / "test/reader_profile/progress_stubs"),
+                    "-I", str(ROOT / "test/library_builder/stubs"),
+                    "-I", str(ROOT / "src/activities/reader"),
                     str(path / "test.cpp"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)
 print("EPUB saved page tests passed")
