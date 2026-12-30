@@ -31,6 +31,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "ReaderProfile.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
@@ -70,10 +71,11 @@ bool showOnDevice(const SettingInfo& setting) {
 // End = not a row here: other categories (KOReader Sync, Status Bar, ...)
 // only group the web UI; their rows live on their own sub-screens.
 SettingsSection sectionFor(const SettingInfo& setting) {
+  if (setting.valuePtr == &CrossPointSettings::moveFinishedToReadFolder)
+    return ReaderProfile::sharedDevice() ? SettingsSection::End : SettingsSection::Library;
   if (setting.valuePtr == &CrossPointSettings::libraryUseMetadata ||
       setting.valuePtr == &CrossPointSettings::libraryRecentOpenedOnly ||
-      setting.valuePtr == &CrossPointSettings::removeReadBooksFromRecents ||
-      setting.valuePtr == &CrossPointSettings::moveFinishedToReadFolder) {
+      setting.valuePtr == &CrossPointSettings::removeReadBooksFromRecents) {
     return SettingsSection::Library;
   }
   if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return SettingsSection::Display;
@@ -625,17 +627,21 @@ void SettingsActivity::toggleSelectedSetting() {
         return;
       }
       case SettingAction::Plugins: {
-        static constexpr StrId OPTIONS[] = {StrId::STR_ENABLED, StrId::STR_DISABLED, StrId::STR_CANCEL};
-        optionPopup.show(StrId::STR_PLUGINS, OPTIONS, 3, SETTINGS.pluginsEnabled ? 0 : 1, [this](const int idx) {
-          if (idx == 2) return;
-          SETTINGS.pluginsEnabled = idx == 0 ? 1 : 0;
-          // Turning plugins on brings back a dismissed Plugin Hub install row.
-          if (SETTINGS.pluginsEnabled) SETTINGS.pluginHubPromptHidden = 0;
-          SETTINGS.saveToFile();
-          // Applies to event delivery now, not after a reboot.
-          pluginevents::refreshSubscriptions();
-          rebuildSettings();
-        });
+        const bool shared = ReaderProfile::sharedDevice();
+        const char* options[] = {tr(STR_ENABLED), tr(STR_DISABLED), tr(STR_CANCEL)};
+        RenderLock pickerLock;
+        optionPopup.showMessage(tr(STR_PLUGINS), shared ? tr(STR_PROFILE_PLUGINS) : "", options, 3,
+                                SETTINGS.pluginsEnabled ? 0 : 1, [this](const int idx) {
+                                  if (idx == 2) return;
+                                  RenderLock lock;
+                                  SETTINGS.pluginsEnabled = idx == 0 ? 1 : 0;
+                                  // Turning plugins on brings back a dismissed Plugin Hub install row.
+                                  if (SETTINGS.pluginsEnabled) SETTINGS.pluginHubPromptHidden = 0;
+                                  SETTINGS.saveToFile();
+                                  // Applies to event delivery now, not after a reboot.
+                                  pluginevents::refreshSubscriptions();
+                                  rebuildSettings();
+                                });
         requestUpdate();
         return;
       }

@@ -38,6 +38,8 @@ void copyToField(char* dest, const char* src, const size_t maxLen) {
 
 }  // namespace
 
+const char* CrossPointSettings::getFilePath() { return ReaderProfile::paths().settings; }
+
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
                              settings.frontButtonRight};
@@ -226,6 +228,7 @@ bool CrossPointSettings::loadAtBoot() {
     }
   } else {
     // A reset profile starts with private network lists.
+    if (!confirmMissing(getFilePath())) return false;
     toJson(profile);
   }
   {
@@ -255,6 +258,11 @@ bool CrossPointSettings::loadAtBoot() {
     return saveToFile();
   }
   return true;
+}
+
+bool CrossPointSettings::saveToFile() const {
+  std::lock_guard<std::mutex> lock(storeMutex);
+  return saveUnlocked();
 }
 
 bool CrossPointSettings::saveUnlocked() const {
@@ -341,6 +349,9 @@ bool CrossPointSettings::saveForNewProfile(const char* path) const {
 }
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
+  if (!doc["useDeviceWifi"].is<bool>() || !doc["useDeviceOpds"].is<bool>()) {
+    return false;
+  }
   CrossPointSettings& s = *this;
   bool needsResave = false;
 

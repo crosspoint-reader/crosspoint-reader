@@ -3,6 +3,7 @@
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
+#include <LibraryShelf.h>
 #include <Logging.h>
 #include <Memory.h>
 
@@ -13,7 +14,8 @@ namespace {
 constexpr size_t NAME_BUFFER_SIZE = 500;
 }  // namespace
 
-std::vector<std::string> NextBookFinder::findNextBooks(const std::string& currentBookPath, const size_t maxCount) {
+std::vector<std::string> NextBookFinder::findNextBooks(const std::string& currentBookPath, const size_t maxCount,
+                                                       const library::LibraryShelf* shelf) {
   std::vector<std::string> result;
   if (maxCount == 0 || currentBookPath.empty()) {
     return result;
@@ -56,7 +58,7 @@ std::vector<std::string> NextBookFinder::findNextBooks(const std::string& curren
       continue;
     }
     file.getName(nameBuffer, NAME_BUFFER_SIZE);
-    if (!library::isLibraryBookFile(pathBuffer.get())) {
+    if (!library::isLibraryBookFile(pathBuffer.get()) || (shelf && !shelf->contains(pathBuffer.get()))) {
       continue;
     }
     std::string name{nameBuffer};

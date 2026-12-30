@@ -13,13 +13,13 @@
 #include <ctime>
 #include <functional>
 
+#include "ReaderProfile.h"
 #include "clippings/ClippingPreview.h"
 
 namespace {
 constexpr uint8_t LEGACY_VERSION = 1;
 constexpr uint8_t LAYOUT_VERSION = 3;
 constexpr uint8_t VERSION = 4;
-constexpr char CLIPPINGS_DIR[] = "/.crosspoint/clippings";
 constexpr size_t TEXT_COPY_BUFFER_SIZE = 128;
 constexpr size_t HEADER_STRING_MAX = CLIPPING_TEXT_MAX;
 
@@ -35,8 +35,8 @@ bool truncateDeletionTail(HalFile& journal) {
 }
 
 std::string storeFilePathForBook(const std::string& filePath, const std::string& bookType) {
-  return std::string(CLIPPINGS_DIR) + "/" + bookType + "_" + std::to_string(std::hash<std::string>{}(filePath)) +
-         ".bin";
+  return std::string(ReaderProfile::paths().clippings) + "/" + bookType + "_" +
+         std::to_string(std::hash<std::string>{}(filePath)) + ".bin";
 }
 
 void copyBounded(char* dst, const size_t dstSize, const char* src) {
@@ -536,8 +536,7 @@ bool ClippingStore::writeToFile(const std::string* replacementText, const size_t
     LOG_ERR("CLIP", "OOM: clipping text offsets");
     return false;
   }
-  Storage.mkdir("/.crosspoint");
-  Storage.mkdir(CLIPPINGS_DIR);
+  Storage.mkdir(ReaderProfile::paths().clippings);
 
   const std::string tmpPath = storeFilePath + ".tmp";
   const std::string backupPath = storeFilePath + ".bak";

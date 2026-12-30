@@ -37,6 +37,7 @@
 #include <string_view>
 
 #include "MappedInputManager.h"
+#include "ReaderProfile.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "components/icons/cover.h"  // CoverIcon, the fallback-cover glyph
@@ -500,7 +501,7 @@ int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* ou
   if (height < 16 || height > 512) return DSN_ERR_INVALID;
   const int ph = static_cast<int>(height), pw = ph * 2 / 3;  // placeholder size (book aspect)
   if (!FsHelpers::hasReflowableBookExtension(full)) return packPlaceholderCover(out, cap, pw, ph);
-  Epub epub(full, "/.crosspoint");
+  Epub epub(full, ReaderProfile::root());
   const std::string thumb = epub.getThumbBmpPath(static_cast<int>(height));
   if (!Storage.exists(thumb.c_str())) {  // decode + cache on first use (slow)
     const bool cacheLoaded = epub.load(false, true);

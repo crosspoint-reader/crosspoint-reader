@@ -2,7 +2,9 @@
 
 #include <HalStorage.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <ObfuscationUtils.h>
+#include <strings.h>
 
 #include <cstring>
 #include <limits>
@@ -29,6 +31,34 @@ bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& 
 
 bool PersistableStoreBase::hasSavedFile(const char* path) {
   return Storage.exists(path) || Storage.exists((std::string(path) + ".bak").c_str());
+}
+
+bool PersistableStoreBase::confirmMissing(const char* path) {
+  const char* slash = strrchr(path, '/');
+  if (!slash || !slash[1]) return false;
+  // Reuse the FAT long-name buffer for the parent path before scanning its entries.
+  constexpr size_t capacity = 255 * 3 + 1;
+  const size_t parentSize = slash == path ? 1 : slash - path;
+  if (parentSize >= capacity) return false;
+  auto name = makeUniqueNoThrow<char[]>(capacity);
+  if (!name) {
+    LOG_ERR("PERSIST", "Cannot allocate %u bytes to check %s", static_cast<unsigned>(capacity), path);
+    return false;
+  }
+  memcpy(name.get(), path, parentSize);
+  name[parentSize] = 0;
+  auto dir = Storage.open(name.get());
+  if (!dir || !dir.isDirectory()) return false;
+  const char* file = slash + 1;
+  const size_t length = strlen(file);
+  for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    if (!entry.getName(name.get(), capacity)) return false;
+    if (strncasecmp(name.get(), file, length) != 0) continue;
+    const char* suffix = name.get() + length;
+    if (!*suffix || strcasecmp(suffix, ".bak") == 0) return false;
+  }
+  // SdFat can stop at an invalid long name without reporting a directory error.
+  return !dir.getError() && !dir.openNextFile() && !dir.getError();
 }
 
 bool PersistableStoreBase::readDocFromFile(const char* path, JsonDocument& doc) {

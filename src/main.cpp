@@ -16,6 +16,7 @@
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Preferences.h>
 #include <SPI.h>
@@ -52,6 +53,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
+#include "ReaderProfile.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "WifiCredentialStore.h"
@@ -89,6 +91,7 @@ FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
+static bool recoveryFirmwareMode = false;
 
 // Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
 // the web server directly, bypassing on-device button navigation. Useful for
@@ -376,26 +379,24 @@ const bleturner::Host host{heap,          releaseCaches, deliver, yieldForRadio,
                            holdFullSpeed, log,           nullptr};
 }  // namespace pageturner
 
-constexpr char SLEEP_FRAME_FILE[] = "/.crosspoint/sleep_frame.bin";
-
 static void saveSleepFrameBuffer() {
   HalFile file;
-  if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
+  if (!Storage.openFileForWrite("SLP", ReaderProfile::paths().frame, file)) return;
   file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
   file.close();
 }
 
 static bool loadSleepFrameBuffer() {
   HalFile file;
-  if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
+  if (!Storage.openFileForRead("SLP", ReaderProfile::paths().frame, file)) return false;
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
   file.close();
   if (bytesRead != bufferSize) {
-    Storage.remove(SLEEP_FRAME_FILE);
+    Storage.remove(ReaderProfile::paths().frame);
     return false;
   }
-  Storage.remove(SLEEP_FRAME_FILE);
+  Storage.remove(ReaderProfile::paths().frame);
   return true;
 }
 
@@ -700,9 +701,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   if (canSaveSleepFrame && isQuickResumeSleep) {
     saveSleepFrameBuffer();
-  } else if (Storage.exists(SLEEP_FRAME_FILE)) {
+  } else if (Storage.exists(ReaderProfile::paths().frame)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
-    Storage.remove(SLEEP_FRAME_FILE);
+    Storage.remove(ReaderProfile::paths().frame);
   }
 
   syncBookOnSleep(bluetoothStopped);
@@ -728,7 +729,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
 }
 
-void setupDisplayAndFonts(bool seamless = false) {
+void setupDisplayAndBuiltinFonts(bool seamless = false) {
 #if !FREEINK_MCU_C3
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
   // display pins. X4 Pro skips that C3-only path, so probe here before
@@ -771,9 +772,22 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
 
-  sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
-
   LOG_DBG("MAIN", "Fonts setup");
+}
+
+// Recovery and failed profile loads have no safe destination for sleep state.
+static void sleepWithoutProfile() {
+  RenderLock lock;
+  halTiltSensor.deepSleep();
+  display.deepSleep();
+  Storage.prepareForDeepSleep();
+  powerManager.startDeepSleep(gpio);
+}
+
+static void stopForProfileError(bool isSilentReboot) {
+  setupDisplayAndBuiltinFonts(isSilentReboot);
+  activityManager.goToFullScreenMessage(tr(STR_PROFILE_LOAD_FAILED), EpdFontFamily::BOLD);
+  sleepWithoutProfile();
 }
 
 void setup() {
@@ -860,8 +874,8 @@ void setup() {
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
   // The Picco has no second app slot to flash into (partitions_picco.csv).
-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
+  const bool recoveryRequested = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
+                                 !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
 
   halTiltSensor.begin();
   halClock.begin();
@@ -876,21 +890,49 @@ void setup() {
   // We need 6 open files concurrently when parsing a new chapter
   if (!Storage.begin()) {
     LOG_ERR("MAIN", "SD card initialization failed");
-    setupDisplayAndFonts(isSilentReboot);
+    setupDisplayAndBuiltinFonts(isSilentReboot);
     activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
+    sleepWithoutProfile();
     return;
   }
 
   HalSystem::checkPanic();
 
+  // The firmware picker must work even when the profile index cannot be read.
+  // Leave the card layout intact when booting directly into recovery.
+  if (recoveryRequested) {
+    LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
+            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
+    recoveryFirmwareMode = true;
+    UITheme::getInstance().reload();
+    ButtonNavigator::setMappedInputManager(mappedInputManager);
+    setupDisplayAndBuiltinFonts();
+    activityManager.replaceActivity(
+        std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInputManager, /*recoveryMode=*/true));
+    mappedInputManager.beginPowerInput(true, mappedInputManager.isPowerHeld());
+    lastInputTime = millis();
+    allowSleepAt = lastInputTime + 2000;
+    return;
+  }
+
+  if (!ReaderProfile::loadAtBoot([] {
+        resetTaskWatchdogIfSubscribed();
+        delay(1);
+      })) {
+    LOG_ERR("MAIN", "Cannot read profile index or selected folder");
+    stopForProfileError(isSilentReboot);
+    return;
+  }
+  const char* firstRoot = ReaderProfile::contains(0) ? "/.crosspoint/profiles/0" : nullptr;
+  if (!library::bindProfileLibrary(ReaderProfile::root(), firstRoot, resetTaskWatchdogIfSubscribed)) {
+    LOG_ERR("MAIN", "Cannot initialize profile library");
+    stopForProfileError(isSilentReboot);
+    return;
+  }
+  KOReaderCredentialStore::setFilePath(ReaderProfile::paths().sync);
   APP_STATE.loadFromFile();
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
-
-  if (recoveryFirmwareMode) {
-    LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
-            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
-  }
 
   // Touch boards default the reader menu to the toolbar overlay instead of the
   // full-screen list. Seeded before the load: fromJson() falls back to the
@@ -899,12 +941,21 @@ void setup() {
   if (gpio.hasTouch()) {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
-  SETTINGS.loadFromFile();
+  if (!SETTINGS.loadAtBoot()) {
+    LOG_ERR("MAIN", "Cannot read selected profile settings");
+    stopForProfileError(isSilentReboot);
+    return;
+  }
+  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(SETTINGS.useDeviceWifi, SETTINGS.useDeviceOpds));
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
   RECENT_BOOKS.loadFromFile();
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
+  if (!ReaderProfile::setInitialName(tr(STR_PROFILE_DEFAULT))) {
+    stopForProfileError(isSilentReboot);
+    return;
+  }
   KOREADER_STORE.loadFromFile();
   OPDS_STORE.loadFromFile();
   OPDS_TOKENS.loadFromFile();
@@ -1003,7 +1054,9 @@ void setup() {
   bool allowFastInitialReaderRefresh = false;
   bool cleanInitialHome = false;
 
-  setupDisplayAndFonts(resume != BootResume::Splash);
+  setupDisplayAndBuiltinFonts(resume != BootResume::Splash);
+  // Missing SD fonts can trigger a settings save. Only load them after a successful profile start.
+  sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 
 #if FREEINK_DEVICE_PAPERS3
   // A power-on that follows a running session is a button click: show the
@@ -1039,7 +1092,7 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
-      if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer()) {
+      if (Storage.exists(ReaderProfile::paths().frame) && loadSleepFrameBuffer()) {
         if (gpio.deviceIsX3()) {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
@@ -1072,11 +1125,7 @@ void setup() {
 
   const bool isSharedBackPower = (BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
                                   BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED);
-  if (recoveryFirmwareMode) {
-    // Skip normal home/reader routing: jump straight into the SD firmware picker.
-    activityManager.replaceActivity(
-        std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInputManager, /*recoveryMode=*/true));
-  } else if (rebootedFromPanic) {
+  if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
@@ -1160,6 +1209,21 @@ void loop() {
 
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
   mappedInputManager.update();
+
+  if (recoveryFirmwareMode) {
+    if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity()) lastInputTime = loopStartTime;
+    const auto timeout = SETTINGS.getSleepTimeoutMs();
+    if ((loopStartTime >= allowSleepAt &&
+         (mappedInputManager.powerSleepRequested() || mappedInputManager.powerSleepClick())) ||
+        (timeout && loopStartTime - lastInputTime >= timeout)) {
+      sleepWithoutProfile();
+      return;
+    }
+    activityManager.loop(/*recoveryMode=*/true);
+    idleDisplayWhileAwake();
+    delay(10);
+    return;
+  }
 
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
   // before anything else.

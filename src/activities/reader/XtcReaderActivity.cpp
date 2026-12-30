@@ -11,13 +11,14 @@
 #include "CrossPointSettings.h"
 #include "ProgressFile.h"
 #include "ReaderActivity.h"
+#include "ReaderProfile.h"
 #include "ReaderUtils.h"
 #include "XtcReaderChapterSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 bool XtcReaderActivity::loadBook() {
-  auto loadedXtc = makeUniqueNoThrow<Xtc>(bookPath, "/.crosspoint");
+  auto loadedXtc = makeUniqueNoThrow<Xtc>(bookPath, ReaderProfile::root());
   if (!loadedXtc) {
     LOG_ERR("XTR", "Failed to allocate XTC object");
     return false;

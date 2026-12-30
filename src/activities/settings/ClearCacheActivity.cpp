@@ -6,6 +6,7 @@
 #include <Logging.h>
 
 #include "MappedInputManager.h"
+#include "ReaderProfile.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
@@ -15,11 +16,14 @@ void ClearCacheActivity::onEnter() {
 
   state = WARNING;
   const char* options[] = {tr(STR_CANCEL), tr(STR_CLEAR_BUTTON)};
-  confirmPopup.showMessage(tr(STR_CLEAR_READING_CACHE), tr(STR_CLEAR_CACHE_WARNING_2), options, 2, 0, [this](int idx) {
-    if (idx == 1) {
-      beginClear();
-    }
-  });
+  confirmPopup.showMessage(
+      tr(STR_CLEAR_READING_CACHE), tr(STR_CLEAR_CACHE_WARNING_2), options, 2, 0,
+      [this](int idx) {
+        if (idx == 1) {
+          beginClear();
+        }
+      },
+      ReaderProfile::name());
   requestUpdate();
 }
 
@@ -84,8 +88,8 @@ void ClearCacheActivity::beginClear() {
 void ClearCacheActivity::clearCache() {
   LOG_DBG("CLEAR_CACHE", "Clearing cache...");
 
-  // Open .crosspoint directory
-  auto root = Storage.open("/.crosspoint");
+  // Only the active reader owns these book caches.
+  auto root = Storage.open(ReaderProfile::root());
   if (!root || !root.isDirectory()) {
     LOG_DBG("CLEAR_CACHE", "Failed to open cache directory");
     if (root) root.close();
@@ -105,7 +109,7 @@ void ClearCacheActivity::clearCache() {
 
     // Only delete directories matching known book cache names.
     if (file.isDirectory() && isBookCacheDirectoryName(itemName.c_str())) {
-      String fullPath = "/.crosspoint/" + itemName;
+      String fullPath = String(ReaderProfile::root()) + "/" + itemName;
       LOG_DBG("CLEAR_CACHE", "Removing cache: %s", fullPath.c_str());
 
       file.close();  // Close before attempting to delete

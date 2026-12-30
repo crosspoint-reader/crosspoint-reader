@@ -11,7 +11,7 @@
 #include "activities/UiTabListActivity.h"
 #include "components/OptionPopup.h"
 
-// One Library screen: every indexed book on the card shown by recency, title,
+// One Library screen: the active profile’s books shown by recency, title,
 // or author. The Recent shelf orders by file modification time (when a book
 // landed on the card) and pins the recently OPENED books from RecentBooksStore
 // on top, so active reads and fresh arrivals share one list.
@@ -80,15 +80,15 @@ class LibraryListActivity final : public UiTabListActivity {
   void openBookByPath(const std::string& path);
   void promptRebuildIndex();
   void resetAfterRebuild();
-  // Recent-row long-press menu: open / remove from recents / delete / rebuild.
+  // Recent-row long-press menu: open / remove from recents / remove from library / rebuild.
   void showRecentBookOptions(int entry);
   void promptRemoveRecentBook(const std::string& path, const std::string& title);
-  // Long-press delete owns the gesture where grouping does not apply: the
+  // Library removal owns the gesture where grouping does not apply: the
   // Recent sort, degraded lists, and any active search result.
-  bool deleteEligible() const;
-  // Resolves the row's path and title, then confirms via promptDeleteBookByPath.
-  void promptDeleteBook(int entry);
-  void promptDeleteBookByPath(const std::string& path, const std::string& title);
+  bool canRemoveOnHold() const;
+  // Resolves the row's path and title, then confirms via promptLibraryRemovalByPath.
+  void promptLibraryRemoval(int entry);
+  void promptLibraryRemovalByPath(const std::string& path, const std::string& title);
   bool collapseGroups(int bookEntry);
   void expandGroup(int groupEntry);
   void restoreExpandedList();
@@ -141,8 +141,6 @@ class LibraryListActivity final : public UiTabListActivity {
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();
-  // Direction-space translation of the matched rows. Call on sort toggles.
-  void refreshOverlap();
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;
@@ -182,14 +180,11 @@ class LibraryListActivity final : public UiTabListActivity {
   std::vector<std::string> winAuthors;
   std::vector<std::string> winHeaders;
 
-  // Pinned overlay state: visible pins map to store entries and their RecentAsc
-  // rows (0xFFFF when not indexed). Current-direction rows to skip are sorted
-  // ascending, so unpinned entries map to sort rows with a <=10-step walk.
-  uint16_t pinnedAscRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
+  // Store indices stay in reading order. Sorted newest-first index rows let
+  // rowFor skip the pinned books in at most MAX_RECENT_BOOKS steps.
   uint8_t pinnedStoreIndices[RecentBooksStore::MAX_RECENT_BOOKS] = {};
-  uint16_t overlapRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
+  uint16_t pinnedRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint8_t pinnedTotal = 0;
-  uint8_t overlapCount = 0;
 
   bool lockNextConfirmRelease = false;
   bool lockNextBackRelease = false;

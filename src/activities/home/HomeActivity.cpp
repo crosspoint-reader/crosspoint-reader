@@ -10,6 +10,7 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
+#include <LibraryShelf.h>
 #include <Memory.h>
 #include <Txt.h>
 #include <Utf8.h>
@@ -24,6 +25,7 @@
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
+#include "ReaderProfile.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -45,7 +47,10 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 
+  library::LibraryShelf shelf;
+  if (books.empty() || !shelf.load(ReaderProfile::root())) return;
   for (const RecentBook& book : books) {
+    if (library::isLibraryBookFile(book.path) && !shelf.contains(book.path)) continue;
     // Limit to maximum number of recent books
     if (recentBooks.size() >= maxBooks) {
       break;
@@ -77,7 +82,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
   auto& index = reader->index;
   auto& record = reader->record;
-  if (!index.open(library::libraryIndexPath())) {
+  if (library::isLibraryIndexDirty() || !index.open(library::libraryIndexPath())) {
     index.close();
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     library::BuildStats stats;
@@ -121,14 +126,14 @@ void HomeActivity::resolveGridCoverPaths() {
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
     if (FsHelpers::hasReflowableBookExtension(book.path)) {
-      auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+      auto epub = makeUniqueNoThrow<Epub>(book.path, ReaderProfile::root());
       if (!epub) {
         LOG_ERR("HOME", "OOM: EPUB thumbnail path");
         continue;
       }
       book.coverBmpPath = epub->getThumbBmpPath();
     } else if (FsHelpers::hasXtcExtension(book.path)) {
-      auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
+      auto xtc = makeUniqueNoThrow<Xtc>(book.path, ReaderProfile::root());
       if (!xtc) {
         LOG_ERR("HOME", "OOM: XTC thumbnail path");
         continue;
@@ -155,7 +160,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
 
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
-    auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+    auto epub = makeUniqueNoThrow<Epub>(book.path, ReaderProfile::root());
     if (!epub) {
       LOG_ERR("HOME", "OOM: cover EPUB");
       return;
@@ -180,7 +185,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
-    auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
+    auto xtc = makeUniqueNoThrow<Xtc>(book.path, ReaderProfile::root());
     if (!xtc) {
       LOG_ERR("HOME", "OOM: cover XTC");
       return;
@@ -220,7 +225,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
       if (!Storage.exists(coverPath.c_str())) {
         // If epub/txt/md, try to load the metadata for title/author and cover
         if (FsHelpers::hasReflowableBookExtension(book.path)) {
-          Epub epub(book.path, "/.crosspoint");
+          Epub epub(book.path, ReaderProfile::root());
           // Skip loading css since we only need metadata here
           const bool cacheLoaded = epub.load(false, true);
 
@@ -241,7 +246,7 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
           requestUpdate();
         } else if (FsHelpers::hasXtcExtension(book.path)) {
           // Handle XTC file
-          Xtc xtc(book.path, "/.crosspoint");
+          Xtc xtc(book.path, ReaderProfile::root());
           if (xtc.load()) {
             // Try to generate thumbnail image for Continue Reading card
             if (!showingLoading) {

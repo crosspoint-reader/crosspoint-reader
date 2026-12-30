@@ -10,6 +10,7 @@
 
 #include <algorithm>
 
+#include "ReaderProfile.h"
 #include "activities/reader/ProgressFile.h"
 
 namespace {
@@ -21,7 +22,7 @@ uint32_t readLe32(const uint8_t* p) {
 int loadBookProgress(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    const auto cache = Epub::findCachePath(path, "/.crosspoint");
+    const auto cache = Epub::findCachePath(path, ReaderProfile::root());
     if (!Storage.exists(path.c_str())) return -1;
     const int size = ProgressFile::read(cache, data, sizeof(data));
     if (size <= 0) return -1;
@@ -38,7 +39,7 @@ int loadBookProgress(const std::string& path) {
     return spine == spineCount ? 100 : std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 99);
   }
   if (FsHelpers::hasXtcExtension(path)) {
-    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
+    auto xtc = makeUniqueNoThrow<Xtc>(path, ReaderProfile::root());
     if (!xtc) {
       LOG_ERR("HOME", "OOM: XTC progress metadata");
       return -1;

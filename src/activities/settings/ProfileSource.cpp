@@ -12,7 +12,7 @@ namespace {
 // An absent list starts empty. A malformed list must leave the active stores intact.
 template <class Store>
 bool loadList(Store& target, const char* path, const char* key) {
-  if (!PersistableStoreBase::hasSavedFile(path)) return true;
+  if (!PersistableStoreBase::hasSavedFile(path)) return PersistableStoreBase::confirmMissing(path);
   JsonDocument doc;
   return PersistableStoreBase::readDocFromFile(path, doc) && doc[key].is<JsonArray>() &&
          target.fromJson(doc.as<JsonVariantConst>());

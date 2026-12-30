@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "ReaderProfile.h"
+
 struct RecentBook {
   std::string path;
   std::string title;
@@ -25,7 +27,7 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
   friend class PersistableStore<RecentBooksStore>;
 
  public:
-  static const char* getFilePath() { return "/.crosspoint/recent.json"; }
+  static const char* getFilePath() { return ReaderProfile::paths().recent; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 

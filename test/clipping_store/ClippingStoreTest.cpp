@@ -2,6 +2,8 @@
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 
+#include "ReaderProfile.h"
+
 namespace {
 using Result = ClippingStore::AddResult;
 Result add(ClippingStore& store, const std::string& text = "one", const char* title = "Chapter") {
@@ -16,6 +18,7 @@ std::string storePath() {
 
 TEST(ClippingStore, FailedLoadCannotPublishOrOverwriteValidPrefix) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   ASSERT_EQ(add(store), Result::Added);
@@ -40,6 +43,7 @@ TEST(ClippingStore, FailedLoadCannotPublishOrOverwriteValidPrefix) {
 
 TEST(ClippingStore, AllocationFailureKeepsOldIndexAndUnloadReleasesIt) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   for (int i = 0; i < 16; ++i) ASSERT_EQ(add(store), Result::Added);
@@ -57,6 +61,7 @@ TEST(ClippingStore, AllocationFailureKeepsOldIndexAndUnloadReleasesIt) {
 
 TEST(ClippingStore, CountLimitAndHeaderLimitsRoundTrip) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   for (unsigned i = 0; i < CLIPPING_MAX_PER_BOOK - 1; ++i) ASSERT_EQ(add(store), Result::Added);
@@ -77,6 +82,7 @@ TEST(ClippingStore, CountLimitAndHeaderLimitsRoundTrip) {
 
 TEST(ClippingStore, GrowthKeepsRecordsInPlaceAndDeletionRollsBackAcrossBlocks) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   const Clipping* first = nullptr;
@@ -123,6 +129,7 @@ TEST(ClippingStore, GrowthKeepsRecordsInPlaceAndDeletionRollsBackAcrossBlocks) {
 
 TEST(ClippingStore, OffsetAllocationFailureDoesNotCreateTempFile) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   ASSERT_EQ(add(store), Result::Added);
@@ -139,6 +146,7 @@ TEST(ClippingStore, OffsetAllocationFailureDoesNotCreateTempFile) {
 TEST(ClippingStore, ShortDeletionAppendRollsBackAndRetryCanSync) {
   for (const bool failedRollback : {false, true}) {
     fake::reset();
+    ASSERT_TRUE(ReaderProfile::loadAtBoot());
     ClippingStore store;
     ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
     ASSERT_EQ(add(store), Result::Added);
@@ -176,6 +184,7 @@ TEST(ClippingStore, ShortDeletionAppendRollsBackAndRetryCanSync) {
 
 TEST(ClippingStore, InterruptedDeletionTailRecoversBeforeReading) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   ASSERT_EQ(add(store), Result::Added);
@@ -207,6 +216,7 @@ TEST(ClippingStore, InterruptedDeletionTailRecoversBeforeReading) {
 
 TEST(ClippingStore, Utf8TitleAndFailedDeletionPreserveRecord) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   ASSERT_EQ(add(store, "one", (std::string(46, 'x') + "가").c_str()), Result::Added);
@@ -222,6 +232,7 @@ TEST(ClippingStore, Utf8TitleAndFailedDeletionPreserveRecord) {
 TEST(ClippingStore, MovesFolderWithClipsAndDeletionJournalAndRollsBackFailure) {
   for (const int failure : {-1, 0, 1, 2, 3}) {
     fake::reset();
+    ASSERT_TRUE(ReaderProfile::loadAtBoot());
     fake::add("/books/sub/book.epub");
     ClippingStore store;
     ASSERT_TRUE(store.loadForBook("/books/sub/book.epub", "Book", "Author", "epub"));
@@ -259,6 +270,7 @@ TEST(ClippingStore, MovesFolderWithClipsAndDeletionJournalAndRollsBackFailure) {
 
 TEST(ClippingStore, MoveRefusesExistingDestinationHistoryAndDeleteCleansSidecars) {
   fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
   fake::add("/one.epub");
   ClippingStore store;
   ASSERT_TRUE(store.loadForBook("/one.epub", "One", "", "epub"));

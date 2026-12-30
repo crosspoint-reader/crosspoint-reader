@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "ReaderProfile.h"
+
 /**
  * Per-provider LCP passphrase hashes (hex sha256(passphrase)), keyed by the
  * license's `provider` URI, so borrowing another book from the same library
@@ -26,7 +28,7 @@ class LcpPassphraseStore : public PersistableStore<LcpPassphraseStore> {
   friend class PersistableStore<LcpPassphraseStore>;
 
  public:
-  static const char* getFilePath() { return "/.crosspoint/lcp_passphrases.json"; }
+  static const char* getFilePath() { return ReaderProfile::paths().passphrases; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 

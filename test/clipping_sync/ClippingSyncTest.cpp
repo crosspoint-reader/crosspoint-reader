@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "BuildScratch.h"
+#include "ReaderProfile.h"
 #include "clippings/ClippingSync.h"
 #include "sync/SyncRequest.h"
 
@@ -23,6 +24,7 @@ std::vector<uint8_t> framebuffer(52272);
 void reset() {
   CLIPPINGS.unload();
   fake::reset();
+  assert(ReaderProfile::loadAtBoot());
   fake::syncHeap = 68000;
   fake::syncBufferAllocated = false;
   fake::headers.clear();

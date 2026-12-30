@@ -17,13 +17,10 @@
 #include <cstring>
 #include <ctime>
 
+#include "ReaderProfile.h"
 #include "SyncRequest.h"
 
 namespace {
-constexpr char LOG_PATH[] = "/.crosspoint/reading_sessions.jsonl";
-// Upload position in the log, kept per account so a new account receives the whole history.
-constexpr char STATE_PATH[] = "/.crosspoint/reading_sessions_sync.json";
-
 constexpr size_t BATCH_SIZE = 20;  // server limit per request
 // Bounds one manual sync to 200 sessions when a long history is first uploaded.
 constexpr size_t MAX_BATCHES = 10;
@@ -85,7 +82,7 @@ bool saveOffset(const std::string& account, const size_t offset) {
   JsonDocument state;
   state["account"] = account;
   state["offset"] = offset;
-  return PersistableStoreBase::writeDocToFile(STATE_PATH, state);
+  return PersistableStoreBase::writeDocToFile(ReaderProfile::paths().sessionCursor, state);
 }
 
 // The clock chip's UTC epoch while it holds a plausible date.
@@ -133,8 +130,7 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
   if (length == 0) return false;
   line[length++] = '\n';
 
-  Storage.mkdir("/.crosspoint");
-  HalFile file = Storage.open(LOG_PATH, O_RDWR | O_CREAT | O_APPEND);
+  HalFile file = Storage.open(ReaderProfile::paths().sessions, O_RDWR | O_CREAT | O_APPEND);
   if (!file) {
     LOG_ERR("RSL", "Failed to open the reading session log");
     return false;
@@ -156,15 +152,16 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
 }
 
 bool readingSessionLog::upload(SyncRequest& sync) {
-  if (!Storage.exists(LOG_PATH)) return true;
-  HalFile file = Storage.open(LOG_PATH);
+  if (!Storage.exists(ReaderProfile::paths().sessions)) return true;
+  HalFile file = Storage.open(ReaderProfile::paths().sessions);
   if (!file) return false;
 
   const std::string account = SyncRequest::account();
   size_t offset = 0;
   {
     JsonDocument state;
-    if (PersistableStoreBase::readDocFromFile(STATE_PATH, state) && account == (state["account"] | "")) {
+    if (PersistableStoreBase::readDocFromFile(ReaderProfile::paths().sessionCursor, state) &&
+        account == (state["account"] | "")) {
       offset = state["offset"] | static_cast<size_t>(0);
     }
   }

@@ -44,7 +44,10 @@ void SdFirmwareUpdateActivity::onPickerResult(const ActivityResult& result) {
   const auto* path = std::get_if<FilePathResult>(&result.data);
   if (!path) {
     LOG_ERR("FW", "Picker returned no path");
-    finish();
+    if (recoveryMode)
+      launchPicker();
+    else
+      finish();
     return;
   }
   firmwarePath = path->path;

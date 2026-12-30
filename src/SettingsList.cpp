@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "DeviceSettings.h"
+#include "ReaderProfile.h"
 #include "SettingLabels.h"
 
 namespace {
@@ -462,6 +463,7 @@ SettingInfo expand(const SettingDef& d) {
     };
   } else {
     s.valuePtr = d.access.field;
+    if (s.valuePtr == &S::moveFinishedToReadFolder && ReaderProfile::sharedDevice()) s.webHidden = true;
     if (s.valuePtr == &S::uiTheme && !UITheme::supportsCoverGrid()) {
       s.staticEnumValues = s.staticEnumValues.first(d.labelCount - 1);
     }

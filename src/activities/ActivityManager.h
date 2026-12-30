@@ -82,7 +82,7 @@ class ActivityManager {
   ~ActivityManager();
 
   void begin();
-  void loop();
+  void loop(bool recoveryMode = false);
 
   // Will replace currentActivity and drop all activities on stack
   void replaceActivity(std::unique_ptr<Activity>&& newActivity);

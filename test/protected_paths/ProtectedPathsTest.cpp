@@ -10,6 +10,11 @@ using protectedpaths::openedName;
 
 TEST(ProtectedPaths, CredentialStoresAreSensitive) {
   EXPECT_TRUE(isSensitivePath("/.crosspoint/wifi.json"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/profiles.json.bak"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/PROFILES/1/koreader.json"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/profiles/2/opds_tokens.json"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/opds_tokens.json"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/lcp_passphrases.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/opds.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/koreader.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/wifi.json.tmp"));

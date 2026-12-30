@@ -4,6 +4,8 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <cstring>
+#include <string_view>
 
 void RecentBooksStore::toJson(JsonDocument& doc) const {
   JsonArray arr = doc["books"].to<JsonArray>();
@@ -28,7 +30,16 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.path = obj["path"] | "";
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
-    book.coverBmpPath = obj["coverBmpPath"] | "";
+    const std::string_view cover = obj["coverBmpPath"] | "";
+    if (ReaderProfile::active() == 0 &&
+        (cover.starts_with("/.crosspoint/epub_") || cover.starts_with("/.crosspoint/xtc_") ||
+         cover.starts_with("/.crosspoint/txt_"))) {
+      const auto suffix = cover.substr(sizeof("/.crosspoint") - 1);
+      book.coverBmpPath.reserve(strlen(ReaderProfile::root()) + suffix.size());
+      book.coverBmpPath.assign(ReaderProfile::root()).append(suffix);
+    } else {
+      book.coverBmpPath = cover;
+    }
     recentBooks.push_back(book);
   }
 

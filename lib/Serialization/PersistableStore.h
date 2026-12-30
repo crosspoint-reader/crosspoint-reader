@@ -50,6 +50,8 @@ class PersistableStoreBase {
   static bool writeDocToFile(const char* path, const JsonDocument& doc);
 
   static bool hasSavedFile(const char* path);
+  // Verify a negative lookup before treating a store as empty.
+  static bool confirmMissing(const char* path);
 
   // Reads path and parses it into doc. Returns false silently when the file
   // does not exist (expected on first boot); logs on read/parse failure.
@@ -109,7 +111,10 @@ class PersistableStore : public PersistableStoreBase {
   }
 
   // For a fresh store, absence is valid. An unreadable existing file must block edits.
-  bool loadIfPresent() { return !hasSavedFile(T::getFilePath()) || loadFromFile(); }
+  bool loadIfPresent() {
+    const char* path = T::getFilePath();
+    return hasSavedFile(path) ? loadFromFile() : confirmMissing(path);
+  }
 
   bool loadFromFile() {
     bool ok;

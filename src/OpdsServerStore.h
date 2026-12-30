@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "ReaderProfile.h"
 #include "network/HttpDownloader.h"
 
 struct OpdsServer {
@@ -42,7 +43,7 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
   friend class PersistableStore<OpdsServerStore>;
 
  public:
-  static const char* getFilePath() { return "/.crosspoint/opds.json"; }
+  static const char* getFilePath() { return ReaderProfile::paths().opds; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 
