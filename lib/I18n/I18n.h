@@ -21,6 +21,9 @@ class I18n {
   Language getLanguage() const { return _language; }
   void setLanguage(Language lang);
   const char* getLanguageName(Language lang) const;
+  // True when the current UI language reads right to left. Screens are then mirrored:
+  // see UITheme::mirrorX() and freeink::ui::DeviceContext::rtl.
+  bool isRtl() const;
   static Language languageFromCode(const char* code);
 
  private:

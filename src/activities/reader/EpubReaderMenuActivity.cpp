@@ -145,7 +145,7 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
                        // SETTINGS.orientation stays unchanged so the reader's
                        // result handler still detects the change and reflows.
                        ReaderUtils::applyOrientation(renderer, pendingOrientation);
-                       app.setDevice(uiTarget.deviceContext());  // hit rects follow the new frame
+                       app.setDevice(uiDeviceContext(uiTarget));  // hit rects follow the new frame
                        requestUpdate(true);
                      });
     requestUpdate();

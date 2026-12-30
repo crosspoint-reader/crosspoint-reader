@@ -322,7 +322,14 @@ std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>
     launchable = launchable || !ref.appPath.empty();
 #endif
     if (launchable) {
-      ref.pickerValue += ref.pickerValue.empty() ? ">" : " >";
+      // The chevron goes at the row's outer edge, which is on the left in RTL.
+      if (ref.pickerValue.empty()) {
+        ref.pickerValue = forwardChevron();
+      } else if (I18N.isRtl()) {
+        ref.pickerValue.insert(0, "< ");
+      } else {
+        ref.pickerValue += " >";
+      }
     }
     plugins.push_back(std::move(ref));
   }
@@ -1957,7 +1964,8 @@ void PluginCatalogActivity::buildAuthScreen(UiScreen& screen) {
 
   constexpr int16_t qrSize = 180;
   const fui::Rect band = screen.takeTop(qrSize, gap);
-  authQrRect = fui::Rect{static_cast<int16_t>(band.x + (band.width - qrSize) / 2), band.y, qrSize, qrSize};
+  authQrRect = screen.target().screenRect(
+      fui::Rect{static_cast<int16_t>(band.x + (band.width - qrSize) / 2), band.y, qrSize, qrSize});
 
   screen.target().text(screen.takeTop(lh), tr(STR_PLUGIN_AUTH_WAITING), centered);
 }
@@ -2028,7 +2036,7 @@ void PluginCatalogActivity::rebuildRowItems() {
     rowItems.push_back(row);
   };
   if (state == State::PLUGIN_PICKER) {
-    if (showPluginHubInstallRow) addRow(tr(STR_PLUGIN_HUB), tr(STR_PLUGIN_HUB_DESCRIPTION), ">");
+    if (showPluginHubInstallRow) addRow(tr(STR_PLUGIN_HUB), tr(STR_PLUGIN_HUB_DESCRIPTION), forwardChevron());
     for (const auto& plugin : installedPlugins) {
       // An on-device app is launchable whatever else the plugin ships, so it
       // is never labelled web-only (its chevron is set in discoverPlugins).
@@ -2042,11 +2050,11 @@ void PluginCatalogActivity::rebuildRowItems() {
   } else if (state == State::LIST_PICKER) {
     for (const auto& list : manifest.browseLists) addRow(list.title.c_str());
   } else {
-    if (prevRowVisible()) addRow(tr(STR_PREV_PAGE), nullptr, "<");
+    if (prevRowVisible()) addRow(tr(STR_PREV_PAGE), nullptr, backwardChevron());
     for (const auto& entry : items) {
-      addRow(entry.title.c_str(), entry.author.c_str(), entry.isDir ? ">" : entry.status.c_str());
+      addRow(entry.title.c_str(), entry.author.c_str(), entry.isDir ? forwardChevron() : entry.status.c_str());
     }
-    if (nextRowVisible()) addRow(tr(STR_NEXT_PAGE), nullptr, ">");
+    if (nextRowVisible()) addRow(tr(STR_NEXT_PAGE), nullptr, forwardChevron());
   }
 }
 

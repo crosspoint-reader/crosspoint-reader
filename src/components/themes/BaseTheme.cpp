@@ -136,7 +136,7 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
   // Draw filled portion
   const int fillWidth = (rect.width - 4) * percent / 100;
   if (fillWidth > 0) {
-    renderer.fillRect(rect.x + 2, rect.y + 2, fillWidth, rect.height - 4);
+    renderer.fillRect(UITheme::mirrorX(rect, rect.x + 2, fillWidth), rect.y + 2, fillWidth, rect.height - 4);
   }
 
   // Draw percentage text centered below bar
@@ -315,7 +315,7 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   status.edgeInset = static_cast<int16_t>(headerStatusInset());
 
   // Header chrome geometry uses Lyra's fixed status strip: battery top-right,
-  // clock top-left. Themes cannot reposition either indicator.
+  // clock top-left (swapped in right-to-left languages). Themes cannot reposition either indicator.
   // The content row (title, back arrow, trailing action buttons) centers on
   // the region between the strip and the band bottom, so its padding reads
   // as balanced under the status line rather than against the full band.
@@ -365,19 +365,21 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   }
 }
 
-freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freeink::ui::Rect rect,
-                                        freeink::ui::HeaderProps& props) {
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  const auto l = static_cast<int16_t>(left);
-  const auto r = static_cast<int16_t>(right);
+const freeink::Icon& BaseTheme::headerBackIcon() {
+  return I18N.isRtl() ? icon_header_back_rtl_32 : icon_header_back_32;
+}
+
+freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freeink::ui::Rect safe,
+                                        const freeink::ui::Rect rect, freeink::ui::HeaderProps& props) {
+  const int16_t l = safe.x;
+  const auto r = static_cast<int16_t>(renderer.getScreenWidth() - safe.right());
   // Move the top edge to the shared status slot without moving the header's
   // bottom edge or changing the available content area below it.
   const int16_t shift = static_cast<int16_t>(headerBandTopShift());
   const int16_t offset = static_cast<int16_t>(BoardConfig::ACTIVE.headerOffsetY + shift);
   props.bleed = freeink::ui::Insets{0, r, 0, l};
   const int corner = BoardConfig::ACTIVE.cornerRadius;
-  props.status.edgeInset = static_cast<int16_t>(props.status.edgeInset + std::max(0, corner - std::min(left, right)));
+  props.status.edgeInset = static_cast<int16_t>(props.status.edgeInset + std::max(0, corner - std::min<int>(l, r)));
   return freeink::ui::Rect{static_cast<int16_t>(rect.x + l), static_cast<int16_t>(rect.y + offset),
                            static_cast<int16_t>(rect.width - l - r), static_cast<int16_t>(rect.height - offset)};
 }
@@ -389,7 +391,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // centering, underline). Non-interactive frame: no hit rects registered.
   namespace fui = freeink::ui;
   const auto spec = uiScaleSpec();
-  fui::GfxRendererFrame<1> ui(renderer, spec.smallFontId, spec.bodyFontId, spec.titleFontId);
+  fui::GfxRendererFrame<1> ui(renderer, spec.smallFontId, spec.bodyFontId, spec.titleFontId, I18N.isRtl());
   // Refresh the app-wide shared tokens instead of copying ~1.5KB of
   // ThemeTokens onto this render-path stack frame; the values derived here
   // are identical to what every FreeInkApp screen derives. Goes through the
@@ -410,10 +412,10 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // header component; this only fills the values from settings and metrics.
   applyHeaderStatus(renderer, props);
   // Callers pass a full-width header rect; headerBand fits it to the board's bezel.
-  const fui::Rect band = headerBand(renderer,
-                                    fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y),
-                                              static_cast<int16_t>(rect.width), static_cast<int16_t>(rect.height)},
-                                    props);
+  const fui::Rect layoutRect =
+      ui.frame.target().screenRect(fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y),
+                                             static_cast<int16_t>(rect.width), static_cast<int16_t>(rect.height)});
+  const fui::Rect band = headerBand(renderer, ui.frame.safeRect(), layoutRect, props);
   if (rect.height < UITheme::getInstance().getMetrics().headerHeight) {
     // Short bands (home) are not split into strip + content row: the title
     // centers on the band, clear of the band's bottom edge.
@@ -427,9 +429,12 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // the recorded rect matches the drawn button.
   const int16_t backBtnSize = props.leadingSize;
   if (backButton && title != nullptr && gpio.hasTouch()) {
-    props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
+    props.leadingIcon = fui::bitmapFromIcon(headerBackIcon());
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
-    HeaderBackTapTarget::set(band.x + 4, band.y + 4 + props.actionOffsetY, backBtnSize, backBtnSize);
+    const fui::Rect button = ui.frame.target().screenRect(
+        fui::Rect{static_cast<int16_t>(band.x + 4), static_cast<int16_t>(band.y + 4 + props.actionOffsetY), backBtnSize,
+                  backBtnSize});
+    HeaderBackTapTarget::set(button.x, button.y, button.width, button.height);
   } else {
     HeaderBackTapTarget::clear();
   }
@@ -478,15 +483,16 @@ void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char
   if (rightLabel) {
     auto truncatedRightLabel = renderer.truncatedText(SMALL_FONT_ID, rightLabel, contentWidth, EpdFontFamily::REGULAR);
     const int rightLabelWidth = renderer.getTextWidth(SMALL_FONT_ID, truncatedRightLabel.c_str());
-    renderer.drawText(SMALL_FONT_ID, rect.x + rect.width - BaseMetrics::values.contentSidePadding - rightLabelWidth,
-                      rect.y + 7, truncatedRightLabel.c_str());
+    const int rightLabelX = rect.x + rect.width - BaseMetrics::values.contentSidePadding - rightLabelWidth;
+    renderer.drawText(SMALL_FONT_ID, UITheme::mirrorX(rect, rightLabelX, rightLabelWidth), rect.y + 7,
+                      truncatedRightLabel.c_str());
     labelWidth = std::max(0, contentWidth - rightLabelWidth - labelGap);
   }
 
   if (labelWidth > 0) {
     auto truncatedLabel = renderer.truncatedText(UI_12_FONT_ID, label, labelWidth, EpdFontFamily::REGULAR);
-    renderer.drawText(UI_12_FONT_ID, rect.x + BaseMetrics::values.contentSidePadding, rect.y, truncatedLabel.c_str(),
-                      true, EpdFontFamily::REGULAR);
+    UITheme::drawStartText(renderer, rect, UI_12_FONT_ID, rect.x + BaseMetrics::values.contentSidePadding, rect.y,
+                           truncatedLabel.c_str());
   }
 }
 
@@ -817,7 +823,8 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
     renderer.drawRect(barX, barY, barWidth, barHeight, 1, metrics.popupProgressOutlineInverted);
   }
   if (fillWidth > 0) {
-    renderer.fillRect(barX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
+    const int fillX = UITheme::mirrorX(Rect{barX, barY, barWidth, barHeight}, barX, fillWidth);
+    renderer.fillRect(fillX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
   }
 
   renderer.displayWindow(barX, barY, barWidth, barHeight);

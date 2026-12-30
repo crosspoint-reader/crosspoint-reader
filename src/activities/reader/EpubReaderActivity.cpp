@@ -3385,13 +3385,13 @@ void EpubReaderActivity::handleOverlayInput() {
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-      focusedTool = (focusedTool + 2) % 3;
+      focusedTool = (focusedTool + 3 - UITheme::rightStep()) % 3;
       panelCursorShown = true;
       fastRedraw();
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-      focusedTool = (focusedTool + 1) % 3;
+      focusedTool = (focusedTool + 3 + UITheme::rightStep()) % 3;
       panelCursorShown = true;
       fastRedraw();
       return;
@@ -3513,11 +3513,12 @@ void EpubReaderActivity::handleOverlayInput() {
       }
       return;
     }
-    case ReaderToolbarUi::Event::Row:
-      // A tap on the right-edge strip pages the sheet instead (upper half =
+    case ReaderToolbarUi::Event::Row: {
+      // A tap on the strip along the scroll track pages the sheet instead (upper half =
       // previous page, lower half = next): swipes are unreliable on etched
       // glass, and a long contents list needs a fast way through.
-      if (routed.x >= renderer.getScreenWidth() - 44) {
+      const int fromTrackEdge = I18N.isRtl() ? routed.x : renderer.getScreenWidth() - 1 - routed.x;
+      if (fromTrackEdge < 44) {
         pageList(routed.y >= renderer.getScreenHeight() - (renderer.getScreenHeight() * 62) / 200 ? 1 : -1);
         return;
       }
@@ -3525,6 +3526,7 @@ void EpubReaderActivity::handleOverlayInput() {
       panelCursorShown = false;
       activateRow();
       return;
+    }
     default:
       break;
   }

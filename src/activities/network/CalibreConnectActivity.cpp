@@ -172,6 +172,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
+  const Rect screen{0, 0, pageWidth, pageHeight};
 
   const bool statusOnly = state == CalibreConnectState::SERVER_RUNNING && serverScreenVisit == activityManager.visit();
   if (!statusOnly) {
@@ -198,19 +199,20 @@ void CalibreConnectActivity::render(RenderLock&&) {
       GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
                         connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
 
-      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, setupY, tr(STR_CALIBRE_SETUP), true,
-                        EpdFontFamily::BOLD);
+      UITheme::drawStartText(renderer, screen, UI_12_FONT_ID, metrics.contentSidePadding, setupY, tr(STR_CALIBRE_SETUP),
+                             true, EpdFontFamily::BOLD);
 
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY, tr(STR_CALIBRE_INSTRUCTION_1));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height,
-                        tr(STR_CALIBRE_INSTRUCTION_2));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 2,
-                        tr(STR_CALIBRE_INSTRUCTION_3));
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 3,
-                        tr(STR_CALIBRE_INSTRUCTION_4));
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, instructionsY,
+                             tr(STR_CALIBRE_INSTRUCTION_1));
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height,
+                             tr(STR_CALIBRE_INSTRUCTION_2));
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 2,
+                             tr(STR_CALIBRE_INSTRUCTION_3));
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, instructionsY + height * 3,
+                             tr(STR_CALIBRE_INSTRUCTION_4));
 
-      renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, statusY, tr(STR_CALIBRE_STATUS), true,
-                        EpdFontFamily::BOLD);
+      UITheme::drawStartText(renderer, screen, UI_12_FONT_ID, metrics.contentSidePadding, statusY,
+                             tr(STR_CALIBRE_STATUS), true, EpdFontFamily::BOLD);
     }
 
     if (lastProgressTotal > 0 && lastProgressReceived <= lastProgressTotal) {
@@ -220,7 +222,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
         label = renderer.truncatedText(SMALL_FONT_ID, label.c_str(), pageWidth - metrics.contentSidePadding * 2,
                                        EpdFontFamily::REGULAR);
       }
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, label.c_str());
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, y, label.c_str());
       GUI.drawProgressBar(renderer,
                           Rect{metrics.contentSidePadding, y + height + metrics.verticalSpacing,
                                pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
@@ -232,7 +234,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
       std::string msg = std::string(tr(STR_CALIBRE_RECEIVED)) + lastCompleteName;
       msg = renderer.truncatedText(SMALL_FONT_ID, msg.c_str(), pageWidth - metrics.contentSidePadding * 2,
                                    EpdFontFamily::REGULAR);
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, msg.c_str());
+      UITheme::drawStartText(renderer, screen, SMALL_FONT_ID, metrics.contentSidePadding, y, msg.c_str());
     }
 
     const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");

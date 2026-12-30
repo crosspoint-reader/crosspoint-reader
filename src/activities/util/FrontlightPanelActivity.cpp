@@ -350,6 +350,12 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const char* label, 
 void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   const auto& theme = screen.theme();
 
+  // The controls keep their places in every UI language. Only the battery band,
+  // which matches Home, follows the language direction.
+  fui::Rect panel = screen.frame().screen();
+  const fui::LtrRegion ltr(screen.frame(), panel);
+  screen.setContentMargin(fui::Insets{});  // take the safe area again, now unmirrored
+
   // Sheet chrome first: the card body, the 2px rule along its bottom edge, and
   // the grabber on the edge the sheet is dragged from. Screen::sheet() also
   // clamps the content area to the sheet, so every band below lays out inside

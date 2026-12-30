@@ -152,13 +152,16 @@ void EpubReaderPercentSelectionActivity::loop() {
     return;
   }
 
+  // Swipes and buttons move the slider the way they point.
+  const int rightSmall = kSmallStep * UITheme::rightStep();
+  const int rightLarge = kLargeStep * UITheme::rightStep();
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Right) {
-    adjustPercent(kLargeStep);
+    adjustPercent(rightLarge);
     return;
   }
   if (swipe == MappedInputManager::SwipeDir::Left) {
-    adjustPercent(-kLargeStep);
+    adjustPercent(-rightLarge);
     return;
   }
 
@@ -167,14 +170,16 @@ void EpubReaderPercentSelectionActivity::loop() {
     return;
   }
 
-  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] { adjustPercent(-kSmallStep); });
-  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] { adjustPercent(kSmallStep); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left},
+                                       [this, rightSmall] { adjustPercent(-rightSmall); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right},
+                                       [this, rightSmall] { adjustPercent(rightSmall); });
 
   // On edge-button boards (X3, X4 Pro) the side buttons sit on the left/right edges of the screen rather
   // than as a vertical up/down rocker (X4), so BTN_UP is physically the left button and BTN_DOWN the right
-  // one. Flip the large-step direction there so the left button decreases and the right button increases.
-  const int upDelta = gpio.hasEdgeSideButtons() ? -kLargeStep : kLargeStep;
-  const int downDelta = gpio.hasEdgeSideButtons() ? kLargeStep : -kLargeStep;
+  // one. There they move the slider the way they point, like Left/Right.
+  const int upDelta = gpio.hasEdgeSideButtons() ? -rightLarge : kLargeStep;
+  const int downDelta = gpio.hasEdgeSideButtons() ? rightLarge : -kLargeStep;
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, upDelta] { adjustPercent(upDelta); });
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down},
                                        [this, downDelta] { adjustPercent(downDelta); });
@@ -220,8 +225,9 @@ void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
   const auto frame = screen.frame().screen();
   // Button-only devices open over the slider. Match its x/width so it is fully covered.
   const bool touch = mappedInput.hasTouch();
-  const fui::Rect bounds{touch ? fui::clampI16(safe.x) : frame.x, fui::clampI16(safe.y),
-                         touch ? fui::clampI16(safe.width) : frame.width, fui::clampI16(safe.height)};
+  const fui::Rect bounds = screen.target().screenRect(
+      fui::Rect{touch ? fui::clampI16(safe.x) : frame.x, fui::clampI16(safe.y),
+                touch ? fui::clampI16(safe.width) : frame.width, fui::clampI16(safe.height)});
   char readout[8];
   snprintf(readout, sizeof(readout), "%d%%", percent);
   uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSANS_18_FONT_ID);
@@ -237,7 +243,9 @@ void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
   dialogProps.contentHeight = fui::clampI16(std::min<int>(maxContent, bounds.height - chromeHeight), 0, bounds.height);
   const auto dialog = fui::centeredRect(bounds, {width, fui::clampI16(chromeHeight + dialogProps.contentHeight)});
   screen.frame().hit(dialog, ACTION_CHROME, 0, fui::InputTouch);
-  const auto area = fui::optionDialog(screen.frame(), dialog, dialogProps);
+  auto area = fui::optionDialog(screen.frame(), dialog, dialogProps);
+  // Digits keep their keypad order, which moveKeypadFocus() also assumes.
+  const fui::LtrRegion ltr(screen.frame(), area);
 
   const int16_t cellWidth = (area.width - (kColumns - 1) * gap) / kColumns;
   const int16_t cellHeight = (area.height - (kRows - 1) * gap) / kRows;
@@ -266,7 +274,8 @@ void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
 void EpubReaderPercentSelectionActivity::render(RenderLock&&) {
   renderUi();
   const auto labels = keypadActive ? mappedInput.mapDirectionalLabels(tr(STR_BACK), tr(STR_SELECT), "<", ">", "^", "v")
-                                   : mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
+                                   : mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), I18N.isRtl() ? "+" : "-",
+                                                           I18N.isRtl() ? "-" : "+");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer.displayBuffer();
 }

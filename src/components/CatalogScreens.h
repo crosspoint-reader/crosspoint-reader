@@ -5,6 +5,11 @@
 
 class GfxRenderer;
 
+// Row values that point deeper into a catalog, or back. Text is not mirrored, so
+// the glyph follows the UI direction.
+const char* forwardChevron();
+const char* backwardChevron();
+
 // Shared FreeInkUI screen builders for UiAppHost screens. The header is used by
 // the network catalogs (the OPDS book browser and the SD-plugin catalogs), the
 // library and the details screen; the centered message blocks and the

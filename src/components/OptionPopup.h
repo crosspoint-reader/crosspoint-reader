@@ -180,7 +180,7 @@ class OptionPopup {
     const fui::ThemeTokens& theme = refreshSharedUiThemeTokens(target);
     // Frame stores a const DeviceContext&; keep it in a local that outlives
     // the frame (a deviceContext() temporary would dangle).
-    const fui::DeviceContext device = target.deviceContext();
+    const fui::DeviceContext device = uiDeviceContext(target);
     // Routing happens on the loop task against the member buffer; the frame
     // itself never dispatches, so it gets an empty snapshot.
     const fui::InputSnapshot noInput{};
@@ -245,8 +245,8 @@ class OptionPopup {
     // Fixed fraction of the screen, clamped by the theme's side margins. A
     // button label has one line and is cut off when it is too wide.
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
-                           fui::clampI16(safe.height)};
+    const fui::Rect screen = frame.target().screenRect(
+        fui::Rect{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width), fui::clampI16(safe.height)});
     const int16_t width =
         fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
     const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
@@ -296,10 +296,10 @@ class OptionPopup {
       const int16_t barX = fui::clampI16(dialogRect.right() - props.padding.right / 2 - barWidth / 2);
       const int thumbHeight = std::max<int>(barWidth, trackHeight * visibleCount / count);
       const int thumbY = trackY + (trackHeight - thumbHeight) * firstOption / (count - visibleCount);
-      target.fill({barX, fui::clampI16(trackY), barWidth, fui::clampI16(trackHeight)},
-                  fui::Paint::dither(fui::Color::LightGray));
-      target.fill({barX, fui::clampI16(thumbY), barWidth, fui::clampI16(thumbHeight)},
-                  fui::Paint::solid(fui::Color::Black));
+      frame.target().fill({barX, fui::clampI16(trackY), barWidth, fui::clampI16(trackHeight)},
+                          fui::Paint::dither(fui::Color::LightGray));
+      frame.target().fill({barX, fui::clampI16(thumbY), barWidth, fui::clampI16(thumbHeight)},
+                          fui::Paint::solid(fui::Color::Black));
     }
     // Atomically make this generation the one handleInput() reads, now that
     // every hit() call for this frame is done.

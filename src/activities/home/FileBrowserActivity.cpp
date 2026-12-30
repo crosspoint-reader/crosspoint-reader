@@ -647,7 +647,9 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
       snprintf(leftTruncBuf, sizeof(leftTruncBuf), "%s%s", ellipsis, p);
       pathDisplay = leftTruncBuf;
     }
-    renderer.drawText(SMALL_FONT_ID, band.x + metrics.contentSidePadding, pathY, pathDisplay);
+    const fui::Rect onScreen = screen.target().screenRect(band);
+    UITheme::drawStartText(renderer, Rect{onScreen.x, onScreen.y, onScreen.width, onScreen.height}, SMALL_FONT_ID,
+                           onScreen.x + metrics.contentSidePadding, pathY, pathDisplay);
   }
 
   if (files.empty()) {

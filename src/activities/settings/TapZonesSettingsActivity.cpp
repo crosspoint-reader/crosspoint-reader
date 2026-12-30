@@ -106,7 +106,9 @@ void TapZonesSettingsActivity::buildScreen(UiScreen& screen) {
   }
 
   const auto& theme = screen.theme();
-  const fui::Rect body = screen.body();
+  fui::Rect body = screen.body();
+  // The grid pictures the physical screen, so its columns are never mirrored.
+  const fui::LtrRegion ltr(screen.frame(), body);
   const int16_t gap = theme.spaceSm;
   // Cells mirror the page's proportions, shrunk to fit the space left.
   const int tileWidth = (body.width - 2 * gap) / tap_zones::COLUMNS;
@@ -123,7 +125,8 @@ void TapZonesSettingsActivity::buildScreen(UiScreen& screen) {
   grid.tileHeight = static_cast<int16_t>(std::max(1, std::min(fitHeight, tileWidth * pageHeight / pageWidth)));
   grid.text = theme.smallText;
   grid.text.maxLines = 2;
-  screen.tileGrid(grid);
+  grid.radius = theme.controlRadius;
+  fui::tileGrid(screen.frame(), body, grid);
 }
 
 #endif

@@ -41,6 +41,17 @@ class UITheme {
                                       int maxLines, bool black = true,
                                       EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                                       TextVerticalAlignment verticalAlignment = TextVerticalAlignment::CENTER);
+  // For screens drawn straight through GfxRenderer, which is not mirrored in
+  // right-to-left UI languages the way FreeInkUI frames are. Lay out left to right
+  // inside `bounds` and pass each x through mirrorX(); it returns x unchanged in
+  // left-to-right languages.
+  static int mirrorX(const Rect& bounds, int x, int width);
+  // What a step to the right on the screen means for a value or a position that
+  // is laid out in reading order: +1, or -1 in right-to-left languages.
+  static int rightStep();
+  // One line of text whose reading-start edge is at x, placed by mirrorX().
+  static void drawStartText(const GfxRenderer& renderer, const Rect& bounds, int fontId, int x, int y, const char* text,
+                            bool black = true, EpdFontFamily::Style style = EpdFontFamily::REGULAR);
   static bool supportsCoverGrid();
   static bool hasCoverGridHome();
   static void drawCoverGridHome(CoverGridHomeUi& home);

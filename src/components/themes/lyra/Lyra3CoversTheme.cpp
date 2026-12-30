@@ -42,7 +42,8 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
            i < std::min(static_cast<int>(recentBooks.size()), Lyra3CoversMetrics::values.homeRecentBooksCount); i++) {
         std::string coverPath = recentBooks[i].coverBmpPath;
         bool hasCover = true;
-        int tileX = rect.x + Lyra3CoversMetrics::values.contentSidePadding + tileWidth * i;
+        const int tileX =
+            UITheme::mirrorX(rect, rect.x + Lyra3CoversMetrics::values.contentSidePadding + tileWidth * i, tileWidth);
         if (coverPath.empty()) {
           hasCover = false;
         } else {
@@ -86,7 +87,8 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
          i++) {
       bool bookSelected = (selectorIndex == i);
 
-      int tileX = rect.x + Lyra3CoversMetrics::values.contentSidePadding + tileWidth * i;
+      const int tileX =
+          UITheme::mirrorX(rect, rect.x + Lyra3CoversMetrics::values.contentSidePadding + tileWidth * i, tileWidth);
 
       const int maxLineWidth = tileWidth - 2 * hPaddingInSelection;
 
@@ -112,7 +114,8 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
 
       int currentY = tileY + Lyra3CoversMetrics::values.homeCoverHeight + hPaddingInSelection + 5;
       for (const auto& line : titleLines) {
-        renderer.drawText(SMALL_FONT_ID, tileX + hPaddingInSelection, currentY, line.c_str(), true);
+        UITheme::drawStartText(renderer, Rect{tileX, tileY, tileWidth, rect.height}, SMALL_FONT_ID,
+                               tileX + hPaddingInSelection, currentY, line.c_str());
         currentY += titleLineHeight;
       }
     }

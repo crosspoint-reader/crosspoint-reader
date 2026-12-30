@@ -102,7 +102,11 @@ bool UiListActivity::handleSwipeDeleteInput() {
   int x = 0;
   int y = 0;
   const auto swipe = mappedInput.wasSwipe(&x, &y);
-  if (swipe == MappedInputManager::SwipeDir::Right && openRow >= 0) {
+  // The delete button sits at the row's reading end; swiping away from that edge reveals it.
+  const bool rtl = I18N.isRtl();
+  const auto openSwipe = rtl ? MappedInputManager::SwipeDir::Right : MappedInputManager::SwipeDir::Left;
+  const auto closeSwipe = rtl ? MappedInputManager::SwipeDir::Left : MappedInputManager::SwipeDir::Right;
+  if (swipe == closeSwipe && openRow >= 0) {
     UiAppHost::routeTouch(mappedInput, wantsTouchLongPress);
     closeSwipeDelete();
     return true;
@@ -111,7 +115,8 @@ bool UiListActivity::handleSwipeDeleteInput() {
     closeSwipeDelete();
     return false;
   }
-  if (swipe != MappedInputManager::SwipeDir::Left) return false;
+  // Back is a rightward swipe from the left edge in every language, and it wins.
+  if (swipe != openSwipe || mappedInput.wasBackGesture()) return false;
 
   fui::Interaction hit;
   {

@@ -73,15 +73,16 @@ void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char
   if (rightLabel) {
     auto truncatedRightLabel = renderer.truncatedText(SMALL_FONT_ID, rightLabel, contentWidth, EpdFontFamily::REGULAR);
     const int rightLabelWidth = renderer.getTextWidth(SMALL_FONT_ID, truncatedRightLabel.c_str());
-    renderer.drawText(SMALL_FONT_ID, rect.x + rect.width - LyraMetrics::values.contentSidePadding - rightLabelWidth,
-                      rect.y + 7, truncatedRightLabel.c_str());
+    const int rightLabelX = rect.x + rect.width - LyraMetrics::values.contentSidePadding - rightLabelWidth;
+    renderer.drawText(SMALL_FONT_ID, UITheme::mirrorX(rect, rightLabelX, rightLabelWidth), rect.y + 7,
+                      truncatedRightLabel.c_str());
     labelWidth = std::max(0, contentWidth - rightLabelWidth - hPaddingInSelection);
   }
 
   if (labelWidth > 0) {
     auto truncatedLabel = renderer.truncatedText(UI_10_FONT_ID, label, labelWidth, EpdFontFamily::REGULAR);
-    renderer.drawText(UI_10_FONT_ID, rect.x + LyraMetrics::values.contentSidePadding, rect.y + 6,
-                      truncatedLabel.c_str(), true, EpdFontFamily::REGULAR);
+    UITheme::drawStartText(renderer, rect, UI_10_FONT_ID, rect.x + LyraMetrics::values.contentSidePadding, rect.y + 6,
+                           truncatedLabel.c_str());
   }
 
   renderer.drawLine(rect.x, rect.y + rect.height - 1, rect.x + rect.width - 1, rect.y + rect.height - 1, true);
@@ -204,7 +205,8 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     if (!coverRendered) {
       std::string coverPath = book.coverBmpPath;
       bool hasCover = true;
-      int tileX = rect.x + LyraMetrics::values.contentSidePadding;
+      const int tileX = rect.x + LyraMetrics::values.contentSidePadding;
+      int coverX = UITheme::mirrorX(rect, tileX + hPaddingInSelection, coverWidth);
       if (coverPath.empty()) {
         hasCover = false;
       } else {
@@ -218,9 +220,10 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
             coverWidth = renderer.bitmapWidth(bitmap);
             // Narrow covers come out taller than the slot; fill 1:1 and crop
             // vertically instead of rescaling the dither.
-            drawCoverThumbFill(renderer, bitmap,
-                               Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                                    LyraMetrics::values.homeCoverHeight});
+            coverX = UITheme::mirrorX(rect, tileX + hPaddingInSelection, coverWidth);
+            drawCoverThumbFill(
+                renderer, bitmap,
+                Rect{coverX, tileY + hPaddingInSelection, coverWidth, LyraMetrics::values.homeCoverHeight});
           } else {
             hasCover = false;
           }
@@ -229,12 +232,11 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       }
 
       // Draw either way
-      renderer.drawRect(tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                        LyraMetrics::values.homeCoverHeight, true);
+      renderer.drawRect(coverX, tileY + hPaddingInSelection, coverWidth, LyraMetrics::values.homeCoverHeight, true);
 
       if (!hasCover) {
-        drawCoverPlaceholder(renderer, Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                                            LyraMetrics::values.homeCoverHeight});
+        drawCoverPlaceholder(
+            renderer, Rect{coverX, tileY + hPaddingInSelection, coverWidth, LyraMetrics::values.homeCoverHeight});
       }
 
       coverBufferStored = storeCoverBuffer();
@@ -250,10 +252,11 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       // Draw selection box
       renderer.fillRoundedRect(tileX, tileY, tileWidth, hPaddingInSelection, cornerRadius, true, true, false, false,
                                Color::LightGray);
-      renderer.fillRectDither(tileX, tileY + hPaddingInSelection, hPaddingInSelection,
-                              LyraMetrics::values.homeCoverHeight, Color::LightGray);
-      renderer.fillRectDither(tileX + hPaddingInSelection + coverWidth, tileY + hPaddingInSelection,
-                              tileWidth - hPaddingInSelection - coverWidth, LyraMetrics::values.homeCoverHeight,
+      renderer.fillRectDither(UITheme::mirrorX(rect, tileX, hPaddingInSelection), tileY + hPaddingInSelection,
+                              hPaddingInSelection, LyraMetrics::values.homeCoverHeight, Color::LightGray);
+      const int besideCover = tileWidth - hPaddingInSelection - coverWidth;
+      renderer.fillRectDither(UITheme::mirrorX(rect, tileX + hPaddingInSelection + coverWidth, besideCover),
+                              tileY + hPaddingInSelection, besideCover, LyraMetrics::values.homeCoverHeight,
                               Color::LightGray);
       renderer.fillRoundedRect(tileX, tileY + LyraMetrics::values.homeCoverHeight + hPaddingInSelection, tileWidth,
                                hPaddingInSelection, cornerRadius, false, false, true, true, Color::LightGray);
@@ -277,31 +280,33 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     int titleY = tileY + tileHeight / 2 - totalBlockHeight / 2;
     const int textX = tileX + hPaddingInSelection + coverWidth + LyraMetrics::values.verticalSpacing;
     for (const auto& line : titleLines) {
-      renderer.drawText(UI_12_FONT_ID, textX, titleY, line.c_str(), true, EpdFontFamily::BOLD);
+      UITheme::drawStartText(renderer, rect, UI_12_FONT_ID, textX, titleY, line.c_str(), true, EpdFontFamily::BOLD);
       titleY += titleLineHeight;
     }
     if (!book.author.empty()) {
       titleY += smallLineHeight / 2;
-      renderer.drawText(UI_10_FONT_ID, textX, titleY, author.c_str(), true);
+      UITheme::drawStartText(renderer, rect, UI_10_FONT_ID, textX, titleY, author.c_str());
       titleY += smallLineHeight;
     }
     if (showProgress) {
       const int progressY = titleY + progressGap;
       char label[12];
       snprintf(label, sizeof(label), "%d%%", progress);
-      renderer.drawText(UI_10_FONT_ID, textX, progressY, label, true);
+      UITheme::drawStartText(renderer, rect, UI_10_FONT_ID, textX, progressY, label);
       const int barX = textX + renderer.getTextWidth(UI_10_FONT_ID, label) + labelGap;
+      const int barWidth = textX + textWidth - barX;
       const int barY = progressY + (smallLineHeight - barHeight) / 2;
       // Its gray track would vanish on the selection box's gray, so a selected
       // tile gets a white one.
       namespace fui = freeink::ui;
-      fui::GfxRendererFrame<1> ui(renderer, UI_10_FONT_ID);
+      fui::GfxRendererFrame<1> ui(renderer, UI_10_FONT_ID, 0, 0, I18N.isRtl());
       fui::ProgressBarProps bar;
       bar.value = progress;
       bar.track = bookSelected ? fui::Paint::solid(fui::Color::White) : fui::Paint::dither(fui::Color::LightGray);
       fui::progressBar(ui.frame,
-                       fui::Rect{static_cast<int16_t>(barX), static_cast<int16_t>(barY),
-                                 static_cast<int16_t>(textX + textWidth - barX), static_cast<int16_t>(barHeight)},
+                       ui.frame.target().screenRect(fui::Rect{
+                           static_cast<int16_t>(UITheme::mirrorX(rect, barX, barWidth)), static_cast<int16_t>(barY),
+                           static_cast<int16_t>(barWidth), static_cast<int16_t>(barHeight)}),
                        bar);
     }
   } else {
@@ -311,10 +316,11 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
 void LyraTheme::drawEmptyRecents(const GfxRenderer& renderer, const Rect rect) const {
   constexpr int padding = 48;
-  renderer.drawText(UI_12_FONT_ID, rect.x + padding,
-                    rect.y + rect.height / 2 - renderer.getLineHeight(UI_12_FONT_ID) - 2, tr(STR_NO_OPEN_BOOK), true,
-                    EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, rect.x + padding, rect.y + rect.height / 2 + 2, tr(STR_START_READING), true);
+  UITheme::drawStartText(renderer, rect, UI_12_FONT_ID, rect.x + padding,
+                         rect.y + rect.height / 2 - renderer.getLineHeight(UI_12_FONT_ID) - 2, tr(STR_NO_OPEN_BOOK),
+                         true, EpdFontFamily::BOLD);
+  UITheme::drawStartText(renderer, rect, UI_10_FONT_ID, rect.x + padding, rect.y + rect.height / 2 + 2,
+                         tr(STR_START_READING));
 }
 
 void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
@@ -342,11 +348,11 @@ void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
       UIIcon icon = rowIcon(i);
       const uint8_t* iconBitmap = iconForName(icon);
       if (iconBitmap != nullptr) {
-        renderer.drawIcon(iconBitmap, textX, textY, mainMenuIconSize);
+        renderer.drawIcon(iconBitmap, UITheme::mirrorX(rect, textX, mainMenuIconSize), textY, mainMenuIconSize);
         textX += mainMenuIconSize + hPaddingInSelection + 2;
       }
     }
 
-    renderer.drawText(UI_12_FONT_ID, textX, textY, label, true);
+    UITheme::drawStartText(renderer, rect, UI_12_FONT_ID, textX, textY, label);
   }
 }

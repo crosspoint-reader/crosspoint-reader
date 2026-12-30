@@ -132,10 +132,12 @@ void OtaUpdateActivity::render(RenderLock&&) {
     // Version info sits in the upper part of the screen so the centered
     // Cancel/Update popup doesn't cover it (same layout as ConfirmationActivity).
     const int infoTop = pageHeight / 6;
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop,
-                      (std::string(tr(STR_CURRENT_VERSION)) + CROSSPOINT_VERSION).c_str());
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + height + metrics.verticalSpacing,
-                      (std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion()).c_str());
+    const Rect screen{0, 0, pageWidth, pageHeight};
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, metrics.contentSidePadding, infoTop,
+                           (std::string(tr(STR_CURRENT_VERSION)) + CROSSPOINT_VERSION).c_str());
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, metrics.contentSidePadding,
+                           infoTop + height + metrics.verticalSpacing,
+                           (std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion()).c_str());
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
   } else if (state == UPDATE_IN_PROGRESS) {

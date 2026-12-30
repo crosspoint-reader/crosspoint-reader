@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="frontlight-drag-") as directory:
     sdk = root / "freeink-sdk"
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I" + str(sdk / "libs/ui/FreeInkUI/include"),
+                    str(sdk / "libs/ui/FreeInkUI/src/FreeInkUI.cpp"),
                     str(cpp), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("Frontlight drag remains stable during rendering; four orientations and unscaled mapping passed")
