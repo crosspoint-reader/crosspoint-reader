@@ -716,17 +716,17 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   }
 }
 
-uint8_t ParsedText::addLinkTarget(const char* href) {
+uint8_t ParsedText::addLinkTarget(const char* href, const uint16_t reference) {
   if (!href || href[0] == '\0' || strnlen(href, FOOTNOTE_HREF_LEN) >= FOOTNOTE_HREF_LEN ||
       linkTargets.size() >= UINT8_MAX) {
     return 0;
   }
-  linkTargets.emplace_back(href);
+  linkTargets.push_back({href, reference});
   return static_cast<uint8_t>(linkTargets.size());
 }
 
-bool ParsedText::linkTargetMatches(const uint8_t linkId, const char* href) const {
-  return linkId > 0 && linkId <= linkTargets.size() && href && linkTargets[linkId - 1] == href;
+bool ParsedText::linkTargetMatches(const uint8_t linkId, const uint16_t reference) const {
+  return linkId > 0 && linkId <= linkTargets.size() && linkTargets[linkId - 1].reference == reference;
 }
 
 void ParsedText::setRubyForWordAt(size_t index, const std::string& ruby) {
@@ -1862,8 +1862,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     if (spanIndex == lineLinkIdsSeen.size()) {
       lineLinks.emplace_back();
       auto& span = lineLinks.back();
-      strncpy(span.href, linkTargets[linkId - 1].c_str(), sizeof(span.href) - 1);
+      strncpy(span.href, linkTargets[linkId - 1].href.c_str(), sizeof(span.href) - 1);
       span.href[sizeof(span.href) - 1] = '\0';
+      span.reference = linkTargets[linkId - 1].reference;
       span.x = lineXPos[i];
       span.width = static_cast<int16_t>(width);
       span.topLift = static_cast<int16_t>(topLift);

@@ -1,5 +1,6 @@
 #include "ContentOpfParser.h"
 
+#include <AsciiText.h>
 #include <Fnv1a.h>
 #include <FsHelpers.h>
 #include <Logging.h>
@@ -8,7 +9,6 @@
 
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 
 #include "Epub/BookMetadataCache.h"
@@ -104,10 +104,8 @@ std::string stripMetadataPrefix(const std::string& value, const char* prefix) {
 }
 
 std::optional<float> parseFiniteFloat(const std::string& value) {
-  if (value.empty()) return std::nullopt;
-  char* end = nullptr;
-  const float parsed = std::strtof(value.c_str(), &end);
-  if (end == value.c_str() || *end != '\0' || !std::isfinite(parsed)) return std::nullopt;
+  float parsed = 0.0f;
+  if (!tryParseNumber(trimAsciiWhitespace(value), parsed) || !std::isfinite(parsed)) return std::nullopt;
   return parsed;
 }
 }  // namespace
