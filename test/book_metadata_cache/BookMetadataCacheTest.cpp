@@ -241,6 +241,57 @@ TEST(BookMetadataCacheOriginalId, EmptyWhenThereIsNoCache) {
   EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(tempDir.path().string()).empty());
 }
 
+// A cache whose ID length is one too long reaches into the lookup table; it must give no ID.
+TEST(BookMetadataCacheOriginalId, IdThatCrossesTheMetadataBoundaryIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  // The four bytes before the ID hold its length (32). Make it 33.
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  ASSERT_EQ(bytes[idAt - 4], 32);
+  bytes[idAt - 4] = 33;
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+// A failed cache move leaves the book's cache in the old folder; the lookup follows the reader there.
+TEST(BookMetadataCacheOriginalId, ReadsTheLegacyFolderWhenTheKeyedFolderIsMissing) {
+  const ScopedTempDir tempDir;
+  const std::string legacy = tempDir.path().string();
+  const std::string keyed = legacy + "_keyed";
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(legacy, 3, metadata);
+
+  EXPECT_EQ(BookMetadataCache::readOriginalDocumentId(keyed, legacy), "0123456789abcdef0123456789abcdef");
+}
+
+// The keyed folder wins when it exists, as it does for the reader, even if it holds no ID.
+TEST(BookMetadataCacheOriginalId, KeyedFolderWinsOverTheLegacyFolder) {
+  const ScopedTempDir keyedDir;
+  const ScopedTempDir legacyDir;
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(keyedDir.path().string(), 3);
+  buildBook(legacyDir.path().string(), 3, metadata);
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(keyedDir.path().string(), legacyDir.path().string()).empty());
+}
+
 // The new header string must not break the size reader that skips the header strings.
 TEST(BookMetadataCacheOriginalId, ProgressSizesStillReadWithAnIdStored) {
   const ScopedTempDir tempDir;

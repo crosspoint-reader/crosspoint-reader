@@ -492,9 +492,11 @@ bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t
          (!spine || first <= before);
 }
 
-std::string BookMetadataCache::readOriginalDocumentId(const std::string& cachePath) {
+std::string BookMetadataCache::readOriginalDocumentId(const std::string& cachePath, const std::string& legacyPath) {
+  // Like Epub::findCachePath: the keyed folder wins; the old folder is used only when the keyed one is missing.
+  const std::string& dir = !legacyPath.empty() && !Storage.exists(cachePath.c_str()) ? legacyPath : cachePath;
   HalFile file;
-  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return {};
+  if (!Storage.openFileForRead("BMC", dir + bookBinFile, file)) return {};
   uint8_t version = 0;
   uint32_t lut = 0;
   uint16_t count = 0, toc = 0;
@@ -509,8 +511,9 @@ std::string BookMetadataCache::readOriginalDocumentId(const std::string& cachePa
         length > lut - file.position() || !file.seek(file.position() + length))
       return {};
   }
+  // The ID is 32 hex digits or empty, and the lookup table starts right after it.
   std::string id;
-  if (!serialization::tryReadString(file, id, lut)) return {};
+  if (!serialization::tryReadString(file, id, 32) || file.position() != lut) return {};
   return id;
 }
 

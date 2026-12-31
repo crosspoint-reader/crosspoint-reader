@@ -71,6 +71,10 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
          std::to_string(modificationTime);
 }
 
+std::string Epub::legacyCachePath(const std::string& filepath, const std::string& cacheDir) {
+  return pathOnlyCachePath(filepath, cacheDir);
+}
+
 std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
   bool identityRead = false;
   const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
