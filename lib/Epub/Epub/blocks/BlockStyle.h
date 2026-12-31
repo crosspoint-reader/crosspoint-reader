@@ -37,6 +37,8 @@ struct BlockStyle {
   // Computed CSS font size relative to the reader's body size. Layout-time only.
   float fontScale = 1.0f;
   bool fontScaleDefined = false;
+  // Margin below the padding of an ancestor, kept apart from marginTop. Layout-time only.
+  int16_t innerMarginTop = 0;
   // Embedded font-family of the block's first word (0 = reader font). Layout-only.
   uint32_t fontFamily = 0;
   // Renderer font for this block's lines; 0 means the section's reader font.
@@ -51,8 +53,8 @@ struct BlockStyle {
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
   [[nodiscard]] int16_t rightInset() const { return marginRight + paddingRight; }
   [[nodiscard]] int16_t totalHorizontalInset() const { return leftInset() + rightInset(); }
-  [[nodiscard]] int16_t topInset() const { return marginTop + paddingTop; }
-  [[nodiscard]] int16_t bottomInset() const { return marginBottom + paddingBottom; }
+  [[nodiscard]] bool hasTopSpacing() const { return marginTop > 0 || paddingTop > 0 || innerMarginTop > 0; }
+  [[nodiscard]] int bottomInset() const { return marginBottom + paddingBottom; }
 
   // Return a copy with bottom margins/padding zeroed out.
   [[nodiscard]] BlockStyle withoutBottom() const {
@@ -67,6 +69,7 @@ struct BlockStyle {
     BlockStyle result = *this;
     result.marginTop = 0;
     result.paddingTop = 0;
+    result.innerMarginTop = 0;
     return result;
   }
 
@@ -81,7 +84,7 @@ struct BlockStyle {
 
   enum class CombineAxis : uint8_t {
     Horizontal = 1,  // margins left/right, padding left/right, text-align, text-indent
-    Vertical = 2,    // margins top/bottom, padding top/bottom
+    Vertical = 2,    // margin and padding bottom; the parser adds the child's top spacing
   };
 
   // Combine this style's properties with a child style along the specified axis.
@@ -104,9 +107,10 @@ struct BlockStyle {
         result.textAlignDefined = true;
       }
     } else {
-      result.marginTop = std::max(child.marginTop, marginTop);
+      result.marginTop = marginTop;
+      result.innerMarginTop = innerMarginTop;
       result.marginBottom = std::max(child.marginBottom, marginBottom);
-      result.paddingTop = static_cast<int16_t>(child.paddingTop + paddingTop);
+      result.paddingTop = paddingTop;
       result.paddingBottom = static_cast<int16_t>(child.paddingBottom + paddingBottom);
       // A container's break lands on its first child when they share the empty block.
       result.pageBreakBefore = child.pageBreakBefore || pageBreakBefore;

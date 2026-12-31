@@ -148,7 +148,8 @@ class ChapterHtmlSlimParser {
     int16_t right = 0;
     int16_t padTop = 0;  // outer edge to content, border included
     int16_t padBottom = 0;
-    CssBorderSide sides[4];  // top, right, bottom, left
+    int16_t outerPadding = 0;  // padding of ancestors still waiting above the frame when it opened
+    CssBorderSide sides[4];    // top, right, bottom, left
     bool shaded = false;
     int16_t top = -1;  // content extent on the current page
     int16_t bottom = -1;
@@ -283,6 +284,8 @@ class ChapterHtmlSlimParser {
   int remainingTopMargin(int marginTop) const;
   int collapsedTopSpacing(const BlockStyle& style) const;
   void addBottomSpacing(int margin, int padding);
+  void addTopSpacing(BlockStyle& pending, int margin, int padding) const;
+  void mergeIntoCurrentBlock(const BlockStyle& child);
   void placeTopSpacing(BlockStyle& pending);
   void closeContainerSpacing(const BlockStyle& closing, bool framed);
   int lastLineGlyphBottom() const;
