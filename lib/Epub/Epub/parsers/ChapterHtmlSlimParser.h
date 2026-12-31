@@ -168,6 +168,7 @@ class ChapterHtmlSlimParser {
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
+  size_t carryLeavingRoom(size_t carry, int height) const;
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
@@ -282,7 +283,8 @@ class ChapterHtmlSlimParser {
   int remainingTopMargin(int marginTop) const;
   int collapsedTopSpacing(const BlockStyle& style) const;
   void addBottomSpacing(int margin, int padding);
-  void closeContainerSpacing(int margin, int padding);
+  void placeTopSpacing(BlockStyle& pending);
+  void closeContainerSpacing(const BlockStyle& closing, bool framed);
   int lastLineGlyphBottom() const;
   void openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle);
   void closeBoxScope();

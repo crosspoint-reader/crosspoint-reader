@@ -1053,6 +1053,241 @@ TEST_F(ChapterBlockDecorationTest, HugeMarginBelowACarriedHeadingKeepsTextOnTheP
   for (const auto* line : lines) EXPECT_LE(line->yPos + renderer.getLineHeight(0), parser.viewportHeight);
 }
 
+TEST_F(ChapterBlockDecorationTest, PaddingKeepsMarginsOfAnEmptyContainerApart) {
+  const struct {
+    const char* style;
+    int gap;
+  } cases[] = {
+      {"margin: 20px 0 30px", 30},
+      {"margin: 20px 0 30px; padding-bottom: 6px", 20 + 6 + 30},
+      {"margin: 20px 0 30px; padding-top: 6px", 20 + 6 + 30},
+  };
+  const auto paragraph = [this]() {
+    open("p", nullptr);
+    text("Text");
+    close("p");
+  };
+  parser.viewportHeight = 2000;
+  // The first container starts the page, the others follow text.
+  open("div", cases[1].style);
+  close("div");
+  paragraph();
+  for (const auto& entry : cases) {
+    open("div", entry.style);
+    close("div");
+    paragraph();
+  }
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), std::size(cases) + 1);
+  EXPECT_EQ(lines[0]->yPos, cases[1].gap);
+  for (size_t i = 0; i < std::size(cases); ++i) {
+    EXPECT_EQ(lines[i + 1]->yPos - lines[i]->yPos - renderer.getLineHeight(0), cases[i].gap) << cases[i].style;
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, SpacingOfAnEmptyContainerMovesWithItsPageBreak) {
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  open("div", "page-break-before: always; margin: 20px 0 30px; padding-bottom: 6px");
+  close("div");
+  open("p", "page-break-after: always");
+  text("After");
+  close("p");
+  open("div", "margin: 20px 0 30px; padding-bottom: 6px");
+  close("div");
+  open("p", nullptr);
+  text("Last");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_EQ(pages.size(), 3u);
+  EXPECT_EQ(lines[1]->yPos, 20 + 6 + 30);
+  EXPECT_EQ(lines[2]->yPos, 20 + 6 + 30);
+}
+
+TEST_F(ChapterBlockDecorationTest, BottomMarginOfAnEmptyContainerFollowsItsPageBreak) {
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  open("div", "page-break-before: always; margin-bottom: 30px");
+  close("div");
+  open("p", nullptr);
+  text("After");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(pages.size(), 2u);
+  EXPECT_EQ(lines[1]->yPos, 30);
+}
+
+TEST_F(ChapterBlockDecorationTest, EmptyFrameKeepsItsSpacingAroundAnEmptyChild) {
+  parser.viewportHeight = 2000;
+  const auto paragraph = [this]() {
+    open("p", nullptr);
+    text("Text");
+    close("p");
+  };
+  paragraph();
+  for (const char* childStyle : {"", "padding-bottom: 6px"}) {
+    open("div", "border: 1px solid; padding: 10px; margin-top: 12px");
+    open("div", childStyle);
+    close("div");
+    close("div");
+    paragraph();
+  }
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 3u);
+  const int frameSpacing = 12 + 2 * (10 + 1);
+  EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, renderer.getLineHeight(0) + frameSpacing);
+  EXPECT_EQ(lines[2]->yPos - lines[1]->yPos, renderer.getLineHeight(0) + frameSpacing + 6);
+}
+
+TEST_F(ChapterBlockDecorationTest, ContainerSpacingStaysOnItsSideOfATableOrRule) {
+  parser.viewportHeight = 2000;
+  const char* style = "margin: 20px 0 30px; padding: 4px 0 6px";
+  const auto paragraph = [this]() {
+    open("p", nullptr);
+    text("Text");
+    close("p");
+  };
+  paragraph();
+  open("div", style);
+  open("table", nullptr);
+  parser.tableColumnWidths = {240, 240};
+  parser.tableColumnCount = 2;
+  open("tr", nullptr);
+  for (int column = 0; column < 2; ++column) {
+    open("td", nullptr);
+    text("Cell");
+    close("td");
+  }
+  close("tr");
+  close("table");
+  close("div");
+  paragraph();
+  open("div", style);
+  open("hr", "margin: 5px 0");
+  close("hr");
+  close("div");
+  paragraph();
+
+  const auto lines = elementsWithTag(TAG_PageLine);
+  const auto rules = elementsWithTag(TAG_PageHorizontalRule);
+  ASSERT_EQ(lines.size(), 5u);  // text, two cells, text, text
+  ASSERT_EQ(rules.size(), 2u);  // the row separator and the rule
+  const int lineHeight = renderer.getLineHeight(0);
+  EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, lineHeight + 20 + 4);
+  const int tableBottom = rules[0]->yPos + 3;  // the separator line and the gap below it
+  EXPECT_EQ(lines[3]->yPos - tableBottom, 6 + 30);
+  EXPECT_EQ(rules[1]->yPos - lines[3]->yPos, lineHeight + 20 + 4 + 5);
+  EXPECT_EQ(lines[4]->yPos - rules[1]->yPos, 2 + 5 + 6 + 30);
+}
+
+TEST_F(ChapterBlockDecorationTest, PageBreakBeforeATableMovesTheTable) {
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  open("div", "page-break-before: always; margin-bottom: 30px");
+  close("div");
+  open("table", nullptr);
+  parser.tableColumnWidths = {240, 240};
+  parser.tableColumnCount = 2;
+  open("tr", nullptr);
+  for (int column = 0; column < 2; ++column) {
+    open("td", nullptr);
+    text("Cell");
+    close("td");
+  }
+  close("tr");
+  close("table");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 3u);
+  ASSERT_EQ(pages.size(), 2u);
+  EXPECT_EQ(pages[0]->elements.size(), 1u);
+}
+
+TEST_F(ChapterBlockDecorationTest, RuleBelowAHugeMarginStaysOnThePage) {
+  parser.viewportHeight = 200;
+  open("div", "margin-top: 480px");
+  open("hr", nullptr);
+  close("hr");
+  close("div");
+  const auto rules = elementsWithTag(TAG_PageHorizontalRule);
+  ASSERT_EQ(rules.size(), 1u);
+  EXPECT_LE(rules[0]->yPos + 2, parser.viewportHeight);
+}
+
+TEST_F(ChapterBlockDecorationTest, RuleAfterTextDoesNotRepeatTheTextsTopMargin) {
+  open("div", "margin-top: 20px");
+  text("Before");
+  open("hr", "margin: 5px 0");
+  close("hr");
+  text("After");
+  close("div");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  const auto rules = elementsWithTag(TAG_PageHorizontalRule);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(rules.size(), 1u);
+  EXPECT_EQ(rules[0]->yPos - lines[0]->yPos, renderer.getLineHeight(0) + 5);
+  EXPECT_EQ(lines[1]->yPos - rules[0]->yPos, 2 + 5);
+}
+
+TEST_F(ChapterBlockDecorationTest, HugeSpacingOfAnEmptyLeadingContainerStaysInRange) {
+  parser.viewportHeight = 200;
+  open("div", "margin: 20000px 0; padding-bottom: 1px");
+  close("div");
+  open("p", nullptr);
+  text(words(200));
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_GT(lines.size(), 1u);
+  for (const auto* line : lines) {
+    EXPECT_GE(line->yPos, 0);
+    EXPECT_LE(line->yPos + renderer.getLineHeight(0), parser.viewportHeight);
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, HorizontalRuleOnANewPageKeepsItsWholeTopMargin) {
+  parser.viewportHeight = 60;
+  open("p", "margin-bottom: 10px");
+  text("Before");
+  close("p");
+  open("hr", "margin-top: 40px");
+  close("hr");
+  const auto rules = elementsWithTag(TAG_PageHorizontalRule);
+  ASSERT_EQ(rules.size(), 1u);
+  EXPECT_EQ(pages.size(), 2u);
+  EXPECT_EQ(rules[0]->yPos, 40);
+}
+
+TEST_F(ChapterBlockDecorationTest, HugeMarginBelowACarriedHeadingKeepsDropCapWithItsText) {
+  parser.viewportHeight = 200;
+  open("p", nullptr);
+  text("Before");
+  close("p");
+  open("div", "margin-bottom: 190px");
+  open("h1", nullptr);
+  text("Title");
+  close("h1");
+  close("div");
+  open("p", nullptr);
+  open("span", "float: left; font-size: 2em");
+  text("T");
+  close("span");
+  text("he end");
+  close("p");
+  const auto caps = elementsWithTag(TAG_PageDropCap);
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(caps.size(), 1u);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_LE(caps[0]->yPos, parser.viewportHeight);
+  const auto& capPage = pages.back()->elements;
+  ASSERT_EQ(capPage.size(), 2u);
+  EXPECT_EQ(capPage[0].get(), caps[0]);
+  EXPECT_EQ(capPage[1].get(), lines[2]);
+}
+
 TEST_F(ChapterBlockDecorationTest, LeadingBreakDoesNotAddBlankSpace) {
   open("br", nullptr);
   close("br");
