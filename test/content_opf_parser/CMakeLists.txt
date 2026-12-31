@@ -4,6 +4,7 @@ add_executable(ContentOpfParserTest
   ContentOpfParserTest.cpp
   EncryptionManifestProbeTest.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ContentOpfParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/OriginalDocumentIdMetadata.cpp
 )
 
 target_include_directories(ContentOpfParserTest PRIVATE

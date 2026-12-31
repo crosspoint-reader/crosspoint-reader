@@ -62,7 +62,8 @@ uint32_t chapterBytes(const int i) {
 }
 
 // Writes book.bin through the cache's own writer; returns every chapter's cumulative size.
-std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount) {
+std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount,
+                                const BookMetadataCache::BookMetadata& metadata = {}) {
   zipEntrySizes.clear();
   std::vector<uint32_t> cumulative;
   for (int i = 0; i < spineCount; i++) {
@@ -75,7 +76,7 @@ std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount) {
   EXPECT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
   for (int i = 0; i < spineCount; i++) cache.createTocEntry("Chapter " + std::to_string(i), chapterHref(i), "", 1);
   EXPECT_TRUE(cache.endTocPass() && cache.endWrite());
-  EXPECT_TRUE(cache.buildBookBin("book.epub", {}));
+  EXPECT_TRUE(cache.buildBookBin("book.epub", metadata));
   EXPECT_TRUE(cache.cleanupTmpFiles());
   return cumulative;
 }
@@ -213,4 +214,43 @@ TEST(BookMetadataCacheToc, EntriesPointAtTheirSpineItemWithAndWithoutTheIndex) {
     }
     EXPECT_EQ(cache.getTocEntry(spineCount).spineIndex, -1) << spineCount << " chapters";
   }
+}
+
+// An optimized EPUB carries the original file's KOReader ID; sync reads it by cache path.
+TEST(BookMetadataCacheOriginalId, StoredIdIsReadByCachePath) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  EXPECT_EQ(BookMetadataCache::readOriginalDocumentId(dir), "0123456789abcdef0123456789abcdef");
+}
+
+TEST(BookMetadataCacheOriginalId, EmptyWhenNoIdWasStored) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  buildBook(dir, 3);
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+TEST(BookMetadataCacheOriginalId, EmptyWhenThereIsNoCache) {
+  const ScopedTempDir tempDir;
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(tempDir.path().string()).empty());
+}
+
+// The new header string must not break the size reader that skips the header strings.
+TEST(BookMetadataCacheOriginalId, ProgressSizesStillReadWithAnIdStored) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  const auto cumulative = buildBook(dir, 5, metadata);
+
+  uint32_t before = 0, through = 0, total = 0, first = 0;
+  ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, 2, before, through, total, first));
+  EXPECT_EQ(through, cumulative[2]);
+  EXPECT_EQ(total, cumulative.back());
 }

@@ -294,3 +294,36 @@ TEST(ContentOpfParserCover, ReadingParserStillOpensManifestCache) {
   EXPECT_EQ(Storage.writeOpens, 1);
   EXPECT_EQ(Storage.readOpens, 1);
 }
+
+TEST(ContentOpfParserMetadata, ReadsOriginalDocumentIdWrittenByTheOptimizer) {
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+    <meta name="crosspoint:original-koreader-document-id" content="ABCDEF0123456789abcdef0123456789"/>
+  </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  EXPECT_EQ(parser.originalDocumentId, "abcdef0123456789abcdef0123456789");
+}
+
+TEST(ContentOpfParserMetadata, ReadsOriginalDocumentIdFromAPrefixedMetaElement) {
+  const std::string xml = R"(<package xmlns:o="urn:opf"><metadata>
+    <o:meta name="crosspoint:original-koreader-document-id" content="0123456789abcdef0123456789abcdef"/>
+  </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  EXPECT_EQ(parser.originalDocumentId, "0123456789abcdef0123456789abcdef");
+}
+
+TEST(ContentOpfParserMetadata, IgnoresAnInvalidOriginalDocumentId) {
+  const std::string xml = R"(<package><metadata>
+    <meta name="crosspoint:original-koreader-document-id" content="not-a-hash"/>
+  </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  EXPECT_TRUE(parser.originalDocumentId.empty());
+}

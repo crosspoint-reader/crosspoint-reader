@@ -18,6 +18,7 @@
 #include "sync/SyncRequest.h"
 #include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
+#include "util/OriginalDocumentId.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
@@ -33,6 +34,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) { return OK; }
 std::string KOReaderDocumentId::calculate(const std::string&) { return "binary-id"; }
 std::string KOReaderDocumentId::calculateFromFilename(const std::string&) { return "filename-id"; }
+std::string storedId;
+std::string storedOriginalDocumentId(const std::string&) { return storedId; }
 
 namespace {
 constexpr const char* book = "/book.epub";
@@ -384,12 +387,32 @@ void summaryIsCutOnCharacterBoundary() {
 }
 }  // namespace
 
+// An optimized EPUB keeps the original file's ID; binary matching must send it instead of hashing the new file.
+void binaryMatchPrefersTheStoredOriginalId() {
+  fake::reset();
+  syncCredentials.enabled = false;
+  syncCredentials.serverType = KOReaderServerType::KOSYNC;
+
+  // Smart sync also asks for the other match method's ID, which here is the binary one.
+  storedId = "stored-original-id";
+  progressFetches.clear();
+  syncEngine::pull(book, true);
+  assert((progressFetches == std::vector<std::string>{"filename-id", "stored-original-id"}));
+
+  // Without a stored ID the file is hashed, as before.
+  storedId.clear();
+  progressFetches.clear();
+  syncEngine::pull(book, true);
+  assert((progressFetches == std::vector<std::string>{"filename-id", "binary-id"}));
+}
+
 int main() {
   fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
   localDeletionIsRemembered();
   bookmarksMerge();
   engineGatesEveryUpload();
   sessionsUploadOnce();
+  binaryMatchPrefersTheStoredOriginalId();
   summaryIsCutOnCharacterBoundary();
   puts("Sync extension tests passed");
 }

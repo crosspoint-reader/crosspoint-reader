@@ -10,11 +10,12 @@
 #include "ReadingSessionLog.h"
 #include "SyncRequest.h"
 #include "clippings/ClippingSync.h"
+#include "util/OriginalDocumentId.h"
 
 namespace {
 std::string documentIdFor(const std::string& bookPath, const DocumentMatchMethod method) {
   return method == DocumentMatchMethod::FILENAME ? KOReaderDocumentId::calculateFromFilename(bookPath)
-                                                 : KOReaderDocumentId::calculate(bookPath);
+                                                 : syncEngine::binaryDocumentId(bookPath);
 }
 
 // Returns false only when clipping sync is enabled and failed.
@@ -44,6 +45,14 @@ bool syncExtensions(const std::string& bookPath, const std::string& documentHash
   return clippingsSynced;
 }
 }  // namespace
+
+std::string syncEngine::binaryDocumentId(const std::string& bookPath) {
+  std::string stored = storedOriginalDocumentId(bookPath);
+  if (!stored.empty()) return stored;
+
+  LOG_INF("SYNC", "No stored original document ID; hashing the file");
+  return KOReaderDocumentId::calculate(bookPath);
+}
 
 std::string syncEngine::documentId(const std::string& bookPath) {
   return documentIdFor(bookPath, KOREADER_STORE.getMatchMethod());

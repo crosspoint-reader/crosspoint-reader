@@ -14,7 +14,7 @@
 #include "FsHelpers.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 11;  // v11: TOC titles stored without soft hyphens
+constexpr uint8_t BOOK_CACHE_VERSION = 12;  // v12: original document ID in the header
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
@@ -195,7 +195,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
       sizeof(BOOK_CACHE_VERSION) + /* LUT Offset */ sizeof(uint32_t) + sizeof(spineCount) + sizeof(tocCount);
   const uint32_t metadataSize = metadata.title.size() + metadata.author.size() + metadata.language.size() +
                                 metadata.coverItemHref.size() + metadata.textReferenceHref.size() +
-                                sizeof(uint32_t) * 5;
+                                metadata.originalDocumentId.size() + sizeof(uint32_t) * 6;
   const uint32_t lutSize = sizeof(uint32_t) * spineCount + sizeof(uint32_t) * tocCount;
   const uint32_t lutOffset = headerASize + metadataSize;
 
@@ -210,6 +210,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
   serialization::writeString(bookOut, metadata.language);
   serialization::writeString(bookOut, metadata.coverItemHref);
   serialization::writeString(bookOut, metadata.textReferenceHref);
+  serialization::writeString(bookOut, metadata.originalDocumentId);
 
   // Loop through spine entries, writing LUT positions
   spineIn.seek(0);
@@ -454,7 +455,7 @@ bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t
       !serialization::tryReadPod(file, toc) || !count || spine > count || lut > size)
     return false;
   // Validate length-prefixed header strings without allocating them.
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 6; ++i) {
     uint32_t length = 0;
     if (file.position() > lut || lut - file.position() < sizeof(length) || !serialization::tryReadPod(file, length) ||
         length > lut - file.position() || !file.seek(file.position() + length))
@@ -491,6 +492,28 @@ bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t
          (!spine || first <= before);
 }
 
+std::string BookMetadataCache::readOriginalDocumentId(const std::string& cachePath) {
+  HalFile file;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return {};
+  uint8_t version = 0;
+  uint32_t lut = 0;
+  uint16_t count = 0, toc = 0;
+  if (!serialization::tryReadPod(file, version) || version != BOOK_CACHE_VERSION ||
+      !serialization::tryReadPod(file, lut) || !serialization::tryReadPod(file, count) ||
+      !serialization::tryReadPod(file, toc))
+    return {};
+  // Skip the five strings before the ID without allocating them.
+  for (int i = 0; i < 5; ++i) {
+    uint32_t length = 0;
+    if (file.position() > lut || lut - file.position() < sizeof(length) || !serialization::tryReadPod(file, length) ||
+        length > lut - file.position() || !file.seek(file.position() + length))
+      return {};
+  }
+  std::string id;
+  if (!serialization::tryReadString(file, id, lut)) return {};
+  return id;
+}
+
 bool BookMetadataCache::load() {
   loaded = false;
   if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, bookFile)) {
@@ -515,6 +538,7 @@ bool BookMetadataCache::load() {
       !serialization::tryReadString(bookFile, coreMetadata.language, lutOffset) ||
       !serialization::tryReadString(bookFile, coreMetadata.coverItemHref, lutOffset) ||
       !serialization::tryReadString(bookFile, coreMetadata.textReferenceHref, lutOffset) ||
+      !serialization::tryReadString(bookFile, coreMetadata.originalDocumentId, lutOffset) ||
       bookFile.position() != lutOffset) {
     return rejectCache();
   }
