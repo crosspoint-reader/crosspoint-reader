@@ -933,6 +933,42 @@ TEST_F(ChapterBlockDecorationTest, LeadingBreakDoesNotAddBlankSpace) {
   EXPECT_EQ(lines[0]->yPos, 0);
 }
 
+TEST_F(ChapterBlockDecorationTest, HeadingWeightFollowsCss) {
+  open("h2", "font-weight: normal");
+  text("Light ");
+  open("strong", nullptr);
+  text("strong");
+  close("strong");
+  close("h2");
+  open("h2", nullptr);
+  text("Default");
+  close("h2");
+  open("h2", "font-weight: bold");
+  text("Bold ");
+  open("span", "font-weight: normal");
+  text("light");
+  close("span");
+  close("h2");
+  open("h2", "font-weight: 0");
+  text("Invalid");
+  close("h2");
+  open("p", nullptr);
+  text("Body");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 5u);
+  const auto bold = [&](const size_t line, const size_t word) {
+    return (static_cast<const PageLine*>(lines[line])->getBlock()->wordStyle(word) & EpdFontFamily::BOLD) != 0;
+  };
+  EXPECT_FALSE(bold(0, 0));
+  EXPECT_TRUE(bold(0, 1));
+  EXPECT_TRUE(bold(1, 0));
+  EXPECT_TRUE(bold(2, 0));
+  EXPECT_FALSE(bold(2, 1));
+  EXPECT_TRUE(bold(3, 0));
+  EXPECT_FALSE(bold(4, 0));
+}
+
 TEST_F(ChapterBlockDecorationTest, BreakAfterHeadingAddsOneLine) {
   open("h2", nullptr);
   text("Heading");

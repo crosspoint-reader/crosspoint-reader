@@ -91,6 +91,14 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged from Version 77. Headings follow the
+`font-weight` of the book's CSS and are bold when it sets none. Older sections rebuild.
+
+CSS cache version 24 stores numeric weights above 500 as bold (it was 700 and above) and
+ignores unknown `font-weight` values and numbers outside 1-1000.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its
