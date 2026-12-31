@@ -10,6 +10,7 @@ apply_settings = source.split("void EpubReaderActivity::applyReaderTextSettings(
 rebuild = "    idlePrewarmOffset = 0;\n" + source.split("  if (!section) {\n    idlePrewarmOffset = 0;\n", 1)[1].split(
     "    const auto filepath", 1
 )[0]
+predict_images = source[source.index("bool canPredictImages() {"):].split("\n}\n", 1)[0] + "\n}\n"
 take_hit = (
     "  const int turnDirection = std::exchange(pendingTurnDirection, 0);"
     + source.split("  const int turnDirection = std::exchange(pendingTurnDirection, 0);", 1)[1].split(
@@ -23,11 +24,18 @@ harness = r"""
 #include <memory>
 #include <utility>
 
-struct Settings {
+struct CrossPointSettings {
+  enum ImageMode { IMAGES_DISPLAY, IMAGES_DISPLAY_BW };
+  ImageMode imageRendering = IMAGES_DISPLAY;
   bool textAntiAliasing = true;
   int indent = 2;
   void saveToFile() {}
 } SETTINGS;
+struct Display {
+  bool inverted = false;
+  bool isInverted() const { return inverted; }
+} display;
+""" + predict_images + r"""
 struct RenderLock {
   RenderLock() {}
   ~RenderLock() {}
@@ -38,7 +46,10 @@ struct Renderer {
 } renderer;
 struct FontSystem { void ensureLoaded(Renderer&) {} } sdFontSystem;
 struct Section { int currentPage = 4, pageCount = 9; };
-struct Page { bool hasImages() const { return false; } };
+struct Page {
+  bool images = false;
+  bool hasImages() const { return images; }
+};
 
 struct Reader {
   static constexpr bool PRERENDER_BUILT = true;
@@ -63,8 +74,9 @@ struct Reader {
   }
 
   // The start of renderContents(): is the prerendered page used?
-  bool renderTakesPrerender() {
+  bool renderTakesPrerender(bool images = false) {
     auto page = std::make_unique<Page>();
+    page->images = images;
 """ + take_hit + r""";
     return prerenderHit;
   }
@@ -80,6 +92,22 @@ int main() {
   Reader reader;
   reader.prerenderNextPageAndTurn();
   assert(reader.renderTakesPrerender());
+
+  // Illustrated hits require the A4's normal polarity and full image mode.
+  reader.prerenderNextPageAndTurn();
+  assert(reader.renderTakesPrerender(true) == bool(FREEINK_DEVICE_EEGO_A4));
+  reader.prerenderNextPageAndTurn();
+  display.inverted = true;
+  assert(!reader.renderTakesPrerender(true));
+  display.inverted = false;
+  reader.prerenderNextPageAndTurn();
+  SETTINGS.imageRendering = CrossPointSettings::IMAGES_DISPLAY_BW;
+  assert(!reader.renderTakesPrerender(true));
+  SETTINGS.imageRendering = CrossPointSettings::IMAGES_DISPLAY;
+  reader.prerenderNextPageAndTurn();
+  SETTINGS.textAntiAliasing = false;
+  assert(!reader.renderTakesPrerender(true));
+  SETTINGS.textAntiAliasing = true;
 
   // A text setting changes between the turn and its render, from the toolbar
   // (applyReaderTextSettings) or the classic menu (a bare section.reset()).
@@ -117,7 +145,12 @@ with tempfile.TemporaryDirectory() as tmp:
     cpp = Path(tmp) / "prerender.cpp"
     exe = Path(tmp) / "prerender"
     cpp.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+    for a4 in (0, 1):
+        subprocess.run(
+            ["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-DFREEINK_DEVICE_EEGO_A4={a4}",
+             str(cpp), "-o", str(exe)],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)
 
 print("Page prerender invalidation checks passed")

@@ -19,6 +19,9 @@ void HalDisplay::begin(bool seamless) {
   }
 
   einkDisplay.begin();
+#if FREEINK_DEVICE_EEGO_A4
+  einkDisplay.enableDirectGray();
+#endif
 
   if (seamless) {
     // Defuse the SDK's X3 _x3InitialFullSyncsRemaining counter (no-op on X4)
