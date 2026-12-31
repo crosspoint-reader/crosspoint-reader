@@ -31,6 +31,7 @@ class KeyboardEntryActivity : public Activity {
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
+  bool preventAutoSleep() override { return true; }
 
  private:
   std::string title;
@@ -45,15 +46,32 @@ class KeyboardEntryActivity : public Activity {
   // layouts (with the always-visible number row); the URL layers are
   // app-defined tables in the .cpp.
   freeink::ui::KeyboardLayoutId layoutId = freeink::ui::KeyboardLayoutId::QwertyEn;
+  // Asks the SDK for a layout variant with the language key. Only the Latin
+  // layouts honour it; the Cyrillic, Hebrew and Arabic tables carry the key
+  // either way.
+  // Resolved once in onEnter(): the set cannot change while a keyboard is on
+  // screen, and currentLayout() runs on every loop pass.
+  bool showLangKey = false;
   bool shifted = false;
   bool symbols = false;
   bool urlPanel = false;  // URL snippet panel replaces the letter layer
 
-  // Key hit rects registered by the keyboard component during render();
-  // loop() routes touch snapshots against them. 5-row EN layout registers 41
-  // keys, so 48 leaves headroom.
-  freeink::ui::InteractionBuffer<48> interactions;
-
+  // Key hit rects registered by the keyboard component during render(); loop()
+  // routes touch snapshots against them. The 5-row EN layout registers 41 keys,
+  // Cyrillic's wider rows (12/11/11 against 10/9/9) exactly 48, so 56 restores
+  // the headroom. Two generations of 16-byte entries: 256 bytes for the eight
+  // extra slots, no heap.
+  freeink::ui::InteractionBuffer<56> interactions;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Tap flash on a wall clock (not FreeInkApp's frame countdown: a second
+  // fast tap would arm after the countdown cleared, so its key never paints;
+  // and a burst re-arms before the clear frame runs, leaving the previous
+  // key flashed). loop() arms it on key activation and clears it when the
+  // hold expires; every repaint in between paints the armed key in its
+  // flash style.
+  bool flashArmed = false;
+  unsigned long flashArmedAt = 0;
+#endif
   // GPIO selection over the current layout grid (row/col in layout terms;
   // the bottom action row is just the last row).
   int selRow = 0;
@@ -79,9 +97,16 @@ class KeyboardEntryActivity : public Activity {
   freeink::ui::TouchHoldRouter touchRouter;
 
   // loop() runs on the main task while render() rebuilds the interaction
-  // table on the render task; routing against a half-built table would read
-  // torn entries, so taps are dropped during the rebuild window. atomic (not
-  // volatile) so the flag also orders the table writes on dual-core targets.
+  // table on the render task; render() opts `interactions` into the SDK's
+  // double-buffered publish cycle (beginPublishCycle()/publish()) so
+  // TouchHoldRouter's routePublished()-based reads in loop() always see a
+  // complete, previously-published table, never one mid-rebuild — no taps
+  // dropped for that reason anymore. interactionsReady itself gates only
+  // before the very first publish (nothing registered yet). Do not clear it
+  // for later renders: the point of retaining the published generation is
+  // that loop() can keep routing a release while the next frame is built.
+  // atomic (not volatile) so the flag also orders the first table publication
+  // on dual-core targets.
   std::atomic<bool> interactionsReady{false};
 
   int delPressCount = 0;
@@ -95,6 +120,7 @@ class KeyboardEntryActivity : public Activity {
   // Advance of s[start, end) measured in place by temporarily null-terminating
   // at `end` — avoids a substr temporary per measurement.
   int measureRange(std::string& s, int start, int end) const;
+  bool rangeIsRtl(std::string& s, int start, int end) const;
   // Largest line end in (start, s.length()] whose advance fits maxWidth.
   // Binary search over the monotonic prefix advance; always advances at least
   // one byte so an oversized glyph cannot stall the wrap loop.
@@ -106,6 +132,8 @@ class KeyboardEntryActivity : public Activity {
   void clampSelection();
   void moveSelectionRow(int delta);
   void moveSelectionCol(int delta);
+  // Grid walk in reading order, for boards with no Left/Right keys.
+  void moveSelectionLinear(int delta);
   bool syncSelectionToValue(int16_t value);
   // Handles one key activation (by stable key id). Returns true when the
   // screen needs a repaint; OK/cancel finish the activity instead.
@@ -121,8 +149,12 @@ class KeyboardEntryActivity : public Activity {
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;
-  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
-  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 900;
+  // Contact time; the router counts from the touch-down report, which arrives
+  // MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS into the contact.
+  static constexpr uint16_t TOUCH_LONG_PRESS_MS = 440;
+  static constexpr uint16_t TOUCH_DEL_LONG_PRESS_MS = 990;
+  // How long a tap's key flash stays armed (wall clock, not frames).
+  static constexpr uint16_t FLASH_HOLD_MS = 400;
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;

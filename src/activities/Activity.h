@@ -30,6 +30,8 @@ class Activity {
   virtual ~Activity() = default;
   virtual void onEnter();
   virtual void onExit();
+  // Last chance to queue activity-owned state before sleep events are drained.
+  virtual void prepareForSleep() {}
   virtual void loop() {}
 
   virtual void render(RenderLock&&) {}
@@ -43,10 +45,18 @@ class Activity {
 
   virtual bool skipLoopDelay() { return false; }
   virtual bool preventAutoSleep() { return false; }
+  // Exclusive storage activities suspend global controls and normal activity
+  // transitions so no filesystem code races a raw SD-card owner.
+  virtual bool requiresExclusiveStorageLoop() const { return false; }
   virtual bool isReaderActivity() const { return false; }
+  virtual bool acceptsRemoteInput() const { return false; }
   // Returns true when the activity schedules its own forced refresh.
   virtual bool handleForcedRefresh() { return false; }
   virtual bool isHomeActivity() const { return false; }
+  // Every screen's frames go out as a 16-level image on panels
+  // that take one (see GfxRenderer::beginGrayFrame). Book pages and screens
+  // that run their own grayscale passes over a full-screen image opt out.
+  virtual bool wantsGrayFrame() const { return !isReaderActivity(); }
   virtual bool handleHomeGesture() { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 
@@ -58,22 +68,10 @@ class Activity {
   void setResult(ActivityResult&& result);
 
   // Finish this activity and return to the previous one on the stack (if any)
-  void finish();
+  static void finish();
 
   // Convenience method to facilitate API transition to ActivityManager
   // TODO: remove this in near future
-  void onGoHome(HomeMenuItem item = HomeMenuItem::NONE);
-  void onSelectBook(const std::string& path);
-
- protected:
-  enum class ListTouchResult : uint8_t {
-    None,      // touch did not hit the list
-    Consumed,  // touchdown moved the highlight (repaint already requested)
-    Activated  // tap landed on a row: selectedIndex is updated, caller activates it
-  };
-
-  // Shared touch handling for selectable list screens: touchdown highlights the
-  // touched row, a tap selects and reports Activated. The caller supplies the
-  // list band and runs its own activate action on Activated.
-  ListTouchResult handleListTouch(int& selectedIndex, int itemCount, int listTop, int listHeight, bool hasSubtitle);
+  static void onGoHome(HomeMenuItem item = HomeMenuItem::NONE);
+  static void onSelectBook(const std::string& path);
 };

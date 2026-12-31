@@ -13,6 +13,7 @@ if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8')
 
 # Originally from https://github.com/vroland/epdiy
+# EPDiy tools use MIT. Copyright (c) 2017 Mr. PK. See licenses/borrowed-code.txt.
 
 parser = argparse.ArgumentParser(description="Generate a header file from a font to be used with epdiy.")
 parser.add_argument("name", action="store", help="name of the font.")
@@ -21,10 +22,13 @@ parser.add_argument("fontstack", action="store", nargs='+', help="list of font f
 parser.add_argument("--2bit", dest="is2Bit", action="store_true", help="generate 2-bit greyscale bitmap instead of 1-bit black and white.")
 parser.add_argument("--additional-intervals", dest="additional_intervals", action="append", help="Additional code point intervals to export as min,max. This argument can be repeated.")
 parser.add_argument("--compress", dest="compress", action="store_true", help="Compress glyph bitmaps using DEFLATE with group-based compression.")
+parser.add_argument("--zopfli", dest="zopfli", action="store_true", help="Use Zopfli for the DEFLATE backend instead of zlib. Produces standard raw-DEFLATE streams (decoded unchanged by the on-device uzlib inflater), typically a few percent smaller than zlib -9, at the cost of much slower compression. Requires --compress and the 'zopfli' package.")
+parser.add_argument("--glyph-x-nudge", dest="glyph_x_nudges", action="append", default=[], metavar="CODEPOINT,DX", help="Shift one glyph's outline DX/64 px sideways before rasterising (repeatable). For a stem that straddles a pixel boundary: in 1-bit mode both of its faint edge pixels turn black and the stem comes out a pixel too wide.")
 parser.add_argument("--force-autohint", dest="force_autohint", action="store_true", help="Force FreeType auto-hinter instead of native font hinting. Improves stem width consistency for fonts with weak or no native TrueType hints.")
 parser.add_argument("--pnum", dest="pnum", action="store_true", help="Use proportional numerals (pnum OpenType feature) instead of default tabular figures. Reduces visual gaps between digits in running prose.")
 args = parser.parse_args()
 
+import ctypes
 import freetype
 from fontTools.ttLib import TTFont
 
@@ -50,6 +54,9 @@ intervals = [
     ### Latin Extended-A ###
     # Eastern European and Baltic languages
     (0x0100, 0x017F),
+    ### Latin Extended-B (Azerbaijani) ###
+    # Schwa and turned e used by Azerbaijani Ə/ə
+    (0x018F, 0x018F),
     ### Latin Extended-B (Vietnamese subset only) ###
     # Only Ơ/ơ (U+01A0-01A1), Ư/ư (U+01AF-01B0) for Vietnamese
     (0x01A0, 0x01A1),
@@ -58,6 +65,7 @@ intervals = [
     # Croatian digraphs (DŽ/Lj/Nj), Pinyin caron variants,
     # European diacritical variants, Romanian (Ș/ș/Ț/ț)
     (0x01C4, 0x021F),
+    (0x0259, 0x0259),
     ### Vietnamese Extended ###
     # All precomposed Vietnamese characters with tone marks
     # Ả Ấ Ầ Ẩ Ẫ Ậ Ắ Ằ Ẳ Ẵ Ặ Ẹ Ẻ Ẽ Ế Ề Ể Ễ Ệ Ỉ Ị Ọ Ỏ Ố Ồ Ổ Ỗ Ộ Ớ Ờ Ở Ỡ Ợ Ụ Ủ Ứ Ừ Ử Ữ Ự Ỳ Ỵ Ỷ Ỹ
@@ -172,6 +180,30 @@ def fp4_from_design_units(du, scale):
     raw = round(du * scale * 16)
     return max(-128, min(127, raw))
 
+def deflate_raw(data):
+    """Raw-DEFLATE compress `data` (no zlib/gzip wrapper), decodable on-device by uzlib via
+    inflate(wbits=-15). Uses Zopfli when --zopfli is set, else zlib -9.
+
+    Zopfli is a drop-in stronger DEFLATE encoder: the output is an ordinary DEFLATE stream, so
+    nothing on the device changes -- the same inflater decodes it at the same speed. It is only
+    much slower to compress, which is free here because this runs at font-generation time.
+
+    Zopfli's Python binding emits zlib-wrapped output, so strip the 2-byte header and 4-byte
+    adler32 trailer to recover the raw block. The round-trip check guards that wrapper format --
+    raised rather than asserted, because `python -O` strips asserts and this one decides whether
+    the font data we emit is decodable at all.
+    """
+    if args.zopfli:
+        import zopfli.zlib
+        wrapped = zopfli.zlib.compress(bytes(data))
+        raw = wrapped[2:-4]
+        if zlib.decompress(raw, -15) != bytes(data):
+            raise RuntimeError("zopfli raw-DEFLATE round-trip failed; refusing to emit undecodable font data")
+        return raw
+    compressor = zlib.compressobj(level=9, wbits=-15)
+    return compressor.compress(bytes(data)) + compressor.flush()
+
+
 def chunks(l, n):
     for i in range(0, len(l), n):
         yield l[i:i + n]
@@ -231,6 +263,11 @@ if args.pnum:
         if count > 0:
             print(f"pnum: {count} glyph substitutions from {font_path}", file=sys.stderr)
 
+glyph_x_nudges = {}
+for spec in args.glyph_x_nudges:
+    cp, dx = spec.split(",")
+    glyph_x_nudges[int(cp, 0)] = int(dx, 0)
+
 def load_glyph(code_point):
     face_index = 0
     while face_index < len(font_stack):
@@ -239,7 +276,16 @@ def load_glyph(code_point):
         if glyph_index is None:
             glyph_index = face.get_char_index(code_point)
         if glyph_index > 0:
-            face.load_glyph(glyph_index, load_flags)
+            nudge = glyph_x_nudges.get(code_point)
+            if nudge:
+                # NO_BITMAP: an embedded bitmap strike has no outline to shift.
+                face.load_glyph(glyph_index, (load_flags & ~freetype.FT_LOAD_RENDER) | freetype.FT_LOAD_NO_BITMAP)
+                if face.glyph.format != freetype.FT_GLYPH_FORMAT_OUTLINE:
+                    sys.exit(f"--glyph-x-nudge: U+{code_point:04X} has no outline to shift")
+                freetype.FT_Outline_Translate(ctypes.byref(face.glyph.outline._FT_Outline), nudge, 0)
+                face.glyph.render(freetype.FT_RENDER_MODE_NORMAL)
+            else:
+                face.load_glyph(glyph_index, load_flags)
             return face
         face_index += 1
     return None
@@ -253,11 +299,15 @@ for i_start, i_end in unmerged_intervals:
         continue
     unvalidated_intervals.append((i_start, i_end))
 
+# A tab draws as blank space. When no font in the stack maps U+0009, it is
+# still emitted, as an empty glyph with the space's advance (see below).
+TAB = 0x09
+
 for i_start, i_end in unvalidated_intervals:
     start = i_start
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
-        if face is None:
+        if face is None and code_point != TAB:
             if start < code_point:
                 intervals.append((start, code_point - 1))
             start = code_point + 1
@@ -273,6 +323,18 @@ all_glyphs = []
 for i_start, i_end in intervals:
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
+        if face is None:  # only an unmapped TAB gets here
+            face = load_glyph(ord(' '))
+            if face is None:
+                sys.exit("U+0009 is emitted with the space's advance, but no font maps U+0020")
+            all_glyphs.append((GlyphProps(
+                width = 0, height = 0,
+                advance_x = fp4_from_ft16_16(face.glyph.linearHoriAdvance),
+                left = 0, top = 0,
+                data_length = 0, data_offset = total_size,
+                code_point = code_point,
+            ), b""))
+            continue
         bitmap = face.glyph.bitmap
 
         # Build out 4-bit greyscale bitmap
@@ -317,18 +379,8 @@ for i_start, i_end in intervals:
             if (bitmap.width * bitmap.rows) % 4 != 0:
                 px = px << (4 - (bitmap.width * bitmap.rows) % 4) * 2
                 pixels2b.append(px)
-
-            # for y in range(bitmap.rows):
-            #     line = ''
-            #     for x in range(bitmap.width):
-            #         pixelPosition = y * bitmap.width + x
-            #         byte = pixels2b[pixelPosition // 4]
-            #         bit_index = (3 - (pixelPosition % 4)) * 2
-            #         line += '#' if ((byte >> bit_index) & 3) > 0 else '.'
-            #     print(line)
-            # print('')
         else:
-            # Downsample to 1-bit bitmap - treat any 2+ as black
+            # Downsample to 1-bit bitmap - treat 6+ (of 15, about 38% coverage) as black
             pixelsbw = []
             px = 0
             pitch = (bitmap.width // 2) + (bitmap.width % 2)
@@ -336,7 +388,7 @@ for i_start, i_end in intervals:
                 for x in range(bitmap.width):
                     px = px << 1
                     bm = pixels4g[y * pitch + (x // 2)]
-                    px += 1 if ((x & 1) == 0 and bm & 0xE > 0) or ((x & 1) == 1 and bm & 0xE0 > 0) else 0
+                    px += 1 if (bm >> ((x & 1) * 4)) & 0xF >= 6 else 0
 
                     if (y * bitmap.width + x) % 8 == 7:
                         pixelsbw.append(px)
@@ -344,16 +396,6 @@ for i_start, i_end in intervals:
             if (bitmap.width * bitmap.rows) % 8 != 0:
                 px = px << (8 - (bitmap.width * bitmap.rows) % 8)
                 pixelsbw.append(px)
-
-            # for y in range(bitmap.rows):
-            #     line = ''
-            #     for x in range(bitmap.width):
-            #         pixelPosition = y * bitmap.width + x
-            #         byte = pixelsbw[pixelPosition // 8]
-            #         bit_index = 7 - (pixelPosition % 8)
-            #         line += '#' if (byte >> bit_index) & 1 else '.'
-            #     print(line)
-            # print('')
 
         pixels = pixels2b if is2Bit else pixelsbw
 
@@ -479,18 +521,16 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
     # Collect raw kerning values in font design units
     raw_kern = {}  # (left_glyph_name, right_glyph_name) -> design_units
 
-    # 1. Legacy kern table
-    if 'kern' in font:
-        for subtable in font['kern'].kernTables:
-            if hasattr(subtable, 'kernTable'):
-                for (lg, rg), val in subtable.kernTable.items():
-                    if lg in glyph_to_cp and rg in glyph_to_cp:
-                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
-
-    # 2. GPOS 'kern' feature
+    # Fonts often ship the same pairs in both the legacy kern table and the
+    # GPOS 'kern' feature (DejaVu Sans does). Shapers use one or the other,
+    # never both, so summing them doubles every pair. Like HarfBuzz, prefer
+    # GPOS; fall back to the legacy table when the GPOS 'kern' feature has no
+    # PairPos lookups (the only kind read below), so fonts whose GPOS kerning
+    # is contextual-only keep their legacy kerning.
+    kern_lookup_indices = set()
+    gpos_has_pairpos = False
     if 'GPOS' in font:
         gpos = font['GPOS'].table
-        kern_lookup_indices = set()
         if gpos.FeatureList:
             for fr in gpos.FeatureList.FeatureRecord:
                 if fr.FeatureTag == 'kern':
@@ -498,11 +538,31 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
             for st in lookup.SubTable:
+                if getattr(st, 'ExtensionLookupType', lookup.LookupType) == 2:
+                    gpos_has_pairpos = True
+
+    # 1. Legacy kern table, only as a fallback
+    if 'kern' in font and not gpos_has_pairpos:
+        for subtable in font['kern'].kernTables:
+            if hasattr(subtable, 'kernTable'):
+                for (lg, rg), val in subtable.kernTable.items():
+                    if lg in glyph_to_cp and rg in glyph_to_cp:
+                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
+
+    # 2. GPOS 'kern' feature
+    if kern_lookup_indices:
+        gpos = font['GPOS'].table
+        for li in kern_lookup_indices:
+            lookup = gpos.LookupList.Lookup[li]
+            for st in lookup.SubTable:
                 actual = st
                 # Unwrap Extension (lookup type 9) wrappers
                 if lookup.LookupType == 9 and hasattr(st, 'ExtSubTable'):
                     actual = st.ExtSubTable
-                if hasattr(actual, 'Format'):
+                # Only PairPos (type 2) subtables have the shape the extractor
+                # reads; skip other lookup types reachable through 'kern'.
+                effective_type = getattr(st, 'ExtensionLookupType', lookup.LookupType)
+                if effective_type == 2 and hasattr(actual, 'Format'):
                     _extract_pairpos_subtable(actual, glyph_to_cp, raw_kern)
 
     font.close()
@@ -903,8 +963,7 @@ if compress:
             group_aligned.extend(to_byte_aligned(packed, old_props.width, old_props.height))
 
         # Compress byte-aligned data with raw DEFLATE (no zlib/gzip header)
-        compressor = zlib.compressobj(level=9, wbits=-15)
-        compressed = compressor.compress(bytes(group_aligned)) + compressor.flush()
+        compressed = deflate_raw(group_aligned)
 
         compressed_groups.append((compressed, len(group_aligned), count, first_idx))
         compressed_bitmap_data.extend(compressed)
@@ -917,6 +976,7 @@ if compress:
 
 print(f"""/**
  * generated by fontconvert.py
+ * Font licenses and copyright notices: licenses/fonts.txt.
  * name: {font_name}
  * size: {size}
  * mode: {'2-bit' if is2Bit else '1-bit'}{'  compressed: true' if compress else ''}
@@ -963,21 +1023,62 @@ if compress:
     print("};\n")
 
 if kern_map:
-    print(f"static const EpdKernClassEntry {font_name}KernLeftClasses[] = {{")
-    for cp, cls in kern_left_classes:
-        print(f"    {{ 0x{cp:04X}, {cls} }}, // {cp_label(cp)}")
-    print("};\n")
+    # Split class maps: codepoints in one array, class IDs in a parallel one. Same 3 bytes per
+    # entry as the packed EpdKernClassEntry, but the binary search only reads codepoints, so
+    # keeping the payload out of the searched array shrinks its footprint by a third and makes
+    # every read naturally aligned. Measured -13 to -14% on the class lookup, which is ~96% of
+    # getKerning(). SD-card fonts keep the packed form because .cpfont maps it in place.
+    for side, entries in (("Left", kern_left_classes), ("Right", kern_right_classes)):
+        print(f"static const uint16_t {font_name}Kern{side}Codepoints[] = {{")
+        for chunk in chunks([cp for cp, _ in entries], 12):
+            print("    " + ", ".join(f"0x{cp:04X}" for cp in chunk) + ",")
+        print("};\n")
+        print(f"static const uint8_t {font_name}Kern{side}ClassIds[] = {{")
+        for chunk in chunks([cls for _, cls in entries], 16):
+            print("    " + ", ".join(f"{cls:3d}" for cls in chunk) + ",")
+        print("};\n")
 
-    print(f"static const EpdKernClassEntry {font_name}KernRightClasses[] = {{")
-    for cp, cls in kern_right_classes:
-        print(f"    {{ 0x{cp:04X}, {cls} }}, // {cp_label(cp)}")
-    print("};\n")
-
-    print(f"static const int8_t {font_name}KernMatrix[] = {{")
+    # Sparse (CSR) kerning. The dense leftClass x rightClass matrix is overwhelmingly zero --
+    # measured 86.6% across the built-in set -- so storing only the non-zero entries is roughly a
+    # quarter of the size. Values are unchanged, so nothing repaginates. SD-card fonts still emit
+    # the dense matrix (fontconvert_sdcard.py): .cpfont maps it in place.
+    row_offsets = []
+    sparse_cols = []
+    sparse_vals = []
     for row in range(kern_left_class_count):
+        row_offsets.append(len(sparse_cols))
         row_start = row * kern_right_class_count
         row_vals = kern_matrix[row_start:row_start + kern_right_class_count]
-        print("    " + ", ".join(f"{v:4d}" for v in row_vals) + ",")
+        for col, v in enumerate(row_vals):
+            if v != 0:
+                sparse_cols.append(col)
+                sparse_vals.append(v)
+    row_offsets.append(len(sparse_cols))
+    if len(sparse_cols) > 0xFFFF:
+        print(f"Error: {len(sparse_cols)} kern entries exceed the uint16 row-offset range", file=sys.stderr)
+        sys.exit(1)
+    if kern_right_class_count > 256:
+        print(f"Error: {kern_right_class_count} right classes exceed the uint8 column range", file=sys.stderr)
+        sys.exit(1)
+    dense_bytes = kern_left_class_count * kern_right_class_count
+    sparse_bytes = len(row_offsets) * 2 + len(sparse_cols) * 2
+    print(f"// Kerning: {len(sparse_cols)} of {dense_bytes} entries non-zero "
+          f"({100.0 * len(sparse_cols) / dense_bytes:.1f}%), {dense_bytes} -> {sparse_bytes} bytes",
+          file=sys.stderr)
+
+    print(f"static const uint16_t {font_name}KernRowOffsets[] = {{")
+    for chunk in chunks(row_offsets, 16):
+        print("    " + ", ".join(f"{v:5d}" for v in chunk) + ",")
+    print("};\n")
+
+    print(f"static const uint8_t {font_name}KernSparseCols[] = {{")
+    for chunk in chunks(sparse_cols, 16):
+        print("    " + ", ".join(f"{v:3d}" for v in chunk) + ",")
+    print("};\n")
+
+    print(f"static const int8_t {font_name}KernSparseValues[] = {{")
+    for chunk in chunks(sparse_vals, 16):
+        print("    " + ", ".join(f"{v:4d}" for v in chunk) + ",")
     print("};\n")
 
 if ligature_pairs:
@@ -1004,17 +1105,23 @@ else:
 # glyphToGroup (not used for script-grouped fonts)
 print("    nullptr,")
 if kern_map:
-    print(f"    {font_name}KernLeftClasses,")
-    print(f"    {font_name}KernRightClasses,")
-    print(f"    {font_name}KernMatrix,")
+    print("    nullptr,  // kernLeftClasses: built-in fonts use the split arrays below")
+    print("    nullptr,  // kernRightClasses")
+    print(f"    {font_name}KernLeftCodepoints,")
+    print(f"    {font_name}KernLeftClassIds,")
+    print(f"    {font_name}KernRightCodepoints,")
+    print(f"    {font_name}KernRightClassIds,")
+    print("    nullptr,  // kernMatrix: built-in fonts use the sparse form below")
+    print(f"    {font_name}KernRowOffsets,")
+    print(f"    {font_name}KernSparseCols,")
+    print(f"    {font_name}KernSparseValues,")
     print(f"    {len(kern_left_classes)},")
     print(f"    {len(kern_right_classes)},")
     print(f"    {kern_left_class_count},")
     print(f"    {kern_right_class_count},")
 else:
-    print(f"    nullptr,")
-    print(f"    nullptr,")
-    print(f"    nullptr,")
+    for _ in range(10):
+        print("    nullptr,")
     print(f"    0,")
     print(f"    0,")
     print(f"    0,")

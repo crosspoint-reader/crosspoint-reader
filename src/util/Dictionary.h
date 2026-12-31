@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,13 +17,64 @@ struct DictLocation {
   bool readError = false;
 };
 
-// Slim StarDict reader: exact-match lookup with a mini stemming fallback.
+// One resolved entry of a word: the headword it is filed under and where its
+// definition lives. A .idx may list the same headword more than once (one
+// entry per part of speech) and a .syn can point at several entries, so one
+// word can map to several of these.
+struct DictEntry {
+  std::unique_ptr<char[]> headword;
+  size_t headwordCapacity = 0;
+  DictLocation location;
+};
+
+// The entries one word maps to, in a list of fixed capacity.
+//
+// How many entries a word has is not known before the index is scanned, so the
+// list is sized once for the worst case and reused: a lookup never grows a
+// container on the heap. The capacity covers the largest group measured in a
+// real dictionary (100 .syn records for one synonym, 14 .idx entries for one
+// headword) with margin; a longer group is cut short and logged.
+class DictEntryList {
+ public:
+  static constexpr size_t kMaxEntries = 128;
+
+  void clear() {
+    count_ = 0;
+    lowMemory_ = false;
+  }
+  bool lowMemory() const { return lowMemory_; }
+  bool empty() const { return count_ == 0; }
+  size_t size() const { return count_; }
+  const DictEntry& at(size_t index) const { return entries_[index]; }
+  const DictEntry& front() const { return entries_[0]; }
+
+  // Append an entry unless one with the same .dict range is already listed.
+  // Two .idx entries can share a headword but point at different definitions —
+  // those are different entries and both are kept; only the exact same .dict
+  // range is a duplicate. False when capacity or memory prevents appending.
+  bool appendUnique(const char* headword, const DictLocation& location);
+
+ private:
+  DictEntry entries_[kMaxEntries];
+  size_t count_ = 0;
+  bool lowMemory_ = false;
+};
+
+// Marks the headword label line of a plain-text definition. The wrap loop
+// draws a line that starts with it in bold.
+inline constexpr char DICTIONARY_PLAIN_HEADWORD_MARKER = '\x01';
+
+// Slim StarDict reader: exact-match lookup with a synonym and mini stemming
+// fallback.
 //
 // Expects /dictionaries/<folder>/<stem>.idx (uncompressed) plus <stem>.dict or
-// <stem>.dict.dz. Lookups binary-search a lazily built sampled-offset sidecar
-// (<stem>.qidx, byte offset of every SAMPLE_INTERVAL-th .idx entry), then
-// linear-scan at most SAMPLE_INTERVAL entries. Everything streams from SD; no
-// index is held in RAM.
+// <stem>.dict.dz, and an optional <stem>.syn synonym index. Lookups
+// binary-search a lazily built sampled-offset sidecar (<stem>.qidx, byte offset
+// of every SAMPLE_INTERVAL-th .idx entry), then linear-scan at most
+// SAMPLE_INTERVAL entries. A present .syn gets a parallel <stem>.sidx sidecar;
+// its entries carry an ordinal (the N-th .idx entry) resolved back to a byte
+// offset via the same fixed-interval .qidx samples. Everything streams from SD;
+// no index is held in RAM.
 class Dictionary {
  public:
   // Why a lookup did not return a definition — so the UI can tell a genuine
@@ -44,8 +96,13 @@ class Dictionary {
   bool open(const char* folderName);
   bool isOpen() const { return !basePath.empty(); }
 
-  // True when the .qidx sidecar is missing or stale — call buildIndex() first
-  // so the UI can show an "Indexing…" message for the slow first pass.
+  // True when the .qidx sidecar (or the .sidx sidecar of a present .syn) is
+  // missing or stale — call buildIndex() first so the UI can show an
+  // "Indexing…" message for the slow first pass.
+
+  // Declared HTML/XDXF and decoded inline fields use the EPUB rendering pipeline.
+  bool definitionsAreHtml() const { return htmlDefinitions; }
+
   bool needsIndex();
 
   // Why an index build failed — the scan buffer is a heap allocation, so the
@@ -54,21 +111,32 @@ class Dictionary {
   enum class IndexResult : uint8_t {
     Ok,
     LowMemory,  // the scan buffer couldn't be allocated
-    ReadError,  // .idx open/read or .qidx write failure
+    ReadError,  // source open/read or sidecar write failure
   };
 
-  // One streaming pass over .idx writing the .qidx sidecar. yieldFn (optional)
-  // is called every ~64KB consumed to feed the watchdog / repaint the UI.
-  // *outResult (if provided) reports why a failed build failed.
+  // One streaming pass over .idx writing the .qidx sidecar, plus a pass over
+  // .syn writing the .sidx sidecar when a synonym file is present. Each sidecar
+  // is rebuilt only when actually stale. yieldFn (optional) is called every
+  // ~64KB consumed to feed the watchdog / repaint the UI. *outResult (if
+  // provided) reports why a failed build failed; only the mandatory .idx pass
+  // can fail the build (a failed .syn pass just disables synonyms).
   bool buildIndex(void (*yieldFn)(void*) = nullptr, void* ctx = nullptr, IndexResult* outResult = nullptr);
 
-  // Clean the word, look it up, and on a miss retry mini stem variants
-  // (-'s/-s/-es/-ies/-ed/-ing). On a hit fills the definition text (capped at
-  // MAX_DEFINITION_BYTES) and the headword as stored in the index. Returns true
-  // on a hit. *outResult (if provided) reports the precise outcome so the UI can
+  // Clean the word, look it up, and on a miss retry dictionary-authored
+  // synonyms then mini stem variants (-'s/-s/-es/-ies/-ed/-ing). When several
+  // .syn records resolve to distinct headwords, their definitions are combined
+  // in dictionary order and capped at MAX_DEFINITION_BYTES. Each headword is
+  // labelled: <h2> in the HTML path, DICTIONARY_PLAIN_HEADWORD_MARKER in the
+  // plain-text path, which draws the marked line in bold. Returns true on a
+  // hit. *outResult (if provided) reports the precise outcome so the UI can
   // distinguish a genuine miss from a decompression / low-memory / read failure.
   bool lookup(const char* word, std::string& definitionOut, std::string& matchedHeadwordOut,
               LookupResult* outResult = nullptr);
+
+  // Reload the exact entry, including synonym targets with duplicate headwords.
+  // With exceedsLimit, enforce the combined-output cap and report a size rejection separately from IO failure.
+  bool readDefinition(const DictLocation& location, std::string& out, LookupResult* outResult = nullptr,
+                      bool append = false, bool* exceedsLimit = nullptr);
 
   static std::string cleanWord(const char* word);
 
@@ -99,23 +167,75 @@ class Dictionary {
   // lookup probes up to ~5 stem variants; opening the two files per probe cost
   // ~10 SD opens and ~10 std::string path temporaries per word, churning the
   // same heap whose fragmentation makes lookups fail mid-session. Opened once
-  // per lookup instead, with the paths built via buildPath().
+  // per lookup instead, with the paths built via buildPath(). The .syn / .sidx
+  // handles are opened lazily by locateSynonym() — only an exact miss consults
+  // them, so a hit never pays for two extra SD opens.
   struct LookupSession {
     HalFile idx;
     HalFile qidx;
+    HalFile syn;
+    HalFile sidx;
     uint32_t idxSize = 0;
     uint32_t sampleCount = 0;  // 0 when the sidecar is absent, stale or empty
+    uint32_t entryCount = 0;   // .idx entries the sidecar was built over; 0 = unknown
+    uint32_t synSize = 0;
+    uint32_t synSampleCount = 0;
+    bool synOpened = false;  // openSynonyms() has run (success or failure)
+    // A .syn exists but couldn't be searched (open failure, or no usable .sidx),
+    // so a miss is an unfinished search rather than a verdict. Distinct from
+    // "this dictionary has no .syn", which is a legitimate miss.
+    bool synFailed = false;
   };
 
   // Open .idx (required) and .qidx (optional — locate() falls back to a full
   // scan without it). False when the dictionary is closed or .idx won't open.
   bool openSession(LookupSession& session);
 
-  DictLocation locate(LookupSession& session, const char* target, std::string* matchedHeadwordOut);
-  // Read the definition at location. On failure returns false and, if outResult
-  // is given, sets it to the specific reason (Decompress / LowMemory / ReadError).
-  bool readDefinition(const DictLocation& location, std::string& out, LookupResult* outResult = nullptr);
+  // Open .syn / .sidx into the session on first use. Idempotent; returns false
+  // when there is no usable synonym index — either because no .syn exists, or
+  // because it couldn't be opened / its .sidx is unusable, which sets
+  // session.synFailed and releases both handles (an unindexed .syn is never
+  // scanned linearly).
+  bool openSynonyms(LookupSession& session);
+
+  // Bisect a sampled-offset sidecar (.qidx over .idx, .sidx over .syn) to the
+  // byte offset of the last sampled entry whose word is strictly below target,
+  // so the caller scans from there and sees every entry sharing the word — a
+  // headword can be listed several times, and that run may start before the
+  // last sample that is <= target. Returns 0 — scan source from the start —
+  // when sampleCount is 0 or a sample is unreadable. Clobbers wordBuf.
+  uint32_t bisectSamples(HalFile& sidecar, HalFile& source, uint32_t sampleCount, const char* target);
+
+  // Every .idx entry whose headword matches target exactly. The .idx is
+  // sorted, so the entries of one headword are adjacent and one scan collects
+  // them all. *readError is set when the scan was cut short by an IO failure,
+  // which is a read failure rather than a miss.
+  void locateAll(LookupSession& session, const char* target, DictEntryList& out, bool* readError);
+
+  // Resolve an ordinal (the N-th .idx entry, 0-based) to its .dict location via
+  // the .qidx samples. Leaves the resolved headword in wordBuf.
+  DictLocation locateByOrdinal(LookupSession& session, uint32_t ordinal);
+
+  // Scan every .syn/.sidx record for target, following each ordinal through
+  // locateByOrdinal(). Every resolved entry is returned in dictionary order; a
+  // failed synonym read is reported separately from a genuine miss.
+  bool locateSynonyms(LookupSession& session, const char* target, DictEntryList& out, bool* readError);
+
+  // One streaming pass over sourcePath writing a sampled-offset sidecar. Each
+  // source entry is a NUL-terminated word followed by suffixBytes fixed bytes
+  // (8 for .idx: offset+size; 4 for .syn: ordinal). magic tags the sidecar.
+  // *outResult (if provided) reports why a failed pass failed.
+  static bool buildSidecar(const std::string& sourcePath, const std::string& sidecarPath, uint32_t magic,
+                           uint32_t suffixBytes, void (*yieldFn)(void*), void* ctx, IndexResult* outResult);
+
+  // True when sidecarPath must be (re)built from sourcePath: missing/unreadable/
+  // wrong-version sidecar, or a source-size mismatch. Shared by needsIndex() and
+  // buildIndex() so each sidecar is rebuilt only when actually stale.
+  static bool sidecarIsStale(const std::string& sourcePath, const std::string& sidecarPath, uint32_t magic);
+
   static void stemVariants(const std::string& word, std::vector<std::string>& out);
+  // The word with Latin, Greek and Cyrillic capitals in lowercase.
+  static std::string lowerCased(const std::string& word);
 
   // Read a null-terminated word from an open file into buf (max bufSize-1
   // chars). Returns the number of characters read (excluding null), or -1 on
@@ -124,6 +244,13 @@ class Dictionary {
 
   std::string basePath;  // "/dictionaries/<folder>/<stem>", empty when not open
   bool hasPlainDict = false;
+  bool hasSyn = false;  // a <stem>.syn synonym index exists next to the .idx
+  bool htmlDefinitions = false;
+  bool inlineTypes = false;
+
+  // The entry list of the current lookup. Allocated once when the dictionary
+  // opens and reused by every lookup, so a lookup never allocates a container.
+  std::unique_ptr<DictEntryList> entryList;
 
   // Shared scan buffer: lookups are single-threaded and this avoids a
   // 256-byte array on the stack of every locate() call.

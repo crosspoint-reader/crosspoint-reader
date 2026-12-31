@@ -1,6 +1,7 @@
 #include "SdFirmwareUpdateActivity.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -103,6 +104,8 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
       errorMessage = tr(STR_FIRMWARE_TOO_LARGE);
     } else if (vr == firmware_flash::Result::TOO_SMALL) {
       errorMessage = tr(STR_FIRMWARE_TOO_SMALL);
+    } else if (vr == firmware_flash::Result::BAD_CHIP || vr == firmware_flash::Result::WRONG_BOARD) {
+      errorMessage = tr(STR_FIRMWARE_WRONG_DEVICE);
     } else {
       errorMessage = tr(STR_INVALID_FIRMWARE);
     }
@@ -167,7 +170,12 @@ void SdFirmwareUpdateActivity::performUpdate() {
   const auto result = firmware_flash::flashFromSdPath(firmwarePath.c_str(), progressCb, this);
   if (result != firmware_flash::Result::OK) {
     LOG_ERR("FW", "flash failed: %s", firmware_flash::resultName(result));
-    errorMessage = tr(STR_FIRMWARE_WRITE_FAILED);
+    // BAD_CHIP / WRONG_BOARD here is the TOCTOU re-validation catching a
+    // wrong-device image the pre-confirmation pass missed (e.g. the SD card
+    // was swapped).
+    errorMessage = result == firmware_flash::Result::BAD_CHIP || result == firmware_flash::Result::WRONG_BOARD
+                       ? tr(STR_FIRMWARE_WRONG_DEVICE)
+                       : tr(STR_FIRMWARE_WRITE_FAILED);
     RenderLock lock(*this);
     state = State::FAILED;
     requestUpdate();
@@ -206,36 +214,41 @@ void SdFirmwareUpdateActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
-  renderer.clearScreen();
-
-  const char* headerText = recoveryMode ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, headerText);
-
   const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - lineHeight) / 2;
+  const int barY = top + lineHeight + metrics.verticalSpacing;
+  const int warningY = barY + metrics.progressBarHeight + lineHeight + 2 * metrics.verticalSpacing;
+  const bool a4 = BoardConfig::isEegoA4();
+  const unsigned step = a4 ? 10 : 1;
+  const bool progressOnly = state == State::UPDATING && lastRenderedPercent <= 100;
+  if (state == State::UPDATING) {
+    const unsigned int pct =
+        firmwareSize > 0 ? static_cast<unsigned int>((static_cast<uint64_t>(writtenBytes) * 100) / firmwareSize) : 0;
+    if (progressOnly && pct / step == lastRenderedPercent / step) return;
+    lastRenderedPercent = pct;
+  }
+
+  if (progressOnly) {
+    renderer.fillRect(0, barY, pageWidth, warningY - barY, false);
+  } else {
+    renderer.clearScreen();
+    const char* headerText = recoveryMode ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, headerText);
+  }
 
   if (state == State::VALIDATING) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_VALIDATING_FIRMWARE));
   } else if (state == State::UPDATING) {
-    // Throttle redraws to once per percent.
-    const unsigned int pct = firmwareSize > 0 ? static_cast<unsigned int>((writtenBytes * 100) / firmwareSize) : 0;
-    if (pct == lastRenderedPercent) {
-      return;
-    }
-    lastRenderedPercent = pct;
-
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING), true, EpdFontFamily::BOLD);
-
-    int y = top + lineHeight + metrics.verticalSpacing;
     GUI.drawProgressBar(
         renderer,
-        Rect{metrics.contentSidePadding, y, pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
-        static_cast<int>(pct), 100);
-    y += metrics.progressBarHeight + metrics.verticalSpacing;
-    // Percent label is drawn by BaseTheme::drawProgressBar; this slot is left intentionally empty
-    // so the do-not-power-off line below stays at the same Y as before.
-    y += lineHeight + metrics.verticalSpacing;
-    renderer.drawCenteredText(UI_10_FONT_ID, y, tr(STR_FIRMWARE_UPDATE_DO_NOT_POWER_OFF));
+        Rect{metrics.contentSidePadding, barY, pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
+        lastRenderedPercent, 100);
+    if (progressOnly) {
+      renderer.displayWindow(0, barY, pageWidth, warningY - barY);
+      return;
+    }
+    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATING), true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, warningY, tr(STR_FIRMWARE_UPDATE_DO_NOT_POWER_OFF));
   } else if (state == State::SUCCESS) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATE_COMPLETE), true, EpdFontFamily::BOLD);
     const int hintY = top + lineHeight + metrics.verticalSpacing;
@@ -257,5 +270,9 @@ void SdFirmwareUpdateActivity::render(RenderLock&&) {
     }
   }
 
-  renderer.displayBuffer();
+  // Clean once when the result replaces a progress bar that advanced on A4.
+  const bool clean = a4 && (state == State::SUCCESS || state == State::FAILED) && lastRenderedPercent >= step &&
+                     lastRenderedPercent <= 100;
+  if (clean) lastRenderedPercent = 101;
+  renderer.displayBuffer(clean ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }

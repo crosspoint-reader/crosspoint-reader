@@ -12,7 +12,7 @@ struct tinfl_decompressor_tag;
 // Replaces the uzlib-backed InflateReader on the throughput paths (EPUB zip
 // entries, PNG IDAT). tinfl decodes via lookup tables where uzlib walks the
 // Huffman tree bit-by-bit -- several times faster on this CPU -- at the cost
-// of a larger decompressor state (~11KB, transient for the scope of the
+// of a larger decompressor state (~8KB, transient for the scope of the
 // stream; taken from the lent framebuffer bytes via buildscratch::claim()
 // when a FrameBufferLoan is active, heap otherwise). FontDecompressor
 // intentionally stays on InflateReader:
@@ -41,6 +41,8 @@ class InflateStream {
     Error,  // Corrupt/truncated stream, or decompression failed.
   };
 
+  enum class Adler32 { Verify, Skip };
+
   using FillFn = size_t (*)(void* ctx, const uint8_t** data);
 
   InflateStream() = default;
@@ -49,8 +51,7 @@ class InflateStream {
   InflateStream& operator=(const InflateStream&) = delete;
 
   // Allocate decompressor state (and the 32KB window when streaming) and reset
-  // stream state. Reuses existing allocations on repeated calls. Returns false
-  // on OOM.
+  // stream state. Releases prior storage first; leaves no allocation on OOM.
   bool init(bool streaming);
 
   // Free the decompressor state and window.
@@ -62,8 +63,9 @@ class InflateStream {
   // Provide compressed input on demand. ctx is passed back to fn verbatim.
   void setFill(FillFn fn, void* ctx);
 
-  // Declare the input zlib-wrapped (2-byte header + trailing adler32).
-  void setZlibWrapped() { zlibWrapped = true; }
+  // Parse the zlib header. Reading to stream completion consumes the trailer even when Adler-32 verification is
+  // skipped.
+  void setZlibWrapped(Adler32 checksum = Adler32::Verify);
 
   // Decompress exactly len bytes into dest. Returns false if the stream ends
   // or errors before producing len bytes.
@@ -73,7 +75,7 @@ class InflateStream {
   Status readAtMost(uint8_t* dest, size_t maxLen, size_t* produced);
 
  private:
-  tinfl_decompressor_tag* state = nullptr;  // ~11KB: heap, or inside the claimed build scratch
+  tinfl_decompressor_tag* state = nullptr;  // ~8KB: heap, or inside the claimed build scratch
   uint8_t* window = nullptr;                // 32KB ring, streaming mode only
   uint8_t* arenaBase = nullptr;             // non-null when state/window live in lent framebuffer bytes
   size_t windowPos = 0;                     // ring write cursor
@@ -87,7 +89,7 @@ class InflateStream {
   FillFn fill = nullptr;
   void* fillCtx = nullptr;
   bool inputExhausted = false;
-  bool zlibWrapped = false;
+  uint8_t framingFlags = 0;
   bool finished = false;
 
   // One-shot mode: tinfl needs the output buffer start for back-references.

@@ -1,7 +1,10 @@
 #include "FsHelpers.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -17,6 +20,14 @@ uint8_t hexValue(const char c) {
   return static_cast<uint8_t>(10 + (c - 'A'));
 }
 }  // namespace
+
+bool equalsIgnoreAsciiCase(const std::string_view lhs, const std::string_view rhs) {
+  return std::equal(lhs.begin(), lhs.end(), rhs.begin(), rhs.end(), [](const char a, const char b) {
+    const char foldedA = a >= 'A' && a <= 'Z' ? static_cast<char>(a + ('a' - 'A')) : a;
+    const char foldedB = b >= 'A' && b <= 'Z' ? static_cast<char>(b + ('a' - 'A')) : b;
+    return foldedA == foldedB;
+  });
+}
 
 std::string decodeUriEscapes(const std::string& path) {
   std::string decoded;
@@ -161,6 +172,10 @@ bool hasPngExtension(std::string_view fileName) { return checkFileExtension(file
 
 bool hasBmpExtension(std::string_view fileName) { return checkFileExtension(fileName, ".bmp"); }
 
+bool hasImageExtension(std::string_view fileName) {
+  return hasBmpExtension(fileName) || hasPngExtension(fileName) || hasJpgExtension(fileName);
+}
+
 bool hasGifExtension(std::string_view fileName) { return checkFileExtension(fileName, ".gif"); }
 
 bool hasEpubExtension(std::string_view fileName) { return checkFileExtension(fileName, ".epub"); }
@@ -173,6 +188,10 @@ bool hasTxtExtension(std::string_view fileName) { return checkFileExtension(file
 
 bool hasMarkdownExtension(std::string_view fileName) { return checkFileExtension(fileName, ".md"); }
 
+bool hasReflowableBookExtension(std::string_view fileName) {
+  return hasEpubExtension(fileName) || hasTxtExtension(fileName) || hasMarkdownExtension(fileName);
+}
+
 bool hasCssExtension(std::string_view fileName) { return checkFileExtension(fileName, ".css"); }
 
 std::string extractFolderPath(const std::string& filePath) {
@@ -181,6 +200,20 @@ std::string extractFolderPath(const std::string& filePath) {
     return "/";
   }
   return filePath.substr(0, lastSlash);
+}
+
+std::string getFileNameWithoutExtension(std::string_view filePath) {
+  const auto lastSlash = filePath.find_last_of("/\\");
+  std::string_view filename = (lastSlash != std::string_view::npos) ? filePath.substr(lastSlash + 1) : filePath;
+  const auto lastDot = filename.find_last_of('.');
+  if (lastDot != std::string_view::npos && lastDot > 0) {
+    filename = filename.substr(0, lastDot);
+  }
+  return std::string(filename);
+}
+
+bool isSafePathComponent(std::string_view name) {
+  return !name.empty() && name.find_first_of("/\\") == std::string_view::npos && name != "." && name != "..";
 }
 
 void sanitizePathComponentForFat32(const char* input, char* output, size_t maxLen) {
@@ -198,6 +231,8 @@ void sanitizePathComponentForFat32(const char* input, char* output, size_t maxLe
       output[i] = c;
     }
   }
+  // If the last character was cut in half, drop its leftover bytes.
+  i = static_cast<size_t>(utf8SafeTruncateBuffer(output, static_cast<int>(i)));
   output[i] = '\0';
 }
 

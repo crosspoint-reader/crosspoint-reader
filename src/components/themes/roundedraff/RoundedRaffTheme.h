@@ -7,25 +7,42 @@ class GfxRenderer;
 namespace RoundedRaffMetrics {
 constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .batteryHeight = 12,
-                                 .topPadding = 0,
-                                 .batteryBarHeight = 20,
-                                 .headerHeight = 45,
+                                 // Keep RoundedRaff's own title/content sizing while the firmware
+                                 // places the battery and clock in Lyra's status slot.
+                                 .topPadding = 13,
+                                 .batteryBarHeight = 24,
+                                 .headerHeight = 84,
                                  .verticalSpacing = 10,
                                  .previewPadding = 12,
                                  .previewHeightPercent = 30,
                                  .contentSidePadding = 20,
                                  .listRowHeight = 42,
-                                 .listWithSubtitleRowHeight = 69,
-                                 .menuRowHeight = 42,
+                                 .listRowGap = 6,
+                                 .listRowRadius = 20,
+                                 .listInset = 20,
+                                 .listSidePadding = 20,
+                                 .listSelectionStyle = 0,  // invert fill (black card)
+                                 .listScrollWidth = 4,
+                                 .listScrollSide = 0,
+                                 .listTitleBold = true,
+                                 .headerSidePadding = 18,
+                                 .headerUnderlineSize = 0,
+                                 .headerTitleAlign = 0,  // left
+                                 .menuRowHeight = 42,  // not authoritative: getMenuRowHeight() derives the drawn height
                                  .menuSpacing = 6,
                                  .tabSpacing = 10,
                                  .tabBarHeight = 50,
+                                 .tabPillFullSlot = true,
                                  .scrollBarWidth = 4,
                                  .scrollBarRightOffset = 5,
-                                 .homeTopPadding = 55,
-                                 // Smaller cover tile so the home menu sits higher (fits 5 items without overlap).
+                                 // Tall enough that the home band's centered book title clears the
+                                 // battery strip above and keeps padding below.
+                                 .homeTopPadding = 80,
+                                 // Smaller cover tile so the home menu sits higher (fits 5 items
+                                 // without overlap); shrunk by the homeTopPadding growth above so
+                                 // the menu keeps its position.
                                  .homeCoverHeight = 300,
-                                 .homeCoverTileHeight = 350,
+                                 .homeCoverTileHeight = 325,
                                  .homeRecentBooksCount = 1,
                                  .homeContinueReadingInMenu = true,
                                  .homeMenuTopOffset = 20,
@@ -35,12 +52,11 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .progressBarMarginTop = 1,
                                  .statusBarHorizontalMargin = 5,
                                  .statusBarVerticalMargin = 19,
-                                 .keyboardKeyHeight = 36,
+                                 .keyboardKeyHeight = 56,
                                  .keyboardKeySpacing = 10,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = 0,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.12f,
                                  .popupMarginX = 20,
                                  .popupMarginY = 14,
@@ -56,47 +72,30 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .popupProgressOutlineInverted = false,
                                  .optionPopupItemSpacing = 6,
                                  .optionPopupInnerPadding = 24,
-                                 .optionPopupSelectionHPadding = 20,
                                  .optionPopupSelectionVPadding = 10,
-                                 .optionPopupTitleGap = 16,
-                                 .optionPopupUseSmallFont = false,
-                                 .optionPopupOptionFontBold = true,
-                                 .optionPopupSelectionRadius = 30,
-                                 .optionPopupSelectionLight = false,
-                                 .optionPopupDrawAllRows = true,
                                  .optionPopupDialogSideMargin = 20,
-                                 .optionPopupTitleSeparator = true,
                                  .textFieldHorizontalPadding = 8,
                                  .textFieldNormalThickness = 2,
                                  .textFieldCursorThickness = 3,
-                                 .textFieldLineEndOffset = -1};
+                                 .textFieldLineEndOffset = -1,
+                                 .controlRadius = 18,
+                                 .sheetRadius = 18,
+                                 .capsuleRadius = 255};
 }
 
 class RoundedRaffTheme : public BaseTheme {
  public:
-  void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title,
-                  const char* subtitle = nullptr) const override;
-  void drawTabBar(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs,
-                  bool selected) const override;
-  bool tabIndexFromPoint(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs, int x, int y,
-                         int& index) const override;
+  void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle = nullptr,
+                  bool backButton = true) const override;
   void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                            int selectorIndex, bool& coverRendered, bool& coverBufferStored, bool& bufferRestored,
-                           std::function<bool()> storeCoverBuffer) const override;
+                           std::function<bool()> storeCoverBuffer, int) const override;
+  int getMenuRowHeight(const GfxRenderer& renderer) const override;
   void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                       const std::function<std::string(int index)>& buttonLabel,
                       const std::function<UIIcon(int index)>& rowIcon) const override;
   void drawTextField(const GfxRenderer& renderer, Rect rect, int textWidth, bool cursorMode = false,
                      int contentStartX = 0, int contentWidth = 0) const override;
-  int getListRowStep(bool hasSubtitle) const override;
-  int getListPageItems(int contentHeight, bool hasSubtitle) const override;
-  void drawList(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,
-                const std::function<std::string(int index)>& rowTitle,
-                const std::function<std::string(int index)>& rowSubtitle = nullptr,
-                const std::function<UIIcon(int index)>& rowIcon = nullptr,
-                const std::function<std::string(int index)>& rowValue = nullptr, bool highlightValue = false,
-                const std::function<bool(int index)>& rowDimmed = nullptr) const override;
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                        const char* btn4) const override;
-  bool homeMenuShowsContinueReading() const { return true; }
 };

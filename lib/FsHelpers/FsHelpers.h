@@ -11,6 +11,12 @@ std::string decodeUriEscapes(const std::string& path);
 
 std::string normalisePath(const std::string& path);
 
+// normalisePath() for a path in a web request: always absolute, "/" for the root.
+inline String normalizeWebPath(const String& path) { return String(("/" + normalisePath(path.c_str())).c_str()); }
+
+// Locale-independent equality: folds ASCII A-Z only; other bytes compare exactly.
+bool equalsIgnoreAsciiCase(std::string_view lhs, std::string_view rhs);
+
 // Numeric-aware, case-insensitive comparison ("2" < "10"). Returns true when str1 orders
 // before str2. Same ordering sortFileList applies within the file/directory groups.
 bool naturalLess(const std::string& str1, const std::string& str2);
@@ -40,6 +46,8 @@ inline bool hasPngExtension(const String& fileName) {
 // Check for .bmp extension (case-insensitive)
 bool hasBmpExtension(std::string_view fileName);
 
+bool hasImageExtension(std::string_view fileName);
+
 // Check for .gif extension (case-insensitive)
 bool hasGifExtension(std::string_view fileName);
 inline bool hasGifExtension(const String& fileName) {
@@ -64,12 +72,21 @@ inline bool hasTxtExtension(const String& fileName) {
 // Check for .md extension (case-insensitive)
 bool hasMarkdownExtension(std::string_view fileName);
 
+bool hasReflowableBookExtension(std::string_view fileName);
+
 // Check for .css extension (case-insensitive)
 bool hasCssExtension(std::string_view fileName);
-inline bool hasCssExtension(const String& fileName) {
-  return hasCssExtension(std::string_view{fileName.c_str(), fileName.length()});
-}
 std::string extractFolderPath(const std::string& filePath);
+std::string getFileNameWithoutExtension(std::string_view filePath);
+
+// Rejects an empty component, one containing '/' or '\', or the exact components
+// "." and "..", so a single filename/folder-name argument can never be used to
+// escape the directory it is placed into. Names like "volume..2.epub" or
+// "notes...txt" that merely contain ".." are accepted.
+bool isSafePathComponent(std::string_view name);
+inline bool isSafePathComponent(const String& name) {
+  return isSafePathComponent(std::string_view{name.c_str(), name.length()});
+}
 
 /**
  * Sanitize a filename/path component for FAT32 in a caller-provided buffer.

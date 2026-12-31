@@ -2,14 +2,14 @@
 
 #include "MappedInputManager.h"
 #include "activities/Activity.h"
+#include "components/UiAppHost.h"
 #include "util/ButtonNavigator.h"
 
-class EpubReaderPercentSelectionActivity final : public Activity {
+class EpubReaderPercentSelectionActivity final : public Activity, private UiAppHost {
  public:
-  // Slider-style percent selector for jumping within a book.
+  // Whole-percent selector for jumping within a book.
   explicit EpubReaderPercentSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                              const int initialPercent)
-      : Activity("EpubReaderPercentSelection", renderer, mappedInput), percent(initialPercent) {}
+                                              int initialPercent);
 
   void onEnter() override;
   void onExit() override;
@@ -17,14 +17,23 @@ class EpubReaderPercentSelectionActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
+  static void percentScreen(UiScreen& screen, void* user);
+  static void onKeypadEvent(const freeink::ui::ActionEvent& event, void* user);
+  void buildPercentScreen(UiScreen& screen);
+  void buildKeypad(UiScreen& screen);
+  void handleKey(int value, bool fromTouch = false);
+  void moveKeypadFocus(int row, int column);
+  void cancel();
+  void confirm();
+
   // Current percent value (0-100) shown on the slider.
   int percent = 0;
 
-  // True while a touch that landed on the slider bar is being dragged.
-  bool draggingBar = false;
-
   ButtonNavigator buttonNavigator;
 
-  // Change the current percent by a delta and clamp within bounds.
+  bool keypadActive = false;
+  bool hasTyped = false;
+  int8_t keypadFocus = 0;
+
   void adjustPercent(int delta);
 };

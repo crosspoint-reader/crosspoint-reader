@@ -3,22 +3,46 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <components/controls/button.h>
 
 #include <algorithm>
 #include <cstdio>
 
-#include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "components/UiSliderDialog.h"
 #include "fontIds.h"
 
+namespace fui = freeink::ui;
+
 namespace {
-// Fine/coarse slider step sizes for percent adjustments.
+constexpr fui::ActionId ACTION_KEYPAD = 1;
+constexpr fui::ActionId ACTION_CHROME = 5;  // absorbs taps on the dialog body; no handler
+constexpr int kDelete = -1;
+constexpr int kOk = -2;
+constexpr int kNoFocus = -1;
+constexpr int kColumns = 3;
+constexpr int kRows = 4;
+constexpr int8_t kKeys[kRows * kColumns] = {1, 2, 3, 4, 5, 6, 7, 8, 9, kDelete, 0, kOk};
+constexpr unsigned long kKeypadHoldMs = 500;
+// Fine/coarse step sizes for physical buttons.
 constexpr int kSmallStep = 1;
 constexpr int kLargeStep = 10;
 }  // namespace
 
+EpubReaderPercentSelectionActivity::EpubReaderPercentSelectionActivity(GfxRenderer& renderer,
+                                                                       MappedInputManager& mappedInput,
+                                                                       const int initialPercent)
+    : Activity("EpubReaderPercentSelection", renderer, mappedInput),
+      UiAppHost(renderer),
+      percent(std::clamp(initialPercent, 0, 100)) {}
+
 void EpubReaderPercentSelectionActivity::onEnter() {
   Activity::onEnter();
+  resetUi();
+  keypadActive = mappedInput.hasTouch();
+  keypadFocus = keypadActive ? kNoFocus : 0;
+  app.on(ACTION_KEYPAD, &EpubReaderPercentSelectionActivity::onKeypadEvent, this);
+  app.setScreen(&EpubReaderPercentSelectionActivity::percentScreen, this);
   // Set up rendering task and mark first frame dirty.
   requestUpdate();
 }
@@ -28,60 +52,102 @@ void EpubReaderPercentSelectionActivity::onExit() { Activity::onExit(); }
 void EpubReaderPercentSelectionActivity::adjustPercent(const int delta) {
   // Wrap using a 100-value ring (0% and 100% are the same wrap point), but keep 100 as the
   // natural landing value when reached without crossing the boundary (e.g. 90 + 10 = 100).
-  const int raw = percent + delta;
-  if (raw > 0 && raw % 100 == 0) {
-    percent = 100;
-  } else {
-    percent = ((raw % 100) + 100) % 100;
+  {
+    RenderLock lock;
+    const int raw = percent + delta;
+    percent = raw > 0 && raw % 100 == 0 ? 100 : ((raw % 100) + 100) % 100;
   }
   requestUpdate();
 }
 
-void EpubReaderPercentSelectionActivity::loop() {
-  auto& theme = UITheme::getInstance();
-  auto metrics = theme.getMetrics();
-  Rect screen = theme.getScreenSafeArea(renderer, true, false);
-  const int contentTop = screen.y + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing * 4;
-  constexpr int barWidth = 360;
-  constexpr int barHeight = 16;
-  const int barX = screen.x + (screen.width - barWidth) / 2;
-  const int barY = contentTop + metrics.verticalSpacing * 2;
-  int tx = 0;
-  int ty = 0;
+void EpubReaderPercentSelectionActivity::onKeypadEvent(const fui::ActionEvent& event, void* user) {
+  static_cast<EpubReaderPercentSelectionActivity*>(user)->handleKey(event.value, true);
+}
 
-  // Live drag on the slider: once a touch lands on the bar, the percent follows the
-  // finger until release. Runs before the Back handler because the release of a drag
-  // can also register as a swipe (e.g. the left-edge rightward back gesture) — the
-  // drag must consume it so it can't cancel the dialog or step the percent.
-  if (mappedInput.isScreenTouchHeld(tx, ty)) {
-    if (draggingBar ||
-        (tx >= barX - 20 && tx < barX + barWidth + 20 && ty >= barY - 24 && ty < barY + barHeight + 24)) {
-      draggingBar = true;
-      const int dragged = std::clamp((tx - barX) * 100 / barWidth, 0, 100);
-      if (dragged != percent) {
-        percent = dragged;
-        requestUpdate();
+void EpubReaderPercentSelectionActivity::handleKey(const int value, const bool fromTouch) {
+  if (value == kOk) {
+    app.clearTapFlash();
+    confirm();
+    return;
+  }
+
+  {
+    RenderLock lock;
+    // A touch key takes focus back from the directional buttons, even if
+    // its digit would exceed the limit.
+    const bool focusChanged = fromTouch && keypadFocus != kNoFocus;
+    if (focusChanged) keypadFocus = kNoFocus;
+    // The first digit replaces the displayed starting position.
+    const int next = value == kDelete ? percent / 10 : (hasTyped ? percent * 10 + value : value);
+    if (next <= 100) {
+      percent = next;
+      hasTyped = true;
+    } else if (!focusChanged) {
+      return;
+    }
+  }
+  requestUpdate();
+}
+
+void EpubReaderPercentSelectionActivity::moveKeypadFocus(const int row, const int column) {
+  {
+    RenderLock lock;
+    if (keypadFocus == kNoFocus) {
+      keypadFocus = 0;
+    } else {
+      const int nextRow = (keypadFocus / kColumns + row + kRows) % kRows;
+      const int nextColumn = (keypadFocus % kColumns + column + kColumns) % kColumns;
+      keypadFocus = nextRow * kColumns + nextColumn;
+    }
+  }
+  requestUpdate();
+}
+
+void EpubReaderPercentSelectionActivity::cancel() {
+  ActivityResult result;
+  result.isCancelled = true;
+  setResult(std::move(result));
+  finish();
+}
+
+void EpubReaderPercentSelectionActivity::confirm() {
+  setResult(PercentResult{percent});
+  finish();
+}
+
+void EpubReaderPercentSelectionActivity::loop() {
+  const auto route = routeTouch(mappedInput);
+  if (route.routed && app.invalidated()) requestUpdate();
+  if (route) return;
+
+  // The dialog absorbs internal taps; a tap outside or Back cancels.
+  using Button = MappedInputManager::Button;
+  if ((route.routed && route.snap.touchReleased && route.snap.touchX >= 0) || mappedInput.wasReleased(Button::Back)) {
+    cancel();
+    return;
+  }
+
+  if (keypadActive) {
+    if (mappedInput.wasReleased(Button::Confirm)) {
+      if (keypadFocus == kNoFocus) {
+        confirm();
+      } else {
+        handleKey(kKeys[keypadFocus]);
       }
       return;
     }
-  } else if (draggingBar) {
-    // Release frame of a drag: swallow the tap/swipe events it produced.
-    draggingBar = false;
+    buttonNavigator.onPressAndContinuous({Button::ScreenLeft}, [this] { moveKeypadFocus(0, -1); });
+    buttonNavigator.onPressAndContinuous({Button::ScreenRight}, [this] { moveKeypadFocus(0, 1); });
+    buttonNavigator.onPressAndContinuous({Button::ScreenUp}, [this] { moveKeypadFocus(-1, 0); });
+    buttonNavigator.onPressAndContinuous({Button::ScreenDown}, [this] { moveKeypadFocus(1, 0); });
     return;
   }
 
-  // Back cancels, confirm selects, arrows adjust the percent.
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    ActivityResult result;
-    result.isCancelled = true;
-    setResult(std::move(result));
-    finish();
-    return;
-  }
-
-  if (mappedInput.wasScreenTapped(tx, ty) && tx >= barX - 20 && tx < barX + barWidth + 20 && ty >= barY - 24 &&
-      ty < barY + barHeight + 24) {
-    percent = std::clamp((tx - barX) * 100 / barWidth, 0, 100);
+  if (mappedInput.wasLongPressed(Button::Confirm, kKeypadHoldMs)) {
+    {
+      RenderLock lock;
+      keypadActive = true;
+    }
     requestUpdate();
     return;
   }
@@ -97,69 +163,110 @@ void EpubReaderPercentSelectionActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    setResult(PercentResult{percent});
-    finish();
+    confirm();
     return;
   }
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] { adjustPercent(-kSmallStep); });
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] { adjustPercent(kSmallStep); });
 
-  // On X3 the side buttons sit on the left/right edges of the screen rather than as a vertical up/down
-  // rocker (X4), so BTN_UP is physically the left button and BTN_DOWN the right one. Flip the large-step
-  // direction there so the left button decreases and the right button increases, matching the layout.
-  const int upDelta = gpio.deviceIsX3() ? -kLargeStep : kLargeStep;
-  const int downDelta = gpio.deviceIsX3() ? kLargeStep : -kLargeStep;
+  // On edge-button boards (X3, X4 Pro) the side buttons sit on the left/right edges of the screen rather
+  // than as a vertical up/down rocker (X4), so BTN_UP is physically the left button and BTN_DOWN the right
+  // one. Flip the large-step direction there so the left button decreases and the right button increases.
+  const int upDelta = gpio.hasEdgeSideButtons() ? -kLargeStep : kLargeStep;
+  const int downDelta = gpio.hasEdgeSideButtons() ? kLargeStep : -kLargeStep;
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, upDelta] { adjustPercent(upDelta); });
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down},
                                        [this, downDelta] { adjustPercent(downDelta); });
 }
 
-void EpubReaderPercentSelectionActivity::render(RenderLock&&) {
-  renderer.clearScreen();
+void EpubReaderPercentSelectionActivity::percentScreen(UiScreen& screen, void* user) {
+  static_cast<EpubReaderPercentSelectionActivity*>(user)->buildPercentScreen(screen);
+}
 
-  auto& theme = UITheme::getInstance();
-  auto metrics = theme.getMetrics();
-  Rect screen = theme.getScreenSafeArea(renderer, true, false);
-
-  GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
-                 tr(STR_GO_TO_PERCENT));
-
-  const int contentTop = screen.y + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing * 4;
-
-  const std::string percentText = std::to_string(percent) + "%";
-  UITheme::drawCenteredText(renderer, screen, UI_12_FONT_ID, contentTop, percentText.c_str(), true,
-                            EpdFontFamily::BOLD);
-
-  // Draw slider track.
-  constexpr int barWidth = 360;
-  constexpr int barHeight = 16;
-  const int barX = screen.x + (screen.width - barWidth) / 2;
-  const int barY = contentTop + metrics.verticalSpacing * 2;
-
-  renderer.drawRect(barX, barY, barWidth, barHeight);
-
-  // Fill slider based on percent.
-  const int fillWidth = (barWidth - 4) * percent / 100;
-  if (fillWidth > 0) {
-    renderer.fillRect(barX + 2, barY + 2, fillWidth, barHeight - 4);
+void EpubReaderPercentSelectionActivity::buildPercentScreen(UiScreen& screen) {
+  if (keypadActive) {
+    buildKeypad(screen);
+    return;
   }
+  char readout[16];
+  snprintf(readout, sizeof(readout), "%d%%", percent);
+  char hint1[64];
+  snprintf(hint1, sizeof(hint1), "%s %d%%", I18N.get(StrId::STR_STEP_HINT_FRONT), kSmallStep);
+  char hint2[64];
+  snprintf(hint2, sizeof(hint2), "%s %d%%", I18N.get(StrId::STR_STEP_HINT_SIDE), kLargeStep);
 
-  // Draw a simple knob centered at the current percent.
-  const int knobX = barX + 2 + fillWidth - 2;
-  renderer.fillRect(knobX, barY - 4, 4, barHeight + 8, true);
+  char keypadHint[64];
+  snprintf(keypadHint, sizeof(keypadHint), tr(STR_HOLD_FOR_PERCENT_KEYPAD), tr(STR_SELECT));
 
-  // Two-line step hint built from separate label + value strings (front buttons = fine step, side
-  // buttons = coarse step), so the layout doesn't depend on a separator hidden in translated text.
-  char line[64];
-  snprintf(line, sizeof(line), "%s %d%%", I18N.get(StrId::STR_STEP_HINT_FRONT), kSmallStep);
-  UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, barY + 30, line, true);
-  snprintf(line, sizeof(line), "%s %d%%", I18N.get(StrId::STR_STEP_HINT_SIDE), kLargeStep);
-  UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, barY + 52, line, true);
+  UiSliderDialogSpec spec;
+  spec.title = tr(STR_GO_TO_PERCENT);
+  spec.readout = readout;
+  spec.value = percent;
+  spec.max = 100;
+  spec.minLabel = "0%";
+  spec.maxLabel = "100%";
+  spec.chromeAction = ACTION_CHROME;
+  spec.hintLine1 = hint1;
+  spec.hintLine2 = hint2;
+  spec.hintLine3 = keypadHint;
+  buildSliderDialogScreen(screen, uiTarget, mappedInput, spec);
+}
 
-  // Button hints follow the current front button layout.
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
+void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
+  const auto& theme = screen.theme();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, !mappedInput.hasTouch(), false);
+  const auto frame = screen.frame().screen();
+  // Button-only devices open over the slider. Match its x/width so it is fully covered.
+  const bool touch = mappedInput.hasTouch();
+  const fui::Rect bounds{touch ? fui::clampI16(safe.x) : frame.x, fui::clampI16(safe.y),
+                         touch ? fui::clampI16(safe.width) : frame.width, fui::clampI16(safe.height)};
+  char readout[8];
+  snprintf(readout, sizeof(readout), "%d%%", percent);
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSANS_18_FONT_ID);
+
+  auto& dialogProps = sliderDialogChrome(screen, tr(STR_GO_TO_PERCENT), readout);
+
+  const int16_t width =
+      fui::clampI16(std::min<int>(bounds.width * 3 / 4, bounds.width - metrics.optionPopupDialogSideMargin * 2));
+  const int16_t gap = theme.spaceSm;
+  const int16_t maxContent =
+      fui::clampI16(kRows * std::max<int>(theme.rowHeight, theme.minTouchSize) + (kRows - 1) * gap);
+  const int chromeHeight = fui::optionDialogHeight(screen.target(), dialogProps, width) + dialogProps.gap;
+  dialogProps.contentHeight = fui::clampI16(std::min<int>(maxContent, bounds.height - chromeHeight), 0, bounds.height);
+  const auto dialog = fui::centeredRect(bounds, {width, fui::clampI16(chromeHeight + dialogProps.contentHeight)});
+  screen.frame().hit(dialog, ACTION_CHROME, 0, fui::InputTouch);
+  const auto area = fui::optionDialog(screen.frame(), dialog, dialogProps);
+
+  const int16_t cellWidth = (area.width - (kColumns - 1) * gap) / kColumns;
+  const int16_t cellHeight = (area.height - (kRows - 1) * gap) / kRows;
+  if (cellWidth <= 0 || cellHeight <= 0) return;
+  static constexpr const char* digits[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+  const char* ok = tr(STR_OK_BUTTON);
+  // Reuse one render-only button; its styles alone exceed the C3 stack budget.
+  static fui::ButtonProps key;
+  key.action = ACTION_KEYPAD;
+  key.inputMask = touch ? fui::InputTouch : fui::InputNone;
+  key.text = theme.bodyText;
+  key.styles = fui::defaultKeyStyles();
+  key.radius = 3;
+  key.minTouchSize = std::min({theme.minTouchSize, cellWidth, cellHeight});
+  for (int i = 0; i < kRows * kColumns; ++i) {
+    key.value = kKeys[i];
+    key.label = key.value == kDelete ? nullptr : key.value == kOk ? ok : digits[key.value];
+    key.icon = key.value == kDelete ? fui::lucideDeleteIcon28() : fui::BitmapRef{};
+    key.state = i == keypadFocus ? fui::StateSelected : fui::StateNormal;
+    const auto x = static_cast<int16_t>(area.x + (i % kColumns) * (cellWidth + gap));
+    const auto y = static_cast<int16_t>(area.y + (i / kColumns) * (cellHeight + gap));
+    fui::button(screen.frame(), {x, y, cellWidth, cellHeight}, key);
+  }
+}
+
+void EpubReaderPercentSelectionActivity::render(RenderLock&&) {
+  renderUi();
+  const auto labels = keypadActive ? mappedInput.mapDirectionalLabels(tr(STR_BACK), tr(STR_SELECT), "<", ">", "^", "v")
+                                   : mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-
   renderer.displayBuffer();
 }
