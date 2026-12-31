@@ -24,6 +24,8 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
 #include "Epub/hyphenation/HyphenationCommon.h"
+#include "Epub/math/MathLayout.h"
+#include "Epub/math/MathRenderer.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
 constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
@@ -61,6 +63,12 @@ constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
 constexpr const char* IMAGE_TAGS[] = {"img", "image"};
 bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
+
+// <math>, with or without a namespace prefix.
+bool isMathElement(const char* name) {
+  const char* colon = strrchr(name, ':');
+  return strcmp(colon ? colon + 1 : name, "math") == 0;
+}
 
 std::string trimAndNormalize(const std::string& str) {
   if (str.empty()) return "";
@@ -509,7 +517,7 @@ int ChapterHtmlSlimParser::lastLineGlyphBottom() const {
   const TextBlock& line = *static_cast<const PageLine&>(last).getBlock();
   const int lineFontId = line.blockFontId(fontId);
   return last.yPos + renderer.getLineHeight(lineFontId) + line.extraAscent(renderer, fontId) +
-         line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
+         line.extraDescent(renderer, fontId) + line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
 }
 
 void ChapterHtmlSlimParser::openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle) {
@@ -892,6 +900,110 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
       pendingAnchorIds.pop_front();
       pendingAnchorOffsets.pop_front();
     }
+  }
+}
+
+void ChapterHtmlSlimParser::beginMath(const XML_Char** atts) {
+  // Math written against the preceding text, as in "(<math>", stays attached to it.
+  mathAttachesToPrevious = partWordBufferIndex > 0 || nextWordContinues;
+  if (partWordBufferIndex > 0) flushPartWordBuffer();
+  mathVisibleOffset = visibleTextOffset;
+  if (!mathTree) mathTree = makeUniqueNoThrow<MathTree>();
+  mathDepth = 1;
+  if (mathTree) mathTree->begin(atts);
+}
+
+void ChapterHtmlSlimParser::finishMath() {
+  mathDepth = 0;
+  if (!mathTree) return;
+  MathTree& tree = *mathTree;
+  // A grid cell is too narrow to promise a formula room; its row falls back to stacked cells.
+  if (insideTableCell && !tableRowStacked) fallbackTableRowToStacked();
+  if (!currentTextBlock) {
+    const BlockStyle flowStyle = blockStyleStack.empty() ? BlockStyle() : blockStyleStack.back().withoutBottom();
+    currentTextBlock =
+        makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, flowStyle, paragraphIndentSpaces);
+    if (!currentTextBlock) {
+      LOG_ERR("EHP", "OOM: text block for math");
+      tree.clear();
+      return;
+    }
+    wordsExtractedInBlock = 0;
+    capitalizePending = true;
+  }
+
+  // Display math stands on centred lines of its own inside the paragraph that holds it.
+  const bool display = tree.displayBlock();
+  const BlockStyle resumeStyle = currentTextBlock->getBlockStyle();
+  const auto gap = static_cast<int16_t>(renderer.getLineHeight(fontId, 0.4f));
+  if (display) {
+    BlockStyle mathStyle = resumeStyle.withoutBottom();
+    mathStyle.alignment = CssTextAlign::Center;
+    mathStyle.textIndent = 0;
+    mathStyle.textIndentDefined = true;
+    if (currentTextBlock->isEmpty()) {
+      mathStyle.marginTop = std::max(mathStyle.marginTop, gap);
+      currentTextBlock->setBlockStyle(mathStyle);
+    } else {
+      mathStyle = mathStyle.withoutTop();
+      mathStyle.marginTop = gap;
+      startNewTextBlock(mathStyle, false);
+    }
+    if (!currentTextBlock) {
+      tree.clear();
+      return;
+    }
+    currentTextBlock->suppressFirstLineIndent();
+    mathAttachesToPrevious = false;
+  }
+
+  const BlockStyle& style = currentTextBlock->getBlockStyle();
+  const int inset = style.totalHorizontalInset();
+  const int width = inset < viewportWidth ? viewportWidth - inset : viewportWidth;
+  int mathFontId = fontIdFor(style.fontScale, style.fontFamily);
+  if (!renderer.ensureFontLoaded(mathFontId)) mathFontId = fontId;
+  std::vector<std::string> words;
+  bool laidOut = false;
+  if (tree.complete()) {
+    if (renderer.isSdCardFont(mathFontId)) {
+      // SD-card fonts measure only what they were told to expect.
+      std::string sample = tree.plainText();
+      sample += " +x()[]{}|,ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      renderer.ensureSdCardFontReady(mathFontId, sample.c_str(), 0x0F);
+    }
+    const MathRenderer::Metrics metrics(renderer, mathFontId);
+    MathLayout layout(tree, metrics);
+    laidOut = layout.layout(width, viewportHeight * 9 / 10, words);
+  }
+  if (laidOut) {
+    bool first = true;
+    for (const std::string& word : words) {
+      // The pieces of one formula follow each other without space; a line may end between them.
+      currentTextBlock->addMathWord(word, first ? mathAttachesToPrevious : true, !first, mathVisibleOffset);
+      first = false;
+    }
+    tree.clear();
+  } else {
+    // Too large or out of memory: show the formula's symbols as plain text.
+    const std::string plain = tree.plainText();
+    tree.clear();
+    if (!plain.empty()) {
+      nextWordContinues = mathAttachesToPrevious;
+      syntheticCharacterData = true;
+      characterData(this, plain.c_str(), static_cast<int>(plain.size()));
+      syntheticCharacterData = false;
+      if (partWordBufferIndex > 0) flushPartWordBuffer();
+    }
+  }
+
+  if (display) {
+    BlockStyle after = resumeStyle.withoutTop();
+    after.marginTop = gap;
+    startNewTextBlock(after, false);
+    if (currentTextBlock) currentTextBlock->suppressFirstLineIndent();
+  } else {
+    // Text written against the formula, as in "</math>,", stays attached to it.
+    nextWordContinues = true;
   }
 }
 
@@ -1490,7 +1602,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
         const TextBlock& line = *tableCellLines[column][lineIndex];
         const int lineFontId = line.blockFontId(fontId);
         const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
-        const int height = spacedHeight + line.extraAscent(renderer, fontId) +
+        const int height = spacedHeight + line.extraAscent(renderer, fontId) + line.extraDescent(renderer, fontId) +
                            line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
         rowLineHeight = std::max<int16_t>(rowLineHeight, static_cast<int16_t>(height));
         const int contentHeight = height + std::max(0, renderer.getLineHeight(lineFontId) - spacedHeight);
@@ -1582,6 +1694,17 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   // Middle of skip
   if (self->skipUntilDepth < self->depth) {
     self->depth += 1;
+    return;
+  }
+
+  // MathML is collected whole and laid out at </math>; its elements are not HTML.
+  if (self->mathDepth > 0) {
+    self->mathDepth++;
+    if (self->mathTree) self->mathTree->startElement(name, atts);
+    return;
+  }
+  if (isMathElement(name)) {
+    self->beginMath(atts);
     return;
   }
 
@@ -2570,6 +2693,11 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     return;
   }
 
+  if (self->mathDepth > 0) {
+    if (self->mathTree) self->mathTree->characters(s, len);
+    return;
+  }
+
   // Collect ruby text instead of normal word processing.
   if (self->collectingRubyText) {
     self->rubyTextBuffer.append(s, len);
@@ -2846,6 +2974,15 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
   self->visibleTextScope.leaveElement(name);
+
+  if (self->mathDepth > 0) {
+    if (--self->mathDepth == 0) {
+      self->finishMath();
+    } else if (self->mathTree) {
+      self->mathTree->endElement();
+    }
+    return;
+  }
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
   if (strcmp(name, "rt") == 0) {
@@ -3454,8 +3591,8 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   const int lineFontId = line->blockFontId(fontId);
   const int rubyShift = line->getRubyShift(renderer.getFontAscenderSize(lineFontId));
   const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
-  // Taller inline words push the shared baseline down.
-  const int baseLineHeight = spacedHeight + line->extraAscent(renderer, fontId);
+  // Taller inline words and math push the shared baseline down; math can also hang below the line.
+  const int baseLineHeight = spacedHeight + line->extraAscent(renderer, fontId) + line->extraDescent(renderer, fontId);
   const int lineHeight = baseLineHeight + rubyShift;
   // Spacing can be shorter than the font's own line height; fit and frame the full glyphs.
   const int contentHeight = lineHeight + std::max(0, renderer.getLineHeight(lineFontId) - spacedHeight);

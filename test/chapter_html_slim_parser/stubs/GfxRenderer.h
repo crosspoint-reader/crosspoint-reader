@@ -41,6 +41,7 @@ class GfxRenderer {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
   }
   bool isFontCacheScanning() const { return false; }
+  static constexpr float uiScale() { return 1.0f; }
   // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it
   // matches everything, as the real renderer does outside strip mode.
   struct StripBand {

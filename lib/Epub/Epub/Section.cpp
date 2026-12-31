@@ -14,6 +14,7 @@
 #include "Epub/css/CssParser.h"
 #include "Page.h"
 #include "hyphenation/Hyphenator.h"
+#include "math/MathWord.h"
 #include "parsers/AnchorTextOffset.h"
 #include "parsers/ChapterHtmlSlimParser.h"
 
@@ -98,7 +99,8 @@ namespace {
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
 // v85: Footnotes are stored on the page their reference is drawn on, also after hyphenated words.
 // v86: Headings follow the font weight of the book's CSS.
-constexpr uint8_t SECTION_FILE_VERSION = 86;
+// v87: MathML is laid out; a line stores each piece of a formula as a math word (Epub/math/MathWord.h).
+constexpr uint8_t SECTION_FILE_VERSION = 87;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -969,6 +971,8 @@ std::string Section::getTextFromSectionFile() {
         if (line.getBlock()) {
           const auto& block = *line.getBlock();
           for (uint16_t i = 0; i < block.wordCount(); i++) {
+            // Formulas are stored as drawings and have no text to give.
+            if (MathWord::is({block.wordText(i), block.wordTextLen(i)})) continue;
             if (!fullText.empty()) fullText += " ";
             fullText += block.wordText(i);
           }

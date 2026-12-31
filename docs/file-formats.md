@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 87
+
+Binary layout unchanged from Version 77. MathML is laid out: a line stores each
+unbreakable piece of a formula as one word whose text is a drawing list between two
+U+F8F0 marks (`lib/Epub/Epub/math/MathWord.h`). Older sections rebuild.
+
 ### Version 86
 
 Binary layout unchanged from Version 77. Headings follow the

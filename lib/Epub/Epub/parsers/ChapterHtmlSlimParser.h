@@ -19,6 +19,7 @@
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
 #include "Epub/css/CssStyle.h"
+#include "Epub/math/MathTree.h"
 
 class Page;
 class GfxRenderer;
@@ -45,6 +46,14 @@ class ChapterHtmlSlimParser {
   int partWordBufferIndex = 0;
   bool nextWordContinues = false;  // true when next flushed word attaches to previous (inline element boundary)
   std::unique_ptr<ParsedText> currentTextBlock = nullptr;
+  // MathML: a <math> element is collected into a tree, laid out at its end tag and added
+  // to the paragraph as math words (see Epub/math/MathWord.h).
+  std::unique_ptr<MathTree> mathTree;
+  uint16_t mathDepth = 0;  // open elements from <math> down; 0 outside math
+  bool mathAttachesToPrevious = false;
+  uint32_t mathVisibleOffset = 0;
+  void beginMath(const XML_Char** atts);
+  void finishMath();
   // Ruby text state
   bool inRuby = false;
   int rubyStartWordIndex = -1;

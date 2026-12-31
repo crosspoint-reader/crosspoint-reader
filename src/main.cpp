@@ -3,6 +3,7 @@
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
+#include <Epub/math/MathRenderer.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -127,6 +128,9 @@ EpdFont notosans18ItalicFont(&notosans_18_italic);
 EpdFont notosans18BoldItalicFont(&notosans_18_bolditalic);
 EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFont, &notosans18ItalicFont,
                                    &notosans18BoldItalicFont);
+// Symbols for MathML that reader fonts lack: Greek, operators, arrows, script and double-struck letters.
+EpdFont mathSymbolFont(&stixmath_18_regular);
+EpdFontFamily mathSymbolFontFamily(18, &mathSymbolFont);
 
 #endif  // OMIT_FONTS
 
@@ -763,6 +767,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
+  renderer.insertFont(MathRenderer::MATH_FONT_ID, mathSymbolFontFamily);
 #endif  // OMIT_FONTS
 #if CROSSPOINT_HIRES_UI_ICONS
   renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
