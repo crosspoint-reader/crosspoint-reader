@@ -5,7 +5,7 @@
 namespace fui = freeink::ui;
 
 UiAppHost::UiAppHost(const GfxRenderer& renderer)
-    : uiTarget(makeUiTarget(renderer)), app(uiTarget, uiTarget.deviceContext()) {}
+    : uiTarget(makeUiTarget(renderer)), app(uiTarget, uiDeviceContext(uiTarget)) {}
 
 fui::ListProps UiAppHost::makeListProps() {
   fui::ListProps props;
@@ -33,7 +33,7 @@ void UiAppHost::resetUi() {
 }
 
 void UiAppHost::renderUi() {
-  app.setDevice(uiTarget.deviceContext());
+  app.setDevice(uiDeviceContext(uiTarget));
   app.render();
   uiReady = true;
 }

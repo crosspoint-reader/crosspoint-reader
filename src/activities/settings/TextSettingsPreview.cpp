@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#include "components/UITheme.h"
 #include "fontIds.h"
 
 namespace textsettings {
@@ -74,7 +75,7 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   const int labelReserved = labelH + labelGap + previewPadding;
 
   const int labelY = top + height - previewPadding - labelH;
-  renderer.drawText(UI_10_FONT_ID, left, labelY, caption);
+  UITheme::drawStartText(renderer, bounds, UI_10_FONT_ID, left, labelY, caption);
 
   const int fontId = SETTINGS.getReaderFontId();
   if (fontId == 0) return;

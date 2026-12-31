@@ -434,6 +434,8 @@ void HomeActivity::loop() {
     // Side page buttons walk the covers, front Left/Right walk the tabs
     // (selectorIndex is flat: books first, then the tab items). A press while
     // selection sits in the other band jumps into this band first.
+    // On edge-button boards Down is the button on the right.
+    static constexpr auto downStep = [] { return gpio.hasEdgeSideButtons() ? UITheme::rightStep() : 1; };
     const int bookCount = static_cast<int>(recentBooks.size());
     const auto cycleBand = [this](const int base, const int count, const int dir) {
       if (count <= 0) return;
@@ -447,16 +449,16 @@ void HomeActivity::loop() {
       requestUpdate();
     };
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up},
-                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, -1); });
+                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, -downStep()); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down},
-                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, +1); });
+                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, downStep()); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, &cycleBand] {
       const int bookCount = static_cast<int>(recentBooks.size());
-      cycleBand(bookCount, getMenuItemCount() - bookCount, -1);
+      cycleBand(bookCount, getMenuItemCount() - bookCount, -UITheme::rightStep());
     });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, &cycleBand] {
       const int bookCount = static_cast<int>(recentBooks.size());
-      cycleBand(bookCount, getMenuItemCount() - bookCount, +1);
+      cycleBand(bookCount, getMenuItemCount() - bookCount, UITheme::rightStep());
     });
     return;
   }
@@ -469,15 +471,17 @@ void HomeActivity::loop() {
   const int coverColumnCount = std::max(1, metrics.homeRecentBooksCount);
   const int recentCount = std::min(static_cast<int>(recentBooks.size()), coverColumnCount);
   const int coverColumnWidth = (content.width - 2 * metrics.contentSidePadding) / coverColumnCount;
+  const int coversWidth = coverColumnWidth * recentCount;
+  const int coversX = UITheme::mirrorX(content, content.x + metrics.contentSidePadding, coversWidth);
   int touchedBook = -1;
-  const auto coverTouch = mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
-                                               recentCount, metrics.homeTopPadding,
-                                               metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
+  const auto coverTouch =
+      mappedInput.colTouch(touchedBook, coversX, coverColumnWidth, recentCount, metrics.homeTopPadding,
+                           metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
     // No touch-down highlight: repainting it cost a full panel refresh before
     // the tap's own. The tap selects and activates in one refresh.
     if (coverTouch != MappedInputManager::RowTouch::Down) {
-      selectorIndex = touchedBook;
+      selectorIndex = I18N.isRtl() ? recentCount - 1 - touchedBook : touchedBook;
       haptic_feedback::touchAction();
       activateSelection();
     }

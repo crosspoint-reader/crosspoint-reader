@@ -29,6 +29,7 @@
 #include "OpdsTokenStore.h"
 #include "activities/util/DetailsActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/CatalogScreens.h"
 #include "components/UITheme.h"
 #include "components/icons/opdsIcons.h"
 #include "fontIds.h"
@@ -209,7 +210,9 @@ void OpdsBookBrowserActivity::buildScreen(UiScreen& screen) {
 // unavailable direction is disabled); First/Last appear only when advertised.
 void OpdsBookBrowserActivity::buildPaginationBar(UiScreen& screen) {
   // Backward arrows on the left, forward arrows on the right, "Page N of M"
-  // between them when the feed reports its pagination.
+  // between them when the feed reports its pagination. A right-to-left language
+  // mirrors the bar, so the arrows themselves are swapped to keep pointing outward.
+  const bool rtl = I18N.isRtl();
   fui::TabItem left[2], right[2];
   int lc = 0, rc = 0;
   const auto addTab = [](fui::TabItem* tabs, int& count, const freeink::Icon& icon, const int16_t value,
@@ -219,10 +222,10 @@ void OpdsBookBrowserActivity::buildPaginationBar(UiScreen& screen) {
     tabs[count].enabled = !href.empty();
     ++count;
   };
-  if (!pageFirstHref.empty()) addTab(left, lc, icon_page_first_32, PAGE_FIRST, pageFirstHref);
-  addTab(left, lc, icon_page_prev_32, PAGE_PREV, pagePrevHref);
-  addTab(right, rc, icon_page_next_32, PAGE_NEXT, pageNextHref);
-  if (!pageLastHref.empty()) addTab(right, rc, icon_page_last_32, PAGE_LAST, pageLastHref);
+  if (!pageFirstHref.empty()) addTab(left, lc, rtl ? icon_page_last_32 : icon_page_first_32, PAGE_FIRST, pageFirstHref);
+  addTab(left, lc, rtl ? icon_page_next_32 : icon_page_prev_32, PAGE_PREV, pagePrevHref);
+  addTab(right, rc, rtl ? icon_page_prev_32 : icon_page_next_32, PAGE_NEXT, pageNextHref);
+  if (!pageLastHref.empty()) addTab(right, rc, rtl ? icon_page_first_32 : icon_page_last_32, PAGE_LAST, pageLastHref);
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const fui::Rect band = screen.takeBottom(static_cast<int16_t>(metrics.tabBarHeight));
@@ -295,7 +298,8 @@ void OpdsBookBrowserActivity::buildTruncationNotice(UiScreen& screen) {
   constexpr int noticeFont = NOTOSANS_12_FONT_ID;
 #endif
   const int lineHeight = renderer.getLineHeight(noticeFont);
-  const fui::Rect band = screen.takeBottom(static_cast<int16_t>(lineHeight + metrics.verticalSpacing));
+  const fui::Rect band =
+      screen.target().screenRect(screen.takeBottom(static_cast<int16_t>(lineHeight + metrics.verticalSpacing)));
   int textWidth = renderer.getTextWidth(noticeFont, message);
   if (textWidth > band.width) {
     constexpr char ellipsis[] = "\xE2\x80\xA6";
@@ -476,7 +480,8 @@ void OpdsBookBrowserActivity::rebuildRowItems() {
     item.label = entry.id == OPDS_SEE_ALL_ID ? tr(STR_OPDS_SEE_ALL) : entry.title.c_str();
     if (!entry.heading.empty()) item.sectionHeading = entry.heading.c_str();
     if (entry.type == OpdsEntryType::BOOK && !entry.author.empty()) item.subtitle = entry.author.c_str();
-    if (entry.type == OpdsEntryType::NAVIGATION) item.value = entry.detail.empty() ? ">" : entry.detail.c_str();
+    if (entry.type == OpdsEntryType::NAVIGATION)
+      item.value = entry.detail.empty() ? forwardChevron() : entry.detail.c_str();
     // Purchases show their price in the value column.
     if (entry.type == OpdsEntryType::BOOK && entry.purchase && !entry.detail.empty()) item.value = entry.detail.c_str();
     item.actionValue = static_cast<int16_t>(rowItems.size());

@@ -480,6 +480,7 @@ void CrossPointWebServerActivity::render(RenderLock&&) {
 void CrossPointWebServerActivity::renderServerRunning() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
+  const Rect screen{0, 0, pageWidth, renderer.getScreenHeight()};
 
   if (!isApMode) {
     renderWifiIndicator(metrics.topPadding + metrics.headerHeight);
@@ -489,39 +490,43 @@ void CrossPointWebServerActivity::renderServerRunning() const {
   int height10 = renderer.getLineHeight(UI_10_FONT_ID);
   if (isApMode) {
     // AP mode display
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_CONNECT_WIFI_HINT), true,
-                      EpdFontFamily::BOLD);
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, metrics.contentSidePadding, startY,
+                           tr(STR_CONNECT_WIFI_HINT), true, EpdFontFamily::BOLD);
     startY += height10 + metrics.verticalSpacing * 2;
+    const int qrX = UITheme::mirrorX(screen, metrics.contentSidePadding, QR_CODE_WIDTH);
 
     // Show QR code for Wifi
     // follows spec at https://github.com/zxing/zxing/wiki/Barcode-Contents#wi-fi-network-config-android-ios-11
     const std::string wifiConfig = std::string("WIFI:T:nopass;S:") + connectedSSID + ";;";
-    const Rect qrBoundsWifi(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
+    const Rect qrBoundsWifi(qrX, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
     QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
 
     // Show network name
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      connectedSSID.c_str());
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID,
+                           metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
+                           connectedSSID.c_str());
 
     startY += QR_CODE_HEIGHT + 2 * metrics.verticalSpacing;
 
     // Show primary URL (hostname)
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_OPEN_URL_HINT), true,
-                      EpdFontFamily::BOLD);
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_OPEN_URL_HINT),
+                           true, EpdFontFamily::BOLD);
     startY += height10 + metrics.verticalSpacing * 2;
 
     std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local/";
     std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + "/";
 
     // Show QR code for URL
-    const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
+    const Rect qrBoundsUrl(qrX, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
     QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
 
     // Show IP address as fallback
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      hostnameUrl.c_str());
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 100,
-                      ipUrl.c_str());
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID,
+                           metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
+                           hostnameUrl.c_str());
+    UITheme::drawStartText(renderer, screen, SMALL_FONT_ID,
+                           metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 100,
+                           ipUrl.c_str());
   } else {
     startY += metrics.verticalSpacing * 2;
 
@@ -558,8 +563,9 @@ void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
   constexpr int ICON_HEIGHT = 14;
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int iconWidth = BAR_COUNT * BAR_WIDTH + (BAR_COUNT - 1) * BAR_GAP;
+  const Rect screen{0, 0, renderer.getScreenWidth(), renderer.getScreenHeight()};
   const int iconRight = renderer.getScreenWidth() - metrics.contentSidePadding;
-  const int iconLeft = iconRight - iconWidth;
+  const int iconLeft = UITheme::mirrorX(screen, iconRight - iconWidth, iconWidth);
   const int iconBottom = subHeaderTop + metrics.tabBarHeight - metrics.verticalSpacing;
 
   const bool wifiUp = (WiFi.status() == WL_CONNECTED) && (consecutiveDisconnects == 0);
@@ -576,7 +582,7 @@ void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
     }
   } else {
     const int xSize = ICON_HEIGHT;
-    const int x0 = iconRight - xSize;
+    const int x0 = UITheme::mirrorX(screen, iconRight - xSize, xSize);
     const int y0 = iconBottom - xSize;
     renderer.drawLine(x0, y0, x0 + xSize, y0 + xSize, 2, true);
     renderer.drawLine(x0, y0 + xSize, x0 + xSize, y0, 2, true);

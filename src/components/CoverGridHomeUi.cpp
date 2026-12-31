@@ -180,7 +180,9 @@ void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
   const int16_t messageHeight = screen.target().lineHeight(message.font);
   const int16_t contentHeight = ICON_SIZE + theme.spaceLg + titleHeight + theme.spaceSm + messageHeight;
   int16_t y = body.y + std::max(0, (body.height - contentHeight) / 2);
-  renderer.drawIcon(BookIcon, body.x + (body.width - ICON_SIZE) / 2, y, ICON_SIZE);
+  const auto icon = screen.target().screenRect(
+      fui::Rect{static_cast<int16_t>(body.x + (body.width - ICON_SIZE) / 2), y, ICON_SIZE, ICON_SIZE});
+  renderer.drawIcon(BookIcon, icon.x, icon.y, ICON_SIZE);
   y += ICON_SIZE + theme.spaceLg;
   screen.target().text(fui::Rect{body.x, y, body.width, titleHeight}, tr(STR_NO_OPEN_BOOK), title);
   y += titleHeight + theme.spaceSm;
@@ -305,11 +307,12 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
   tabs.inputMask = fui::InputTouch;
   tabs.iconSize = 32;
   tabs.iconPainterUserData = this;
-  tabs.iconPainter = [](fui::DrawTarget&, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
+  tabs.iconPainter = [](fui::DrawTarget& target, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
     const int index = tab.value - static_cast<int>(self.books->size());
     const int icon = self.slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
     const uint8_t* bitmap = icon == 2 && self.slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
+    iconRect = target.screenRect(iconRect);
     self.renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
     return true;
   };
@@ -323,8 +326,10 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
 bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, size_t index) {
   constexpr int16_t SHADOW_OFFSET = 2;
   const auto ink = fui::Paint::solid(fui::Color::Black);
-  target.fill(fui::Rect{rect.right(), static_cast<int16_t>(rect.y + SHADOW_OFFSET), SHADOW_OFFSET, rect.height}, ink);
-  target.fill(fui::Rect{static_cast<int16_t>(rect.x + SHADOW_OFFSET), rect.bottom(), rect.width, SHADOW_OFFSET}, ink);
+  // The cover is a picture of a book, so its spine and shadow are never mirrored.
+  rect = target.screenRect(rect);
+  uiTarget.fill(fui::Rect{rect.right(), static_cast<int16_t>(rect.y + SHADOW_OFFSET), SHADOW_OFFSET, rect.height}, ink);
+  uiTarget.fill(fui::Rect{static_cast<int16_t>(rect.x + SHADOW_OFFSET), rect.bottom(), rect.width, SHADOW_OFFSET}, ink);
   // The false spine draws inside the cover paint (HomeCoverCache), glued to
   // the art's left edge, so it stays aligned whatever each cover's margin is.
   const bool drawn = index < coverPaths.size() && coverCache.paint(rect, index, coverPaths[index]);

@@ -40,6 +40,7 @@ import sys
 import os
 import re
 import shlex
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -50,6 +51,15 @@ I18N_NAMESPACE_CLOSE = "}  // namespace i18n_strings"
 YAML_KEY_RE = re.compile(r'^([A-Za-z_]\w*)\s*:\s*"(.*)"$', flags=re.ASCII)
 CPP_IDENTIFIER_RE = re.compile(r"^[A-Za-z_]\w*$", flags=re.ASCII)
 STR_KEY_RE = re.compile(r"\bSTR_\w+\b", flags=re.ASCII)
+
+
+def is_rtl_name(name: str) -> bool:
+    """True when a language's native name, and so its script, reads right to left."""
+    for char in name:
+        direction = unicodedata.bidirectional(char)
+        if direction in ("L", "R", "AL"):
+            return direction != "L"
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -590,6 +600,10 @@ def generate_keys_header(
     lines.append("extern const char* const LANGUAGE_NAMES[];")
     lines.append("")
 
+    lines.append("// Languages written right to left (defined in I18nStrings.cpp)")
+    lines.append("extern const bool LANGUAGE_IS_RTL[];")
+    lines.append("")
+
     # StrId enum
     lines.append("// String IDs")
     lines.append("enum class StrId : uint16_t {")
@@ -738,6 +752,14 @@ def generate_strings_cpp(
     lines.append("const char* const LANGUAGE_NAMES[] = {")
     for name in language_names:
         _append_string_entry(lines, name)
+    lines.append("};")
+    lines.append("")
+
+    # LANGUAGE_IS_RTL array
+    lines.append("// Languages written right to left")
+    lines.append("const bool LANGUAGE_IS_RTL[] = {")
+    for code, name in zip(languages, language_names):
+        lines.append(f"  {'true' if is_rtl_name(name) else 'false'},  // {code}")
     lines.append("};")
     lines.append("")
 

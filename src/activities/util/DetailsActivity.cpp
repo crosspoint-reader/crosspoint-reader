@@ -125,9 +125,10 @@ void DetailsActivity::onMoreEvent(const fui::ActionEvent&, void* user) {
 
 // Records the cover rect only; render() decodes into it after the app paints,
 // keeping the image decoder's stack off the component call chain.
-bool DetailsActivity::paintCover(fui::DrawTarget&, const fui::Rect rect, const fui::PublicationHeaderProps&,
+bool DetailsActivity::paintCover(fui::DrawTarget& target, fui::Rect rect, const fui::PublicationHeaderProps&,
                                  void* user) {
   auto* self = static_cast<DetailsActivity*>(user);
+  rect = target.screenRect(rect);
   if (self->spec.coverPath.empty()) {
     GUI.drawCoverPlaceholder(self->renderer, Rect{rect.x, rect.y, rect.width, rect.height});
     self->coverRect = fui::Rect{};
@@ -139,11 +140,11 @@ bool DetailsActivity::paintCover(fui::DrawTarget&, const fui::Rect rect, const f
 
 // Claims the area for HTML and records it; render() draws the page after the
 // app paints, keeping the page renderer off the component call chain.
-bool DetailsActivity::paintDescription(fui::DrawTarget&, const fui::Rect rect, const fui::PublicationPageProps&,
+bool DetailsActivity::paintDescription(fui::DrawTarget& target, const fui::Rect rect, const fui::PublicationPageProps&,
                                        void* user) {
   auto* self = static_cast<DetailsActivity*>(user);
   if (!self->spec.descriptionHtml) return false;
-  self->descriptionRect = rect;
+  self->descriptionRect = target.screenRect(rect);
   return true;
 }
 

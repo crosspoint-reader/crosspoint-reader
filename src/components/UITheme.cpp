@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
@@ -197,6 +198,18 @@ int UITheme::getStatusBarOffsetY(const GfxRenderer& renderer) {
   int top, right, bottom, left;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
   return std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop));
+}
+
+int UITheme::mirrorX(const Rect& bounds, const int x, const int width) {
+  return I18N.isRtl() ? 2 * bounds.x + bounds.width - x - width : x;
+}
+
+int UITheme::rightStep() { return I18N.isRtl() ? -1 : 1; }
+
+void UITheme::drawStartText(const GfxRenderer& renderer, const Rect& bounds, const int fontId, const int x, const int y,
+                            const char* text, const bool black, const EpdFontFamily::Style style) {
+  const int startX = I18N.isRtl() ? mirrorX(bounds, x, renderer.getTextWidth(fontId, text, style)) : x;
+  renderer.drawText(fontId, startX, y, text, black, style);
 }
 
 // Centered text implementation that takes the safe area into account

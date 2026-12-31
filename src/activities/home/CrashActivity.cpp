@@ -33,6 +33,7 @@ void CrashActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
   const auto contentWidth = pageWidth - 2 * metrics.contentSidePadding;
   const auto x = metrics.contentSidePadding;
+  const Rect screen{0, 0, pageWidth, renderer.getScreenHeight()};
   const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
 
   // Crash report is a dead end, not a pushed screen: no back button.
@@ -43,17 +44,17 @@ void CrashActivity::render(RenderLock&&) {
 
   auto descLines = renderer.wrappedText(UI_10_FONT_ID, tr(STR_CRASH_DESCRIPTION), contentWidth, 10);
   for (const auto& line : descLines) {
-    renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, x, y, line.c_str());
     y += lineHeight;
   }
 
   y += metrics.verticalSpacing * 2;
-  renderer.drawText(UI_10_FONT_ID, x, y, tr(STR_CRASH_REASON));
+  UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, x, y, tr(STR_CRASH_REASON));
   y += lineHeight + metrics.verticalSpacing;
 
   auto panicLines = renderer.wrappedText(UI_10_FONT_ID, panicMessage.c_str(), contentWidth, 5);
   for (const auto& line : panicLines) {
-    renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
+    UITheme::drawStartText(renderer, screen, UI_10_FONT_ID, x, y, line.c_str());
     y += lineHeight;
   }
 

@@ -1002,7 +1002,7 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
   buildRows(screen);
 }
 
-// "12/69 books" at the bottom right: which book is selected, out of how many.
+// "12/69 books" at the bottom right (left in right-to-left languages): which book is selected, out of how many.
 //
 // NOT a page count. How many rows fit varies with the view (author headings
 // consume band height), so a page total grows and shrinks as you scroll. The
@@ -1017,10 +1017,12 @@ void LibraryListActivity::drawPositionReadout() const {
   snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
-  // Bottom-right of the viewable area, clear of the bezel and rounded corner.
+  // Clear of the bezel and rounded corner.
   const Rect area = UITheme::getContentArea(renderer);
+  const int left = std::max(area.x, bottomCornerClearance());
   const int right = std::max(renderer.getScreenWidth() - area.x - area.width, bottomCornerClearance());
-  const int x = renderer.getScreenWidth() - right - width - SIDE_PADDING;
+  const Rect bounds{left, area.y, renderer.getScreenWidth() - left - right, area.height};
+  const int x = UITheme::mirrorX(bounds, renderer.getScreenWidth() - right - width - SIDE_PADDING, width);
   const int y = area.y + area.height - metrics.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
   renderer.drawText(SMALL_FONT_ID, x, y, buf, true);
 }

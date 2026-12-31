@@ -75,6 +75,14 @@ inline freeink::ui::GfxRendererTarget makeUiTarget(const GfxRenderer& renderer) 
   return target;
 }
 
+// The device a CrossPoint screen is laid out for. The UI language decides the
+// direction; FreeInkUI then mirrors the whole frame.
+inline freeink::ui::DeviceContext uiDeviceContext(const freeink::ui::GfxRendererTarget& target) {
+  freeink::ui::DeviceContext device = target.deviceContext();
+  device.rtl = I18N.isRtl();
+  return device;
+}
+
 // Tap release with coords, plus the raw release the tap classifier never
 // reports (swipe end, drag-off) delivered off-target: nothing dispatches,
 // but routing drops its pressed-element state instead of ghosting it onto

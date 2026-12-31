@@ -105,6 +105,9 @@ struct UITheme {
   Rect getScreenSafeArea(const GfxRenderer&, bool, bool);
   Rect getHeaderRect(const GfxRenderer&, bool, bool);
   void drawHeader(GfxRenderer& renderer, Rect rect, const char*) { renderer.header = rect; }
+  static void drawStartText(const GfxRenderer& renderer, const Rect&, int font, int x, int y, const char* text) {
+    renderer.drawText(font, x, y, text);
+  }
 };
 #define GUI UITheme::getInstance()
 #define tr(id) id

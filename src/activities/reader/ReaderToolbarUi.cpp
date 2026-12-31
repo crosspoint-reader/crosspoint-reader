@@ -155,7 +155,8 @@ void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
   {
     const fui::Rect band = screen.takeTop(kScrubButton, tokens.spaceLg);
     stepProps_.label = nullptr;
-    stepProps_.icon = fui::bitmapFromIcon(icon_reader_back_24);
+    const bool rtl = I18N.isRtl();
+    stepProps_.icon = fui::bitmapFromIcon(rtl ? icon_reader_next_24 : icon_reader_back_24);
     stepProps_.action = ACTION_PREV;
     stepProps_.inputMask = fui::InputTouch;
     stepProps_.styles.explicitlySet = true;
@@ -171,7 +172,7 @@ void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
     stepProps_.styles.active.background = fui::Paint::solid(fui::Color::Black);
     stepProps_.styles.active.foreground = fui::Paint::solid(fui::Color::White);
     screen.button(stepProps_, fui::Rect{band.x, band.y, kScrubButton, kScrubButton});
-    stepProps_.icon = fui::bitmapFromIcon(icon_reader_next_24);
+    stepProps_.icon = fui::bitmapFromIcon(rtl ? icon_reader_back_24 : icon_reader_next_24);
     stepProps_.action = ACTION_NEXT;
     screen.button(stepProps_,
                   fui::Rect{static_cast<int16_t>(band.right() - kScrubButton), band.y, kScrubButton, kScrubButton});

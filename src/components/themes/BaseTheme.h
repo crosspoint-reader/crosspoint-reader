@@ -10,6 +10,7 @@ class Bitmap;
 class GfxRenderer;
 struct RecentBook;
 namespace freeink {
+struct Icon;
 namespace ui {
 struct HeaderProps;
 struct Rect;
@@ -260,13 +261,16 @@ class BaseTheme {
   // drawHeader). The label strings point at internal static buffers refreshed
   // per call (headers draw on the single render task).
   static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
+  // Header back arrow: points to the side the previous screen came from.
+  static const freeink::Icon& headerBackIcon();
   // The header band every screen draws in: the caller's full-width rect inset
   // by the board's side insets, its top edge lowered by the board's
   // headerOffsetY (bottom edge fixed, so content below keeps its boundary).
   // Sets props.bleed so the band's fill and rule still span `rect`, and widens
   // the status line's edge inset to clear rounded corners. Call after
-  // applyHeaderStatus.
-  static freeink::ui::Rect headerBand(const GfxRenderer& renderer, freeink::ui::Rect rect,
+  // applyHeaderStatus. Takes and returns FreeInkUI layout coordinates.
+  // `safe` is the frame's safeRect().
+  static freeink::ui::Rect headerBand(const GfxRenderer& renderer, freeink::ui::Rect safe, freeink::ui::Rect rect,
                                       freeink::ui::HeaderProps& props);
   // Shared clock/battery positioning copied from Lyra (all themes),
   // without changing the header or content height.

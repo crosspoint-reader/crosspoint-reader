@@ -131,14 +131,19 @@ void IntervalSelectionActivity::loop() {
     return;
   }
 
-  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] { adjustValue(-smallStep); });
-  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] { adjustValue(smallStep); });
+  // Buttons move the slider the way they point.
+  const int rightSmall = smallStep * UITheme::rightStep();
+  const int rightLarge = largeStep * UITheme::rightStep();
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left},
+                                       [this, rightSmall] { adjustValue(-rightSmall); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right},
+                                       [this, rightSmall] { adjustValue(rightSmall); });
 
   // On edge-button boards (X3, X4 Pro) the side buttons sit on the left/right edges of the screen rather
   // than as a vertical up/down rocker (X4), so BTN_UP is physically the left button and BTN_DOWN the right
-  // one. Flip the large-step direction there so the left button decreases and the right button increases.
-  const int upDelta = gpio.hasEdgeSideButtons() ? -largeStep : largeStep;
-  const int downDelta = gpio.hasEdgeSideButtons() ? largeStep : -largeStep;
+  // one. There they move the slider the way they point, like Left/Right.
+  const int upDelta = gpio.hasEdgeSideButtons() ? -rightLarge : largeStep;
+  const int downDelta = gpio.hasEdgeSideButtons() ? rightLarge : -largeStep;
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, upDelta] { adjustValue(upDelta); });
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down},
                                        [this, downDelta] { adjustValue(downDelta); });
@@ -206,7 +211,8 @@ void IntervalSelectionActivity::render(RenderLock&&) {
   // interactive elements register touch hit rects.
   renderUi();
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
+  const auto labels =
+      mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), I18N.isRtl() ? "+" : "-", I18N.isRtl() ? "-" : "+");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   renderer.displayBuffer();

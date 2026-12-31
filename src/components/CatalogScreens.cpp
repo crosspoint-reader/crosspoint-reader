@@ -10,9 +10,11 @@
 
 #include "HeaderBackTapTarget.h"
 #include "UITheme.h"
-#include "icons/headerIcons.h"
 
 namespace fui = freeink::ui;
+
+const char* forwardChevron() { return I18N.isRtl() ? "<" : ">"; }
+const char* backwardChevron() { return I18N.isRtl() ? ">" : "<"; }
 
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
                          const CatalogHeaderButton& trailing, const CatalogHeaderButton& adjacent,
@@ -26,12 +28,12 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   // heights are unified across themes, so the buttons derive from the band.
   GUI.applyHeaderStatus(renderer, header);
   const auto frameRect = screen.frame().screen();
-  const fui::Rect band = BaseTheme::headerBand(renderer,
+  const fui::Rect band = BaseTheme::headerBand(renderer, screen.frame().safeRect(),
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
   if (gpio.hasTouch()) {
-    header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
+    header.leadingIcon = fui::bitmapFromIcon(BaseTheme::headerBackIcon());
     header.leadingAction = backAction;
     // Without its own action, the rect goes to HeaderBackTapTarget, which
     // MappedInputManager folds into Button::Back, so each page's own Back
@@ -40,7 +42,10 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
     if (backAction == fui::NO_ACTION) {
       static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
       header.leadingAction = PAINT_ONLY_BACK;
-      HeaderBackTapTarget::set(band.x + 4, band.y + 4 + header.actionOffsetY, header.leadingSize, header.leadingSize);
+      const fui::Rect button = screen.target().screenRect(
+          fui::Rect{static_cast<int16_t>(band.x + 4), static_cast<int16_t>(band.y + 4 + header.actionOffsetY),
+                    header.leadingSize, header.leadingSize});
+      HeaderBackTapTarget::set(button.x, button.y, button.width, button.height);
     }
     // Every state identical, like the trailing icons: no filled active box,
     // and a tap flash on the paint-only button (never cleared, since no
