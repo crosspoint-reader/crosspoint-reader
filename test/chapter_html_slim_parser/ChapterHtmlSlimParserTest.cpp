@@ -1155,6 +1155,73 @@ TEST_F(ChapterBlockDecorationTest, BottomMarginOfAnEmptyContainerFollowsItsPageB
   EXPECT_EQ(lines[1]->yPos, 30);
 }
 
+TEST_F(ChapterBlockDecorationTest, ContainerSpacingStaysOnItsSideOfAPageBreak) {
+  const auto paragraph = [this](const char* style) {
+    open("p", style);
+    text("Text");
+    close("p");
+  };
+  // Opened after the break: the spacing belongs to the new page.
+  paragraph("page-break-after: always");
+  open("div", "padding-bottom: 6px; margin-bottom: 30px");
+  close("div");
+  paragraph("page-break-after: always");
+  // Same when the break was inside an earlier container.
+  open("div", nullptr);
+  paragraph("page-break-after: always");
+  close("div");
+  open("div", "margin-bottom: 30px");
+  close("div");
+  paragraph(nullptr);
+  open("section", nullptr);
+  paragraph("page-break-after: always");
+  close("section");
+  open("div", "margin-bottom: 30px");
+  close("div");
+  // Opened before the break: the spacing ends the old page.
+  open("div", "padding-bottom: 6px; margin-bottom: 30px");
+  paragraph("page-break-after: always");
+  close("div");
+  open("div", "margin-bottom: 30px");
+  paragraph(nullptr);
+  const XML_Char* hiddenChapterStart[] = {"id", "chapter", "style", "display: none", nullptr};
+  parser.tocAnchors = {"chapter"};
+  ChapterHtmlSlimParser::startElement(&parser, "p", hiddenChapterStart);
+  close("p");
+  close("div");
+  paragraph(nullptr);
+  const auto lines = elementsWithTag(TAG_PageLine);
+  const int lineHeight = renderer.getLineHeight(0);
+  const int expected[] = {0, 6 + 30, 0, 30, 30 + lineHeight, 30, 0, 0};
+  ASSERT_EQ(lines.size(), std::size(expected));
+  for (size_t i = 0; i < lines.size(); ++i) EXPECT_EQ(lines[i]->yPos, expected[i]) << "line " << i;
+}
+
+TEST_F(ChapterBlockDecorationTest, TopSpacingAsTallAsThePageLeavesNoBlankPage) {
+  parser.viewportHeight = 200;
+  open("div", "margin-bottom: 200px");
+  close("div");
+  open("p", "page-break-after: always");
+  text("Text");
+  close("p");
+  open("div", "margin-bottom: 200px");
+  close("div");
+  open("p", nullptr);
+  open("span", "float: left; font-size: 2em");
+  text("T");
+  close("span");
+  text("he end");
+  close("p");
+  const auto caps = elementsWithTag(TAG_PageDropCap);
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(caps.size(), 1u);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(pages.size(), 2u);
+  EXPECT_EQ(pages[1]->elements.size(), 2u);
+  for (const auto* line : lines) EXPECT_EQ(line->yPos, 0);
+  EXPECT_LE(caps[0]->yPos, parser.viewportHeight);
+}
+
 TEST_F(ChapterBlockDecorationTest, EmptyFrameKeepsItsSpacingAroundAnEmptyChild) {
   parser.viewportHeight = 2000;
   const auto paragraph = [this]() {

@@ -462,7 +462,13 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
 void ChapterHtmlSlimParser::promoteTocPageBreak() {
   if (!pendingTocPageBreak) return;
   pendingTocPageBreak = false;
+  pendingPageBreak = true;  // the anchor's start tag set pageBreakDepth
+}
+
+void ChapterHtmlSlimParser::requestPageBreak() {
+  if (pendingPageBreak) return;
   pendingPageBreak = true;
+  pageBreakDepth = depth;
 }
 
 void ChapterHtmlSlimParser::stampPendingAnchorOffsets(const uint32_t offset) {
@@ -556,7 +562,9 @@ void ChapterHtmlSlimParser::closeContainerSpacing(const BlockStyle& closing, con
   if (!currentTextBlock) return;
   BlockStyle& pending = currentTextBlock->getBlockStyle();
   const int padding = framed ? 0 : closing.paddingBottom;  // a frame already covers its padding
-  const bool breaksFirst = pending.pageBreakBefore || (pendingPageBreak && pending.hasTopSpacing());
+  const bool openedAfterBreak = depth >= pageBreakDepth;
+  const bool breaksFirst =
+      pending.pageBreakBefore || (pendingPageBreak && (openedAfterBreak || pending.hasTopSpacing()));
   const bool frameNotStarted = !boxScopes.empty() && boxScopes.back().top < 0;
   if (currentPage && !currentPage->elements.empty() && !breaksFirst && !frameNotStarted) {
     // Top spacing still pending here means the container was empty.
@@ -893,9 +901,13 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
-  if (!currentPage->elements.empty() && currentPageNextY + contentHeight > viewportHeight) {
-    breakPageCarryingLines(carryLeavingRoom(keepWithNextCarry(), contentHeight), 0, visibleTextOffset);
-    if (stopRequested) return;
+  if (currentPageNextY + contentHeight > viewportHeight) {
+    if (currentPage->elements.empty()) {
+      currentPageNextY = 0;
+    } else {
+      breakPageCarryingLines(carryLeavingRoom(keepWithNextCarry(), contentHeight), 0, visibleTextOffset);
+      if (stopRequested) return;
+    }
   }
   BlockStyle& blockStyle = currentTextBlock->getBlockStyle();
   const int top = currentPageNextY;
@@ -1700,8 +1712,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                                      matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS));
           if (isBlockAnchor) {
             self->pendingTocPageBreak = true;
+            if (!self->pendingPageBreak) self->pageBreakDepth = self->depth;
           } else if ((!self->currentTextBlock || self->currentTextBlock->isEmpty()) && self->partWordBufferIndex == 0) {
-            self->pendingPageBreak = true;
+            self->requestPageBreak();
           }
           self->pendingAnchorIds.emplace_back(idValue);
           self->pendingAnchorOffsets.push_back(UINT32_MAX);
@@ -1825,7 +1838,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       // Rows discard this block, so its page break and spacing cannot wait on it. A table that
       // starts a page gets no spacing above.
       BlockStyle& pending = self->currentTextBlock->getBlockStyle();
-      self->pendingPageBreak = self->pendingPageBreak || pending.pageBreakBefore;
+      if (pending.pageBreakBefore) self->requestPageBreak();
       pending.pageBreakBefore = false;
       if (self->currentPage && !self->currentPage->elements.empty() && !self->pendingPageBreak) {
         self->placeTopSpacing(pending);
@@ -3144,7 +3157,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       if (framed) self->closeBoxScope();
       if (!hasPendingText) self->closeContainerSpacing(closing, framed);
       // Set after the closing element's own text was laid out above.
-      if (closing.pageBreakAfter) self->pendingPageBreak = true;
+      if (closing.pageBreakAfter) self->requestPageBreak();
     }
 
     // </li> closes: if the bullet never got inline text (empty <li> or <li> with only
@@ -3168,6 +3181,8 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   if (strcmp(name, "html") == 0) {
     self->htmlEnded_ = true;
   }
+  // What opens next at this depth comes after a pending break inside this element.
+  self->pageBreakDepth = std::min(self->pageBreakDepth, self->depth);
 }
 
 ChapterHtmlSlimParser::~ChapterHtmlSlimParser() { abortParse(); }
@@ -3563,7 +3578,10 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
-  if (currentPageNextY + contentHeight > viewportHeight) {
+  if (currentPageNextY + contentHeight > viewportHeight && currentPage->elements.empty()) {
+    // Only top spacing is above; a page break would drop it too, but leave a blank page.
+    currentPageNextY = 0;
+  } else if (currentPageNextY + contentHeight > viewportHeight) {
     size_t paragraphLines = 0;
     const size_t carry = carryLeavingRoom(linesToCarry(paragraphLines), contentHeight);
     if (carry == 0) paragraphLines = 0;

@@ -125,6 +125,8 @@ class ChapterHtmlSlimParser {
   bool bodyFontDetected = false;
   bool detectBodyFont();
   bool pendingPageBreak = false;  // set when a page-break-after element closes
+  int pageBreakDepth = 0;         // a pending break came before the elements opened at this depth or deeper
+  void requestPageBreak();
 
   // Initial letter captured from a ::first-letter block or a leading float/initial-letter span,
   // drawn as a PageDropCap when its block is laid out.
