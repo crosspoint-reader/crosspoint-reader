@@ -15,9 +15,9 @@
 #endif
 
 // UI scale: the board's layout is drawn at BoardProfile::uiScale times the
-// themes' pixel sizes. Compiled only for the board it has been checked on.
+// themes' pixel sizes. Compiled only for the boards that need it.
 #ifndef CROSSPOINT_UI_SCALE
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || FREEINK_DEVICE_READPICO
 #define CROSSPOINT_UI_SCALE 1
 #else
 #define CROSSPOINT_UI_SCALE 0

@@ -41,7 +41,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
     - [Auto Page Turn](#auto-page-turn)
-    - [Tilt Page Turn (X3 only)](#tilt-page-turn-x3-only)
+    - [Tilt Page Turn (devices with a supported motion sensor)](#tilt-page-turn-devices-with-a-supported-motion-sensor)
     - [Links and footnotes](#links-and-footnotes)
     - [Dictionary Lookup](#dictionary-lookup)
     - [System Navigation](#system-navigation)
@@ -709,9 +709,9 @@ Auto Page Turn automatically advances pages at a set interval, useful for hands-
 
 With touch reader controls on, spread two fingers apart on an EPUB page to step up to the next available font size, or pinch them together to step down. The size is saved like the **Reader Font Size** setting.
 
-### Tilt Page Turn (X3 only)
+### Tilt Page Turn (devices with a supported motion sensor)
 
-On the **Xteink X3**, the gyroscope can be used to turn pages by tilting the device. This feature is available in the Controls settings.
+On devices with a gyroscope, such as the **Xteink X3**, and on the **MindReset Read Pico**, you can turn pages by tilting the device. The setting appears in the Controls settings when the device supports it.
 
 ### Links and footnotes
 

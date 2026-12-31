@@ -323,7 +323,7 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     case StrId::STR_TOUCH_READER_CONTROLS:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
 #endif
-    // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
+    // Tilt page turn needs a supported motion sensor. A failed probe on one boot
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
       return !halTiltSensor.isAvailable();

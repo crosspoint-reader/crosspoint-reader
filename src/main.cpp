@@ -130,7 +130,7 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
 
 #endif  // OMIT_FONTS
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if CROSSPOINT_UI_SCALE
 #include <builtinFonts/ubuntu_12_regular_2bit.h>
 #include <builtinFonts/ubuntu_15_bold_2bit.h>
 #include <builtinFonts/ubuntu_15_regular_2bit.h>
@@ -945,10 +945,11 @@ void setup() {
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_PAPERS3
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_PAPERS3 || \
+    FREEINK_DEVICE_READPICO
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
-      // USB Drive and reconnecting the cable. Paper Mono and PaperS3 have no
-      // armable GPIO wake (the button is behind the PMIC or power latch).
+      // USB Drive and reconnecting the cable. Paper Mono, PaperS3 and Read Pico
+      // have no armable GPIO wake (the button is behind the PMIC, latch or PMU).
       // Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
