@@ -29,5 +29,5 @@ Toggling the setting invalidates affected EPUB section caches for the current la
 
 ## Notes
 
-- Focus Reading only applies to regular body text. Already-bold text (headings, emphasis) is left unchanged.
+- Focus Reading only applies to text that is not bold. Already-bold text (such as bold headings and emphasis) is left unchanged.
 - The setting is per-device, not per-book — it applies to all books while enabled.

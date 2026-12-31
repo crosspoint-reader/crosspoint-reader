@@ -91,11 +91,19 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 86
+### Version 87
 
 Binary layout unchanged from Version 77. Adjoining vertical margins
 overlap as in CSS instead of adding up, and the bottom margin of a container is placed
 at its end; it used to land one paragraph later. Older sections rebuild.
+
+### Version 86
+
+Binary layout unchanged from Version 77. Headings follow the
+`font-weight` of the book's CSS and are bold when it sets none. Older sections rebuild.
+
+CSS cache version 24 stores numeric weights above 500 as bold (it was 700 and above) and
+ignores unknown `font-weight` values and numbers outside 1-1000.
 
 ### Version 85
 

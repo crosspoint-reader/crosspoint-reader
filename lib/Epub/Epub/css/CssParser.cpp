@@ -516,6 +516,8 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
   };
   for (const auto field : STYLE_LENGTH_FIELDS) {
     if (!getLength(style.*field)) return false;
+    const bool isImageSize = field == &CssStyle::imageHeight || field == &CssStyle::imageWidth;
+    if ((style.*field).unit == CssUnit::Auto && !isImageSize) return false;
   }
 
   const uint8_t display = in[offset++];
@@ -766,22 +768,23 @@ CssFontStyle CssParser::interpretFontStyle(std::string_view val) {
   return CssFontStyle::Normal;
 }
 
-CssFontWeight CssParser::interpretFontWeight(std::string_view val) {
+bool CssParser::tryInterpretFontWeight(std::string_view val, CssFontWeight& out) {
   val = trimAsciiWhitespace(val);
 
-  if (iequalsAscii(val, "inherit")) return CssFontWeight::Inherit;
-  // Named values
-  if (iequalsAscii(val, "bold") || iequalsAscii(val, "bolder")) return CssFontWeight::Bold;
-  if (iequalsAscii(val, "normal") || iequalsAscii(val, "lighter")) return CssFontWeight::Normal;
-
-  // Numeric values: 100-900
-  // CSS spec: 400 = normal, 700 = bold
-  // We use: 0-400 = normal, 700+ = bold, 500-600 = normal (conservative)
-  long numericWeight = 0;
-  if (tryParseNumber(val, numericWeight)) {
-    return numericWeight >= 700 ? CssFontWeight::Bold : CssFontWeight::Normal;
+  float numericWeight = 0;
+  if (iequalsAscii(val, "inherit") || iequalsAscii(val, "unset")) {
+    out = CssFontWeight::Inherit;
+  } else if (iequalsAscii(val, "bold") || iequalsAscii(val, "bolder")) {
+    out = CssFontWeight::Bold;
+  } else if (iequalsAscii(val, "normal") || iequalsAscii(val, "lighter") || iequalsAscii(val, "initial")) {
+    out = CssFontWeight::Normal;
+  } else if (tryParseNumber(val, numericWeight) && numericWeight >= 1 && numericWeight <= 1000) {
+    // With only regular and bold faces, CSS font matching picks bold above 500.
+    out = numericWeight > 500 ? CssFontWeight::Bold : CssFontWeight::Normal;
+  } else {
+    return false;
   }
-  return CssFontWeight::Normal;
+  return true;
 }
 
 CssTextDecoration CssParser::interpretDecoration(std::string_view val) {
@@ -931,8 +934,7 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     style.fontStyle = interpretFontStyle(value);
     style.defined.fontStyle = 1;
   } else if (iequalsAscii(name, "font-weight")) {
-    style.fontWeight = interpretFontWeight(value);
-    style.defined.fontWeight = 1;
+    if (tryInterpretFontWeight(value, style.fontWeight)) style.defined.fontWeight = 1;
   } else if (iequalsAscii(name, "text-decoration") || iequalsAscii(name, "text-decoration-line")) {
     style.textDecoration = interpretDecoration(value);
     style.defined.textDecoration = 1;
@@ -1432,7 +1434,8 @@ void CssParser::parseFontFace(const std::string_view declBlock, const std::strin
           const std::string_view family = unquoteCss(value);
           if (!family.empty()) face.family = hashFontFamily(family);
         } else if (iequalsAscii(name, "font-weight")) {
-          face.bold = interpretFontWeight(value) == CssFontWeight::Bold;
+          CssFontWeight weight = CssFontWeight::Normal;
+          face.bold = tryInterpretFontWeight(value, weight) && weight == CssFontWeight::Bold;
         } else if (iequalsAscii(name, "font-style")) {
           face.italic = !iequalsAscii(value, "normal");
         } else if (iequalsAscii(name, "src")) {
