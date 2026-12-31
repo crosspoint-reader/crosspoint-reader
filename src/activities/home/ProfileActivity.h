@@ -16,7 +16,6 @@ class ProfileActivity final : public Activity {
   void openProfiles(uint32_t first);
   void manageProfile();
   void manageOther(uint32_t row);
-  void promptAdd();
   void confirmDelete(uint32_t row);
   void editProfileName(ProfileEdit edit, uint8_t row = profile_picker::Page::ACTIVE_ROW);
   void profileError(const char* message = nullptr);

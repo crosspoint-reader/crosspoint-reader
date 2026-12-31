@@ -92,19 +92,21 @@ struct ProfileActivity {
   void loop();
   void openProfiles(uint32_t);
   void confirmDelete(uint32_t);
-  void promptAdd() { assert(false); }
   void manageProfile();
   void manageOther(uint32_t);
-  enum class ProfileEdit { Rename };
+  enum class ProfileEdit { Rename, Add };
   int renameRow = -1;
-  void editProfileName(ProfileEdit, uint32_t row=0) { renameRow = row; }
+  void editProfileName(ProfileEdit edit, uint32_t row=0) {
+    assert(edit == ProfileEdit::Rename);
+    renameRow = row;
+  }
   void profileError(const char* = nullptr);
   void finish() {}
   void requestUpdate() {}
 };
 """ + section(activity, "void ProfileActivity::profileError(", "void ProfileActivity::editProfileName(") + \
     section(activity, "void ProfileActivity::loop()", "void ProfileActivity::render(") + \
-    section(activity, "void ProfileActivity::confirmDelete(", "void ProfileActivity::promptAdd(") + r"""
+    activity[activity.index("void ProfileActivity::confirmDelete("):] + r"""
 int main() {
   using Input = MappedInputManager;
   ProfileActivity view;

@@ -222,7 +222,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 Tap your name in the **Home** header or open **Settings → Library → Reader Profile**. On a button device, move past Settings on Home and press Confirm on your name. The **Active** row stays at the top of every page. Moving the highlight leaves the active profile unchanged. Profiles have no PIN. Anyone with the reader can switch between them.
 
-- **Add a reader** with **+ Add profile** below the names on any page. Confirm the Sync sign-in reminder, then enter a unique name of up to 32 UTF-8 bytes. The reader restarts on Home with the new profile active. You can add profiles as space allows.
+- **Add a reader** with **+ Add profile** below the names on any page. Enter a unique name of up to 32 UTF-8 bytes. The reader restarts on Home with the new profile active. You can add profiles as space allows.
 - **Switch readers** by tapping another name or briefly pressing Confirm on it. The reader immediately restarts with that profile active. Use **Next Page** and **Previous Page** to see more names.
 - **Rename yourself** by selecting the active row and choosing **Rename**. Holding the active row opens the same menu.
 - **Manage another reader** by touching and holding their name or holding a dedicated Confirm button for one second. Choose **Rename** to edit the name without switching.

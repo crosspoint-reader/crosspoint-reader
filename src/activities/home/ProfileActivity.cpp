@@ -148,7 +148,7 @@ void ProfileActivity::openProfiles(uint32_t first) {
     if (row == Page::ACTIVE_ROW) {
       manageProfile();
     } else if (row == page.addRow()) {
-      promptAdd();
+      editProfileName(ProfileEdit::Add);
     } else if (row == page.previousRow()) {
       openProfiles(page.first - Page::SIZE);
     } else if (row == page.nextRow()) {
@@ -179,13 +179,5 @@ void ProfileActivity::manageOther(uint32_t row) {
   optionPopup.show(tr(STR_READER_PROFILE), names[row - 1], options, 3, 0, [this, row](int choice) {
     if (choice == 1) editProfileName(ProfileEdit::Rename, row);
     if (choice == 2) confirmDelete(row);
-  });
-}
-
-void ProfileActivity::promptAdd() {
-  const char* options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
-  RenderLock lock;
-  optionPopup.showMessage(tr(STR_PROFILE_ADD), tr(STR_PROFILE_CREATE), options, 2, 0, [this](int choice) {
-    if (choice == 1) editProfileName(ProfileEdit::Add);
   });
 }
