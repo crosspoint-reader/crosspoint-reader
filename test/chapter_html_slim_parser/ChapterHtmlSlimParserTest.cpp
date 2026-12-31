@@ -3095,6 +3095,95 @@ TEST(TextSpacingLayout, HebrewInlineStyleUsesTheTwoLettersAtTheSplit) {
   }
 }
 
+TEST(TextSpacingLayout, ChineseApostrophesFollowLettersAcrossChangesOfStyle) {
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  auto check = [](const char* left, const char* right, bool focus, bool attached, bool narrow) {
+    GfxRenderer renderer;
+    BlockStyle style;
+    style.alignment = CssTextAlign::Left;
+    ParsedText text(false, focus, style, 0);
+    text.addWord(left, EpdFontFamily::REGULAR, false, false, 0);
+    if (right) {
+      const auto* cursor = reinterpret_cast<const unsigned char*>(left);
+      uint32_t offset = attached ? 0 : 1;
+      while (utf8NextCodepoint(&cursor)) ++offset;
+      text.addWord(right, EpdFontFamily::ITALIC, false, attached, offset);
+    }
+    auto inspect = [&](std::unique_ptr<TextBlock> block, auto) {
+      EXPECT_STREQ(block->wordText(0), left);
+      if (right) EXPECT_STREQ(block->wordText(1), right);
+      block->render(renderer, 0, 0, 0);
+    };
+    text.layoutAndExtractLines(renderer, 0, 400, inspect);
+    EXPECT_EQ(renderer.measuredApostrophes != 0, narrow) << left;
+    ASSERT_EQ(renderer.textDraws.size(), 2u) << left;
+    const bool trailing = std::string_view(left).ends_with("’");
+    EXPECT_EQ(renderer.textDraws[0].edges.trailing, trailing && narrow) << left;
+    EXPECT_EQ(renderer.textDraws[1].edges.leading, !trailing && narrow) << left;
+  };
+  check("I’m", nullptr, true, false, true);
+  check("we’re", nullptr, true, false, true);
+  check("McDonald", "’s", false, true, true);
+  check("It’", "s", false, true, true);
+  check("It’", "s", false, false, false);
+  check("Gəncə", "’s", false, true, true);
+  check("A", "’B", false, false, false);
+  check("文", "’A", false, true, false);
+  check("A", "’", false, true, false);
+  bookPunctuation::style = saved;
+}
+
+TEST(TextSpacingLayout, ChineseApostrophesSurviveRubyAndCjkBreaksInLongCachedLines) {
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  GfxRenderer renderer;
+  ParsedText text;
+  const uint8_t slot = text.sizeSlotFor(0.8f);
+  text.setSizeSlotFontId(slot, 42);
+  for (unsigned i = 0; i < 128; ++i) text.addWord("q", EpdFontFamily::REGULAR, false, false, i * 2);
+
+  text.addWord("McDonald", EpdFontFamily::REGULAR, false, false, 256);
+  text.setRubyForWordAt(128, "abc");
+  text.addWord("’s", EpdFontFamily::SMALL_CAPS, false, true, 267, 0, slot);
+  text.addWord("A’Ｂ", EpdFontFamily::REGULAR, false, false, 270);
+  text.addWord("A", EpdFontFamily::REGULAR, false, false, 274);
+  text.addWord("’", EpdFontFamily::ITALIC, false, true, 275);
+  text.addWord("B", EpdFontFamily::REGULAR, false, true, 276);
+  size_t lines = 0;
+  text.layoutAndExtractLines(renderer, 0, 4096, [&](std::unique_ptr<TextBlock> line, auto) {
+    ++lines;
+    const ScopedTempDir dir;
+    const auto path = dir.path() / "slots.bin";
+    {
+      HalFile out;
+      ASSERT_TRUE(out.open(path.c_str(), "wb"));
+      serialization::BufferedFileWriter buffered(out, 512);
+      ASSERT_TRUE(line->serialize(buffered));
+      ASSERT_TRUE(buffered.flush());
+    }
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    const auto cached = TextBlock::deserialize(in);
+    ASSERT_NE(cached, nullptr);
+    for (const auto* block : {line.get(), cached.get()}) {
+      ASSERT_EQ(block->wordCount(), 135);
+      EXPECT_STREQ(block->wordText(129), "’s");
+      EXPECT_TRUE(block->laidOutWord(129).edges.leading);
+      EXPECT_EQ(block->wordFontId(129, 0), 42);
+      EXPECT_TRUE(block->wordHasSmallCaps(129));
+      EXPECT_TRUE(block->laidOutWord(130).edges.trailing);
+      EXPECT_FALSE(block->wordHasSmallCaps(130));
+      EXPECT_EQ(block->wordFontId(130, 0), 0);
+      EXPECT_TRUE(block->laidOutWord(133).edges.leading);
+      EXPECT_TRUE(block->laidOutWord(133).edges.trailing);
+    }
+  });
+  bookPunctuation::style = saved;
+  EXPECT_EQ(lines, 1u);
+  EXPECT_GT(renderer.measuredApostrophes, 0u);
+}
+
 TEST(TextSpacingLayout, ParagraphMarkerSurvivesBidiAndOnlyMarksFirstExtractedLine) {
   GfxRenderer renderer;
   for (const bool focus : {false, true}) {

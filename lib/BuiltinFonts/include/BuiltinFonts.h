@@ -48,7 +48,7 @@ void enterPage();
 void releaseLetters();
 void leavePage();
 
-// Gray text can use bold Han. A packed page already has its black plane.
+// Gray text can use bold Han and kana. A packed page already has its black plane.
 // Finish returns whether its weight must be redrawn if the gray pass fails.
 #if FREEINK_NOTO_CJK
 void prepareGrayPage(bool packedHit);
@@ -62,8 +62,8 @@ inline bool finishGrayPage(bool) { return false; }
 void reservePage(const EpdFontData* data, const char* text);
 
 // Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
-// stand at the middle of the line in both. Chinese uses full-width single and double curly quotes.
-// Set a BCP 47 tag while a book is open and "" after.
+// stand at the middle of the line in both. Chinese curly quotes occupy a full cell except for apostrophes in Latin
+// words. Set a BCP 47 tag while a book is open and "" after.
 void setLanguage(std::string_view language);
 
 // Places the marks of one Hebrew or Arabic letter where the full Noto fonts put them.

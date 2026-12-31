@@ -783,12 +783,13 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking);
+  drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking, text.edges);
 }
 
 void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
                                  const char* renderedText, const bool shapedText, const bool black,
-                                 const EpdFontFamily::Style style, const int8_t tracking) const {
+                                 const EpdFontFamily::Style style, const int8_t tracking,
+                                 bookPunctuation::Edges edges) const {
   // Baseline from the resolved font; when the string was redirected to the
   // fallback, the caller positioned this line with the REQUESTED font's
   // metrics (row bands, icon centering), so center the fallback's line box
@@ -805,8 +806,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
 
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
-    fontCacheManager_->recordText(renderedText, resolvedFontId, style);
-    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
+    fontCacheManager_->recordText(renderedText, resolvedFontId, style, edges);
+    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style, edges);
     return;
   }
   const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
@@ -828,7 +829,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
   builtinFonts::MarkAnchors markAnchors;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&textCursor)))) {
+  bookPunctuation::Decoder decoder(font, style, edges);
+  while ((cp = decoder.next(textCursor))) {
     if (shapedText && shaped.consume(cp)) continue;
     if (cp == BidiUtils::ALEF_MARKS_FOLLOW) {
       markAnchors.toAlef();
@@ -2853,14 +2855,20 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   return fp4::toPixel(spaceAdvanceFP + kernFP);
 }
 
-int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
+int GfxRenderer::getKerning(const int fontId, uint32_t leftCp, uint32_t rightCp, const EpdFontFamily::Style style,
+                            const int8_t tracking) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getKerning(fontId, leftCp, rightCp, style, tracking));
   }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
+  if (bookPunctuation::style == bookPunctuation::Style::Chinese &&
+      (leftCp == bookPunctuation::APOSTROPHE || rightCp == bookPunctuation::APOSTROPHE) &&
+      !fontIt->second.getData(style)->metricsHandler) {
+    leftCp = bookPunctuation::source(leftCp);
+    rightCp = bookPunctuation::source(rightCp);
+  }
   const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
   return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
 }
@@ -2894,12 +2902,12 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
+  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode, text.edges);
 }
 
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
-                                   const EpdFontFamily::Style style, const int8_t tracking,
-                                   const TextMeasureMode mode) const {
+                                   const EpdFontFamily::Style style, const int8_t tracking, const TextMeasureMode mode,
+                                   bookPunctuation::Edges edges) const {
   // Advance table fast-path for SD card fonts during layout.
   // Snap each advance like drawText. Kerning/ligature data is not resident
   // during layout, so kerned-pair steps can still differ.
@@ -2984,7 +2992,8 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
   bool prevFromSmallFont = false;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
+  bookPunctuation::Decoder decoder(font, style, edges);
+  while ((cp = decoder.next(text))) {
     if (shapedText && shaped.consume(cp)) continue;
     const bool isShapedGlyph = shapedText && shaping::isGlyphToken(cp);
     // RTL vowel marks (niqqud/harakat) are zero-advance overlays in drawText — no width.
@@ -3244,7 +3253,8 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
+  bookPunctuation::Decoder decoder(font, style);
+  while ((cp = decoder.next(text))) {
     if (visualText.shaped && shaped.consume(cp)) continue;
     const bool isShapedGlyph = visualText.shaped && shaping::isGlyphToken(cp);
     // RTL vowel marks (Hebrew niqqud, Arabic harakat) ride the combining-mark

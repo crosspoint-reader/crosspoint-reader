@@ -53,6 +53,8 @@ class TextBlock final : public Block {
   static constexpr uint8_t DISCRETIONARY_HYPHEN_FLAG = 0x80;
   // Word font slot bit for CSS small caps; the style byte's high bit is the hyphen flag.
   static constexpr uint8_t SMALL_CAPS_SLOT_FLAG = 0x80;
+  static constexpr uint8_t FONT_SLOT_MASK = 0x03;
+  static constexpr uint8_t SLOT_FLAGS = SMALL_CAPS_SLOT_FLAG | bookPunctuation::Edges::MASK;
   // Holds the bold prefix and its NUL: 9 codepoints of up to 4 bytes, then marks while they fit.
   static constexpr size_t FOCUS_PREFIX_BUF_SIZE = 40;
   static_assert(FOCUS_PREFIX_BUF_SIZE > 9 * 4);
@@ -97,9 +99,7 @@ class TextBlock final : public Block {
   const uint8_t* focusBoundaryArr = nullptr;  // null when !focusPresent
   const char* textArr = nullptr;
   std::vector<std::string> rubyTexts;
-  // Words sized apart from the line (CSS font-size spans): MAX_WORD_FONTS int32 font ids,
-  // then one slot per word (0 = block font, n = font n-1). Null when every word uses the
-  // block font, so ordinary lines pay only this pointer.
+  // Optional font IDs followed by one slot per word. Ordinary lines need no slots.
   std::unique_ptr<uint8_t[]> wordFontData;
   // Layout-only metadata. ChapterHtmlSlimParser moves it into Page::links
   // immediately; cached TextBlocks therefore keep the same compact format.
@@ -113,6 +113,7 @@ class TextBlock final : public Block {
   const uint16_t* displayOffsets() const {
     return reinterpret_cast<const uint16_t*>(stylesArr - static_cast<size_t>(numWords) * sizeof(uint16_t));
   }
+  uint8_t wordSlot(uint16_t i) const { return wordFontData ? wordFontData[sizeof(int32_t) * MAX_WORD_FONTS + i] : 0; }
   const char* displayText() const { return textArr + textBytes; }
 
  public:
@@ -136,13 +137,11 @@ class TextBlock final : public Block {
   int blockFontId(const int sectionFontId) const { return blockStyle.fontId ? blockStyle.fontId : sectionFontId; }
 
   static constexpr uint8_t MAX_WORD_FONTS = 3;
-  // slots[i] picks word i's font: 0 = the block font, n = fonts[n-1]; SMALL_CAPS_SLOT_FLAG
-  // marks small caps. Returns false on OOM.
+  static_assert(MAX_WORD_FONTS == FONT_SLOT_MASK && (SLOT_FLAGS & FONT_SLOT_MASK) == 0);
+  // Each slot picks the block font (0) or fonts[n-1] and carries small caps and apostrophe flags.
   bool setWordFonts(const uint8_t* slots, const int32_t (&fonts)[MAX_WORD_FONTS]);
   int wordFontId(uint16_t i, int sectionFontId) const;
-  bool wordHasSmallCaps(uint16_t i) const {
-    return wordFontData && (wordFontData[sizeof(int32_t) * MAX_WORD_FONTS + i] & SMALL_CAPS_SLOT_FLAG);
-  }
+  bool wordHasSmallCaps(uint16_t i) const { return (wordSlot(i) & SMALL_CAPS_SLOT_FLAG) != 0; }
   // fontId when it is (or can be) registered with the renderer, else the section font.
   static int renderFontId(const GfxRenderer& renderer, int fontId, int sectionFontId);
   // Ascent of the line's shared baseline: the tallest font among its words.
@@ -170,7 +169,8 @@ class TextBlock final : public Block {
   // indexes the logical text: ParsedText never splits a word that has a
   // display form, but a corrupt cache could pair them.
   GfxRenderer::LaidOutText laidOutWord(const uint16_t i) const {
-    return {wordText(i), focusBoundary(i) > 0 ? nullptr : displayForm(i)};
+    return {wordText(i), focusBoundary(i) > 0 ? nullptr : displayForm(i),
+            bookPunctuation::Edges::fromSlot(wordSlot(i))};
   }
   uint16_t wordTextLen(const uint16_t i) const {
     const uint16_t end = (i + 1 < numWords) ? textOffArr[i + 1] : textBytes;

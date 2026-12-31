@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "BookPunctuation.h"
 #include "ShapingTokens.h"
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
@@ -25,7 +26,8 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
+  bookPunctuation::Decoder decoder(data);
+  while ((cp = decoder.next(string))) {
     if (shaped.consume(cp)) continue;
     // Fonts have a box for the combining grapheme joiner, but drawText never draws it.
     if (cp == 0x034F) continue;
@@ -131,7 +133,7 @@ static uint8_t lookupKernClass(const EpdKernClassEntry* entries, const uint16_t 
   return 0;
 }
 
-int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const {
+int8_t EpdFont::getKerning(uint32_t leftCp, uint32_t rightCp) const {
   if (utf8IsCjkBreakable(leftCp) || utf8IsCjkBreakable(rightCp)) {
     return 0;
   }
@@ -145,6 +147,8 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
   if (!data->kernLeftClasses && !data->kernLeftCodepoints) {
     return 0;
   }
+  leftCp = bookPunctuation::source(leftCp);
+  rightCp = bookPunctuation::source(rightCp);
   // Built-in fonts carry the split arrays, SD-card fonts the packed ones; never both.
   const bool split = data->kernLeftCodepoints != nullptr;
   const uint8_t lc =
@@ -255,7 +259,9 @@ static const EpdUnicodeInterval* findInterval(const EpdFontData* data, const Epd
                           [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
 }
 
-const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+const EpdGlyph* EpdFont::getGlyph(const uint32_t requested, EpdGlyph& scratch, uint32_t* index) const {
+  // Look up the same drawing but keep the word context for the metrics handler.
+  const uint32_t cp = bookPunctuation::source(requested);
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
 
@@ -273,7 +279,7 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
       if (cp <= interval.last) {
         const uint32_t i = interval.offset + (cp - interval.first);
         if (index) *index = i;
-        return &data->glyphAt(cp, i, scratch);
+        return &data->glyphAt(requested, i, scratch);
       }
     }
   }
@@ -296,7 +302,8 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
   return nullptr;
 }
 
-bool EpdFont::hasCodepoint(const uint32_t cp) const {
+bool EpdFont::hasCodepoint(const uint32_t requested) const {
+  const uint32_t cp = bookPunctuation::source(requested);
   const int count = data->intervalCount;
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;

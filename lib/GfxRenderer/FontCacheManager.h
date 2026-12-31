@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
 #include <FontScratch.h>
 #include <PackedPlane.h>
@@ -40,7 +41,7 @@ class FontCacheManager {
   bool isScanning() const;
   // Working memory for builtinFonts::setScratch().
   FontScratch* scratch() { return &scratch_; }
-  void recordText(const char* text, int fontId, EpdFontFamily::Style style);
+  void recordText(const char* text, int fontId, EpdFontFamily::Style style, bookPunctuation::Edges edges = {});
 
   // RAII scope for two-pass prewarm pattern
   class PrewarmScope {

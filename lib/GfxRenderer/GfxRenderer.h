@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 #include <HalMemory.h>
@@ -509,6 +510,7 @@ class GfxRenderer {
   struct LaidOutText {
     const char* text;
     const char* display;
+    [[no_unique_address]] bookPunctuation::Edges edges{};
   };
   void drawText(int fontId, int x, int y, const LaidOutText& text, bool black = true,
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
@@ -562,9 +564,9 @@ class GfxRenderer {
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                      EpdFontFamily::Style style, int8_t tracking) const;
+                      EpdFontFamily::Style style, int8_t tracking, bookPunctuation::Edges edges = {}) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
-                        int8_t tracking, TextMeasureMode mode) const;
+                        int8_t tracking, TextMeasureMode mode, bookPunctuation::Edges edges = {}) const;
 
  public:
   int getFontAscenderSize(int fontId) const;

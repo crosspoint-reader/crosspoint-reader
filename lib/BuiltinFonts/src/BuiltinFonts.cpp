@@ -1,5 +1,6 @@
 #include "BuiltinFonts.h"
 
+#include <BookPunctuation.h>
 #include <EpdFont.h>
 #include <HalMemory.h>
 #include <Logging.h>
@@ -120,8 +121,6 @@ constexpr std::array<Face, sizeof...(I)> makeFaces(std::index_sequence<I...>) {
 constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 
 #if FREEINK_NOTO_CJK
-enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
-Punctuation punctuation = Punctuation::Latin;
 #if FREEINK_NOTO_CJK
 enum class PageInk : uint8_t { Monochrome, Gray, GrayWithBoldHan };
 PageInk pageInk = PageInk::Monochrome;
@@ -143,10 +142,10 @@ static_assert(symbolGlyph(0x2019) == CJK_SINGLE_QUOTES + 1 && symbolGlyph(0x201D
 
 // The modifier letters U+02BB and U+02BC share Latin drawings with ‘ and ’.
 unsigned fullWidthGlyph(const uint32_t cp) {
-  if (punctuation == Punctuation::Latin) return 0;
+  if (bookPunctuation::style == bookPunctuation::Style::Latin) return 0;
   if (cp - 0x2014u < 2) return CJK_DASHES + (cp - 0x2014u);
   if (cp - 0x2025u < 2) return CJK_DOTS + (cp - 0x2025u);
-  if (punctuation == Punctuation::Chinese) {
+  if (bookPunctuation::style == bookPunctuation::Style::Chinese) {
     if (cp - 0x2018u < 2) return CJK_SINGLE_QUOTES + (cp - 0x2018u);
     if (cp - 0x201Cu < 2) return CJK_DOUBLE_QUOTES + (cp - 0x201Cu);
   }
@@ -669,9 +668,10 @@ void setLanguage(const std::string_view language) {
   const auto end = language.find_first_of("-_");
   const auto primary = language.substr(0, end);
   if (noto::han::same(primary, "zh") || noto::han::same(primary, "cmn") || noto::han::same(primary, "yue")) {
-    punctuation = Punctuation::Chinese;
+    bookPunctuation::style = bookPunctuation::Style::Chinese;
   } else {
-    punctuation = noto::han::same(primary, "ja") ? Punctuation::Japanese : Punctuation::Latin;
+    bookPunctuation::style =
+        noto::han::same(primary, "ja") ? bookPunctuation::Style::Japanese : bookPunctuation::Style::Latin;
   }
 #endif
 }

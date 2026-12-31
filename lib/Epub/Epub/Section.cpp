@@ -107,7 +107,8 @@ namespace {
 // v95: Focus Reading keeps marks with their letter and leaves words in Arabic script regular.
 // v96: Hebrew pair spacing in the built-in fonts can change line breaks.
 // v97: Full-width single quotes in Chinese books can change line breaks.
-constexpr uint8_t SECTION_FILE_VERSION = 97;
+// v98: Proportional apostrophes in Latin words can change line breaks in Chinese books.
+constexpr uint8_t SECTION_FILE_VERSION = 98;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

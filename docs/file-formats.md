@@ -91,6 +91,20 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 98
+
+Chinese books use a proportional right single quote (’) between Latin letters,
+as in It’s or McDonald’s. Quotation marks still take a full cell. This can
+change line breaks, so the reader rebuilds completed and partial sections.
+The reader preserves the source text and saved progress.
+
+The decision follows the logical text across style changes, ruby annotations
+and CJK breaks with no intervening space. The existing `hasWordFonts` table
+can appear solely to record it. In each slot the low two bits (`0x03`)
+select the font. Bits `0x04` and `0x08` select a proportional U+2019 at the
+start and end of the word, respectively. A token containing only this mark
+can carry both bits. Bit `0x80` still marks small caps. The slot stays one byte.
+
 ### Version 97
 
 In Chinese books, the built-in fonts give ‘ and ’ the same full cell as “ and ”.
@@ -534,15 +548,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-The ImHex pattern below accepts completed version 97 sections and rejects
-partial sections marked `0xB9`.
+The ImHex pattern below accepts completed version 98 sections and rejects
+partial sections marked `0xB8`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 97
+#define EXPECTED_VERSION 98
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -641,7 +655,7 @@ struct TextBlock {
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
         s32 wordFonts[3];
-        u8 wordFontSlot[wordCount] [[comment("0 = block font, n = wordFonts[n - 1]; bit 0x80 = small caps")]];
+        u8 wordFontSlot[wordCount] [[comment("0x03 selects block (0) or wordFonts[n - 1]. 0x04/0x08: proportional leading/trailing U+2019. 0x80: small caps")]];
     }
 };
 

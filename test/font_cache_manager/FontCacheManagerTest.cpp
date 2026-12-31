@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <new>
 
+#include "BookPunctuation.h"
 #include "BuiltinFonts.h"
 #include "FontCacheManager.h"
 #include "SdCardFont.h"
@@ -133,6 +135,22 @@ TEST(FontCacheManagerTest, ReleaseCallbackFiresOnReleaseSdFontCaches) {
   EXPECT_EQ(1, callbackCallCount);
 }
 
+TEST(FontCacheManagerTest, OtherFontsReceiveTheOriginalApostrophe) {
+  SdCardFont readerFont;
+  const EpdFontData data;
+  const std::map<int, EpdFontFamily> fonts{{-17, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> sdFonts{{-17, &readerFont}};
+  FontCacheManager manager(fonts, sdFonts, kNoTtfFonts);
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  auto scope = manager.createPrewarmScope();
+  manager.recordText("It’s", -17, EpdFontFamily::REGULAR);
+  EXPECT_TRUE(scope.endScanAndPrewarm());
+  bookPunctuation::style = saved;
+  ASSERT_EQ(1, readerFont.prewarmCallCount);
+  EXPECT_NE(nullptr, std::strstr(readerFont.prewarmCalls[0].text, "’"));
+}
+
 TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   const std::map<int, EpdFontFamily> noBuiltinFonts;
   const std::map<int, SdCardFont*> noSdFonts;
@@ -158,6 +176,43 @@ TEST(FontCacheManagerTest, FinishingBeforePackingDoesNotReleaseTheNextPageTwice)
     EXPECT_EQ(start + 2, builtinFonts::pagesLeft);
   }
   EXPECT_EQ(start + 2, builtinFonts::pagesLeft);
+}
+
+TEST(FontCacheManagerTest, ReserveDistinguishesApostropheFromChineseClosingQuote) {
+  EpdFontData data;
+  data.metricsHandler = true;
+  builtinFonts::builtin = &data;
+  const int start = builtinFonts::pagesReserved;
+  builtinFonts::onReserve = [](const char* text) {
+    bool closed = false, apostrophe = false;
+    const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+    while (const auto cp = utf8NextCodepoint(&cursor)) {
+      closed |= cp == U'’';
+      apostrophe |= cp == bookPunctuation::APOSTROPHE;
+    }
+    EXPECT_TRUE(closed);
+    EXPECT_TRUE(apostrophe);
+  };
+  const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  for (const auto text : {"‘It’s’", "‘文’ McDonald’s"}) {
+    auto scope = manager.createPrewarmScope();
+    manager.recordText(text, 5, EpdFontFamily::REGULAR);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+  }
+  {
+    auto scope = manager.createPrewarmScope();
+    manager.recordText("’s", 5, EpdFontFamily::REGULAR, {true, false});
+    manager.recordText("’", 5, EpdFontFamily::REGULAR);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+  }
+  bookPunctuation::style = saved;
+  builtinFonts::onReserve = nullptr;
+  builtinFonts::builtin = nullptr;
+  EXPECT_EQ(start + 3, builtinFonts::pagesReserved);
 }
 
 TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {

@@ -743,10 +743,10 @@ All builds include these scripts and languages for books and menus.
 * **Greek and Vietnamese.**
 * **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
 
-The standard, `fonts_serif` and `fonts_full` builds also include Chinese, Japanese and Korean. Most Han characters support bold in books with text antialiasing enabled. Menus, monochrome text, kana and Hangul keep their usual weight. On `fonts_slim`, install an [SD card font](docs/sd-card-fonts.md) for these languages.
+The standard, `fonts_serif` and `fonts_full` builds also include Chinese, Japanese and Korean. With text antialiasing on, bold book text thickens hiragana, katakana and most Han characters together. Menus, monochrome text and Hangul keep their usual weight. On `fonts_slim`, install an [SD card font](docs/sd-card-fonts.md) for these languages.
 
 * **Korean** includes all 11,172 modern syllables.
-* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives “ and ” a full character cell.
+* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives single and double curly quotation marks a full character cell. In ‘It’s’, the apostrophe between the Latin letters stays narrow.
 
 **Indic scripts** are built into `fonts_full`. On other builds, install a [custom SD card font](#38-custom-fonts-sd-card) for the script you read. CrossPoint shapes conjuncts, reph and vowel signs for Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala.
 

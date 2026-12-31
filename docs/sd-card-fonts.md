@@ -123,9 +123,9 @@ regular, bold, italic and bold italic. The `fonts_full` build adds a wider
 Serif character set and Indic scripts. Characters outside the Serif set use
 Sans, including Chinese, Japanese and Korean.
 
-On pages with antialiased text, bold and bold italic also thicken most
-built-in Han ideographs. The reader uses the same character widths and
-regional forms. Menus, monochrome text, kana and Hangul keep their usual
+On pages with antialiased text, bold and bold italic thicken built-in
+hiragana, katakana and most Han ideographs. Character widths and regional
+forms stay the same. Menus, monochrome text and Hangul keep their usual
 weight. The built-in fonts adjust Hebrew letter spacing in regular and
 bold text.
 

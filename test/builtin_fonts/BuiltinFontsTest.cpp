@@ -1,3 +1,4 @@
+#include <BookPunctuation.h>
 #include <BuiltinFonts.h>
 #include <DrawnLetters.h>
 #include <EpdFont.h>
@@ -205,7 +206,15 @@ TEST_F(BuiltinFontsTest, BoldHanIsForGrayBookTextOnly) {
   EXPECT_EQ(draw(book.getData(Style::ITALIC), U'中'), ordinary);
   EXPECT_EQ(draw(menu, U'中'), title);
   EXPECT_EQ(draw(scaled, U'中'), large);
-  EXPECT_EQ(draw(regular, U'か'), draw(bold, U'か'));
+  for (const auto cp : {U'か', U'が', U'カ', U'パ', U'ー', U'ㇰ', U'ｶ'}) {
+    const auto normal = draw(regular, cp);
+    const auto kana = draw(bold, cp);
+    EXPECT_GT(ink(kana), ink(normal)) << std::hex << uint32_t(cp);
+    EXPECT_EQ(draw(book.getData(Style::BOLD_ITALIC), cp), kana);
+    EXPECT_EQ(book.getAdvance(cp), book.getAdvance(cp, Style::BOLD));
+    EXPECT_EQ(draw(regular, cp), normal);
+  }
+  EXPECT_EQ(draw(regular, U'。'), draw(bold, U'。'));
   EXPECT_EQ(draw(regular, U'한'), draw(bold, U'한'));
   const auto simplified = draw(bold, U'骨');
   {
@@ -325,6 +334,45 @@ TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
       for (auto p = sample; *p; ++p) check(*p);
       for (unsigned cp = 0x2474; cp <= 0x2487; ++cp) check(cp);
       for (unsigned cp = 0x3220; cp <= 0x3229; ++cp) check(cp);
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, ChineseQuotesAndWordApostrophesShareAPage) {
+  builtinFonts::beginPage();
+  constexpr auto apostrophe = bookPunctuation::APOSTROPHE;
+  for (const bool family : {false, true}) {
+    const auto book = builtinFonts::readerFamily(family, 14);
+    for (const auto style : {Style::REGULAR, Style::BOLD, Style::ITALIC, Style::BOLD_ITALIC}) {
+      const EpdFont font(book.getData(style));
+      const auto width = [&](const char* text) {
+        int w, h;
+        font.getTextDimensions(text, &w, &h);
+        return w;
+      };
+      const auto latin = draw(font.data, U'’');
+      const int advance = font.getAdvance(U'’');
+      const auto before = font.getKerning('A', U'’'), after = font.getKerning(U'’', 'A');
+      for (const auto text :
+           {"It’s", "McDonald’s", "l’été", "A’B", "office’s", "fi’s", "Tiếng’Việt", "Gəncə’s", "ə’r"}) {
+        const int expected = width(text);
+        const builtinFonts::LanguageScope scope("zh-Hant");
+        EXPECT_EQ(width(text), expected) << text;
+        EXPECT_EQ(font.getAdvance(U'’'), font.getAdvance(U'中'));
+        EXPECT_EQ(font.getAdvance(apostrophe), advance);
+        EXPECT_EQ(font.getKerning('A', apostrophe), before);
+        EXPECT_EQ(font.getKerning(apostrophe, 'A'), after);
+        EXPECT_EQ(draw(font.data, apostrophe), latin);
+        EXPECT_EQ(font.getAdvance(U'’'), font.getAdvance(U'中'));
+      }
+      const builtinFonts::LanguageScope scope("zh");
+      EXPECT_GT(width("‘It’s’"), width("It’s") + 29);
+      EXPECT_GT(width("A’中"), width("A'中"));
+      EXPECT_GT(width("中’A"), width("中'A"));
+      EXPECT_GT(width("1’2"), width("1'2"));
+      EXPECT_GT(width("A’×"), width("A'×"));
+      EXPECT_GT(width("÷’A"), width("÷'A"));
+      EXPECT_GT(width("A’ B"), width("A' B"));
     }
   }
 }

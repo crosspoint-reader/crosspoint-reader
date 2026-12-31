@@ -12,5 +12,9 @@ inline void endPage() { ++cachesFreed; }
 inline void releaseLetters() {}
 inline void enterPage() { ++pagesEntered; }
 inline void leavePage() { ++pagesLeft; }
-inline void reservePage(const EpdFontData*, const char*) { ++pagesReserved; }
+inline void (*onReserve)(const char*) = nullptr;
+inline void reservePage(const EpdFontData*, const char* text) {
+  ++pagesReserved;
+  if (onReserve) onReserve(text);
+}
 }  // namespace builtinFonts

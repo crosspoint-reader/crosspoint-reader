@@ -113,7 +113,8 @@ uint8_t FontCacheManager::resolveScanStyle(int fontId, EpdFontFamily::Style styl
   return baseStyle;
 }
 
-void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::Style style) {
+void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::Style style,
+                                  bookPunctuation::Edges edges) {
   if (!isScanning() || !text || *text == '\0') return;
 
   uint8_t fontSlot = scanFontCount_;
@@ -130,10 +131,14 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
   const uint8_t resolvedStyle = resolveScanStyle(fontId, style);
   const uint8_t group = fontSlot * 4 + resolvedStyle;
-  const unsigned char* cursor = reinterpret_cast<const unsigned char*>(text);
-  while (*cursor) {
-    uint32_t codepoint = utf8NextCodepoint(&cursor);
-    if (codepoint == 0) break;
+  // Resolve before deduplication destroys the surrounding letters.
+  const EpdFontData* data = nullptr;
+  if (bookPunctuation::style == bookPunctuation::Style::Chinese) {
+    const auto it = fontMap_.find(fontId);
+    if (it != fontMap_.end()) data = it->second.getData(style);
+  }
+  bookPunctuation::Decoder decoder(data, edges);
+  while (uint32_t codepoint = decoder.next(text)) {
     if (shaping::isPositionToken(codepoint)) continue;  // modifies the next glyph; has no glyph of its own
     // Small caps draw lowercase letters with their uppercase glyphs.
     if (style & EpdFontFamily::SMALL_CAPS) codepoint = utf8SmallCapsUpper(codepoint);
