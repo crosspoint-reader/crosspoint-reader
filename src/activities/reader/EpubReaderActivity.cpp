@@ -1480,6 +1480,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       return;
     }
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
+      // Log the session first: the cache holds the book's stored original ID, and reader exit would not find it.
+      flushReaderSession();
       {
         RenderLock lock;
         if (epub && section) {
