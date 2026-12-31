@@ -95,7 +95,9 @@ if (parsedSize != fileSize) {
 
 Binary layout unchanged from Version 77. MathML is laid out: a line stores each
 unbreakable piece of a formula as one word whose text is a drawing list between two
-U+F8F0 marks (`lib/Epub/Epub/math/MathWord.h`). Older sections rebuild.
+U+F8F0 marks (`lib/Epub/Epub/math/MathWord.h`). The header gains a `uint32_t` key of the
+loaded math font after the publisher fonts field (0 without one), so sections rebuild when
+`math.cpfont` is added, removed or replaced. Older sections rebuild.
 
 ### Version 86
 

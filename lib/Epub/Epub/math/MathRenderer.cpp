@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 
 #include "MathDraw.h"
 #include "MathWord.h"
@@ -24,6 +25,30 @@ const EpdFontFamily* findFont(const GfxRenderer& renderer, const int fontId) {
 float logicalEm(const EpdFontFamily& font) {
   const float size = font.getSizeInPixels() / GfxRenderer::uiScale();
   return size >= 4.0f ? size : static_cast<float>(FALLBACK_EM);
+}
+
+uint32_t mathFontKey = 0;
+
+// The math font's glyphs are read from the SD card one by one while a chapter is laid
+// out, and a formula asks for the same few (+ = ( ) and so on) again and again.
+struct CachedGlyph {
+  uint32_t cp = 0;  // 0: empty
+  EpdGlyph glyph;
+};
+constexpr size_t GLYPH_CACHE_SIZE = 64;
+// Allocated once when a math font is registered (about 1.3 KB), so it costs nothing without one.
+CachedGlyph* glyphCache = nullptr;
+
+const EpdGlyph* mathGlyph(const EpdFontFamily& family, const uint32_t cp, EpdGlyph& scratch) {
+  if (!glyphCache) return family.getGlyphMetrics(cp, scratch, EpdFontFamily::REGULAR);
+  CachedGlyph& slot = glyphCache[(cp ^ (cp >> 6) ^ (cp >> 12)) % GLYPH_CACHE_SIZE];
+  if (slot.cp != cp) {
+    const EpdGlyph* glyph = family.getGlyphMetrics(cp, scratch, EpdFontFamily::REGULAR);
+    if (!glyph) return nullptr;
+    slot.glyph = *glyph;
+    slot.cp = cp;
+  }
+  return &slot.glyph;
 }
 
 class Canvas final : public MathCanvas {
@@ -49,6 +74,14 @@ class Canvas final : public MathCanvas {
 
 namespace MathRenderer {
 
+uint32_t fontKey() { return mathFontKey; }
+
+void setFontKey(const uint32_t key) {
+  mathFontKey = key;
+  if (key != 0 && !glyphCache) glyphCache = new (std::nothrow) CachedGlyph[GLYPH_CACHE_SIZE];
+  if (glyphCache) std::fill_n(glyphCache, GLYPH_CACHE_SIZE, CachedGlyph{});
+}
+
 int Metrics::emPixels() const {
   const EpdFontFamily* font = findFont(renderer_, readerFontId_);
   return font ? static_cast<int>(lroundf(logicalEm(*font))) : FALLBACK_EM;
@@ -72,7 +105,7 @@ bool Metrics::glyph(const uint8_t font, const uint32_t cp, const uint8_t style, 
   drawScale = std::clamp(drawScale, 1, 4096);
   out.drawScale = static_cast<uint16_t>(drawScale);
   EpdGlyph scratch;
-  const EpdGlyph* glyph = family->getGlyphMetrics(cp, scratch, fontStyle);
+  const EpdGlyph* glyph = mathFont ? mathGlyph(*family, cp, scratch) : family->getGlyphMetrics(cp, scratch, fontStyle);
   if (!glyph) return anyFont;
   // The same rounding as GfxRenderer::drawScaledCodepoint, then physical to logical pixels.
   const float toLogical = 1.0f / GfxRenderer::uiScale();

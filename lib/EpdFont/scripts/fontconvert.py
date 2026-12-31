@@ -21,8 +21,6 @@ parser.add_argument("size", type=int, help="font size to use.")
 parser.add_argument("fontstack", action="store", nargs='+', help="list of font files, ordered by descending priority.")
 parser.add_argument("--2bit", dest="is2Bit", action="store_true", help="generate 2-bit greyscale bitmap instead of 1-bit black and white.")
 parser.add_argument("--additional-intervals", dest="additional_intervals", action="append", help="Additional code point intervals to export as min,max. This argument can be repeated.")
-parser.add_argument("--only-intervals", dest="only_intervals", action="store_true", help="Export only the --additional-intervals, without the default text intervals. For symbol fonts.")
-parser.add_argument("--group-max-bytes", dest="group_max_bytes", type=int, default=65536, help="Largest uncompressed size of one compression group. A smaller cap lowers the device's transient decompress buffer for fonts drawn a few glyphs at a time.")
 parser.add_argument("--compress", dest="compress", action="store_true", help="Compress glyph bitmaps using DEFLATE with group-based compression.")
 parser.add_argument("--zopfli", dest="zopfli", action="store_true", help="Use Zopfli for the DEFLATE backend instead of zlib. Produces standard raw-DEFLATE streams (decoded unchanged by the on-device uzlib inflater), typically a few percent smaller than zlib -9, at the cost of much slower compression. Requires --compress and the 'zopfli' package.")
 parser.add_argument("--glyph-x-nudge", dest="glyph_x_nudges", action="append", default=[], metavar="CODEPOINT,DX", help="Shift one glyph's outline DX/64 px sideways before rasterising (repeatable). For a stem that straddles a pixel boundary: in 1-bit mode both of its faint edge pixels turn black and the stem comes out a pixel too wide.")
@@ -292,7 +290,7 @@ def load_glyph(code_point):
         face_index += 1
     return None
 
-unmerged_intervals = sorted(add_ints if args.only_intervals else intervals + add_ints)
+unmerged_intervals = sorted(intervals + add_ints)
 intervals = []
 unvalidated_intervals = []
 for i_start, i_end in unmerged_intervals:
@@ -890,7 +888,7 @@ if compress:
     # 64 KB cap: large enough to hold any single built-in script group with
     # headroom, small enough to be a comfortable transient malloc on the
     # ESP32-C3.
-    GROUP_MAX_UNCOMPRESSED_BYTES = args.group_max_bytes
+    GROUP_MAX_UNCOMPRESSED_BYTES = 65536
 
     def get_script_group(code_point):
         for i, (start, end) in enumerate(SCRIPT_GROUP_RANGES):

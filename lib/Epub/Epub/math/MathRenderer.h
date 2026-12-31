@@ -10,8 +10,14 @@ class GfxRenderer;
 // Math on the reader's renderer: font measurements for layout, and drawing.
 namespace MathRenderer {
 
-// Renderer font id of the built-in math symbol font ("MATH").
+// Renderer font id of the math symbol font ("MATH"). The font is optional and comes from
+// the SD card (src/MathFont.h); without it formulas use what the reader font has.
 inline constexpr int MATH_FONT_ID = 0x4D415448;
+
+// Identifies the loaded math font in the section cache; 0 when there is none.
+uint32_t fontKey();
+// Called when the math font is registered with or removed from the renderer.
+void setFontKey(uint32_t key);
 
 class Metrics final : public MathMetrics {
  public:
