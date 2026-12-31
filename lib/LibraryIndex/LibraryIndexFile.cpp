@@ -221,6 +221,14 @@ bool LibraryIndexFile::readAuthor(const ClixRecord& record, std::string& out) {
   return readBlobField(record, 0, out) && !out.empty();
 }
 
+bool LibraryIndexFile::readAuthorIdentity(const ClixRecord& record, std::string& out) {
+  if (record.authorKeyLen > 0) {
+    out.assign(record.authorKey, std::min<size_t>(record.authorKeyLen, CLIX_AUTHOR_KEY_BYTES));
+    return true;
+  }
+  return readBlobField(record, 0, out);
+}
+
 // The book's own title, after the name and the author. Absent (length 0) for a
 // book that never told us one, in which case the caller shows the filename.
 bool LibraryIndexFile::readTitle(const ClixRecord& record, std::string& out) {
