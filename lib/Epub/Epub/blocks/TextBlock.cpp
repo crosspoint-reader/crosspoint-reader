@@ -6,6 +6,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryManager.h>
+#include <Serialization.h>
 #include <Utf8.h>
 
 #include <cstring>
@@ -594,7 +595,7 @@ bool TextBlock::serialize(serialization::BufferedFileWriter& file) const {
   return true;
 }
 
-std::unique_ptr<TextBlock> TextBlock::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   uint16_t wc;
   uint8_t flags;
   uint16_t textBytes;

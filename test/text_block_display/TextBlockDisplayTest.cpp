@@ -24,8 +24,7 @@ std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
   }
   HalFile in;
   EXPECT_TRUE(in.open(path.c_str(), "rb"));
-  serialization::BufferedFileReader buffered(in, 512);
-  return TextBlock::deserialize(buffered);
+  return TextBlock::deserialize(in);
 }
 
 // A shaped word as the renderer stores it: arbitrary bytes that are not the logical text.
@@ -100,8 +99,7 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
 
   HalFile in;
   ASSERT_TRUE(in.open(path.c_str(), "rb"));
-  serialization::BufferedFileReader buffered(in, 512);
-  EXPECT_EQ(TextBlock::deserialize(buffered), nullptr);
+  EXPECT_EQ(TextBlock::deserialize(in), nullptr);
 }
 
 TEST(TextBlockDisplay, ComplexScriptLineWithNothingToRedrawRoundTrips) {

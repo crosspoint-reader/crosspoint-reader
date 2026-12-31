@@ -6,6 +6,7 @@
 #include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Serialization.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -525,7 +526,7 @@ bool ImageBlock::serialize(serialization::BufferedFileWriter& file) {
   return true;
 }
 
-std::unique_ptr<ImageBlock> ImageBlock::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file) {
   std::string path;
   std::string src;
   serialization::readString(file, path);

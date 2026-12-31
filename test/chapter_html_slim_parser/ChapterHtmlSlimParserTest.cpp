@@ -427,8 +427,7 @@ TEST_F(ChapterHtmlSlimParserTest, PageImageDeserializeRejectsMissingImageBlock) 
   }
   HalFile input;
   ASSERT_TRUE(input.open(path.c_str(), "rb"));
-  serialization::BufferedFileReader buffered(input, 512);
-  EXPECT_EQ(PageImage::deserialize(buffered), nullptr);
+  EXPECT_EQ(PageImage::deserialize(input), nullptr);
 }
 
 TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) {
@@ -1804,8 +1803,7 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   }
   HalFile input;
   ASSERT_TRUE(input.open(path.c_str(), "rb"));
-  serialization::BufferedFileReader buffered(input, 512);
-  const auto cached = TextBlock::deserialize(buffered);
+  const auto cached = TextBlock::deserialize(input);
   ASSERT_NE(cached, nullptr);
   for (uint16_t i = 0; i < block.wordCount(); ++i) {
     EXPECT_EQ(cached->wordFontId(i, NOTOSANS_14_FONT_ID), block.wordFontId(i, NOTOSANS_14_FONT_ID));
@@ -3579,7 +3577,7 @@ TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBloc
 
 namespace {
 
-// Larger than one page I/O buffer, with every record type that follows the lines.
+// Larger than the page write buffer, with every record type that follows the lines.
 void fillLargePage(Page& page, const std::string& prefix) {
   for (int16_t line = 0; line < 60; ++line) {
     std::vector<std::string> words;

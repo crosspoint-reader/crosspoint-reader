@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Serialization.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -11,7 +12,7 @@ namespace {
 
 // Pages start mid-sector, so a buffer of 1 KB or less holds at most one whole sector and SdFat would still
 // write sector by sector.
-constexpr size_t PAGE_IO_BUFFER_SIZE = 2048;
+constexpr size_t PAGE_WRITE_BUFFER_SIZE = 2048;
 
 template <typename Predicate>
 void renderFilteredPageElements(const std::vector<std::unique_ptr<PageElement>>& elements, GfxRenderer& renderer,
@@ -82,7 +83,7 @@ bool PageLine::serialize(serialization::BufferedFileWriter& file) {
   return block->serialize(file);
 }
 
-std::unique_ptr<PageLine> PageLine::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<PageLine> PageLine::deserialize(HalFile& file) {
   int16_t xPos;
   int16_t yPos;
   serialization::readPod(file, xPos);
@@ -119,7 +120,7 @@ bool PageImage::serialize(serialization::BufferedFileWriter& file) {
   return imageBlock->serialize(file);
 }
 
-std::unique_ptr<PageImage> PageImage::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<PageImage> PageImage::deserialize(HalFile& file) {
   int16_t xPos;
   int16_t yPos;
   serialization::readPod(file, xPos);
@@ -155,7 +156,7 @@ bool PageHorizontalRule::serialize(serialization::BufferedFileWriter& file) {
   return true;
 }
 
-std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(HalFile& file) {
   int16_t xPos = 0;
   int16_t yPos = 0;
   uint16_t width = 0;
@@ -207,7 +208,7 @@ bool PageDropCap::serialize(serialization::BufferedFileWriter& file) {
   return true;
 }
 
-std::unique_ptr<PageDropCap> PageDropCap::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<PageDropCap> PageDropCap::deserialize(HalFile& file) {
   int16_t xPos = 0;
   int16_t yPos = 0;
   int32_t fontId = 0;
@@ -264,7 +265,7 @@ bool PageBorderBox::serialize(serialization::BufferedFileWriter& file) {
   return true;
 }
 
-std::unique_ptr<PageBorderBox> PageBorderBox::deserialize(serialization::BufferedFileReader& file) {
+std::unique_ptr<PageBorderBox> PageBorderBox::deserialize(HalFile& file) {
   int16_t xPos = 0;
   int16_t yPos = 0;
   uint16_t width = 0;
@@ -339,7 +340,7 @@ void Page::renderWithImagePlaceholders(GfxRenderer& renderer, const int fontId, 
 }
 
 bool Page::serialize(HalFile& sectionFile) const {
-  serialization::BufferedFileWriter file(sectionFile, PAGE_IO_BUFFER_SIZE);
+  serialization::BufferedFileWriter file(sectionFile, PAGE_WRITE_BUFFER_SIZE);
   const uint16_t count = elements.size();
   serialization::writePod(file, count);
 
@@ -379,13 +380,12 @@ bool Page::serialize(HalFile& sectionFile) const {
   return true;
 }
 
-std::unique_ptr<Page> Page::deserialize(HalFile& sectionFile) {
+std::unique_ptr<Page> Page::deserialize(HalFile& file) {
   auto page = makeUniqueNoThrow<Page>();
   if (!page) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate Page");
     return nullptr;
   }
-  serialization::BufferedFileReader file(sectionFile, PAGE_IO_BUFFER_SIZE);
 
   uint16_t count;
   serialization::readPod(file, count);
