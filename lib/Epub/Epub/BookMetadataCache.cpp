@@ -6,6 +6,8 @@
 #include <Utf8.h>
 #include <ZipFile.h>
 
+#include <algorithm>
+#include <cctype>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -514,6 +516,9 @@ std::string BookMetadataCache::readOriginalDocumentId(const std::string& cachePa
   // The ID is 32 hex digits or empty, and the lookup table starts right after it.
   std::string id;
   if (!serialization::tryReadString(file, id, 32) || file.position() != lut) return {};
+  // The parser stores lower case, as the server does; anything else is a damaged cache.
+  const auto isLowerHex = [](const unsigned char c) { return std::isdigit(c) || (c >= 'a' && c <= 'f'); };
+  if (!id.empty() && (id.size() != 32 || !std::all_of(id.begin(), id.end(), isLowerHex))) return {};
   return id;
 }
 

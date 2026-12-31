@@ -268,6 +268,57 @@ TEST(BookMetadataCacheOriginalId, IdThatCrossesTheMetadataBoundaryIsRejected) {
   EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
 }
 
+// One damaged ID byte keeps the length and the table boundary right; the lookup must still give no ID.
+TEST(BookMetadataCacheOriginalId, IdWithANonHexByteIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  bytes[idAt + 5] = 'q';
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+// The parser stores lower case; the server holds lower-case IDs, so an upper-case digit means a damaged cache.
+TEST(BookMetadataCacheOriginalId, IdWithAnUpperCaseDigitIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  ASSERT_EQ(bytes[idAt + 10], 'a');
+  bytes[idAt + 10] = 'A';
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
 // A failed cache move leaves the book's cache in the old folder; the lookup follows the reader there.
 TEST(BookMetadataCacheOriginalId, ReadsTheLegacyFolderWhenTheKeyedFolderIsMissing) {
   const ScopedTempDir tempDir;
