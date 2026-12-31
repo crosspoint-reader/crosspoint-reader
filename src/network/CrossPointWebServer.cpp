@@ -1271,7 +1271,7 @@ void CrossPointWebServer::handleRename() const {
 
   if (isSharedBook(itemPath.c_str())) {
     file.close();
-    server->send(403, "text/plain", tr(STR_SHARED_BOOK_MOVE));
+    server->send(403, "text/plain", tr(STR_SHARED_MOVE));
     return;
   }
   file.close();
@@ -1374,7 +1374,7 @@ void CrossPointWebServer::handleMove() const {
 
   if (isSharedBook(itemPath.c_str())) {
     file.close();
-    server->send(403, "text/plain", tr(STR_SHARED_BOOK_MOVE));
+    server->send(403, "text/plain", tr(STR_SHARED_MOVE));
     return;
   }
   file.close();

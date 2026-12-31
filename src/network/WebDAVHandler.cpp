@@ -549,7 +549,7 @@ void WebDAVHandler::handleMove(WebServer& s) {
   file.close();
   if (isSharedBook(srcPath.c_str()) || (ReaderProfile::sharedDevice() && directory) ||
       (dstExists && isSharedBook(dstPath.c_str()))) {
-    s.send(403, "text/plain", directory ? tr(STR_SHARED_FOLDER_MOVE) : tr(STR_SHARED_BOOK_MOVE));
+    s.send(403, "text/plain", tr(STR_SHARED_MOVE));
     return;
   }
 
