@@ -28,6 +28,7 @@ class CalibreConnectActivity final : public Activity {
   unsigned long lastProcessedCompleteAt = 0;  // Track which server value we've already processed
   unsigned long lastRepaintAt = 0;
   bool repaintPending = false;
+  uint32_t serverScreenVisit = 0;
   bool exitRequested = false;
 
   void renderServerRunning() const;

@@ -51,13 +51,24 @@ class ParsedText {
   // size) and sizeSlotFamilies (0 = reader font). Slot 0 follows the block's own font; the
   // parser resolves each slot's font before layout.
   std::vector<uint8_t> wordSizeSlots;
+  // ::first-line small caps ride in their own slot bit, so a word that ends up past the
+  // first line can drop them without losing small caps set by its own CSS.
+  static constexpr uint8_t FIRST_LINE_SMALL_CAPS_FLAG = 0x40;
+  static constexpr uint8_t SLOT_FLAGS = TextBlock::SMALL_CAPS_SLOT_FLAG | FIRST_LINE_SMALL_CAPS_FLAG;
+  bool firstLineSmallCaps = false;
+  void markFirstLineCandidates(const GfxRenderer& renderer, int fontId, int pageWidth);
+  void clearFirstLineMarksFrom(size_t firstLineEnd);
   static constexpr uint8_t MAX_SIZE_SLOTS = TextBlock::MAX_WORD_FONTS + 1;
   float sizeSlotScales[MAX_SIZE_SLOTS] = {1.0f};
   uint32_t sizeSlotFamilies[MAX_SIZE_SLOTS] = {};
   int32_t sizeSlotFontIds[MAX_SIZE_SLOTS] = {};
   uint8_t sizeSlotCount = 1;
   int wordFontId(size_t wordIndex, int blockFontId) const;
-  std::vector<std::string> linkTargets;
+  struct LinkTarget {
+    std::string href;
+    uint16_t reference;
+  };
+  std::vector<LinkTarget> linkTargets;
   // Zero-based visible Unicode-codepoint offsets in the spine body, stored as
   // uint16_t deltas from a shared base to keep this layout-only metadata small.
   // Pathological spans wider than uint16_t use sparse rebases; rendered
@@ -152,20 +163,21 @@ class ParsedText {
 
   void addWord(std::string word, EpdFontFamily::Style fontStyle, bool underline = false, bool attachToPrevious = false,
                uint32_t visibleTextOffset = 0, uint8_t linkId = 0, uint8_t sizeSlot = 0, bool noSpaceBefore = false);
-  uint8_t addLinkTarget(const char* href);
-  bool linkTargetMatches(uint8_t linkId, const char* href) const;
+  uint8_t addLinkTarget(const char* href, uint16_t reference);
+  bool linkTargetMatches(uint8_t linkId, uint16_t reference) const;
   void setRubyForWordAt(size_t index, const std::string& ruby);
   void setRubyGroupAt(size_t startIndex, size_t count, const std::string& ruby);
   // The word's renderer style: stored flags removed, small caps restored from its size slot.
   EpdFontFamily::Style getWordStyleAt(size_t index) const {
     if (index >= wordStyles.size()) return EpdFontFamily::REGULAR;
-    const bool smallCaps = index < wordSizeSlots.size() && (wordSizeSlots[index] & TextBlock::SMALL_CAPS_SLOT_FLAG);
+    const bool smallCaps = index < wordSizeSlots.size() && (wordSizeSlots[index] & SLOT_FLAGS);
     return static_cast<EpdFontFamily::Style>((wordStyles[index] & ~TextBlock::DISCRETIONARY_HYPHEN_FLAG) |
                                              (smallCaps ? EpdFontFamily::SMALL_CAPS : 0));
   }
   std::string getRubyTextAt(size_t index) const { return index < rubyTexts.size() ? rubyTexts[index] : std::string(); }
-  void ensureRubyCapacity();
   void suppressFirstLineIndent() { firstLineConsumed = true; }
+  // CSS ::first-line font-variant: small-caps for this paragraph.
+  void setFirstLineSmallCaps(const bool on) { firstLineSmallCaps = on; }
   void resetFirstLineIndent() { firstLineConsumed = paragraphStartEmitted = false; }
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }

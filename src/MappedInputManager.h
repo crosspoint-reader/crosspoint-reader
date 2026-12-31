@@ -18,6 +18,12 @@ enum class ScreenEdge : uint8_t;
 
 class MappedInputManager {
  public:
+  // A touch is reported as pressed (and its row or key highlighted) once held
+  // this long. A gray UI frame takes about 0.4 s and a highlight drawn first
+  // delays what the tap opens or types, so there a quick tap is not reported
+  // as pressed at all and draws only its result.
+  static const unsigned long TOUCH_DOWN_SELECT_DELAY_MS;
+
   enum class Button {
     Back,
     Confirm,
@@ -89,7 +95,9 @@ class MappedInputManager {
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
-  bool hasTouch() const;
+  bool hasTouch() const { return gpio.hasTouch(); }
+  // Ownership changed: queued touches must not activate the incoming screen.
+  void discardBufferedTouch() const;
   bool wasScreenTapped(int& x, int& y) const;
   // Immediate press edge for drag handles, without the row-selection dwell.
   bool wasScreenTouchPressed(int& x, int& y) const;
@@ -101,11 +109,21 @@ class MappedInputManager {
   // the long-press opened. The SDK owns that latch and self-clears it once the
   // contact ends.
   bool wasScreenLongPress(int& x, int& y) const;
+  // Two-finger pinch on release (multi-touch boards): scale < 1 in, > 1 out.
+  bool wasPinch(float& scale) const { return gpio.wasPinch(scale); }
   bool isScreenTouchHeld(int& x, int& y) const;
   // Raw release edge, also true when the contact ended in a swipe or drag-off
   // (which wasScreenTapped never reports). InputSnapshot builders forward it
   // off-target so FreeInkUI routing clears its pressed-element state.
   bool wasScreenTouchReleased() const;
+  // Ignores the rest of the current contact: its hold, tap, swipe and release.
+  void suppressTouchContact() const;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // What activities see of a contact that a global gesture has taken over:
+  // one release frame with no tap, then nothing.
+  enum class TouchView : uint8_t { Live, Released, Hidden };
+  void setTouchView(TouchView view) const { touchView = view; }
+#endif
 
   // Combined touch interaction for a band of equal rows with caller-supplied
   // geometry — the shared hit-test for lists the theme helpers above do not
@@ -131,13 +149,16 @@ class MappedInputManager {
   HomeButtonAction homeButtonAction() const { return homeAction; }
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    shortcutButtonInput.reset();
+#endif
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   bool wasMenuGesture() const;
-  // Bottom-edge up-swipe as the reader-menu gesture (SHOW_READER_MENU's Swipe
-  // Up option). Only meaningful on home-key boards, where Home lives on the
-  // key and the bottom edge is free; elsewhere the same swipe is the Home
-  // gesture and this returns false.
+  // Bottom-edge up-swipe as the reader-menu gesture (the menuSwipeUp setting).
+  // Only meaningful on home-key boards, where Home lives on the key and the
+  // bottom edge is free; elsewhere the same swipe is the Home gesture and this
+  // returns false.
   bool wasReaderMenuSwipeUp() const;
   // Top-edge down-swipe opens the control center on touch boards.
   // ActivityManager consumes it before activity input.
@@ -184,7 +205,16 @@ class MappedInputManager {
   void suppressNextRelease(Button button) const;
 
   mutable RemoteButtonInput remoteInput;
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  mutable TouchView touchView = TouchView::Live;
+#endif
   mutable HomeButtonInput homeButtonInput;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
+  mutable HomeButtonInput shortcutButtonInput;
+  mutable bool shortcutLongFired = false;
+  mutable unsigned long shortcutPressedAt = 0;
+#endif
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;

@@ -409,13 +409,10 @@ void KOReaderSyncActivity::resultScreen(UiScreen& screen, void* user) {
 }
 
 void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
   // Side padding is 0 here (like the other FreeInkApp screens): the action list
   // supplies its own theme side padding, and the raw comparison text is indented
   // to line up with the list rows below (see labelIndent).
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   if (state == SHOWING_RESULT) {
     // Chapter names (remote requires the lazily-loaded Epub; local was
@@ -491,13 +488,12 @@ void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
     actions[1].label = tr(STR_UPLOAD_LOCAL);
     actions[1].icon = fui::bitmapFromIcon(icon_upload_24);
     actions[1].actionValue = 1;
-    fui::ListProps actionProps;
+    fui::ListProps actionProps = makeListProps();
     actionProps.items = actions;
     actionProps.count = 2;
     actionProps.selectedIndex = static_cast<int16_t>(selectedOption);
     actionProps.action = ACTION_ROW;
-    actionProps.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-    actionProps.scrollIndicator = false;      // never scrolls; no indicator needed
+    actionProps.scrollIndicator = false;  // never scrolls; no indicator needed
     // Non-touch hardware (X3/X4) keeps the original, denser row height instead
     // of FreeInkUI's touch-target-sized default (see
     // UiListActivity::syncListViewport); actionsBand must use the same value
@@ -530,12 +526,11 @@ void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
     fui::ListItem action;
     action.label = tr(STR_UPLOAD_LOCAL);
     action.actionValue = 0;
-    fui::ListProps actionProps;
+    fui::ListProps actionProps = makeListProps();
     actionProps.items = &action;
     actionProps.count = 1;
     actionProps.selectedIndex = 0;
     actionProps.action = ACTION_ROW;
-    actionProps.inputMask = fui::InputTouch;
     actionProps.scrollIndicator = false;
     // See the equivalent override above; keeps actionsBand in sync with the
     // row height actually used on non-touch hardware (X3/X4).

@@ -19,6 +19,7 @@ class HalPowerManager {
 
   mutable int _batteryCachedPercent = 0;         // Last read battery percentage (0-100)
   mutable unsigned long _batteryLastPollMs = 0;  // Timestamp of last battery read in milliseconds
+  mutable bool _batteryWasCharging = false;      // Charge state the smoothed ADC percentage was built under
 
   enum LockMode { None, NormalSpeed };
   LockMode currentLockMode = None;
@@ -44,6 +45,14 @@ class HalPowerManager {
   // release, so a press that is still down wakes the device straight back up
   // through the normal power-button wake path.
   void startDeepSleep(HalGPIO& gpio, bool wakeOnHeldButton = false) const;
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Metalio Plus fallback for when the power switch did not cut power: deep
+  // sleep woken by the expander's INT (any key), or, if INT is held low, stay
+  // awake at the low-power clock until the power key. setup() calls it again
+  // straight away after a wake that was not the power key.
+  [[noreturn]] void sleepOnExpanderKey() const;
+#endif
 
 #if FREEINK_DEVICE_PICCO
   // While USB powers the device, light-sleep instead of deep sleep (deep sleep

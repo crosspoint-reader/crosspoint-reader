@@ -18,7 +18,9 @@ panel = (ROOT / "src/activities/util/FrontlightPanelActivity.cpp").read_text()
 preview_setup = panel[panel.index("    static constexpr fui::Rotation rotations[]"):panel.index("    const fui::Rect row = screen.takeTop(kQuickControlSize)")]
 preview_draw = panel[panel.index("      screen.target().bitmap(iconRect"):panel.index("      // A tile whose function")]
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
-detect_turn = reader[reader.index("struct FrontPageTurnButtons"):reader.index("struct TouchPageTurn")]
+detect_turn_start = reader.index("struct FrontPageTurnButtons")
+detect_turn_end = reader.index("\n}\n", reader.index("inline PageTurnResult detectPageTurn", detect_turn_start)) + 3
+detect_turn = reader[detect_turn_start:detect_turn_end]
 
 stub = r"""
 #pragma once
@@ -31,6 +33,7 @@ struct HalGPIO {
   bool wasPressed(uint8_t b) const { return pressed == b; }
   bool wasReleased(uint8_t b) const { return pressed == b; }
   bool isPressed(uint8_t b) const { return pressed == b; }
+  bool wasPinch(float&) const { return false; }
   bool isPowerButtonPhysicallyPressed() const { return isPressed(BTN_POWER); }
 };
 """
@@ -43,6 +46,7 @@ namespace fui = freeink::ui;
 namespace BoardConfig {
   bool onePage = false;
   bool isOnePage() { return onePage; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 #define private public
 #include "MappedInputManager.h"

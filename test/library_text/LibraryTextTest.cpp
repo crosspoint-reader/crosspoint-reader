@@ -197,25 +197,39 @@ TEST(LibraryAuthorKey, DistinctPeopleDoNotCollide) {
   EXPECT_NE(authorKey("Victor Hugo"), authorKey("Jules Verne"));
 }
 
-TEST(LibraryAuthorKey, FitsTheRecordFieldWithoutCollapsingToAForename) {
-  const std::string key = authorKey("Bartholomew Fitzgerald Wellington");
-  ASSERT_FALSE(key.empty());
-  EXPECT_LE(key.size(), library::AUTHOR_KEY_MAX_BYTES);
-  EXPECT_NE(key.back(), ' ');
+TEST(LibraryAuthorKey, SharedLeadingWordsDoNotCollide) {
+  // Names that share a word must still get different keys (#3780).
+  EXPECT_NE(authorKey("Christopher Paolini"), authorKey("Christopher Ruocchio"));
+  EXPECT_NE(authorKey("Alexandre Dumas"), authorKey("Alexandre Dumont"));
+  EXPECT_NE(authorKey("Wollstonecraft, Mary"), authorKey("Mary Trevelyan"));
+  EXPECT_NE(authorKey("Wollstonecraft, Mary"), authorKey("Wollstonecraft, Maryse"));
+  EXPECT_EQ(authorKey("Paolini, Christopher"), authorKey("Christopher Paolini"));
+}
 
-  // Sorting puts a short forename first, so cutting on a token boundary would
-  // reduce this to "mary" and merge every Alex in the library. The byte cut must
-  // keep enough of the surname to discriminate.
-  const std::string mary = authorKey("Wollstonecraft, Mary");
-  EXPECT_GT(mary.size(), 5u);
-  EXPECT_NE(mary, "mary");
-  EXPECT_NE(mary, authorKey("Mary Trevelyan"));
+TEST(LibraryAuthorKey, EveryWordOfALongNameCounts) {
+  const std::string twelve = "Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll";
+  EXPECT_NE(authorKey(twelve + " Rossi"), authorKey(twelve + " Bianchi"));
+  EXPECT_NE(authorKey(twelve + " Rossi"), authorKey(twelve));
+  EXPECT_EQ(authorKey(twelve + " Rossi"), authorKey("Rossi " + twelve));
+}
 
-  // A truncated key stays a prefix of the untruncated one, so grouping is stable
-  // however long the name is.
-  EXPECT_EQ(authorKey("Wollstonecraft, Maryse").rfind("mary", 0), 0u);
+TEST(LibraryAuthorKey, SwappedLettersBetweenWordsDoNotCollide) {
+  for (char a = 'a'; a <= 'z'; a++) {
+    for (char b = a + 1; b <= 'z'; b++) {
+      const std::string first = std::string("Ja") + a + " Ki" + b;
+      const std::string second = std::string("Ja") + b + " Ki" + a;
+      EXPECT_NE(authorKey(first), authorKey(second)) << first;
+    }
+  }
+}
 
-  EXPECT_FALSE(authorKey("Nebuchadnezzarson").empty());
+TEST(LibraryAuthorKey, HasFixedSize) {
+  for (const char* name : {"Bartholomew Fitzgerald Wellington", "Nebuchadnezzarson", "Lu Xun", "Christopher Paolini"}) {
+    const std::string key = authorKey(name);
+    EXPECT_EQ(key.size(), library::AUTHOR_KEY_BYTES) << name;
+    // 0xFF in the first byte is the builder's unknown-author sentinel.
+    EXPECT_NE(static_cast<unsigned char>(key[0]), 0xFFu) << name;
+  }
   EXPECT_TRUE(authorKey("").empty());
   EXPECT_TRUE(authorKey("Q. X. Z.").empty());  // initials only: no identity
 }

@@ -74,7 +74,7 @@ All values are strings in the event's `vars` object:
 |---|---|
 | `book` | SD path |
 | `document` | binary KOSync partial-MD5, exactly 32 lowercase hex characters |
-| `start_time` | trusted Unix epoch at the start of the first counted dwell |
+| `start_time` | Unix epoch at the start of the first counted dwell, from the clock chip (the status bar clock) while it holds a plausible date, else the trusted clock |
 | `end_time` | compact active end, exactly `start_time + duration_seconds` |
 | `duration_seconds` | sum of counted active dwell seconds |
 | `start_progress_bp` | first counted whole-book progress, 0..10000 basis points |
@@ -84,7 +84,7 @@ All values are strings in the event's `vars` object:
 Only successful ordinary forward turns count. A displayed page contributes
 when it remains visible for at least 2 seconds; one dwell is capped at 1800
 seconds. Reverse turns, chapter skips, failed turns, and shorter displays are
-excluded and re-anchor the timer. At least 10 active seconds and a trustworthy
+excluded and re-anchor the timer. At least 10 active seconds and a valid
 positive start time are required. EPUB retains basis-point precision; TXT/XTC
 may report whole-percent steps. The file is hashed only for an emit-worthy
 summary, and only when a subscriber exists or KOSync document matching is
@@ -281,8 +281,11 @@ belongs on the service's server, keyed by the id in the sidecar.
   are removed, the rest wait for the next drain.
 - A corrupt queue line, or a line whose event no longer has a handler, counts
   as delivered — a manifest edit cannot wedge the queue.
-- The subscription table is rebuilt at boot. A plugin installed mid-session
-  starts receiving events after the next restart.
+- The subscription table is rebuilt at boot, when the Plugins setting is
+  changed, each time Home → Plugins opens, after an on-device catalog
+  installs a bundle, and when a File Transfer session ends. Leaving USB
+  Drive reboots the device, so a plugin added or removed mid-session is
+  picked up without a manual restart.
 
 | Limit                          | Value                          |
 | ------------------------------ | ------------------------------ |

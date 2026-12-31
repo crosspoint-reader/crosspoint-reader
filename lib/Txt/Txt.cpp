@@ -3,10 +3,9 @@
 #include <Epub/BookMetadataCache.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
-#include <JpegToBmpConverter.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <PngToBmpConverter.h>
+#include <PathIndexEntry.h>  // used by BookMetadataCache.h; PlatformIO adds only directly included libraries
 #include <Serialization.h>
 #include <Utf8.h>
 
@@ -38,60 +37,6 @@ std::string Txt::findCompanionCoverImage(const std::string& filepath) {
   }
 
   return "";
-}
-
-bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string& destBmpPath, int thumbHeight,
-                                 bool cropped, bool originalThresholds) {
-  if (!Storage.exists(imagePath.c_str())) return false;
-
-  const bool isBmp = FsHelpers::hasBmpExtension(imagePath);
-  const bool isJpg = FsHelpers::hasJpgExtension(imagePath);
-  const bool isPng = FsHelpers::hasPngExtension(imagePath);
-  if (!isBmp && !isJpg && !isPng) return false;
-
-  HalFile src, dst;
-  if (!Storage.openFileForRead("TXT", imagePath, src) || !Storage.openFileForWrite("TXT", destBmpPath, dst)) {
-    return false;
-  }
-
-  bool success = false;
-  if (isBmp) {
-    uint8_t buf[128];
-    int n;
-    success = true;
-    while ((n = src.read(buf, sizeof(buf))) > 0) {
-      if (dst.write(buf, n) != static_cast<size_t>(n)) {
-        success = false;
-        break;
-      }
-    }
-    if (n < 0) {
-      success = false;
-    }
-  } else if (thumbHeight > 0) {
-    const int targetWidth = thumbHeight * 0.6;
-    const int targetHeight = thumbHeight;
-    if (isJpg) {
-      success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(src, dst, targetWidth, targetHeight);
-    } else if (isPng) {
-      success = PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(src, dst, targetWidth, targetHeight);
-    }
-  } else {
-    if (isJpg) {
-      success = JpegToBmpConverter::jpegFileToBmpStream(src, dst, cropped, originalThresholds);
-    } else if (isPng) {
-      success = PngToBmpConverter::pngFileToBmpStream(src, dst, cropped, originalThresholds);
-    }
-  }
-
-  src.close();
-  dst.close();
-
-  if (!success) {
-    Storage.remove(destBmpPath.c_str());
-  }
-
-  return success;
 }
 
 bool Txt::streamTxtToHtml(const std::string& filepath, Print& out) {

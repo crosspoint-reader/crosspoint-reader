@@ -142,17 +142,6 @@ class SdCardFont {
   // True once after a loaded font first hits a corrupt glyph entry, so the UI can tell the user.
   static bool takeCorruptGlyphNotice() { return corruptGlyphNotice_.exchange(false); }
 
-  struct Stats {
-    uint32_t prewarmTotalMs = 0;
-    uint32_t sdReadTimeMs = 0;
-    uint32_t seekCount = 0;
-    uint32_t uniqueGlyphs = 0;
-    uint32_t bitmapBytes = 0;
-  };
-  void logStats(const char* label = "SDCF");
-  void resetStats();
-  const Stats& getStats() const { return stats_; }
-
   // Content hash of the file header + style TOC entries + shaping blobs (computed during load).
   // Used to generate deterministic font IDs for section cache invalidation.
   uint32_t contentHash() const { return contentHash_; }
@@ -344,7 +333,6 @@ class SdCardFont {
   // Ensures room for `needed` entries, at least doubling the capacity when it grows.
   bool growAdvanceTable(uint8_t styleIdx, uint32_t needed);
 
-  Stats stats_;
   uint32_t contentHash_ = 0;
   uint32_t fileSize_ = 0;  // bounds glyph bitmap offsets (glyphEntryValid)
   uint8_t corruptGlyphsLogged_ = 0;
