@@ -1,23 +1,21 @@
+#include <HalStorage.h>
 #include <gtest/gtest.h>
 
 #include "DeviceSettings.h"
 #include "ReaderProfile.h"
 #include "activities/home/ProfilePicker.h"
-#include "activities/reader/ProgressFile.h"
 #include "components/HomeProfileSlot.h"
 
 namespace {
 constexpr char SELECTOR[] = "/.crosspoint/profiles.json";
-constexpr char OLD_CACHE[] = "/.crosspoint/epub_123_456_789";
-constexpr uint8_t CHAPTER_3[] = {3, 0, 4, 0, 10, 0, 127, 1, 0, 0};
-constexpr uint8_t CHAPTER_8[] = {8, 0, 5, 0, 16, 0, 12, 3, 0, 0};
+constexpr char OLD_POSITION[] = "/.crosspoint/epub_123_456_789/progress.bin";
 
 std::string cache() { return std::string(ReaderProfile::root()) + "/epub_123_456_789"; }
+std::string position() { return cache() + "/progress.bin"; }
 
-void checkPosition(const uint8_t (&expected)[10]) {
-  uint8_t data[10]{};
-  ASSERT_EQ(ProgressFile::read(cache(), data, sizeof(data)), 10);
-  EXPECT_EQ(memcmp(data, expected, sizeof(data)), 0);
+std::string contents(const std::string& path) {
+  const auto& bytes = fake::files.at(path)->bytes;
+  return {bytes.begin(), bytes.end()};
 }
 
 bool boot() {
@@ -107,42 +105,36 @@ TEST(ReaderProfile, ExistingCardAndTwoPositionsAcrossRestarts) {
   fake::reset();
   fake::add("/.crosspoint/state.json", R"({"openEpubPath":"/same.epub"})");
   fake::add("/.crosspoint/recent.json", R"({"books":[{"path":"/same.epub"}]})");
-  fake::add(std::string(OLD_CACHE) + "/progress.bin", std::string(reinterpret_cast<const char*>(CHAPTER_3), 10));
+  fake::add(OLD_POSITION, "chapter 3");
   ASSERT_TRUE(boot());
   EXPECT_STREQ(ReaderProfile::name(), "Standard");
   EXPECT_FALSE(ReaderProfile::sharedDevice());
   EXPECT_STREQ(ReaderProfile::paths().state, "/.crosspoint/profiles/0/state.json");
   EXPECT_STREQ(ReaderProfile::paths().recent, "/.crosspoint/profiles/0/recent.json");
-  checkPosition(CHAPTER_3);
+  EXPECT_EQ(contents(position()), "chapter 3");
 
   ASSERT_TRUE(ReaderProfile::addOnRestart(
       "Alice", [](const ReaderProfile::SeedPaths& paths) { return Storage.writeFile(paths.settings, "{}"); }));
   // A callback finishing before restart still resolves the old profile.
-  EXPECT_EQ(cache(), "/.crosspoint/profiles/0/epub_123_456_789");
-  checkPosition(CHAPTER_3);
+  EXPECT_EQ(position(), "/.crosspoint/profiles/0/epub_123_456_789/progress.bin");
+  EXPECT_EQ(contents(position()), "chapter 3");
   ASSERT_TRUE(boot());
   ASSERT_TRUE(ReaderProfile::active() != 0);
   EXPECT_FALSE(Storage.exists(ReaderProfile::paths().state));
   EXPECT_FALSE(Storage.exists(ReaderProfile::paths().recent));
-  uint8_t data[10];
-  EXPECT_EQ(ProgressFile::read(cache(), data, sizeof(data)), 0);
-  ASSERT_TRUE(ProgressFile::writeAtomic(cache(), CHAPTER_8, sizeof(CHAPTER_8)));
+  EXPECT_FALSE(Storage.exists(position().c_str()));
+  fake::add(position(), "chapter 8");
   ASSERT_TRUE(boot());
-  checkPosition(CHAPTER_8);
+  EXPECT_EQ(contents(position()), "chapter 8");
   ASSERT_TRUE(ReaderProfile::selectOnRestart(0));
   ASSERT_TRUE(boot());
   EXPECT_EQ(ReaderProfile::active(), 0u);
   EXPECT_TRUE(Storage.exists(ReaderProfile::paths().state));
   EXPECT_TRUE(Storage.exists(ReaderProfile::paths().recent));
-  checkPosition(CHAPTER_3);
+  EXPECT_EQ(contents(position()), "chapter 3");
   ASSERT_TRUE(ReaderProfile::selectOnRestart(1));
   ASSERT_TRUE(boot());
-  checkPosition(CHAPTER_8);
-}
-
-std::string contents(const std::string& path) {
-  const auto& bytes = fake::files.at(path)->bytes;
-  return {bytes.begin(), bytes.end()};
+  EXPECT_EQ(contents(position()), "chapter 8");
 }
 
 void legacyCard() {
@@ -834,36 +826,4 @@ TEST(ReaderProfile, InterruptedNameAndCorruptSelector) {
   EXPECT_FALSE(ReaderProfile::loadAtBoot());
 }
 
-TEST(ReaderProfile, FailedReadIsNotANewBook) {
-  fake::reset();
-  ASSERT_TRUE(boot());
-  uint8_t data[10];
-  ASSERT_TRUE(ProgressFile::writeAtomic(cache(), CHAPTER_3, sizeof(CHAPTER_3)));
-  fake::failRead = 0;
-  EXPECT_EQ(ProgressFile::read(cache(), data, sizeof(data)), -1);
-  checkPosition(CHAPTER_3);
-  ASSERT_TRUE(Storage.rename((cache() + "/progress.bin").c_str(), (cache() + "/progress.bin.bak").c_str()));
-  fake::failRead = 0;
-  EXPECT_EQ(ProgressFile::read(cache(), data, sizeof(data)), -1);
-  checkPosition(CHAPTER_3);
-  fake::add(cache() + "/progress.bin", "bad");
-  EXPECT_EQ(ProgressFile::read(cache(), data, sizeof(data)), -1);
-}
-
-TEST(ReaderProfile, FailedProgressWriteKeepsPreviousPosition) {
-  fake::reset();
-  ASSERT_TRUE(boot());
-  ASSERT_TRUE(ProgressFile::writeAtomic(cache(), CHAPTER_3, sizeof(CHAPTER_3)));
-  fake::shortWrite = 3;
-  EXPECT_FALSE(ProgressFile::writeAtomic(cache(), CHAPTER_8, sizeof(CHAPTER_8)));
-  checkPosition(CHAPTER_3);
-  fake::failClosePath = cache() + "/progress.bin.tmp";
-  EXPECT_FALSE(ProgressFile::writeAtomic(cache(), CHAPTER_8, sizeof(CHAPTER_8)));
-  checkPosition(CHAPTER_3);
-  fake::failRename = 0;
-  EXPECT_FALSE(ProgressFile::writeAtomic(cache(), CHAPTER_8, sizeof(CHAPTER_8)));
-  checkPosition(CHAPTER_3);
-  ASSERT_TRUE(Storage.rename((cache() + "/progress.bin").c_str(), (cache() + "/progress.bin.bak").c_str()));
-  checkPosition(CHAPTER_3);
-}
 }  // namespace

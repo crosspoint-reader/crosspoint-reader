@@ -906,8 +906,6 @@ If the device is stuck in a bootloop, press and release the Reset button. Then, 
 
 If the affected book opens, select Delete Book Cache in the Reader Menu. This clears the cache for that book only and saves your current reading position again. Reopen the book from Home.
 
-If a book returns straight to Home, CrossPoint may have stopped to protect an unreadable saved position. Back up the SD card and retry. The serial log reports `Cannot read saved position` in this case. If you can identify the affected book’s cache folder inside the active [profile folder](#reader-profiles), move only its `progress.bin` and any `progress.bin.bak` to your computer. Reopen the book to start it from the beginning. Keep the copies to restore the position later.
-
 If the problem continues, use Settings → Reader → Clear Reading Cache only as a last resort. This clears all saved reading positions in the active profile, but keeps bookmarks and clippings. It does not reset device configuration or startup state.
 
 Back up the SD card first. Use the affected [profile folder](#reader-profiles). Move that profile’s `settings.json` to your computer to reset its personal settings. Keep `/.crosspoint/settings.json` in place because all profiles need the device settings. Move only `state.json` to reset startup state, including the book that opens on startup. If a matching `.bak` file exists, move it with the file. Restart the reader.

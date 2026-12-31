@@ -11,7 +11,6 @@
 #include <algorithm>
 
 #include "ReaderProfile.h"
-#include "activities/reader/ProgressFile.h"
 
 namespace {
 uint32_t readLe32(const uint8_t* p) {
@@ -23,9 +22,11 @@ int loadBookProgress(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
     const auto cache = Epub::findCachePath(path, ReaderProfile::root());
-    if (!Storage.exists(path.c_str())) return -1;
-    const int size = ProgressFile::read(cache, data, sizeof(data));
-    if (size <= 0) return -1;
+    HalFile file;
+    if (!Storage.exists(path.c_str()) || !Storage.openFileForRead("HOME", cache + "/progress.bin", file)) return -1;
+    const auto size = file.size();
+    if ((size != 4 && size != 6 && size != 10) || file.read(data, size) != static_cast<int>(size)) return -1;
+    file.close();
     const uint16_t spine = data[0] | (data[1] << 8);
     const int page = data[2] | (data[3] << 8);
     const int total = size >= 6 ? data[4] | (data[5] << 8) : 0;
@@ -44,7 +45,10 @@ int loadBookProgress(const std::string& path) {
       LOG_ERR("HOME", "OOM: XTC progress metadata");
       return -1;
     }
-    if (ProgressFile::read(xtc->getCachePath(), data, 4) != 4) return -1;
+    HalFile file;
+    if (!Storage.openFileForRead("HOME", xtc->getCachePath() + "/progress.bin", file) || file.read(data, 4) != 4)
+      return -1;
+    file.close();
     if (!xtc->load()) return -1;
     const uint32_t page = readLe32(data);
     if (xtc->getPageCount() == 0) return -1;

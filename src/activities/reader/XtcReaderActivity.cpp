@@ -27,19 +27,9 @@ bool XtcReaderActivity::loadBook() {
     LOG_ERR("XTR", "Failed to load XTC");
     return false;
   }
-  uint8_t data[4];
-  const int size = ProgressFile::read(loadedXtc->getCachePath(), data, sizeof(data));
-  if (size < 0) {
-    LOG_ERR("XTC", "Cannot read saved position");
-    return false;
-  }
   xtc = std::move(loadedXtc);
   xtc->setupCacheDir();
-  if (size > 0) {
-    progressKnown = true;
-    currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (uint32_t(data[3]) << 24);
-    if (currentPage >= xtc->getPageCount() && xtc->getPageCount() > 0) currentPage = xtc->getPageCount() - 1;
-  }
+  loadProgress();
   return true;
 }
 
@@ -346,7 +336,7 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
 void XtcReaderActivity::saveProgress() {
   if (!xtc) return;
   // Page 0 may only mean that the saved page could not be read. Keep that file until a page is turned.
-  if (!progressKnown && currentPage == 0 && ProgressFile::hasSavedPosition(xtc->getCachePath())) {
+  if (!progressKnown && currentPage == 0 && Storage.exists((xtc->getCachePath() + "/progress.bin").c_str())) {
     LOG_ERR("XTC", "Saved page could not be read; keeping it");
     return;
   }
@@ -360,6 +350,22 @@ void XtcReaderActivity::saveProgress() {
     return;
   }
   progressKnown = true;
+}
+
+void XtcReaderActivity::loadProgress() {
+  if (!xtc) return;
+  HalFile f;
+  if (Storage.openFileForRead("XTC", xtc->getCachePath() + "/progress.bin", f)) {
+    uint8_t data[4];
+    if (f.read(data, 4) == 4) {
+      progressKnown = true;
+      currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
+      if (currentPage >= xtc->getPageCount() && xtc->getPageCount() > 0) {
+        currentPage = xtc->getPageCount() - 1;
+      }
+      LOG_DBG("XTC", "Loaded progress: page %lu/%lu", currentPage + 1, xtc->getPageCount());
+    }
+  }
 }
 
 ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {

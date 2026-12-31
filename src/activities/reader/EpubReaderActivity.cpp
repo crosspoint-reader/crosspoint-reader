@@ -62,7 +62,6 @@
 #include "SettingLabels.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "activities/reader/ProgressFile.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
@@ -307,12 +306,6 @@ bool EpubReaderActivity::loadBook() {
     LOG_ERR("ERS", "Failed to load EPUB%s%s", loadProtectionError.empty() ? "" : ": ", loadProtectionError.c_str());
     return false;
   }
-  uint8_t data[10];
-  const int dataSize = ProgressFile::read(loadedEpub->getCachePath(), data, sizeof(data));
-  if (dataSize < 0) {
-    LOG_ERR("ERS", "Cannot read saved position");
-    return false;
-  }
   epub = std::move(loadedEpub);
   vocabularyMetadata.reset();
 #if CROSSPOINT_VECTOR_FONTS
@@ -326,15 +319,22 @@ bool EpubReaderActivity::loadBook() {
 
   epub->setupCacheDir();
 
-  if (dataSize > 0) {
-    currentSpineIndex = data[0] + (data[1] << 8);
-    nextPageNumber = data[2] + (data[3] << 8);
-    if (nextPageNumber == UINT16_MAX) {
-      LOG_DBG("ERS", "Ignoring stale last-page sentinel from progress cache");
-      nextPageNumber = 0;
+  bool progressLoaded = false;
+  HalFile f;
+  if (Storage.openFileForRead("ERS", epub->getCachePath() + "/progress.bin", f)) {
+    uint8_t data[10];
+    int dataSize = f.read(data, sizeof(data));
+    if (dataSize == 4 || dataSize == 6 || dataSize == 10) {
+      progressLoaded = true;
+      currentSpineIndex = data[0] + (data[1] << 8);
+      nextPageNumber = data[2] + (data[3] << 8);
+      if (nextPageNumber == UINT16_MAX) {
+        LOG_DBG("ERS", "Ignoring stale last-page sentinel from progress cache");
+        nextPageNumber = 0;
+      }
+      cachedSpineIndex = currentSpineIndex;
+      LOG_DBG("ERS", "Loaded cache: %d, %d", currentSpineIndex, nextPageNumber);
     }
-    cachedSpineIndex = currentSpineIndex;
-    LOG_DBG("ERS", "Loaded cache: %d, %d", currentSpineIndex, nextPageNumber);
     if (dataSize == 6) {
       cachedChapterTotalPageCount = data[4] + (data[5] << 8);
     } else if (dataSize == 10) {
@@ -346,7 +346,7 @@ bool EpubReaderActivity::loadBook() {
 
   // Only a book with no saved position starts at the text reference; a reader
   // who paged back into spine 0 stays there.
-  if (dataSize == 0 && currentSpineIndex == 0) {
+  if (!progressLoaded && currentSpineIndex == 0) {
     int textSpineIndex = epub->getSpineIndexForTextReference();
     if (textSpineIndex != 0) {
       currentSpineIndex = textSpineIndex;
@@ -354,7 +354,7 @@ bool EpubReaderActivity::loadBook() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
-  if (dataSize == 0) fallbackSpineIndex = currentSpineIndex;
+  if (!progressLoaded) fallbackSpineIndex = currentSpineIndex;
 
   // A finished book reopens on its last page.
   if (isAtEndOfBook()) onReturnFromEndOfBook();
@@ -2325,7 +2325,8 @@ void EpubReaderActivity::clearDeferredReposition() {
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount) {
   // The fallback position may only mean that the saved one could not be read. Keep that file until the reader
   // moves, and report success: a sync started here can still restore the position.
-  if (spineIndex == fallbackSpineIndex && currentPage == 0 && ProgressFile::hasSavedPosition(epub->getCachePath())) {
+  if (spineIndex == fallbackSpineIndex && currentPage == 0 &&
+      Storage.exists((epub->getCachePath() + "/progress.bin").c_str())) {
     LOG_ERR("ERS", "Saved position could not be read; keeping it");
     return true;
   }
