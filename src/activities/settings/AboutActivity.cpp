@@ -105,6 +105,8 @@ const char* displayControllerName(const BoardConfig::DisplayController c) {
       return "UC8279C";
     case BoardConfig::DisplayController::Epdiy:
       return "EPDiy";
+    case BoardConfig::DisplayController::Squid:
+      return "SQUID";
   }
   return "?";
 }
