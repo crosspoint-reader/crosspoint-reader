@@ -553,13 +553,7 @@ function stripFontEncryptionEntries(xmlText, fontPaths) {
 function addOriginalDocumentHashMetadata(opfString, documentHash) {
   if (!documentHash) return { o: opfString, fixed: false };
 
-  // An optimized EPUB already holds the true original ID; the input hash is of an optimized copy.
-  const storedId = new RegExp(
-    `<(?:\\w+:)?meta\\b(?=[^>]*\\bname\\s*=\\s*["']${escapeRegex(ORIGINAL_DOCUMENT_HASH_META_NAME)}["'])[^>]*\\bcontent\\s*=\\s*["'][0-9a-fA-F]{32}["']`,
-    'i'
-  );
   const metadataBlock = (opfString.match(/<(?:\w+:)?metadata\b[\s\S]*?<\/(?:\w+:)?metadata\s*>/i) || [''])[0];
-  if (storedId.test(metadataBlock)) return { o: opfString, fixed: false };
 
   try {
     const parser = new DOMParser();
@@ -584,14 +578,20 @@ function addOriginalDocumentHashMetadata(opfString, documentHash) {
     hashMeta.setAttribute('content', documentHash);
     return { o: safeSerialize(doc, opfString), fixed: true };
   } catch (e) {
+    // The firmware reads live elements, not comments, and compares names with case. Blank out comments
+    // with spaces of the same length, so a match position in liveBlock is the same in metadataBlock.
+    const liveBlock = metadataBlock.replace(/<!--[\s\S]*?-->/g, c => ' '.repeat(c.length));
     const escapedName = escapeRegex(ORIGINAL_DOCUMENT_HASH_META_NAME);
-    const existingMeta = new RegExp(
-      `<(?:\\w+:)?meta\\b[^>]*\\bname\\s*=\\s*["']${escapedName}["'][^>]*\\/?>`,
-      'i'
-    );
+    const nameAttr = `(?=[^>]*\\bname\\s*=\\s*["']${escapedName}["'])`;
+    // An optimized EPUB already holds the true original ID; the input hash is of an optimized copy.
+    const storedId = new RegExp(`<(?:\\w+:)?meta\\b${nameAttr}[^>]*\\bcontent\\s*=\\s*["'][0-9a-fA-F]{32}["']`);
+    if (storedId.test(liveBlock)) return { o: opfString, fixed: false };
+
+    const existingMeta = new RegExp(`<(?:\\w+:)?meta\\b${nameAttr}[^>]*\\/?>`).exec(liveBlock);
     const replacement = `<meta name="${ORIGINAL_DOCUMENT_HASH_META_NAME}" content="${xmlEscape(documentHash)}"/>`;
-    if (existingMeta.test(metadataBlock)) {
-      const updatedBlock = metadataBlock.replace(existingMeta, () => replacement);
+    if (existingMeta) {
+      const end = existingMeta.index + existingMeta[0].length;
+      const updatedBlock = metadataBlock.slice(0, existingMeta.index) + replacement + metadataBlock.slice(end);
       return { o: opfString.replace(metadataBlock, () => updatedBlock), fixed: true };
     }
 

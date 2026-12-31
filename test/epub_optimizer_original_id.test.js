@@ -49,6 +49,27 @@ test('keeps a stored ID when the meta has spaces around "="', () => {
   assert.equal(result.o, stored);
 });
 
+test('ignores an ID element inside an XML comment', () => {
+  const commented = opf(`<!-- <meta name="${NAME}" content="${FIRST}"/> -->`);
+  const result = addOriginalDocumentHashMetadata(commented, SECOND);
+  assert.equal(result.fixed, true);
+  assert.match(result.o, new RegExp(`<meta name="${NAME}" content="${SECOND}"/>\\s*</metadata>`));
+});
+
+test('does not treat an upper-case meta name as a stored ID (the firmware ignores it)', () => {
+  const upper = opf(`<meta name="${NAME.toUpperCase()}" content="${FIRST}"/>`);
+  const result = addOriginalDocumentHashMetadata(upper, SECOND);
+  assert.equal(result.fixed, true);
+  assert.match(result.o, new RegExp(`name="${NAME}" content="${SECOND}"`));
+});
+
+test('keeps a stored ID that sits next to an unrelated comment', () => {
+  const stored = opf(`<!-- made by a tool --><meta name="${NAME}" content="${FIRST}"/>`);
+  const result = addOriginalDocumentHashMetadata(stored, SECOND);
+  assert.equal(result.fixed, false);
+  assert.equal(result.o, stored);
+});
+
 test('does not read "$" in the metadata as a replacement pattern', () => {
   const stored = opf(`<dc:title>Making $$$</dc:title><meta name="${NAME}" content="garbage"/>`);
   const result = addOriginalDocumentHashMetadata(stored, SECOND);
