@@ -1,7 +1,7 @@
 #pragma once
+#include <BufferedFile.h>
 #include <EpdFontFamily.h>
 #include <GfxRenderer.h>
-#include <HalStorage.h>
 
 #include <memory>
 #include <string>
@@ -190,6 +190,6 @@ class TextBlock final : public Block {
 
   void render(const GfxRenderer& renderer, int fontId, int x, int y) const;
   BlockType getType() override { return TEXT_BLOCK; }
-  bool serialize(HalFile& file) const;
+  bool serialize(serialization::BufferedFileWriter& file) const;
   static std::unique_ptr<TextBlock> deserialize(HalFile& file);
 };

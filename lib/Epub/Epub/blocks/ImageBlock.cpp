@@ -518,7 +518,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int logicalX, const int log
   LOG_DBG("IMG", "Decode successful");
 }
 
-bool ImageBlock::serialize(HalFile& file) {
+bool ImageBlock::serialize(serialization::BufferedFileWriter& file) {
   serialization::writeString(file, imagePath);
   serialization::writeString(file, srcPath);
   serialization::writePod(file, width);

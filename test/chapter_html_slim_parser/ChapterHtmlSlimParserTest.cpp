@@ -830,7 +830,9 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
     {
       HalFile output;
       EXPECT_TRUE(output.open(path.c_str(), "wb"));
-      EXPECT_TRUE(const_cast<PageElement*>(frame)->serialize(output));
+      serialization::BufferedFileWriter buffered(output, 64);
+      EXPECT_TRUE(const_cast<PageElement*>(frame)->serialize(buffered));
+      EXPECT_TRUE(buffered.flush());
     }
     HalFile input;
     EXPECT_TRUE(input.open(path.c_str(), "rb"));
@@ -2403,7 +2405,9 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
-    ASSERT_TRUE(block.serialize(output));
+    serialization::BufferedFileWriter buffered(output, 512);
+    ASSERT_TRUE(block.serialize(buffered));
+    ASSERT_TRUE(buffered.flush());
   }
   HalFile input;
   ASSERT_TRUE(input.open(path.c_str(), "rb"));
@@ -4177,4 +4181,104 @@ TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBloc
   ASSERT_TRUE(recorded.has_value());
   EXPECT_EQ(*recorded, 0u);
   EXPECT_NE(pageWords[0].find(" Lead "), std::string::npos);
+}
+
+namespace {
+
+// Larger than the page write buffer, with every record type that follows the lines.
+void fillLargePage(Page& page, const std::string& prefix) {
+  for (int16_t line = 0; line < 60; ++line) {
+    std::vector<std::string> words;
+    std::vector<int16_t> positions;
+    for (int16_t i = 0; i < 12; ++i) {
+      words.push_back(prefix + std::to_string(line * 12 + i));
+      positions.push_back(i * 40);
+    }
+    const std::vector<EpdFontFamily::Style> styles(words.size(), EpdFontFamily::REGULAR);
+    auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+    page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, line * 12));
+  }
+  page.addFootnote("1", (prefix + "note").c_str());
+  ASSERT_TRUE(page.addLink((prefix + "link").c_str(), 1, 2, 3, 4));
+}
+
+void expectLargePage(const Page& page, const std::string& prefix) {
+  ASSERT_EQ(page.elements.size(), 60u);
+  for (int line = 0; line < 60; ++line) {
+    const auto& block = *static_cast<const PageLine&>(*page.elements[line]).getBlock();
+    ASSERT_EQ(block.wordCount(), 12);
+    for (int i = 0; i < 12; ++i) EXPECT_EQ(block.wordText(i), prefix + std::to_string(line * 12 + i));
+  }
+  ASSERT_EQ(page.footnotes.size(), 1u);
+  EXPECT_EQ(page.footnotes[0].href, prefix + "note");
+  ASSERT_EQ(page.links.size(), 1u);
+  EXPECT_EQ(page.links[0].href, prefix + "link");
+  EXPECT_EQ(page.links[0].height, 4);
+}
+
+}  // namespace
+
+TEST(PageSerialization, ConsecutiveLargePagesKeepTheirFileOffsets) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "pages.bin";
+  size_t secondPage = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page first, second;
+    fillLargePage(first, "first");
+    fillLargePage(second, "second");
+    ASSERT_TRUE(first.serialize(file));
+    // Section stores this position in its page table right after each page.
+    secondPage = file.position();
+    ASSERT_GT(secondPage, 2 * 4096u);
+    ASSERT_TRUE(second.serialize(file));
+  }
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  ASSERT_TRUE(file.seek(secondPage));
+  const auto second = Page::deserialize(file);
+  ASSERT_NE(second, nullptr);
+  expectLargePage(*second, "second");
+  ASSERT_TRUE(file.seek(0));
+  const auto first = Page::deserialize(file);
+  ASSERT_NE(first, nullptr);
+  expectLargePage(*first, "first");
+}
+
+TEST(PageSerialization, ReportsAWriteThatStopsPartway) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "short.bin";
+  Page page;
+  fillLargePage(page, "word");
+  size_t size = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_TRUE(page.serialize(file));
+    size = file.position();
+  }
+  for (const size_t limit : {size_t{0}, size_t{5000}, size - 1}) {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    file.limitWritesTo(limit);
+    EXPECT_FALSE(page.serialize(file)) << limit;
+  }
+}
+
+TEST(PageSerialization, RejectsATruncatedPage) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "truncated.bin";
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page page;
+    page.addFootnote("1", "note");
+    ASSERT_TRUE(page.serialize(file));
+  }
+  std::filesystem::resize_file(path, std::filesystem::file_size(path) - 10);
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  // The link count is missing and the footnote is cut short.
+  EXPECT_EQ(Page::deserialize(file), nullptr);
 }
