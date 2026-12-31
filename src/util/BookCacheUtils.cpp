@@ -4,9 +4,7 @@
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
-#include <LibraryShelf.h>
 #include <Logging.h>
-#include <PersistableStore.h>
 #include <Xtc.h>
 #include <strings.h>
 
@@ -14,7 +12,6 @@
 
 #include "ClippingStore.h"
 #include "ReaderProfile.h"
-#include "TaskWatchdog.h"
 #include "network/ProtectedPaths.h"
 
 namespace {
@@ -85,53 +82,20 @@ bool moveTransferredFile(std::string from, std::string to, bool directory) {
     from.resize(protectedpaths::openedName(from).size());
     to.resize(protectedpaths::openedName(to).size());
   }
-  const bool listedType = !directory && library::fitsLibraryIndex(from);
-  if (listedType && !library::resolveDownloadPath(from)) return false;
-  const bool keep = listedType && library::fitsLibraryIndex(to);
-  if (keep && !library::resolveDownloadPath(to)) return false;
   clearBookCache(from);
   if (!ClippingStore::moveBook(from, to)) return false;
-  if (directory) return library::markLibraryIndexDirty();
-  if (!listedType) return true;
-  const bool updated =
-      keep ? library::LibraryShelf().renameBook(ReaderProfile::root(), from, to) : library::setBookOnShelf(from, false);
-  if (!updated && !ClippingStore::moveBook(to, from)) {
-    LOG_ERR("BookCache", "Cannot undo transfer of %s", from.c_str());
-    library::markLibraryIndexDirty();
-  }
-  return updated;
+  if (directory || library::isLibraryBookFile(from) || library::isLibraryBookFile(to)) library::markLibraryIndexDirty();
+  return true;
 }
 
 bool removeBookFile(std::string path) {
   path.resize(protectedpaths::openedName(path).size());
-  const bool book = library::fitsLibraryIndex(path);
-  if (book && !library::resolveDownloadPath(path)) return false;
   const std::string cachePath = getBookCachePath(path);
   if (!Storage.remove(path.c_str())) return false;
-  bool updated = true;
-  if (book) {
-    // Forget the path before a different title can reuse it. Load one shelf at a time.
-    for (uint32_t id = 0; id < ReaderProfile::idLimit(); ++id) {
-      resetTaskWatchdogIfSubscribed();
-      if (!ReaderProfile::contains(id)) continue;
-      char root[ReaderProfile::ROOT_BYTES];
-      snprintf(root, sizeof(root), "/.crosspoint/profiles/%lu", static_cast<unsigned long>(id));
-      if (!library::LibraryShelf().update(root, path, false)) {
-        // An inactive legacy profile may never have opened its library.
-        if (id != ReaderProfile::active()) {
-          char shelf[ReaderProfile::ROOT_BYTES + sizeof("/library.books")];
-          snprintf(shelf, sizeof(shelf), "%s/library.books", root);
-          if (PersistableStoreBase::confirmMissing(shelf)) continue;
-        }
-        library::markLibraryIndexDirty(root);
-        LOG_ERR("BookCache", "Cannot remove deleted book from %s", root);
-        updated = false;
-      }
-    }
-  }
+  if (library::isLibraryBookFile(path)) library::markLibraryIndexDirty();
   sleepImageChanged(path.c_str());
   if (!cachePath.empty() && Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
     LOG_ERR("BookCache", "Failed to clear cache after deleting book: %s", cachePath.c_str());
   }
-  return ClippingStore::deleteForFilePath(path, "epub") && updated;
+  return ClippingStore::deleteForFilePath(path, "epub");
 }

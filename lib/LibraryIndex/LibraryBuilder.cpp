@@ -14,30 +14,28 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdio>
 #include <cstring>
 
 #include "LibraryIndexFile.h"
-#include "LibraryShelf.h"
 #include "LibraryText.h"
 
 namespace library {
 namespace {
 
-const char* shelfRoot = nullptr;
-char INDEX_PATH[64] = "/.crosspoint/library.idx";
+constexpr char INDEX_PATH[] = "/.crosspoint/library.idx";
 constexpr char NEW_PATH[] = "/.crosspoint/library.new";
-char BACKUP_PATH[64] = "/.crosspoint/library.bak";
+constexpr char BACKUP_PATH[] = "/.crosspoint/library.bak";
 constexpr char STAGE_PATH[] = "/.crosspoint/library.stage";
-char DIRTY_PATH[64] = "/.crosspoint/library.dirty";
+constexpr char DIRTY_PATH[] = "/.crosspoint/library.dirty";
 constexpr char CACHE_DIR[] = "/.crosspoint";
 // Sticky fallback when the marker could not be persisted (card unavailable at
 // write time): callers must still see the index as stale until a rebuild clears it.
 bool dirtyInMemory = false;
 constexpr size_t LIBRARY_IO_BUFFER_SIZE = 4096;
 
-// Distinguish a failed read from a valid UTF-8 name too long for the index.
-constexpr size_t NAME_BUF_SIZE = FAT_NAME_BYTES;
+// Matches lib/FileIndex's buffer so a name this walk accepts is one the file
+// browser could also show.
+constexpr size_t NAME_BUF_SIZE = 512;
 
 // One staged entry: the record as far as the filename can fill it, followed by
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
@@ -268,9 +266,6 @@ constexpr uint16_t FIRST_SEEN_UNRESOLVED = 0xFFFF;
 // State threaded through the recursive walk. Passed by reference rather than
 // captured, so the walk stays a plain function and its stack frame stays small.
 struct WalkState {
-  LibraryShelf* shelf = nullptr;
-  uint64_t* collect = nullptr;
-  void (*service)() = nullptr;
   HalFile stage;
   serialization::BufferedFileWriter* stageOut = nullptr;
   char* nameBuf = nullptr;
@@ -380,14 +375,14 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
     if (isXtc) {
       // XTC/XTCH carry title and author in their own header block; load() reads that and the
       // page table header, and writes no cache.
-      Xtc xtc(fullPath, shelfRoot ? shelfRoot : CACHE_DIR);
+      Xtc xtc(fullPath, CACHE_DIR);
       loaded = xtc.load();
       if (loaded) {
         bookTitle = xtc.getTitle();
         author = xtc.getAuthor();
       }
     } else {
-      Epub epub(fullPath, shelfRoot ? shelfRoot : CACHE_DIR);
+      Epub epub(fullPath, CACHE_DIR);
       loaded = epub.loadMetadata(bookTitle, author);
     }
     if (loaded) {
@@ -492,16 +487,12 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
 
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     serviceBuilder(st.serviceUnits);
-    if (st.service) st.service();
     if (st.failed || st.books >= CLIX_MAX_RECORDS) {
       entry.close();
       break;
     }
     st.nameBuf[0] = '\0';
-    if (!entry.getName(st.nameBuf, NAME_BUF_SIZE) && (st.collect || st.shelf)) {
-      st.failed = true;
-      break;
-    }
+    entry.getName(st.nameBuf, NAME_BUF_SIZE);
     const bool isDir = entry.isDirectory();
     const uint32_t size = isDir ? 0 : static_cast<uint32_t>(entry.fileSize());
     const uint32_t modificationTime = isDir ? 0 : entry.modificationTime();
@@ -519,7 +510,6 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
       if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
         entry.close();
         entry = Storage.open(childPath.c_str());
-        // An unaddressable name is not a failed scan of an open directory.
         if (!entry || !entry.isDirectory()) continue;
       }
       walk(st, entry, childPath, depth + 1);
@@ -527,7 +517,7 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
       continue;
     }
     const std::string fullPath = joinLibraryPath(path, name);
-    if (!isLibraryBookFile(fullPath) || (st.shelf && !st.shelf->matchForScan(fullPath))) continue;
+    if (!isLibraryBookFile(fullPath)) continue;
 
     // A zero-length book is a dangling directory entry: the name enumerates but
     // the contents do not exist. Counted rather than silently dropped.
@@ -544,10 +534,6 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
     // to ~765 UTF-8 bytes.
     if (name.size() > STAGE_NAME_BYTES || path.size() > FOLDER_PATH_BYTES) {
       st.unreadableSkipped++;
-      continue;
-    }
-    if (st.collect) {
-      st.collect[st.books++] = clixPathHash(fullPath.data(), fullPath.size());
       continue;
     }
     const uint64_t key = (static_cast<uint64_t>(fnv1a::hash(name.data(), name.size())) << 32) | size;
@@ -587,11 +573,6 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
     }
     if (!stageRecord(st, name, size, myFolderId, fullPath, modificationTime)) break;
   }
-  // SdFat can stop at a bad long-name checksum without setting getError().
-  // A later entry proves the walk ended early. Never prune or seed from it.
-  if (!st.failed && (st.collect || st.shelf) && st.books < CLIX_MAX_RECORDS && !dir.getError() && dir.openNextFile())
-    st.failed = true;
-  if (dir.getError()) st.failed = true;
 }
 
 // Shared by the offset and write passes so the name-blob layout has one source of
@@ -1103,46 +1084,6 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
 
 }  // namespace
 
-bool collectBookHashes(uint64_t* hashes, uint16_t& count, void (*service)()) {
-  auto name = makeUniqueNoThrow<char[]>(NAME_BUF_SIZE);
-  if (!name) {
-    LOG_ERR("LIBIDX", "OOM: %u-byte name", static_cast<unsigned>(NAME_BUF_SIZE));
-    return false;
-  }
-  auto root = Storage.open("/");
-  if (!root || !root.isDirectory()) return false;
-  WalkState st;
-  st.collect = hashes;
-  st.service = service;
-  st.nameBuf = name.get();
-  walk(st, root, "/", 0);
-  count = st.books;
-  return !st.failed;
-}
-
-bool bindProfileLibrary(const char* root, const char* firstRoot, void (*service)()) {
-  if (strlen(root) + sizeof("/library.dirty") > sizeof(DIRTY_PATH)) return false;
-  if (firstRoot && !LibraryShelf().seed(firstRoot, true, service)) return false;
-  if ((!firstRoot || strcmp(root, firstRoot)) && !LibraryShelf().seed(root, false, service)) return false;
-  shelfRoot = root;
-  snprintf(INDEX_PATH, sizeof(INDEX_PATH), "%s/library.idx", root);
-  snprintf(BACKUP_PATH, sizeof(BACKUP_PATH), "%s/library.bak", root);
-  snprintf(DIRTY_PATH, sizeof(DIRTY_PATH), "%s/library.dirty", root);
-  dirtyInMemory = false;
-  return true;
-}
-
-bool fitsLibraryIndex(std::string_view path) {
-  if (path.empty() || path.front() != '/' || !isLibraryBookFile(path)) return false;
-  const auto slash = path.rfind('/');
-  return slash <= FOLDER_PATH_BYTES && path.size() - slash - 1 <= STAGE_NAME_BYTES &&
-         std::count(path.begin(), path.end(), '/') <= LIBRARY_MAX_DEPTH + 1;
-}
-
-bool setBookOnShelf(std::string_view path, bool include) {
-  return shelfRoot && fitsLibraryIndex(path) && LibraryShelf().update(shelfRoot, path, include);
-}
-
 const char* libraryIndexPath() { return INDEX_PATH; }
 
 bool isLibraryBookFile(const std::string_view path) {
@@ -1161,16 +1102,7 @@ bool isLibraryBookFile(const std::string_view path) {
          FsHelpers::checkFileExtension(path, ".md") || FsHelpers::hasXtcExtension(path);
 }
 
-bool markLibraryIndexDirty(const char* root) {
-  // A deleted file can belong to an inactive profile. Its marker must survive a restart.
-  if (root && (!shelfRoot || strcmp(root, shelfRoot) != 0)) {
-    char marker[sizeof(DIRTY_PATH)];
-    const int size = snprintf(marker, sizeof(marker), "%s/library.dirty", root);
-    if (size <= 0 || size >= static_cast<int>(sizeof(marker))) return false;
-    if (Storage.exists(marker)) return true;
-    HalFile file;
-    return Storage.openFileForWrite("LIBIDX", marker, file) && file.close();
-  }
+bool markLibraryIndexDirty() {
   if (Storage.exists(DIRTY_PATH)) return true;
   if (!Storage.exists(CACHE_DIR) && !Storage.mkdir(CACHE_DIR)) {
     LOG_ERR("LIBIDX", "cannot create cache directory for dirty marker");
@@ -1271,11 +1203,6 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   st.previous = previous.isOpen() ? &previous : nullptr;
   st.stats = &stats;
 
-  LibraryShelf shelf;
-  if (shelfRoot) {
-    if (!shelf.beginScan(shelfRoot)) return false;
-    st.shelf = &shelf;
-  }
   if (!Storage.openFileForWrite("LIBIDX", STAGE_PATH, st.stage) ||
       !Storage.openFileForWrite("LIBIDX", folderStagePath, st.folders)) {
     LOG_ERR("LIBIDX", "cannot open staging files");
@@ -1292,15 +1219,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     st.stageOut = &stageOut;
     if (!isLibrarySkipped(rootPath, /*isDirectory=*/true)) {
       HalFile root = Storage.open(rootPath);
-      if (root && root.isDirectory())
-        walk(st, root, rootPath, 0);
-      else if (st.shelf)
-        st.failed = true;
+      if (root && root.isDirectory()) walk(st, root, rootPath, 0);
     }
     st.stageOut = nullptr;
     stageFlushed = stageOut.flush();
   }
-  st.shelf = nullptr;
   const bool stageClosed = st.stage.close();
   const bool foldersClosed = st.folders.close();
   LOG_DBG("LIBIDX", "phase walk/metadata/stage: %ums", static_cast<unsigned>(millis() - walkStartMs));
@@ -1311,10 +1234,6 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     Storage.remove(folderStagePath.c_str());
     return false;
   }
-
-  if (shelfRoot && strcmp(rootPath, "/") == 0 && st.books < CLIX_MAX_RECORDS && !shelf.pruneMissing(shelfRoot))
-    return false;
-  shelf = {};
 
   stats.books = st.books;
   stats.folders = st.folderId;

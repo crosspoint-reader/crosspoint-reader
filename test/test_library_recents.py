@@ -51,13 +51,14 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
     saved_paths = [book["path"] for book in json.loads((profile / "recent.json").read_text())["books"]]
     assert saved_paths[0] == expected_first, saved_paths
     assert "/crash_report.txt" in saved_paths and "/My Clippings.txt" not in saved_paths, saved_paths
-    if name in ("library-remove", "library-unlist"):
+    if name in ("library-remove", "library-delete"):
         assert saved_paths == ["/" + path for path in recent_paths if path != "Beta.txt"], saved_paths
         if name == "library-remove":
             assert all((root / path).is_file() for path in paths), "Remove from recents deleted a file"
             assert any("Alpha | Gamma | Beta" in line for line in library_screens), log
         else:
-            assert all((root / path).is_file() for path in paths), "Remove from Library deleted a file"
+            assert not (root / "Beta.txt").exists(), "Delete kept the selected file"
+            assert all((root / path).is_file() for path in paths if path != "Beta.txt"), "Delete removed another file"
             assert "Alpha | Gamma |" in library_screens[-1] and "Beta" not in library_screens[-1], log
     elif name == "library-no-pins":
         assert saved_paths == ["/" + path for path in recent_paths], saved_paths
@@ -81,7 +82,7 @@ def main():
     removed = ("750:ENTER:1200;750:WAIT:SCREEN:.*Beta.*Open.*Remove from Recents;"
                "250:DOWN;500:ENTER;500:WAIT:Entering activity: Confirmation;"
                "250:DOWN;500:ENTER;500:WAIT:SCREEN:.*Library.*Alpha.*Gamma.*Beta;250:QUIT")
-    unlisted = ("750:ENTER:1200;750:WAIT:SCREEN:.*Beta.*Open.*Remove from Recents;"
+    deleted = ("750:ENTER:1200;750:WAIT:SCREEN:.*Beta.*Open.*Remove from Recents;"
                "250:DOWN;500:DOWN;750:ENTER;750:WAIT:Entering activity: Confirmation;"
                "250:DOWN;500:ENTER;500:WAIT:SCREEN:.*Library.*Alpha.*Gamma;250:QUIT")
     no_pins = enter_library + "750:WAIT:SCREEN:.*Library.*3 books;250:QUIT"
@@ -91,7 +92,7 @@ def main():
     run_case(args.simulator.resolve(), artifacts, "library-open", 1, False, library + opened, "/Beta.txt")
     run_case(args.simulator.resolve(), artifacts, "library-current-crash", 1, True, library + opened, "/Beta.txt")
     run_case(args.simulator.resolve(), artifacts, "library-remove", 1, False, library + removed, "/Alpha.txt")
-    run_case(args.simulator.resolve(), artifacts, "library-unlist", 1, False, library + unlisted, "/Alpha.txt")
+    run_case(args.simulator.resolve(), artifacts, "library-delete", 1, False, library + deleted, "/Alpha.txt")
     run_case(args.simulator.resolve(), artifacts, "library-no-pins", 1, True, no_pins, "/crash_report.txt",
              recent_paths=["crash_report.txt", "My Clippings.txt"])
     run_case(args.simulator.resolve(), artifacts, "grid-recents", 4, False, grid, "/Beta.txt")

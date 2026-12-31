@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include "HalStorage.h"
-#include "LibraryShelf.h"
 #include "NextBookFinder.h"
 
 namespace {
@@ -79,14 +78,4 @@ TEST_F(NextBookFinderTest, ReturnsNoSuggestionsWhenPathBufferAllocationFails) {
   fake::failAlloc = 0;
   EXPECT_TRUE(NextBookFinder::findNextBooks("/A.txt", 2).empty());
   EXPECT_TRUE(fake::failureTriggered);
-}
-
-TEST_F(NextBookFinderTest, FiltersBeforeLimitingSuggestions) {
-  constexpr char root[] = "/.crosspoint/profiles/1";
-  fake::add("/.crosspoint/profiles/1/profile.name");
-  for (const auto* path : {"/A.txt", "/B.txt", "/C.txt", "/D.txt", "/E.txt"}) fake::add(path);
-  library::LibraryShelf shelf;
-  ASSERT_TRUE(shelf.seed(root, false, nullptr));
-  ASSERT_TRUE(shelf.update(root, "/E.txt", true));
-  EXPECT_EQ(NextBookFinder::findNextBooks("/A.txt", 3, &shelf), std::vector<std::string>{"E.txt"});
 }

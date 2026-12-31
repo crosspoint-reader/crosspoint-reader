@@ -4,10 +4,8 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
-#include <LibraryShelf.h>
 
 #include "CrossPointSettings.h"
-#include "ReaderProfile.h"
 #include "ReaderUtils.h"
 // ReaderUtils.h pulls in ActivityManager.h, which only forward-declares Activity while holding
 // std::unique_ptr<Activity> members. Destroying that unique_ptr needs the complete type, so the
@@ -37,11 +35,7 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
     return;
   }
   folder = FsHelpers::extractFolderPath(currentBookPath);
-  {
-    library::LibraryShelf shelf;
-    if (shelf.load(ReaderProfile::root()))
-      names = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS, &shelf);
-  }
+  names = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS);
   selector.store(0, std::memory_order_relaxed);
   if (!names.empty()) {
     // One-time app setup on the render task, before the first render/route.

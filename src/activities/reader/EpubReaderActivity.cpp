@@ -13,7 +13,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
-#include <LibraryShelf.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
@@ -224,8 +224,7 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     LOG_ERR("ERS", "Failed to move bookmarks %s -> %s (non-fatal)", oldBookmarkPath.c_str(), newBookmarkPath.c_str());
   }
 
-  if (!library::LibraryShelf().renameBook(ReaderProfile::root(), srcPath, dstPath))
-    LOG_ERR("ERS", "Cannot update library after move");
+  library::markLibraryIndexDirty();
   RECENT_BOOKS.updatePath(srcPath, dstPath, oldCachePath, cacheMoved ? newCachePath : oldCachePath);
   syncEngine::sleepBookMoved(srcPath, dstPath);
   if (APP_STATE.openEpubPath == srcPath) {
@@ -268,13 +267,9 @@ EpubReaderActivity::~EpubReaderActivity() {
   if (pendingReadFolderMove && epub) {
     const std::string srcPath = epub->getPath();
     const std::string oldCachePath = epub->getCachePath();
-    std::string dstPath = buildReadFolderDestination(srcPath);
+    const std::string dstPath = buildReadFolderDestination(srcPath);
     epub.reset();
-    if (library::resolveDownloadPath(dstPath)) {
-      moveFinishedBookToReadFolder(srcPath, dstPath, oldCachePath);
-    } else {
-      LOG_ERR("ERS", "Cannot resolve finished book destination");
-    }
+    moveFinishedBookToReadFolder(srcPath, dstPath, oldCachePath);
   } else {
     epub.reset();
   }

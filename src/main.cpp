@@ -16,7 +16,6 @@
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
-#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Preferences.h>
 #include <SPI.h>
@@ -920,12 +919,6 @@ void setup() {
         delay(1);
       })) {
     LOG_ERR("MAIN", "Cannot read profile index or selected folder");
-    stopForProfileError(isSilentReboot);
-    return;
-  }
-  const char* firstRoot = ReaderProfile::contains(0) ? "/.crosspoint/profiles/0" : nullptr;
-  if (!library::bindProfileLibrary(ReaderProfile::root(), firstRoot, resetTaskWatchdogIfSubscribed)) {
-    LOG_ERR("MAIN", "Cannot initialize profile library");
     stopForProfileError(isSilentReboot);
     return;
   }

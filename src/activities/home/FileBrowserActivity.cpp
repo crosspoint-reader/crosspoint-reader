@@ -6,7 +6,6 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
-#include <LibraryShelf.h>
 #include <Memory.h>
 #include <Utf8.h>
 #include <strings.h>
@@ -385,17 +384,6 @@ void FileBrowserActivity::activateSelected() {
     requestUpdate();
   } else {
     const std::string fullPath = dir + entry;
-    if (library::isLibraryBookFile(fullPath) && !library::setBookOnShelf(fullPath, true)) {
-      const char* choices[] = {tr(STR_OPEN), tr(STR_CANCEL)};
-      const char* error =
-          library::fitsLibraryIndex(fullPath) ? tr(STR_LIBRARY_SAVE_FAILED) : tr(STR_LIBRARY_PATH_LIMIT);
-      optionPopup.showMessage(tr(STR_LIBRARY), error, choices, 2, 0, [this, fullPath](int choice) {
-        if (choice == 0) onSelectBook(fullPath);
-      });
-      lock.unlock();
-      requestUpdate();
-      return;
-    }
     lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
     onSelectBook(fullPath);
   }
@@ -534,10 +522,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
-  if (library::isLibraryBookFile(oldPath)) {
-    if (!library::LibraryShelf().renameBook(ReaderProfile::root(), oldPath, newPath))
-      LOG_ERR("FileBrowser", "Cannot update library after rename");
-  }
+  if (library::isLibraryBookFile(oldPath) || library::isLibraryBookFile(newPath)) library::markLibraryIndexDirty();
   sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   if (APP_STATE.openEpubPath == oldPath) {

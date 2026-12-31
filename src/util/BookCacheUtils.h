@@ -18,7 +18,7 @@ void sleepImageChanged(const char* path);
 // Returns true if the directory name matches a book cache entry.
 bool isBookCacheDirectoryName(const char* name);
 
-// Keep single-reader membership when a file moves over HTTP or WebDAV.
+// Invalidate the shared index after a transfer over HTTP or WebDAV.
 bool moveTransferredFile(std::string from, std::string to, bool directory = false);
 
 // A physical deletion removes the path from every reader's library.

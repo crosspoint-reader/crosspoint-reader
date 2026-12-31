@@ -11,7 +11,6 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
-#include <LibraryShelf.h>
 #include <Memory.h>
 #include <Txt.h>
 #include <Utf8.h>
@@ -85,10 +84,7 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 
-  library::LibraryShelf shelf;
-  if (books.empty() || !shelf.load(ReaderProfile::root())) return;
   for (const RecentBook& book : books) {
-    if (library::isLibraryBookFile(book.path) && !shelf.contains(book.path)) continue;
     // Limit to maximum number of recent books
     if (recentBooks.size() >= maxBooks) {
       break;

@@ -58,14 +58,7 @@ struct BuildStats {
   bool dedupDegraded = false;
 };
 
-// Called once at boot, before other tasks use the library. The root must
-// remain valid until restart. Pass null for firstRoot after deleting the original reader.
-bool bindProfileLibrary(const char* root, const char* firstRoot, void (*service)());
-inline constexpr size_t FAT_NAME_BYTES = 255 * 3 + 1;
-bool fitsLibraryIndex(std::string_view path);
-bool setBookOnShelf(std::string_view path, bool include);
-
-// Walk `rootPath`, write the selected index, and report what happened.
+// Walk `rootPath`, write `/.crosspoint/library.idx`, and report what happened.
 // The previous index, including its monotonic "recently added" counter, is read
 // internally so callers cannot accidentally split one rebuild state across two
 // file opens.
@@ -80,7 +73,7 @@ const char* libraryIndexPath();
 
 // A successful book transfer marks the retained index stale. The next Library
 // entry rebuilds it through the normal reconciliation path.
-bool markLibraryIndexDirty(const char* root = nullptr);
+bool markLibraryIndexDirty();
 bool isLibraryIndexDirty();
 
 // Whether `path` passes the walk's filter: a book extension, and no hidden,

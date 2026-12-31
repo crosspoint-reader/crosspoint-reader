@@ -41,14 +41,14 @@ class ConfirmationTranslationsTest(unittest.TestCase):
     def test_callers_use_complete_question_keys(self):
         for filename, key in (
             ("src/activities/home/FileBrowserActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
-            ("src/activities/library/LibraryListActivity.cpp", "STR_LIBRARY_REMOVE_CONFIRM"),
+            ("src/activities/library/LibraryListActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
             ("src/activities/util/BmpViewerActivity.cpp", "STR_SET_SLEEP_COVER_CONFIRM"),
         ):
             with self.subTest(filename=filename):
                 text = (ROOT / filename).read_text()
                 normalized = " ".join(text.split())
                 argument = f"tr({key})"
-                if filename.endswith("FileBrowserActivity.cpp"):
+                if key == "STR_DELETE_ITEM_CONFIRM":
                     self.assertIn(f"prompt = ReaderProfile::sharedDevice() ? tr(STR_LIBRARY_DELETE_ALL) : {argument}", normalized)
                     argument = "prompt"
                 self.assertIn(f"makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, {argument},", normalized)
