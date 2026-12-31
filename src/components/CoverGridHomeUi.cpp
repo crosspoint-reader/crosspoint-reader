@@ -115,8 +115,7 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
       BoardConfig::hasTouch() ? static_cast<int16_t>(theme.spaceLg) : static_cast<int16_t>(theme.spaceSm + 4);
   screen.insetContent(fui::Insets{topInset, hInset, theme.spaceSm, hInset});
   const bool landscape = renderer.getScreenWidth() > renderer.getScreenHeight();
-  // Reserve the band's slot in the flow (its content draws at a fixed screen
-  // position in drawHeaderBand); the slot doubles as padding above the heading.
+  // HomeActivity draws the shared status row after the grid.
   screen.takeTop(UITheme::getInstance().getMetrics().batteryBarHeight, theme.spaceSm);
   // Button boards run tighter above the tabs to make room for the top step.
   const int16_t tabGap = BoardConfig::hasTouch() ? theme.spaceSm : static_cast<int16_t>(4);
@@ -137,7 +136,6 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   if (books->empty()) {
     drawTabs(screen, fitTabWidth(tabRect.inset(fui::Insets{0, COVER_CELL_INSET, 0, COVER_CELL_INSET})));
     drawEmpty(screen);
-    drawHeaderBand();
     return;
   }
   // Hero cover matches the grid covers: the body splits into three equal
@@ -156,15 +154,6 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   tabRect.x = gridBounds.x + grid.cellInset.left;
   tabRect.width = gridBounds.width - grid.cellInset.left - grid.cellInset.right;
   drawTabs(screen, fitTabWidth(tabRect));
-  drawHeaderBand();
-}
-
-void CoverGridHomeUi::drawHeaderBand() {
-  // The stock full-width band at the theme's topPadding, exactly like every
-  // pushed screen's header: the battery/clock hold one position across the
-  // whole UI, and the grid is widened to meet them (see the hInset above).
-  const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.batteryBarHeight}, nullptr);
 }
 
 void CoverGridHomeUi::drawEmpty(UiScreen& screen) {

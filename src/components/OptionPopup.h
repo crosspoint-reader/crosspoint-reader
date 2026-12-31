@@ -72,15 +72,22 @@ class OptionPopup {
     activate(currentIndex, std::move(onSelect));
   }
 
-  bool handleInput(MappedInputManager& input, const std::function<void()>& requestUpdate) {
+  // Opt in to holds by passing a row destination. A hold leaves the popup
+  // open so its owner can decide which rows have an alternate action.
+  bool handleInput(MappedInputManager& input, const std::function<void()>& requestUpdate, int* heldRow = nullptr) {
+    if (heldRow) *heldRow = -1;
     if (!active) return false;
 
-    const freeink::ui::InputSnapshot snap = touchSnapshotFrom(input);
+    const freeink::ui::InputSnapshot snap = touchSnapshotFrom(input, heldRow != nullptr);
     if (snap.touchPressed || snap.touchReleased || snap.touchHeld) {
       // Interactions are registered on the render task; only route once the
       // first render after show() has populated the table (uiReady handshake).
       if (uiReady) {
         const freeink::ui::ActionEvent event = interactions.routePublished(snap);
+        if (snap.longPress) {
+          if (heldRow && event && event.action == ACTION_OPTION) *heldRow = event.value;
+          return true;
+        }
         if (event && event.action == ACTION_OPTION) {
           // Tap released on an option: select it, fire, dismiss.
           selectedIndex = event.value;
@@ -122,6 +129,12 @@ class OptionPopup {
       const int rows = visibleOptions.load();
       pendingScroll.fetch_add(swipe == MappedInputManager::SwipeDir::Up ? rows : -rows);
       requestUpdate();
+      return true;
+    }
+
+    constexpr unsigned long HOLD_MS = 1000;
+    if (heldRow && input.wasLongPressed(MappedInputManager::Button::Confirm, HOLD_MS)) {
+      if (uiReady) *heldRow = selectedIndex.load();
       return true;
     }
 
@@ -210,7 +223,7 @@ class OptionPopup {
     props.verticalOptions = true;
     // Touch only: physical buttons stay on the legacy wrap/confirm path above,
     // so the buffer never competes with it for focus/confirm dispatch.
-    props.inputMask = fui::InputTouch;
+    props.inputMask = fui::InputTouch | fui::InputLongPress;
     props.titleText.font = fui::GfxRendererTarget::FONT_BODY;
     props.titleText.bold = true;
     props.titleText.align = fui::TextAlign::Center;

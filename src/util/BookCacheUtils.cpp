@@ -3,6 +3,7 @@
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Xtc.h>
 #include <strings.h>
@@ -10,18 +11,26 @@
 #include <cstring>
 
 #include "ClippingStore.h"
+#include "ReaderProfile.h"
+#include "network/ProtectedPaths.h"
 
 namespace {
 std::string getBookCachePath(const std::string& path) {
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    return Epub::findCachePath(path, "/.crosspoint");
+    return Epub::findCachePath(path, ReaderProfile::root());
   }
   if (FsHelpers::hasXtcExtension(path)) {
-    return Xtc(path, "/.crosspoint").getCachePath();
+    return Xtc(path, ReaderProfile::root()).getCachePath();
   }
   return "";
 }
 }  // namespace
+
+bool isSharedBook(std::string_view path) {
+  path = protectedpaths::openedName(path);
+  return ReaderProfile::sharedDevice() &&
+         (FsHelpers::hasReflowableBookExtension(path) || FsHelpers::hasXtcExtension(path));
+}
 
 bool isBookCacheDirectoryName(const char* name) {
   if (!name) {
@@ -68,9 +77,22 @@ void sleepImageChanged(const char* path) {
   }
 }
 
-bool removeBookFile(const std::string& path) {
+bool moveTransferredFile(std::string from, std::string to, bool directory) {
+  if (!directory) {
+    from.resize(protectedpaths::openedName(from).size());
+    to.resize(protectedpaths::openedName(to).size());
+  }
+  clearBookCache(from);
+  if (!ClippingStore::moveBook(from, to)) return false;
+  if (directory || library::isLibraryBookFile(from) || library::isLibraryBookFile(to)) library::markLibraryIndexDirty();
+  return true;
+}
+
+bool removeBookFile(std::string path) {
+  path.resize(protectedpaths::openedName(path).size());
   const std::string cachePath = getBookCachePath(path);
   if (!Storage.remove(path.c_str())) return false;
+  if (library::isLibraryBookFile(path)) library::markLibraryIndexDirty();
   sleepImageChanged(path.c_str());
   if (!cachePath.empty() && Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
     LOG_ERR("BookCache", "Failed to clear cache after deleting book: %s", cachePath.c_str());

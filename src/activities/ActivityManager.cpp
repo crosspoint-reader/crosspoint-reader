@@ -25,6 +25,7 @@
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
+#include "home/ProfileActivity.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -119,7 +120,7 @@ void ActivityManager::renderTaskLoop() {
   }
 }
 
-void ActivityManager::loop() {
+void ActivityManager::loop(bool recoveryMode) {
 #if CROSSPOINT_VECTOR_FONTS
   if (sdFontSystem.uiTtfFailed()) {
     RenderLock lock(RenderLock::Mode::Try);
@@ -136,7 +137,7 @@ void ActivityManager::loop() {
   // A launch-mode plugin-event handler asked to open its app (see PluginEvents).
   // Only when idle between screen changes, so it stacks cleanly over whatever is
   // on top; the app's queued event(s) wait in its app-events.jsonl to be read.
-  if (pendingAction == PendingAction::None && SETTINGS.pluginsEnabled &&
+  if (!recoveryMode && pendingAction == PendingAction::None && SETTINGS.pluginsEnabled &&
       !(currentActivity && currentActivity->requiresExclusiveStorageLoop())) {
     std::string launch = pluginevents::takePendingLaunch();
     if (!launch.empty() && Storage.exists(launch.c_str())) {
@@ -172,7 +173,7 @@ void ActivityManager::loop() {
     }
 #endif
 
-    if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
+    if (!recoveryMode && !currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
       }
@@ -185,15 +186,23 @@ void ActivityManager::loop() {
     // panels' etched glass makes unreliable). The reader keeps its clean page
     // (no status bar there to tap). Touch boards only, like the swipe itself.
     bool statusBarTap = false;
-    if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
-                                   currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
-                                   currentActivity->name == "NetworkModeSelection")) {
+    if (!recoveryMode && mappedInput.hasTouch() &&
+        (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
+         currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
+         currentActivity->name == "NetworkModeSelection")) {
       int tx = 0;
       int ty = 0;
       // The header back button shares this band; its taps stay Back.
-      statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
+      if (mappedInput.wasScreenTapped(tx, ty) && !HeaderBackTapTarget::contains(tx, ty)) {
+        if (currentActivity->isHomeActivity() && HomeActivity::isProfileTap(renderer, tx, ty)) {
+          haptic_feedback::touchAction();
+          pushProfiles();
+          return;
+        }
+        statusBarTap = ty < 44;
+      }
     }
-    if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
+    if (!recoveryMode && mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
@@ -478,6 +487,15 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
+
+void ActivityManager::pushProfiles() {
+  auto picker = makeUniqueNoThrow<ProfileActivity>(renderer, mappedInput);
+  if (!picker) {
+    LOG_ERR("ACT", "OOM: profile picker");
+    return;
+  }
+  pushActivity(std::move(picker));
+}
 
 void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
   mappedInput.resetHomeButtonInput();

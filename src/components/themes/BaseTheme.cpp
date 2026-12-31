@@ -18,6 +18,7 @@
 #include "RecentBooksStore.h"
 #include "clippings/SelectionGeometry.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/HomeProfileSlot.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
@@ -460,6 +461,23 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (title && rect.height < UITheme::getInstance().getMetrics().headerHeight &&
       props.titleText.align == fui::TextAlign::Left) {
     props.sidePadding = props.status.edgeInset;
+    // Keep the compact Home title below the active reader, also when the clock is hidden.
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    if (!backButton && metrics.homeContinueReadingInMenu && rect.y + rect.height == metrics.homeTopPadding) {
+      const auto content = UITheme::getContentArea(renderer);
+      const auto slot = profile_picker::headerSlot(content.x, content.width, content.y, band.y, HEADER_STATUS_HEIGHT);
+      if (ui.target.lineHeight(props.titleText.font) > band.bottom() - slot.bottom) {
+        props.titleText.font = fui::GfxRendererTarget::FONT_LABEL;
+      }
+      const int lineHeight = ui.target.lineHeight(props.titleText.font);
+      if (lineHeight <= band.bottom() - slot.bottom) {
+        const int lineTop = band.y + (band.height - lineHeight) / 2;
+        props.titleOffsetY = static_cast<int16_t>(
+            std::clamp<int>(props.titleOffsetY, slot.bottom - lineTop, band.bottom() - lineHeight - lineTop));
+      } else {
+        props.title = nullptr;
+      }
+    }
   }
   // Underline only under a titled header: an untitled band (Lyra home screen)
   // historically drew no rule, and the old themes keyed the line on the title.

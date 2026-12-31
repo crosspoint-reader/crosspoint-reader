@@ -73,7 +73,7 @@ bool SyncRequest::transfer(const std::string& url, const char* method, const siz
   // addHeader() appends, so a configured Authorization header replaces Basic auth instead of duplicating it.
   bool customAuthorization = false;
   for (const auto& header : KOREADER_STORE.getCustomHeaders()) {
-    if (header.name.empty()) continue;
+    if (header.name.empty() || header.value.empty()) continue;
     http->addHeader(header.name, header.value);
     if (strcasecmp(header.name.c_str(), "Authorization") == 0) customAuthorization = true;
   }

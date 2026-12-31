@@ -5,8 +5,10 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Memory.h>
 #include <Utf8.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <functional>
@@ -15,6 +17,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
+#include "ReaderProfile.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
@@ -33,13 +36,13 @@ constexpr size_t NAME_BUFFER_SIZE = 500;
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    return Epub::findCachePath(path, "/.crosspoint");
+    return Epub::findCachePath(path, ReaderProfile::root());
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
   } else {
     return "";
   }
-  return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
+  return std::string(ReaderProfile::root()) + "/" + prefix + std::to_string(std::hash<std::string>{}(path));
 }
 
 bool moveStatePath(const std::string& oldPath, const std::string& newPath, bool& moved) {
@@ -93,6 +96,9 @@ void FileBrowserActivity::loadFiles() {
   files.clear();
   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
 
+  if (mode == Mode::Books &&
+      (strcasecmp(basepath.c_str(), "/.crosspoint") == 0 || strncasecmp(basepath.c_str(), "/.crosspoint/", 13) == 0))
+    basepath = "/";
   auto root = Storage.open(basepath.c_str());
   if (!root || !root.isDirectory()) {
     return;
@@ -119,6 +125,7 @@ void FileBrowserActivity::loadFiles() {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
     const bool isDirectory = file.isDirectory();
     if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') ||
+        (mode == Mode::Books && strcasecmp(fileNameBuffer.get(), ".crosspoint") == 0) ||
         strcmp(fileNameBuffer.get(), "System Volume Information") == 0) {
       continue;
     }
@@ -396,8 +403,8 @@ void FileBrowserActivity::showEntryActions() {
 
   const char* fileActionOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
   RenderLock lock(*this);
-  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory ? 2 : 3, /*currentIndex=*/0,
-                   [this](const int index) {
+  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory || isSharedBook(entry) ? 2 : 3,
+                   /*currentIndex=*/0, [this](const int index) {
                      if (index == 0) {
                        activateSelected();
                      } else if (index == 1) {
@@ -444,8 +451,8 @@ void FileBrowserActivity::deleteSelected() {
     requestUpdate(true);
   };
 
-  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM),
-                                                              utf8ComposeNfc(entry));
+  const char* prompt = ReaderProfile::sharedDevice() ? tr(STR_LIBRARY_DELETE_ALL) : tr(STR_DELETE_ITEM_CONFIRM);
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, prompt, utf8ComposeNfc(entry));
   if (!confirmation) {
     LOG_ERR("FileBrowser", "OOM: delete confirmation");
     return;
@@ -496,7 +503,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   const std::string oldCachePath = getBookCachePath(oldPath);
   // Key only: an old path-only cache for newPath belongs to a different book.
   const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
-                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
+                                       ? Epub::makeCachePath(newPath, ReaderProfile::root(), oldPath)
                                        : getBookCachePath(newPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
@@ -515,6 +522,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
+  if (library::isLibraryBookFile(oldPath) || library::isLibraryBookFile(newPath)) library::markLibraryIndexDirty();
   sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   if (APP_STATE.openEpubPath == oldPath) {

@@ -13,9 +13,11 @@
 #include <limits>
 #include <string>
 
+#include "DeviceSettings.h"
 #include "I18nKeys.h"
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
+#include "ReaderProfile.h"
 #include "SettingsList.h"
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
@@ -29,11 +31,13 @@ constexpr size_t OBF_KEY_BUF = 64;
 
 // Null-terminated copy into a fixed-size settings field.
 void copyToField(char* dest, const char* src, const size_t maxLen) {
-  strncpy(dest, src, maxLen - 1);
+  if (dest != src) strncpy(dest, src, maxLen - 1);
   dest[maxLen - 1] = '\0';
 }
 
 }  // namespace
+
+const char* CrossPointSettings::getFilePath() { return ReaderProfile::paths().settings; }
 
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
@@ -149,6 +153,58 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   bleturner::writeJson(ble, doc);
 }
 
+bool CrossPointSettings::loadAtBoot() {
+  JsonDocument profile;
+  if (hasSavedFile(getFilePath())) {
+    if (!readDocFromFile(getFilePath(), profile) || !profile.is<JsonObject>()) return false;
+  } else if (!confirmMissing(getFilePath())) {
+    return false;
+  }
+  // An empty profile has no legacy settings to convert. Use this board's defaults.
+  const bool initialize = profile.size() == 0;
+  if (initialize) {
+    toJson(profile);
+    if (profile.overflowed()) return false;
+  }
+  {
+    JsonDocument device;
+    bool changed;
+    if (!readDocFromFile(device_settings::PATH, device) || !device_settings::merge(profile, device, changed))
+      return false;
+  }
+  resaveRequested = false;
+  if (!fromJson(profile.as<JsonVariantConst>())) return false;
+  if (!initialize && !resaveRequested) return true;
+  resaveRequested = false;
+  profile.clear();
+  return saveToFile();
+}
+
+bool CrossPointSettings::saveToFile() const {
+  std::lock_guard<std::mutex> lock(storeMutex);
+  JsonDocument profile;
+  toJson(profile);
+  if (profile.overflowed()) return false;
+  JsonDocument device;
+  bool changed;
+  if (!readDocFromFile(device_settings::PATH, device) || !device["language"].is<const char*>() ||
+      !device_settings::merge(device, profile, changed))
+    return false;
+  if (changed && !writeDocToFile(device_settings::PATH, device)) return false;
+  device_settings::removeShared(profile);
+  return writeDocToFile(getFilePath(), profile);
+}
+
+bool CrossPointSettings::saveForNewProfile(const char* path) const {
+  std::lock_guard<std::mutex> lock(storeMutex);
+  JsonDocument profile;
+  toJson(profile);
+  // Plugin accounts and their outboxes are shared.
+  profile["pluginsEnabled"] = 0;
+  device_settings::removeShared(profile);
+  return !profile.overflowed() && writeDocToFile(path, profile);
+}
+
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   CrossPointSettings& s = *this;
   bool needsResave = false;
@@ -226,7 +282,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // Plugin System did not exist in older settings files. Preserve the behavior
   // of users who already have SD plugins installed, while keeping the new
   // default disabled on clean installs.
-  if (doc["pluginsEnabled"].isNull()) {
+  if (doc["pluginsEnabled"].isNull() && ReaderProfile::active() == 0) {
     pluginsEnabled = PluginLocations::anyPluginInstalledOnDisk() ? 1 : 0;
     needsResave = true;
   }
@@ -348,17 +404,11 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   // SD card font family name — not in SettingsList, load manually
-  const char* sfn = doc["sdFontFamilyName"] | "";
-  strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
-  sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
+  copyToField(sdFontFamilyName, doc["sdFontFamilyName"] | "", sizeof(sdFontFamilyName));
 #if CROSSPOINT_DESSEN_APPS
-  const char* cha = doc["customHomeApp"] | "";
-  strncpy(customHomeApp, cha, sizeof(customHomeApp) - 1);
-  customHomeApp[sizeof(customHomeApp) - 1] = '\0';
+  copyToField(customHomeApp, doc["customHomeApp"] | "", sizeof(customHomeApp));
 #endif
-  const char* ufn = doc["uiFontFamilyName"] | "";
-  strncpy(uiFontFamilyName, ufn, sizeof(uiFontFamilyName) - 1);
-  uiFontFamilyName[sizeof(uiFontFamilyName) - 1] = '\0';
+  copyToField(uiFontFamilyName, doc["uiFontFamilyName"] | "", sizeof(uiFontFamilyName));
   if (sdFontFamilyName[0] == '\0') {
     switch (storedFontFamily) {
       case LEGACY_NOTOSERIF:

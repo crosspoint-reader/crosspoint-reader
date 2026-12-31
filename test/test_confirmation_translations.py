@@ -47,10 +47,11 @@ class ConfirmationTranslationsTest(unittest.TestCase):
             with self.subTest(filename=filename):
                 text = (ROOT / filename).read_text()
                 normalized = " ".join(text.split())
-                self.assertIn(
-                    f"makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr({key}),",
-                    normalized,
-                )
+                argument = f"tr({key})"
+                if key == "STR_DELETE_ITEM_CONFIRM":
+                    self.assertIn(f"prompt = ReaderProfile::sharedDevice() ? tr(STR_LIBRARY_DELETE_ALL) : {argument}", normalized)
+                    argument = "prompt"
+                self.assertIn(f"makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, {argument},", normalized)
                 self.assertNotIn('tr(STR_DELETE) + std::string("? ")', text)
                 self.assertNotIn('tr(STR_SET_SLEEP_COVER) + std::string("?")', text)
 

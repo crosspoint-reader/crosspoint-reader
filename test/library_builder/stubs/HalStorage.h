@@ -20,6 +20,10 @@ struct Node {
 
 inline std::map<std::string, std::shared_ptr<Node>> files;
 inline int failRead = -1;
+inline std::string failExistsPath;
+inline std::string failNamePath;
+inline std::string interruptedEntry;
+inline std::string directoryErrorPath;
 inline int failWrite = -1;
 inline int shortWrite = -1;
 inline int failTruncate = -1;
@@ -52,6 +56,10 @@ inline bool fail(int& count) {
 inline void reset() {
   files.clear();
   failRead = -1;
+  failExistsPath.clear();
+  failNamePath.clear();
+  interruptedEntry.clear();
+  directoryErrorPath.clear();
   failWrite = -1;
   shortWrite = -1;
   failTruncate = -1;
@@ -117,6 +125,8 @@ class HalFile {
   }
   bool isDirectory() const { return node && node->directory; }
   void rewindDirectory() { pos = 0; }
+  uint8_t getError() const { return path == fake::directoryErrorPath ? 1 : 0; }
+  bool removeChild(HalFile& child);
   HalFile openNextFile() {
     std::vector<std::string> children;
     for (const auto& [name, value] : fake::files) {
@@ -131,17 +141,19 @@ class HalFile {
     if (pos >= children.size()) return {};
     HalFile file;
     file.path = children[pos++];
+    if (file.path == fake::interruptedEntry) return {};
     file.node = fake::files[file.path];
     fake::directoryEntriesByPath[file.path]++;
     return file;
   }
   size_t getName(char* out, const size_t size) {
+    if (path == fake::failNamePath) return 0;
     const std::string name = path.substr(path.find_last_of('/') + 1);
     if (size > 0) {
       std::strncpy(out, name.c_str(), size);
       out[size - 1] = '\0';
     }
-    return name.size();
+    return name.size() < size ? name.size() : 0;
   }
   uint32_t modificationTime() const { return node ? node->time : 0; }
   uint64_t fileSize64() const { return node ? node->bytes.size() : 0; }
@@ -203,9 +215,16 @@ class HalStorage {
     return storage;
   }
 
-  bool exists(const char* path) const { return fake::files.count(path) != 0; }
+  bool exists(const char* path) const {
+    if (path == fake::failExistsPath) {
+      fake::failExistsPath.clear();
+      return false;
+    }
+    return fake::files.count(path) != 0;
+  }
   bool mkdir(const char* path) {
-    if (!exists(path)) fake::add(path, "");
+    if (fake::files.count(path)) return false;
+    fake::add(path, "");
     fake::files[path]->directory = true;
     return true;
   }
@@ -242,7 +261,25 @@ class HalStorage {
   bool openFileForWrite(const char* module, const std::string& path, HalFile& file) {
     return openFileForWrite(module, path.c_str(), file);
   }
+  bool ensureDirectoryExists(const char* path) { return exists(path) ? open(path).isDirectory() : mkdir(path); }
+  bool replaceFile(const char* from, const char* to) {
+    if (fake::fail(fake::failRename) || !exists(from)) return false;
+    fake::files[to] = fake::files.at(from);
+    return remove(from);
+  }
+  bool writeFile(const char* path, const std::string& value) {
+    const std::string tmp = std::string(path) + ".tmp";
+    auto file = open(tmp.c_str(), O_CREAT | O_TRUNC);
+    return file.write(value.data(), value.size()) == value.size() && file.close() && replaceFile(tmp.c_str(), path);
+  }
   bool remove(const char* path) { return fake::files.erase(path) != 0; }
+  bool rmdir(const char* path) {
+    const std::string prefix = std::string(path) + "/";
+    for (const auto& entry : fake::files) {
+      if (entry.first.starts_with(prefix)) return false;
+    }
+    return remove(path);
+  }
   bool rename(const char* from, const char* to) {
     if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;
@@ -261,3 +298,10 @@ class HalStorage {
 };
 
 #define Storage HalStorage::getInstance()
+
+inline bool HalFile::removeChild(HalFile& child) {
+  if (!isDirectory() || !child || child.path.substr(0, child.path.find_last_of('/')) != path) return false;
+  const bool directory = child.isDirectory();
+  if (!child.close()) return false;
+  return directory ? Storage.rmdir(child.path.c_str()) : Storage.remove(child.path.c_str());
+}

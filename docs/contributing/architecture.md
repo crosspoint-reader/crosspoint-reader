@@ -17,7 +17,7 @@ graph TD
     E --> H[Home/Library/Settings flows]
     E --> I[Network/Web server flows]
     G --> J[lib/Epub parsing + layout + hyphenation]
-    J --> K[SD cache in .crosspoint]
+    J --> K[Active profile cache on SD]
     E --> L[GfxRenderer]
     L --> M[E-ink display buffer]
 ```
@@ -139,21 +139,19 @@ Two singletons are central:
 - `src/CrossPointSettings.h` (`SETTINGS`): user preferences and behavior flags
 - `src/CrossPointState.h` (`APP_STATE`): runtime/session state such as current book and sleep context
 
-Typical persisted areas on SD:
+`ReaderProfile::loadAtBoot()` reads `/.crosspoint/profiles.json` and binds the active
+reader's paths under `/.crosspoint/profiles/<id>/` before stores load. Upgrades move
+the original reader's data into profile 0. Names can change. IDs stay stable and
+are never reused. Switching profiles publishes the next active ID and restarts the
+reader so outstanding operations keep their original paths until shutdown.
 
-```text
-/.crosspoint/
-  epub_<hash>_<size>_<mtime>/
-    book.bin
-    css_rules.cache
-    progress.bin
-    cover.bmp
-    sections/*.bin
-    img_* cache files
-  settings.json
-  state.json
-```
+`CrossPointSettings` combines device settings in `/.crosspoint/settings.json` with
+the profile's `settings.json`. Library entries, Wi-Fi and OPDS are shared.
+Reading settings, controls, Sync credentials and reading data belong to
+the active profile. See the [storage layout](../../README.md#data-caching)
+and [profile settings](../file-formats.md#profile-settings).
 
+Each EPUB has a cache under `profiles/<id>/epub_<hash>_<size>_<mtime>/`.
 `sections/*.bin` contains rendered pages plus anchor, paragraph, list-item, and
 page-start visible-text-offset lookup tables. The offset table makes reading
 positions content-based: KOReader XPaths resolve to an exact chapter offset,

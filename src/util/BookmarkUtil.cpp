@@ -15,7 +15,9 @@
 #include <cstring>
 #include <string>
 
-std::string BookmarkUtil::getBookmarksDir() { return "/.crosspoint/bookmarks/"; }
+#include "ReaderProfile.h"
+
+std::string BookmarkUtil::getBookmarksDir() { return ReaderProfile::paths().bookmarks; }
 
 std::string BookmarkUtil::getBookmarkPath(const std::string& bookPath) {
   // remove leading slash and replace internal slashes to create a flat filename

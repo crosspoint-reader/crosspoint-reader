@@ -22,6 +22,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [Uploading Books](#uploading-books)
       - [Removing a Book](#removing-a-book)
     - [3.6 Settings](#36-settings)
+      - [Reader profiles](#reader-profiles)
       - [3.6.1 Display](#361-display)
       - [3.6.2 Reader](#362-reader)
       - [3.6.3 Controls](#363-controls)
@@ -76,7 +77,7 @@ Alternatively, while reading a book, press the **Confirm** button to open the re
 
 The Control Center is available on all touch devices. Devices with a frontlight also show light controls. The X4 Pro has adjustable brightness and warmth; the Paper Mono has adjustable brightness only.
 
-* **Open the panel:** Swipe down from the top edge of the screen, from almost any screen (Home, Browse Files, Reading Mode, etc.). You can also tap the status bar on Home, Browse Files, or Settings. On devices with a frontlight, drag the brightness slider (and the warmth slider, where available) to adjust the light live, or tap the sun icon to turn it on or off.
+* **Open the panel:** Swipe down from the top edge of the screen, from almost any screen (Home, Browse Files, Reading Mode, etc.). You can also tap the clock or battery area on Home, or the status bar on Browse Files or Settings. The name in the middle of the Home status bar opens reader profiles. On devices with a frontlight, drag the brightness slider (and the warmth slider, where available) to adjust the light live, or tap the sun icon to turn it on or off.
 * **Quick controls:** The panel has one row of icons: moon for night mode, circular arrows to refresh the screen, an underlined **T** to cycle reading direction, and the Settings Controls pointer to toggle reader touch controls. On builds with Bluetooth support, a fifth button enables or disables the Bluetooth page turner. Its crossed-out icon means disabled. The **T** rotates with the selected direction. A filled toggle means enabled; an outlined toggle means disabled. Refresh and direction always have outlines. Turning reader touch controls off leaves the panel usable. It also stops a center tap from opening the reader menu; swipe down from the top edge to turn touch controls back on. Bluetooth reconnection follows the normal rules after you close the panel; enabling it does not pair a new remote.
 * **Edge swipes:** On devices with a frontlight, with **Settings → Controls → Taps and gestures → Edge Swipes for Light** turned on, slide a finger up or down along the left edge of the screen to change the brightness, and along the right edge to change the warmth where available. Start the slide away from the top and bottom of the screen. The slide works only while reading and while the light is on, and it never turns the light on or off. The setting is off by default.
 * **Quick toggle:** On devices with a frontlight, set **Settings → Controls → Power button → Double click** to **Frontlight** (the default on X4 Pro and EEGO A4), then double-click the **Power** button to turn the frontlight on or off instantly, without opening the panel.
@@ -120,22 +121,24 @@ See [Reading Mode](#4-reading-mode) below for more information.
 
 ### 3.3 Browse Files Screen
 
-The Browse Files screen acts as a file and folder browser. The full path to the current directory is shown at the top of the screen. File extensions are displayed alongside each filename (turn off **Show File Extensions** in **Settings → System** to give names the full row; files that differ only by extension, such as `book.epub` and `book.xtc`, then look alike), and directories are shown with brackets (e.g. `[folder-name]`). Hidden directories (those beginning with `.`) are also visible.
+The Browse Files screen acts as a file and folder browser. The full path to the current directory is shown at the top of the screen. File extensions are displayed alongside each filename (turn off **Show File Extensions** in **Settings → System** to give names the full row; files that differ only by extension, such as `book.epub` and `book.xtc`, then look alike), and directories are shown with brackets (e.g. `[folder-name]`). Show Hidden Files reveals dot folders. The book browser always hides the internal `.crosspoint` folder.
 
 * **Navigate List:** Use **Left** (or **Side Up**), or **Right** (or **Side Down**) to move the selection cursor up and down through folders and books. You can also long-press these buttons to scroll a full page up or down.
 * **Open Selection:** Press **Confirm** to open a folder or start reading a selected book. Selecting a `.bmp` file will open the image viewer.
-* **Delete Files or Folders:** Hold and release **Confirm** to delete the selected file or folder. You will be given an option to either confirm or cancel. Multiple files can be selected for deletion in a single operation.
-* **Rename or Move:** Files can be renamed or moved to a different folder from within the browse screen.
+* **Manage a file or folder** by holding **Confirm** on one entry. Select **Delete** and confirm to remove it from the SD card for everyone.
+* **Rename** is available for files. You can rename books only when one profile remains.
 
 ### 3.4 Library Screen
 
-The Library indexes up to 4,096 supported books on the SD card and shows their titles and authors without requiring you to remember their folders. Its three tabs provide different views. An arrow beside the active tab shows the sort direction:
+All profiles share the same books. **Remove from Recents** changes only your own list. **Delete** removes the file from the SD card for everyone.
+
+The Library indexes up to 4,096 supported books on the SD card and shows their titles and authors without requiring you to remember their folders. It scans up to five folders deep. The folder path and the filename must each fit in 255 UTF-8 bytes. Its three tabs provide different views. An arrow beside the active tab shows the sort direction:
 
 - **Recent** shows the books you opened most recently (up to ten) at the top, followed by the rest of the library ordered by when each file arrived on the card. Down shows the newest first; up shows the oldest files first, without the opened books on top. With **Hide New Files in Recent** turned on, the tab lists only the books you opened: down shows the most recently opened first, and up shows the least recently opened first. The setting applies only while no search is active; search results include books you have not opened.
 - **Title** groups books by the first letter of the title. Up sorts A-Z and down sorts Z-A. Titles beginning with numbers or punctuation appear under `#`; letters from non-English scripts, including Hebrew, have their own groups.
 - **Author** groups books by author. Up sorts A-Z and down sorts Z-A.
 
-`My Clippings.txt` and `crash_report.txt` at the root of the SD card are not listed in the Library. They remain available in the file browser.
+The Library hides any legacy `My Clippings.txt` and `crash_report.txt` at the root of the SD card. These files remain available in the file browser.
 
 On a button-only device:
 
@@ -146,7 +149,7 @@ On a button-only device:
 - In the Title or Author views, hold **Confirm** on a book to collapse the list to its letter or author groups. The matching group remains selected. Press **Confirm** to enter a group, or **Back** to restore the exact book and position you came from.
 - While a search is active in the Title or Author views, hold **Confirm** on a book to delete it. Press **Back** to clear the search.
 
-On a touch device, tap tabs, books, and the Search icon directly. Tap the active tab again to reverse its sort direction. Swipe up or down to scroll. Long-press a book in the Recent view to open its options. Long-press a book in a Title or Author view to collapse to the group list, then tap a group to expand it. Swipe a row sideways to reveal a delete button. Tap the refresh icon in the header to rebuild the index.
+On a touch device, tap tabs, books, and the Search icon directly. Tap the active tab again to reverse its sort direction. Swipe up or down to scroll. Long-press a book in the Recent view to open its options. In Title or Author, long-press a book to show the group list, then tap a group to expand it. While searching in these two views, a long press asks you to confirm deletion for everyone. Swipe a row sideways to reveal a delete button. Tap the refresh icon in the header to rebuild the index.
 
 The index is created automatically the first time the Library is opened, and it is rebuilt after books are added through file transfer. To pick up other file changes or updated metadata, choose **Refresh Library** from a Recent book's options, or tap the refresh icon on a touch device. **Settings → Library → Refresh Library** does the same from any device, including when the Library shows no books. The **Use Book Metadata** setting controls whether the index reads titles and authors stored inside books.
 
@@ -211,7 +214,37 @@ Books cannot be removed from your device through Calibre. Use the web interface 
 
 ### 3.6 Settings
 
-Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **Library**, and **Connectivity**. System contains language, keyboard layouts, hidden-file visibility, file-extension visibility, Clock (where available), firmware updates, and About. Library contains Use Book Metadata, Hide New Files in Recent, Clear Read Books from Recent List, Move Finished Books to Read Folder, and Refresh Library. Time to Auto-Sleep is under Display; Clear Reading Cache is under Reader. Connectivity contains Wi-Fi, Bluetooth Page Turner, CrossPoint Sync, OPDS, and the Plugins toggle. The options below describe these settings.
+Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **Library**, and **Connectivity**. System contains language, keyboard layouts, hidden-file visibility, file-extension visibility, Clock (where available), firmware updates, and About. Library contains Use Book Metadata, Hide New Files in Recent, Clear Read Books from Recent List, Move Finished Books to Read Folder (single profile only), Reader Profile, and Refresh Library. Time to Auto-Sleep is under Display; Clear Reading Cache is under Reader. Connectivity contains Wi-Fi, Bluetooth Page Turner, CrossPoint Sync, OPDS, and the Plugins toggle. The options below describe these settings.
+
+#### Reader profiles
+
+**Before upgrading, back up the entire SD card, including the hidden `/.crosspoint` directory.** Leave the card in place and keep the reader powered during the first startup. Everyone sees the same Library. The first profile keeps your reading positions, personal settings and Sync account. To return to older firmware, restore the matching pre-upgrade backup.
+
+Tap your name in the **Home** header or open **Settings → Library → Reader Profile**. On a button device, move past Settings on Home and press Confirm on your name. The **Active** row stays at the top of every page. Moving the highlight leaves the active profile unchanged. Profiles have no PIN. Anyone with the reader can switch between them.
+
+- **Add a reader** with **+ Add profile** below the names on any page. Enter a unique name of up to 32 UTF-8 bytes. The reader restarts on Home with the new profile active. You can add profiles as space allows.
+- **Switch readers** by tapping another name or briefly pressing Confirm on it. The reader immediately restarts with that profile active. Use **Next Page** and **Previous Page** to see more names.
+- **Rename yourself** by selecting the active row and choosing **Rename**. Holding the active row opens the same menu.
+- **Manage another reader** by touching and holding their name or holding a dedicated Confirm button for one second. Choose **Rename** to edit the name without switching.
+- **Delete a profile** from that menu. Check the name and select **Delete**. **Cancel** is selected by default. Switch to another reader before deleting the active profile, including the first one. Back up the card first. Deleting a profile permanently removes its personal settings, Sync login, reading positions, annotations, clipping export, sessions and caches. Shared books, device settings, other profiles and server data remain. Restart the reader to retry interrupted cleanup.
+
+Each reader has a numbered folder under `/.crosspoint/profiles/`, starting with `0`. Check `profile.name` to identify a reader. Renaming leaves the folder in place. A folder containing only `deleted.id` belongs to a deleted profile. Leave it in place.
+
+##### Shared and personal settings
+
+| Setting or data | Who uses it |
+| --- | --- |
+| System, Display and Library settings | Everyone. Changes from any profile apply to all readers. |
+| Reader and Controls | New profiles copy these settings from the active reader. Each reader can change them independently. |
+| Wi-Fi and OPDS | All profiles share networks, servers, logins, download folder and filename format. |
+| CrossPoint Sync | Each reader signs in separately. New profiles copy the current Sync settings and custom HTTP header names once. The username, password and header values start empty. If your server requires a header, enter its value after the colon in the new profile (`Name: Value`). |
+| Bluetooth, Recents, startup state, reading positions, bookmarks, clippings, exports, sessions and caches | Personal, even when readers open the same book. |
+| Book and font files, display calibration and vocabulary history | Shared. Deleting or replacing a book affects everyone. Keep book paths unchanged. Automatic moves of finished books are disabled while multiple profiles exist. |
+| Plugins | Disabled in new profiles. Enabling them uses shared plugins, accounts and event queues. Plugins can send your reading activity to their configured services. |
+
+OPDS downloads can replace a shared book with the same filename. Choose a different download folder to keep both copies.
+
+Use a separate account for each reader under **Settings → Connectivity → CrossPoint Sync**. Signing into the same account shares remote reading positions.
 
 #### 3.6.1 Display
 
@@ -387,7 +420,7 @@ Right-to-left books (Hebrew, Arabic, Persian) mirror the grid and the page-turn 
 
 Older settings carry over when you update: your old tap page-turn choices become grid cells, and swipe choices become the swipe options. Swipe Up for the reader menu carries over too. The old "Menu: Off" choice is dropped, so the center cell opens the reader menu. Set that cell to None and another cell to Reader Menu to move it.
 
-- **Clear Reading Cache** (**Settings → Reader**): Clear the internal SD card cache.
+- **Clear Reading Cache** (**Settings → Reader**): Remove the active profile’s cached books and saved reading positions. Bookmarks and clippings remain.
 
 - **Use book metadata**: Read the title and author stored inside each book when the Library index is rebuilt. When disabled or unavailable, the Library uses the filename.
 
@@ -399,7 +432,7 @@ Older settings carry over when you update: your old tap page-turn choices become
   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
   - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
   - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
-  - **Hide** persists across reboots. Setting **Settings → Connectivity → Plugins** to **Enabled** again brings the installer back.
+  - **Hide** persists across reboots. In **Settings → Connectivity → Plugins**, choose **Enabled** to bring the installer back.
   - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
   - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
 
@@ -597,7 +630,7 @@ Once any of the options above is set up, press **Confirm** while reading to open
 - **Sync Clippings** is off by default. Enable it only for a compatible CrossPoint Sync server; manual **Sync Progress** then uploads and downloads this book’s clippings too. Leave it off for ordinary KOSync servers.
 - With the server type set to **CrossPoint** or **Other**, manual **Sync Progress** also syncs this book's bookmarks and uploads your reading sessions, if the server offers these features. If it does not, or this step fails, progress sync still continues.
   - **Bookmarks:** each bookmark's position, text excerpt, and name are uploaded. Bookmarks added, renamed, or deleted on one device appear on your other devices after they sync.
-  - **Reading sessions:** CrossPoint records each reading session in `/.crosspoint/reading_sessions.jsonl` on the SD card, even before sync is set up, and never trims that file. Each line also stores the book's path and title, which are not uploaded. A sync uploads sessions the server does not have yet, up to 200 per sync, so a long history is uploaded over several syncs. Each session carries the book id, start time, active reading time, time zone offset, and an id that includes this device's hardware address. On readers with a clock chip, start times come from the same clock as the status bar. When the reader's clock is set, each upload also sends its current time, so a compatible server can adjust sessions recorded while that clock was running fast.
+  - **Reading sessions:** CrossPoint records each reading session in `reading_sessions.jsonl` in the active profile folder, even before sync is set up, and never trims that file. Each line also stores the book's path and title, which are not uploaded. A sync uploads sessions the server does not have yet, up to 200 per sync, so a long history is uploaded over several syncs. Each session carries the book id, start time, active reading time, time zone offset, and an id that includes this device's hardware address. On readers with a clock chip, start times come from the same clock as the status bar. When the reader's clock is set, each upload also sends its current time, so a compatible server can adjust sessions recorded while that clock was running fast.
 - **Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, CrossPoint joins a saved Wi-Fi network that is in range, preferring the last one you used (if the battery is at least 20%), and syncs that book after the sleep screen appears: bookmarks, reading sessions, clippings if enabled, and your position. Your position is uploaded only when the server is not further ahead; a further position on the server waits for a manual **Sync Progress**. Going to sleep takes a few seconds longer and uses more battery. If the network is not reachable, the device just sleeps.
 - With **Sync Behavior** set to **Ask every time**, choose **Apply Remote** to jump to remote progress or **Upload Local** to push current progress.
 - With **Sync Behavior** set to **Smart sync**, CrossPoint auto-resolves simple cases: upload when no remote progress exists, confirm and leave both unchanged when local and remote progress are already synchronized, upload when local progress is further ahead, or apply remote when remote progress is further ahead.
@@ -787,7 +820,7 @@ To create a bookmark, hold **Confirm** for about half a second while inside a bo
 
 To open bookmarks, press **Confirm** while inside a book. Then navigate to the **Bookmarks** menu. Bookmarks can be opened by navigating to them and pressing **Confirm**, which will redirect you to that place in the book. You can delete bookmarks by holding **Confirm** for about 0.7 seconds, and then pressing **Confirm** again to confirm deletion, or **Back** to cancel.
 
-Bookmarks are stored in the `.crosspoint/bookmarks` folder in the JSON format.
+Bookmarks are stored as JSON in `/.crosspoint/profiles/<id>/bookmarks/`. Each reader can bookmark different pages in the same book. To keep synced bookmarks and clippings separate, use a different CrossPoint Sync account in each profile.
 
 ### 5.3 Clippings and Highlights
 
@@ -797,9 +830,13 @@ Select **View Clippings** to browse saved excerpts for the current book. Press *
 
 Each book can store up to **1,024 clippings on ESP32-S3 devices** or **256 on ESP32-C3 devices**. These limits also apply to clippings downloaded through sync.
 
-The structured clipping store under `.crosspoint/clippings` keeps up to **4 KiB of UTF-8 text per clipping**. Longer selections must be shortened before saving. CrossPoint also appends up to **2,000 UTF-8 bytes** of each saved excerpt to `My Clippings.txt` in the root of the SD card, using Kindle-compatible formatting. If that export fails, the clipping remains saved and the message reports the export failure.
+The structured clipping store in the active profile’s `clippings` folder keeps up to **4 KiB of UTF-8 text per clipping**. Longer selections must be shortened before saving. CrossPoint also appends up to **2,000 UTF-8 bytes** of each saved excerpt to `/.crosspoint/profiles/<id>/My Clippings.txt` for the active reader, using Kindle-compatible formatting. If that export fails, the clipping remains saved and the message reports the export failure.
 
-Local book and folder moves carry clipping data with them. Deleting a local book removes its local clipping data; it does not delete already synced server copies or historical entries in `My Clippings.txt`. Deleting an individual clipping likewise leaves the text export untouched, but queues its server deletion for the next enabled manual sync. `My Clippings.txt` is an independent append-only export, not the source used to restore or sync highlights.
+To copy your text export, connect the SD card to a computer and show hidden files. Check `profile.name` in each numbered folder to find yours. The upgrade from 2.1.0 moves `/My Clippings.txt` into profile 0. Later starts leave files at the root alone.
+
+If the first upgrade stops with both `/My Clippings.txt` and `/.crosspoint/profiles/0/My Clippings.txt` present, back up both files, rename the root file and restart the reader. The upgrade never overwrites an existing export.
+
+On a single-profile reader, local book and folder moves carry clipping data with them. Deleting a local book removes the active profile’s clipping data. Synced server copies and historical entries in `My Clippings.txt` remain. Deleting an individual clipping likewise leaves the text export untouched, but queues its server deletion for the next enabled manual sync. `My Clippings.txt` is an independent append-only export, not the source used to restore or sync highlights.
 
 ## 6. Current Limitations & Roadmap
 
@@ -861,8 +898,12 @@ If the device is stuck in a bootloop, press and release the Reset button. Then, 
 
 If the affected book opens, select Delete Book Cache in the Reader Menu. This clears the cache for that book only and saves your current reading position again. Reopen the book from Home.
 
-If the book does not open or the problem continues, use Settings → Reader → Clear Reading Cache. This clears all saved reading positions, but keeps bookmarks and clippings. It does not reset device configuration or startup state.
+If the problem continues, use Settings → Reader → Clear Reading Cache only as a last resort. This clears all saved reading positions in the active profile, but keeps bookmarks and clippings. It does not reset device configuration or startup state.
 
-If `settings.json` causes the problem, move only `/.crosspoint/settings.json` from the SD card to your computer. This resets device configuration to the defaults. If `state.json` causes the problem, move only `/.crosspoint/state.json` to your computer. This resets startup state, including which book CrossPoint opens on startup. Restart the device after you move the affected file.
+Back up the SD card first. Use the affected [profile folder](#reader-profiles). Move that profile’s `settings.json` to your computer to reset its personal settings. Keep `/.crosspoint/settings.json` in place because all profiles need the device settings. Move only `state.json` to reset startup state, including the book that opens on startup. If a matching `.bak` file exists, move it with the file. Restart the reader.
+
+On devices that support SD firmware recovery, the recovery button combination opens the firmware picker with default settings before loading profiles or migrating the card. Cancelling returns to the picker. Restoring older firmware still requires the matching SD backup.
+
+If the reader reports a profile error and sleeps, check the card. Back it up and check the active profile’s `profile.name` and `settings.json` first. If an upgrade was interrupted, try restarting once with the same card. If the error persists, restore the entire hidden `/.crosspoint` directory from a matching backup, including the index and all profile folders. The reader loads the backup index first if present. Keep the original folder structure.
 
 Do not delete the `.crosspoint` directory. That folder also holds your bookmarks, clippings, and device settings.

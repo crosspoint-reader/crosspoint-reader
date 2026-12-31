@@ -266,10 +266,21 @@ size_t HalFile::write(uint8_t b) { HAL_FILE_WRAPPED_CALL(write, b); }
 bool HalFile::isDirectory() const { HAL_FILE_FORWARD_CALL(isDirectory, ); }  // already thread-safe, no need to wrap
 void HalFile::rewindDirectory() { HAL_FILE_WRAPPED_CALL(rewindDirectory, ); }
 bool HalFile::close() { HAL_FILE_WRAPPED_CALL(close, ); }
+uint8_t HalFile::getError() const { HAL_FILE_WRAPPED_CALL(getError, ); }
 HalFile HalFile::openNextFile() {
   HalStorage::StorageLock lock;
   assert(impl != nullptr);
   return HalFile(std::make_unique<Impl>(impl->file.openNextFile()));
+}
+bool HalFile::removeChild(HalFile& child) {
+  HalStorage::StorageLock lock;
+  if (!isOpen() || !impl->file.isDirectory() || !child.isOpen() || this == &child) return false;
+  auto& entry = child.impl->file;
+  if (entry.isDirectory()) return entry.rmdir();
+  // Iteration opens files read-only. Reopen this slot for deletion without
+  // looking up the entire path from the start of the directory each time.
+  const uint32_t index = entry.dirIndex();
+  return entry.close() && entry.open(&impl->file, index, O_WRONLY) && entry.remove();
 }
 bool HalFile::isOpen() const { return impl != nullptr && impl->file.isOpen(); }  // already thread-safe, no need to wrap
 HalFile::operator bool() const { return isOpen(); }

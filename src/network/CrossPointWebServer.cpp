@@ -39,7 +39,6 @@
 #include <string_view>
 
 #include "ChunkedReply.h"
-#include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "FontInstaller.h"
 #include "OpdsServerStore.h"
@@ -1270,9 +1269,13 @@ void CrossPointWebServer::handleRename() const {
     return;
   }
 
-  clearBookCache(itemPath.c_str());
+  if (isSharedBook(itemPath.c_str())) {
+    file.close();
+    server->send(403, "text/plain", tr(STR_SHARED_MOVE));
+    return;
+  }
   file.close();
-  const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
+  const bool success = moveTransferredFile(itemPath.c_str(), newPath.c_str());
 
   if (success) {
     sleepImageChanged(newPath.c_str());
@@ -1369,9 +1372,13 @@ void CrossPointWebServer::handleMove() const {
     return;
   }
 
-  clearBookCache(itemPath.c_str());
+  if (isSharedBook(itemPath.c_str())) {
+    file.close();
+    server->send(403, "text/plain", tr(STR_SHARED_MOVE));
+    return;
+  }
   file.close();
-  const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
+  const bool success = moveTransferredFile(itemPath.c_str(), newPath.c_str());
 
   if (success) {
     sleepImageChanged(newPath.c_str());

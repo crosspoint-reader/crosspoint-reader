@@ -6,7 +6,7 @@
 class SyncRequest;
 
 // Append-only history of measured reading sessions on the SD card
-// (/.crosspoint/reading_sessions.jsonl, one JSON object per line):
+// (/.crosspoint/profiles/<id>/reading_sessions.jsonl, one JSON object per line):
 //   doc    32-hex sync document id      start  Unix time of the first counted page
 //   secs   active reading seconds       tz     UTC offset in minutes at the start
 //   from/to  whole-book progress in basis points (0..10000)

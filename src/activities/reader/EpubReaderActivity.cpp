@@ -13,11 +13,13 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <array>
@@ -51,6 +53,7 @@
 #include "ReaderActivity.h"
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
+#include "ReaderProfile.h"
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
@@ -119,9 +122,10 @@ int clampPercent(int percent) {
 
 constexpr char READ_FOLDER[] = "/read";
 
-bool isInReadFolder(const std::string& path) {
+bool shouldMoveFinishedBook(const std::string& path) {
+  if (ReaderProfile::sharedDevice() || !SETTINGS.moveFinishedToReadFolder) return false;
   constexpr size_t n = sizeof(READ_FOLDER) - 1;
-  return path.size() > n && path.compare(0, n, READ_FOLDER) == 0 && path[n] == '/';
+  return path.size() <= n || strncasecmp(path.c_str(), READ_FOLDER, n) != 0 || path[n] != '/';
 }
 
 struct ProgressRange {
@@ -202,7 +206,7 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     return;
   }
 
-  const std::string newCachePath = Epub::makeCachePath(dstPath, "/.crosspoint", dstPath);
+  const std::string newCachePath = Epub::makeCachePath(dstPath, ReaderProfile::root(), dstPath);
   bool cacheMoved = false;
   if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
     cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());
@@ -220,6 +224,7 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     LOG_ERR("ERS", "Failed to move bookmarks %s -> %s (non-fatal)", oldBookmarkPath.c_str(), newBookmarkPath.c_str());
   }
 
+  library::markLibraryIndexDirty();
   RECENT_BOOKS.updatePath(srcPath, dstPath, oldCachePath, cacheMoved ? newCachePath : oldCachePath);
   syncEngine::sleepBookMoved(srcPath, dstPath);
   if (APP_STATE.openEpubPath == srcPath) {
@@ -271,7 +276,7 @@ EpubReaderActivity::~EpubReaderActivity() {
 }
 
 bool EpubReaderActivity::loadBook() {
-  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
+  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, ReaderProfile::root());
   if (!loadedEpub) {
     LOG_ERR("ERS", "Failed to allocate EPUB object");
     return false;
@@ -869,7 +874,7 @@ void EpubReaderActivity::loop() {
   }
 
   if (finished) {
-    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+    pendingReadFolderMove = shouldMoveFinishedBook(epub->getPath());
   } else {
     pendingReadFolderMove = false;
   }
@@ -1849,7 +1854,7 @@ void EpubReaderActivity::onEndOfBookReplaced() {
   if (SETTINGS.removeReadBooksFromRecents && !recentsEntryRemoved) {
     recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
   }
-  pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+  pendingReadFolderMove = shouldMoveFinishedBook(epub->getPath());
 }
 
 // A started build runs to the end of the chapter, one bounded step per idle loop frame, so the

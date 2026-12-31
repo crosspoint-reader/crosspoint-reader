@@ -12,6 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "ClippingStore.h"
+#include "ReaderProfile.h"
+#include "clippings/ClippingsManager.h"
 #include "sync/BookmarkSync.h"
 #include "sync/ReadingSessionLog.h"
 #include "sync/SyncEngine.h"
@@ -62,6 +65,7 @@ size_t acceptedCount(const std::string& body) {
 
 void localDeletionIsRemembered() {
   fake::reset();
+  assert(ReaderProfile::loadAtBoot());
   // Never synced: nothing to tell a server.
   assert(BookmarkFile::save(book, {bookmark("/unsynced", false)}));
   assert(BookmarkFile::save(book, {}));
@@ -84,6 +88,7 @@ void localDeletionIsRemembered() {
 
 void bookmarksMerge() {
   fake::reset();
+  assert(ReaderProfile::loadAtBoot());
   uploads.clear();
   const std::string account = SyncRequest::account() + "#" + document;
   BookmarkEntry renamed = bookmark("/renamed-there", true);
@@ -160,6 +165,7 @@ void bookmarksMerge() {
 
 void engineGatesEveryUpload() {
   fake::reset();
+  assert(ReaderProfile::loadAtBoot());
   assert(BookmarkFile::save(book, {bookmark("/local", false)}));
   assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, false, 600, 0, 0));
   syncCredentials.enabled = false;  // Sync Clippings off
@@ -212,6 +218,7 @@ void engineGatesEveryUpload() {
 
 void sessionsUploadOnce() {
   fake::reset();
+  assert(ReaderProfile::loadAtBoot());
   uploads.clear();
   bool acknowledge = false;
   fake::server = [&](const std::string& method, const std::string& url, const std::string& body) -> std::string {
@@ -237,7 +244,7 @@ void sessionsUploadOnce() {
     assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000 + i * 1000, false, 30, 0, 0));
 
   // Path and title are stored escaped, and a path too long for one line is left out.
-  const auto& log = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  const auto& log = fake::files[ReaderProfile::paths().sessions]->bytes;
   const std::string stored(log.begin(), log.end());
   assert(stored.find("\"title\":\"A \\\"quoted\\\" title\",\"path\":\"/book.epub\"}\n") != std::string::npos);
   assert(readingSessionLog::append(document, std::string(600, 'p'), "Long", 1700050000, false, 30, 0, 0));
@@ -278,7 +285,7 @@ void sessionsUploadOnce() {
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
 
   // A power cut left an unfinished line. The next session starts on its own line and is uploaded.
-  auto& bytes = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  auto& bytes = fake::files[ReaderProfile::paths().sessions]->bytes;
   const char cut[] = "{\"doc\":\"";
   bytes.insert(bytes.end(), cut, cut + sizeof(cut) - 1);
   assert(readingSessionLog::append(document, book, "After the cut", 1700200000, false, 45, 0, 0));
@@ -322,7 +329,7 @@ void sessionsUploadOnce() {
   assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 1);
   JsonDocument chipped;
   assert(!deserializeJson(chipped, uploads[0]) && chipped["device_time"] == chip);
-  const auto& marked = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  const auto& marked = fake::files[ReaderProfile::paths().sessions]->bytes;
   assert(
       std::string(marked.begin(), marked.end()).find("\"title\":\"Chip clock\",\"path\":\"/book.epub\",\"clk\":1}") !=
       std::string::npos);
@@ -339,7 +346,7 @@ void sessionsUploadOnce() {
   // The mark follows the clock the start came from, not the chip's state when the session is saved.
   fake::chipNow = 0;
   assert(readingSessionLog::append(document, book, "Chip start", 1700450000, true, 45, 0, 0));
-  const auto& carried = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  const auto& carried = fake::files[ReaderProfile::paths().sessions]->bytes;
   assert(
       std::string(carried.begin(), carried.end()).find("\"title\":\"Chip start\",\"path\":\"/book.epub\",\"clk\":1}") !=
       std::string::npos);
@@ -377,6 +384,81 @@ void sessionsUploadOnce() {
   assert(trustedBatch["items"][0]["started_at"] == 1700500000 && chipBatch["items"][0]["started_at"] == 1700600000);
 }
 
+void saveExcerpt(const std::string& text) {
+  assert(CLIPPINGS.loadForBook(book, "Title", "Author", "epub"));
+  assert(!CLIPPINGS.hasClippings());
+  assert(CLIPPINGS.addClipping(0, 0, 0, 1, 0, 1, 2, "Chapter", 0, text, 1) == ClippingStore::AddResult::Added);
+  CLIPPINGS.unload();
+  assert(ClippingsManager::saveClipping("Title", "Author", "Chapter", 1, text));
+}
+
+void checkExcerpt(const std::string& text) {
+  assert(CLIPPINGS.loadForBook(book, "Title", "Author", "epub"));
+  std::string stored;
+  assert(CLIPPINGS.clippingCount() == 1 && CLIPPINGS.readClippingText(0, stored) && stored == text);
+  CLIPPINGS.unload();
+  const auto& bytes = fake::files.at(ReaderProfile::paths().clippingExport)->bytes;
+  assert(std::string(bytes.begin(), bytes.end()) ==
+         "Title (Author)\n- Your Highlight on Page 1 | Chapter\n\n" + text + "\n==========\n");
+}
+
+void profileIsolation() {
+  fake::reset();
+  assert(ReaderProfile::loadAtBoot());
+  assert(ReaderProfile::setInitialName("Default"));
+  assert(std::string(ReaderProfile::paths().clippingExport) == "/.crosspoint/profiles/0/My Clippings.txt");
+  saveExcerpt("First note");
+  assert(ReaderProfile::addOnRestart(
+      "Alice", [](const ReaderProfile::SeedPaths& paths) { return Storage.writeFile(paths.settings, "{}"); }));
+  // An old response arriving before reset must still update only the outgoing store.
+  assert(BookmarkFile::saveSynced(book, {bookmark("/late", true)}, "reader@server"));
+  assert(ReaderProfile::loadAtBoot());
+  assert(ReaderProfile::active() != 0);
+  assert(std::string(ReaderProfile::paths().clippingExport) == "/.crosspoint/profiles/1/My Clippings.txt");
+  assert(!Storage.exists(ReaderProfile::paths().clippingExport));
+  saveExcerpt("Second note");
+  fake::shortWrite = 3;
+  assert(!ClippingsManager::saveClipping("Title", "Author", "", 2, "Partial"));
+  checkExcerpt("Second note");
+  std::vector<BookmarkEntry> bookmarks;
+  BookmarkFile::load(book, bookmarks);
+  assert(bookmarks.empty());
+  assert(BookmarkFile::save(book, {bookmark("/local-only", false)}));
+  assert(readingSessionLog::append(document, book, "Local", 1700000000, false, 600, 0, 0));
+
+  syncCredentials.username.clear();
+  fake::server = [](const auto&, const auto&, const auto&) -> std::string {
+    assert(false);
+    return {};
+  };
+  progressFetches.clear();
+  assert(syncEngine::pull(book, true).result == KOReaderSyncClient::NO_CREDENTIALS);
+  assert(progressFetches.empty());
+  syncCredentials.username = "alice";
+  syncCredentials.enabled = false;  // A fresh account has clipping sync off.
+  fake::server = [](const std::string& method, const auto&, const auto&) -> std::string {
+    assert(syncCredentials.username == "alice" && method == "GET");
+    return R"({"items":[]})";
+  };
+  const auto pull = syncEngine::pull(book, false);
+  assert(pull.extensionsSynced && pull.result == KOReaderSyncClient::OK);
+  assert(progressFetches.size() == 1);
+  assert(ReaderProfile::selectOnRestart(0));
+  syncCredentials.username = "reader";
+  syncCredentials.enabled = true;
+  assert(ReaderProfile::loadAtBoot());
+  assert(!Storage.exists(ReaderProfile::paths().sessions));
+  assert(BookmarkFile::load(book, bookmarks));
+  assert(bookmarks.size() == 1 && bookmarks[0].xpath == "/late");
+  checkExcerpt("First note");
+  assert(ReaderProfile::selectOnRestart(1));
+  assert(ReaderProfile::loadAtBoot());
+  assert(BookmarkFile::load(book, bookmarks));
+  assert(bookmarks.size() == 1 && bookmarks[0].xpath == "/local-only");
+  checkExcerpt("Second note");
+  assert(!Storage.exists("/My Clippings.txt"));
+}
+
 void summaryIsCutOnCharacterBoundary() {
   // 71 ASCII bytes and a two-byte character: a cut at 72 bytes would split it.
   assert(BookmarkUtil::sanitizeBookmarkSummary(std::string(71, 'a') + "\xC3\xA9").size() == 71);
@@ -391,5 +473,6 @@ int main() {
   engineGatesEveryUpload();
   sessionsUploadOnce();
   summaryIsCutOnCharacterBoundary();
+  profileIsolation();
   puts("Sync extension tests passed");
 }

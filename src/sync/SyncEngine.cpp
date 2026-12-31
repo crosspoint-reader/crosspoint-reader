@@ -51,6 +51,10 @@ std::string syncEngine::documentId(const std::string& bookPath) {
 
 syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartSync) {
   Pull pull;
+  if (!KOREADER_STORE.hasCredentials()) {
+    pull.result = KOReaderSyncClient::NO_CREDENTIALS;
+    return pull;
+  }
   const DocumentMatchMethod method = KOREADER_STORE.getMatchMethod();
   pull.documentHash = documentIdFor(bookPath, method);
   if (pull.documentHash.empty()) return pull;

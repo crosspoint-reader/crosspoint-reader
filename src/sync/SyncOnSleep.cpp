@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 
+#include "ReaderProfile.h"
 #include "SyncEngine.h"
 
 namespace {
@@ -89,7 +90,7 @@ bool syncEngine::sleepSyncPending() { return sleepBook.has_value(); }
 bool syncEngine::prepareSleepSync() {
   if (!sleepBook) return false;
   // Metadata only, as the manual sync does: no CSS, and no cache rebuild when it is missing.
-  auto epub = std::make_shared<Epub>(sleepBook->path, "/.crosspoint");
+  auto epub = std::make_shared<Epub>(sleepBook->path, ReaderProfile::root());
   epub->setupCacheDir();
   if (!epub->load(false, true)) {
     LOG_ERR("SYNC", "Sync on sleep: could not load the book");

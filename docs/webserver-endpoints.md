@@ -101,9 +101,11 @@ Response:
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden/protected.
 
-The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
-`koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
-written by a plugin over the network, however the path is spelled.
+Directory listings can show file names and sizes. The server rejects downloads,
+uploads, renames, moves, deletions and plugin writes under `/.crosspoint/`
+for `wifi.json`, `opds.json`, `koreader.json`, `opds_tokens.json`,
+`lcp_passphrases.json`, `profiles.json` and the entire `profiles/`
+tree, including each reader's `profile.name`.
 
 ### `GET /download`
 
@@ -191,7 +193,7 @@ Form parameters:
 | `name` | Yes | New file name, not a path |
 
 Only files can be renamed through this endpoint. The old EPUB cache path is
-cleared before the rename.
+cleared before the rename. With multiple reader profiles, renaming a book returns `403` before any cache change.
 
 ### `POST /move`
 
@@ -209,7 +211,7 @@ Form parameters:
 | `dest` | Yes | Existing destination folder |
 
 Only files can be moved through this endpoint. The old EPUB cache path is
-cleared before the move.
+cleared before the move. With multiple reader profiles, moving a book returns `403` before any cache change.
 
 ### `POST /delete`
 
@@ -232,6 +234,8 @@ deleted. Hidden items (names that start with `.`) can be deleted. Non-empty
 folders are rejected. EPUB cache data for deleted files is cleared.
 
 ## Settings API
+
+System, Display, Library, Wi-Fi and OPDS settings apply to everyone. Reader, Controls and Sync settings belong to the active profile. With multiple profiles the automatic move of finished books is disabled and omitted from settings.
 
 ### `GET /api/settings`
 
@@ -532,6 +536,7 @@ OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK
 
 Notes:
 
+- With multiple reader profiles, `MOVE` returns `403` for directories, books and operations that would replace a book.
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
 - Protected paths are rejected.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server

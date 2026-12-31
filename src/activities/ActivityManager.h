@@ -82,7 +82,7 @@ class ActivityManager {
   ~ActivityManager();
 
   void begin();
-  void loop();
+  void loop(bool recoveryMode = false);
 
   // Will replace currentActivity and drop all activities on stack
   void replaceActivity(std::unique_ptr<Activity>&& newActivity);
@@ -106,6 +106,7 @@ class ActivityManager {
               bool forceDefaultHome = false);
 
   // This will move current activity to stack instead of deleting it
+  void pushProfiles();
   void pushActivity(std::unique_ptr<Activity>&& activity);
 
   // Remove the currentActivity, returning the last one on stack

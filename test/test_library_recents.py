@@ -42,10 +42,15 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
         else:
             assert "Alpha | Beta | Gamma | 1/3 books" in library_screens[0], library_screens[0]
     if current_crash:
-        assert any("SCREEN: 100% | crash_report" in line for line in screens), log
-    saved_paths = [book["path"] for book in json.loads((cache / "recent.json").read_text())["books"]]
+        assert any("SCREEN: 100%" in line and "| crash_report" in line for line in screens), log
+    profile = cache / "profiles" / "0"
+    assert (profile / "My Clippings.txt").read_text() == "My Clippings.txt\n\nSimulator regression fixture.\n"
+    assert not (root / "My Clippings.txt").exists()
+    paths.remove("My Clippings.txt")
+    recent_paths = [path for path in recent_paths if path != "My Clippings.txt"]
+    saved_paths = [book["path"] for book in json.loads((profile / "recent.json").read_text())["books"]]
     assert saved_paths[0] == expected_first, saved_paths
-    assert "/crash_report.txt" in saved_paths and "/My Clippings.txt" in saved_paths, saved_paths
+    assert "/crash_report.txt" in saved_paths and "/My Clippings.txt" not in saved_paths, saved_paths
     if name in ("library-remove", "library-delete"):
         assert saved_paths == ["/" + path for path in recent_paths if path != "Beta.txt"], saved_paths
         if name == "library-remove":
@@ -81,8 +86,8 @@ def main():
                "250:DOWN;500:DOWN;750:ENTER;750:WAIT:Entering activity: Confirmation;"
                "250:DOWN;500:ENTER;500:WAIT:SCREEN:.*Library.*Alpha.*Gamma;250:QUIT")
     no_pins = enter_library + "750:WAIT:SCREEN:.*Library.*3 books;250:QUIT"
-    grid = r"0:WAIT:SCREEN: 100% \| Alpha;250:DOWN;500:ENTER;500:WAIT:SCREEN: Beta\.txt;250:QUIT"
-    current = (r"0:WAIT:SCREEN: 100% \| crash_report;250:DOWN;500:DOWN;750:ENTER;"
+    grid = r"0:WAIT:SCREEN: 100% .*\| Alpha;250:DOWN;500:ENTER;500:WAIT:SCREEN: Beta\.txt;250:QUIT"
+    current = (r"0:WAIT:SCREEN: 100% .*\| crash_report;250:DOWN;500:DOWN;750:ENTER;"
                r"750:WAIT:SCREEN: Beta\.txt;250:QUIT")
     run_case(args.simulator.resolve(), artifacts, "library-open", 1, False, library + opened, "/Beta.txt")
     run_case(args.simulator.resolve(), artifacts, "library-current-crash", 1, True, library + opened, "/Beta.txt")

@@ -118,6 +118,10 @@ class HalFile : public Print {
   void rewindDirectory();
   bool close();
   HalFile openNextFile();
+  // Consume the child just returned by openNextFile. The caller owns the directory
+  // during the walk. Subdirectories must already be empty.
+  bool removeChild(HalFile& child);
+  uint8_t getError() const;
   bool isOpen() const;
   operator bool() const;
 };

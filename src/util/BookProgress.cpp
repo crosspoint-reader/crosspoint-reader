@@ -10,6 +10,8 @@
 
 #include <algorithm>
 
+#include "ReaderProfile.h"
+
 namespace {
 uint32_t readLe32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
@@ -19,7 +21,7 @@ uint32_t readLe32(const uint8_t* p) {
 int loadBookProgress(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    const auto cache = Epub::findCachePath(path, "/.crosspoint");
+    const auto cache = Epub::findCachePath(path, ReaderProfile::root());
     HalFile file;
     if (!Storage.exists(path.c_str()) || !Storage.openFileForRead("HOME", cache + "/progress.bin", file)) return -1;
     const auto size = file.size();
@@ -38,7 +40,7 @@ int loadBookProgress(const std::string& path) {
     return spine == spineCount ? 100 : std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 99);
   }
   if (FsHelpers::hasXtcExtension(path)) {
-    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
+    auto xtc = makeUniqueNoThrow<Xtc>(path, ReaderProfile::root());
     if (!xtc) {
       LOG_ERR("HOME", "OOM: XTC progress metadata");
       return -1;

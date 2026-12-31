@@ -113,18 +113,20 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     // Single "Name: Value" line, parsed on save.
     const size_t slot = static_cast<size_t>(index == IDX_CUSTOM_HEADER_1 ? 0 : 1);
     const StrId label = index == IDX_CUSTOM_HEADER_1 ? StrId::STR_CUSTOM_HEADER_1 : StrId::STR_CUSTOM_HEADER_2;
-    const std::string prefill = formatHttpHeaderLine(KOREADER_STORE.getCustomHeaders()[slot]);
-    startActivityForResult(
-        std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, I18N.get(label), prefill, 160, InputType::Text),
-        [this, slot](const ActivityResult& result) {
-          if (!result.isCancelled) {
-            const auto& kb = std::get<KeyboardResult>(result.data);
-            HttpHeader header;
-            parseHttpHeaderLine(kb.text, header);
-            KOREADER_STORE.setCustomHeader(slot, header.name, header.value);
-            KOREADER_STORE.saveToFile();
-          }
-        });
+    const auto& current = KOREADER_STORE.getCustomHeaders()[slot];
+    std::string prefill = formatHttpHeaderLine(current);
+    if (!current.name.empty() && current.value.empty()) prefill += ": ";
+    startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, I18N.get(label),
+                                                                   std::move(prefill), 160, InputType::Text),
+                           [this, slot](const ActivityResult& result) {
+                             if (!result.isCancelled) {
+                               const auto& kb = std::get<KeyboardResult>(result.data);
+                               HttpHeader header;
+                               parseHttpHeaderLine(kb.text, header);
+                               KOREADER_STORE.setCustomHeader(slot, header.name, header.value);
+                               KOREADER_STORE.saveToFile();
+                             }
+                           });
   } else if (index == IDX_MATCH_METHOD) {
     const auto current = KOREADER_STORE.getMatchMethod();
     const auto newMethod =

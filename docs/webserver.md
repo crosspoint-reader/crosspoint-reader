@@ -99,6 +99,10 @@ The File Manager page can:
 - Delete one or more selected files or empty folders, hidden ones included
   (shown when **Show Hidden Files** is on)
 
+Deleting or replacing a book affects all readers. With multiple
+profiles, the server blocks renaming and moving books. WebDAV also blocks
+directory moves and moves that would replace a book.
+
 Uploads do not replace a file that has the same name: the upload fails with
 "File already exists". API clients can replace a file with
 `POST /upload?overwrite=1` (see `webserver-endpoints.md`). When EPUB files are
