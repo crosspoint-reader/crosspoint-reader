@@ -50,27 +50,6 @@ void UiListActivity::rowActionTrampoline(const fui::ActionEvent& event, void* us
 }
 
 #if FREEINK_CAP_TOUCH
-UiListActivity::RowTap UiListActivity::rowTapPart(const fui::ListItem& item, int valueInset) {
-  int x, y;
-  if (!mappedInput.wasScreenTapped(x, y)) return RowTap::Stale;
-  RenderLock lock(*this);
-  fui::Interaction hit;
-  if (!routingReady() || !item.value || !app.hitPublished(x, y, ACTION_ROW, hit) || hit.value != item.actionValue)
-    return RowTap::Stale;
-
-  const auto& theme = app.theme();
-  const auto& style = theme.smallText;
-  const int width = uiTarget.measureText(style.font, item.value, style).width;
-  // SDK touch rectangles can snap to the panel edge. The text stays inside
-  // the safe area and the nav list reserves the scroll track plus two pixels.
-  const int track =
-      theme.listScrollSide == 0 && theme.listScrollWidth > 0 ? theme.listScrollWidth + theme.listScrollInset + 2 : 0;
-  const int edge = app.device().safeRect().right() - std::max<int>(theme.listInset, track);
-  const int padding = theme.listSidePadding + valueInset + theme.spaceSm;
-  const int target = std::max<int>(app.device().minTouchSize, width + padding);
-  return x >= std::max<int>(edge - target, hit.rect.x + hit.rect.width / 2) ? RowTap::Value : RowTap::Label;
-}
-
 void UiListActivity::swipeDeleteTrampoline(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<UiListActivity*>(user);
   if (event.value != self->revealedIndex.load() || !self->canSwipeDelete(event.value)) return;

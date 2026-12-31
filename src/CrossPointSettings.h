@@ -1,4 +1,5 @@
 #pragma once
+
 #include <ArduinoJson.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
@@ -14,13 +15,10 @@
 #include "util/PowerButtonInput.h"
 #include "util/TapZones.h"
 
-enum class SettingsGroup : uint8_t { Reader, Controls };
-
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
  private:
   // Private constructor for singleton
   CrossPointSettings() = default;
-  bool saveUnlocked() const;
 
   friend class PersistableStore<CrossPointSettings>;
 
@@ -379,10 +377,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // this disabled; settings migration enables it when pre-existing plugin files
   // are found so a firmware update never silently disables an existing setup.
   uint8_t pluginsEnabled = 0;
-  bool useDeviceWifi = false;
-  bool useDeviceOpds = false;
-  bool useDeviceReader = false;
-  bool useDeviceControls = false;
   // User hid the Plugin Hub install row; cleared when plugins are turned back on.
   uint8_t pluginHubPromptHidden = 0;
   // Show hidden files/directories (starting with '.') in the file browser (0 = hidden, 1 = show)
@@ -528,7 +522,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   static const char* getFilePath();
   bool loadAtBoot();
-  bool setGroupSource(SettingsGroup group, bool useDevice);
   bool saveToFile() const;
   bool saveForNewProfile(const char* path) const;
   void toJson(JsonDocument& doc) const;

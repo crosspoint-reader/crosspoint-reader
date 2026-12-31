@@ -32,8 +32,7 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.author = obj["author"] | "";
     const std::string_view cover = obj["coverBmpPath"] | "";
     if (ReaderProfile::active() == 0 &&
-        (cover.starts_with("/.crosspoint/epub_") || cover.starts_with("/.crosspoint/xtc_") ||
-         cover.starts_with("/.crosspoint/txt_"))) {
+        (cover.starts_with("/.crosspoint/epub_") || cover.starts_with("/.crosspoint/xtc_"))) {
       const auto suffix = cover.substr(sizeof("/.crosspoint") - 1);
       book.coverBmpPath.reserve(strlen(ReaderProfile::root()) + suffix.size());
       book.coverBmpPath.assign(ReaderProfile::root()).append(suffix);

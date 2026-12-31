@@ -66,10 +66,9 @@ bool writeName(uint32_t id, std::string_view name) {
 }
 
 // The index stays small. Only visible names are loaded when browsing profiles.
-uint32_t checksum(uint32_t active, uint32_t count, bool pending, bool migrating, bool legacy = false) {
+uint32_t checksum(uint32_t active, uint32_t count, bool pending, bool migrating) {
   const uint32_t fields[] = {active, count, pending ? 1u : 0u, 2u, migrating ? 1u : 0u};
-  return credential_integrity::crc32(
-      {reinterpret_cast<const char*>(fields), legacy ? 3 * sizeof(uint32_t) : sizeof(fields)});
+  return credential_integrity::crc32({reinterpret_cast<const char*>(fields), sizeof(fields)});
 }
 
 bool publish(uint32_t active, uint32_t count, bool pending = false, bool migrating = false) {
@@ -82,9 +81,7 @@ bool publish(uint32_t active, uint32_t count, bool pending = false, bool migrati
          writeBytes(INDEX, {data, static_cast<size_t>(length)});
 }
 
-enum class Layout { Legacy, Migrating, Current };
-
-bool readIndex(const char* path, uint32_t& active, uint32_t& count, bool& pending, Layout& layout) {
+bool readIndex(const char* path, uint32_t& active, uint32_t& count, bool& pending, bool& migrating) {
   char data[INDEX_BYTES];
   auto file = Storage.open(path);
   if (!file) return false;
@@ -93,17 +90,16 @@ bool readIndex(const char* path, uint32_t& active, uint32_t& count, bool& pendin
   const int size = static_cast<int>(bytes);
   if (file.read(data, size) != size || data[size - 1] != '}') return false;
   JsonDocument doc;
-  if (deserializeJson(doc, data, size) || !doc["active"].is<uint32_t>() || !doc["count"].is<uint32_t>() ||
-      !doc["pending"].is<bool>() || !doc["crc32"].is<uint32_t>())
+  if (deserializeJson(doc, data, size) || doc["version"] != 2 || !doc["active"].is<uint32_t>() ||
+      !doc["count"].is<uint32_t>() || !doc["pending"].is<bool>() || !doc["migrating"].is<bool>() ||
+      !doc["crc32"].is<uint32_t>())
     return false;
-  const bool legacy = doc["version"] == 1;
-  if (!legacy && (doc["version"] != 2 || !doc["migrating"].is<bool>())) return false;
-  const bool migrating = !legacy && doc["migrating"].as<bool>();
-  layout = legacy ? Layout::Legacy : (migrating ? Layout::Migrating : Layout::Current);
   active = doc["active"];
   count = doc["count"];
   pending = doc["pending"];
-  return active < count && doc["crc32"] == checksum(active, count, pending, migrating, legacy);
+  migrating = doc["migrating"];
+  if (migrating && (count != 1 || pending)) return false;
+  return active < count && doc["crc32"] == checksum(active, count, pending, migrating);
 }
 
 void discardSeed(uint32_t id) {
@@ -114,10 +110,7 @@ void discardSeed(uint32_t id) {
   seedPaths(root, target);
   NamePath path;
   namePath(id, path);
-  // Earlier versions also wrote OPDS data before publishing a profile.
-  char legacyOpds[sizeof(ReaderProfile::Paths::opds)];
-  join(legacyOpds, root, "/opds.json");
-  for (const char* file : {target.settings, legacyOpds, target.sync, path}) {
+  for (const char* file : {target.settings, target.sync, path}) {
     Storage.remove(file);
     Storage.remove((std::string(file) + ".tmp").c_str());
   }
@@ -168,8 +161,7 @@ bool folderAvailable(uint32_t id, void (*service)()) {
   folder(id, root);
   if (Storage.exists(root)) return false;
   auto dir = Storage.open(DIR);
-  if (!dir) return id == 0 && !Storage.exists(DIR);
-  if (!dir.isDirectory()) return false;
+  if (!dir || !dir.isDirectory()) return false;
   auto name = makeUniqueNoThrow<char[]>(NAME_SIZE);
   if (!name) {
     LOG_ERR("PROFILE", "Cannot allocate %u bytes for folder check", static_cast<unsigned>(NAME_SIZE));
@@ -242,7 +234,6 @@ void ReaderProfile::bindPaths() {
   join(bound.sessions, bound.root, "/reading_sessions.jsonl");
   join(bound.sessionCursor, bound.root, "/reading_sessions_sync.json");
   join(bound.frame, bound.root, "/sleep_frame.bin");
-  bindNetwork(networkPaths(false, false));
   join(bound.passphrases, bound.root, "/lcp_passphrases.json");
 }
 
@@ -251,23 +242,18 @@ bool ReaderProfile::loadAtBoot(void (*service)()) {
   profileCount = nextId = 1;
   username[0] = 0;
   bool pending = false;
-  Layout layout = Layout::Legacy;
+  bool migrating = false;
   const bool interrupted = Storage.exists(BACKUP);
   if (interrupted || Storage.exists(INDEX)) {
-    if (!readIndex(interrupted ? BACKUP : INDEX, currentId, profileCount, pending, layout)) return false;
-  } else if (Storage.exists(DIR)) {
-    return false;
+    if (!readIndex(interrupted ? BACKUP : INDEX, currentId, profileCount, pending, migrating)) return false;
+  } else {
+    // A failed SD lookup can hide an existing directory. Check before reserving profile 0.
+    if (Storage.exists(DIR) || Storage.open(DIR)) return false;
+    if (!Storage.ensureDirectoryExists("/.crosspoint") || !publish(0, 1, false, true)) return false;
+    migrating = true;
   }
   bindPaths();
-  if (layout == Layout::Legacy) {
-    // Reserve the new folder before moving anything. Never adopt an unrelated directory.
-    if (!folderAvailable(0, service) || !Storage.ensureDirectoryExists("/.crosspoint") ||
-        !publish(currentId, profileCount, pending, true))
-      return false;
-  }
-  if (layout != Layout::Current) {
-    if (!migrateFirstProfile(service) || !publish(currentId, profileCount, pending)) return false;
-  }
+  if (migrating && (!migrateFirstProfile(service) || !publish(0, 1))) return false;
   nextId = profileCount;
   if (!isFolder(root())) return false;
   for (uint32_t id = 0; id < nextId; ++id) {
@@ -292,21 +278,6 @@ bool ReaderProfile::loadAtBoot(void (*service)()) {
   }
   if (pending) discardSeed(nextId);
   return true;
-}
-
-ReaderProfile::NetworkPaths ReaderProfile::networkPaths(bool deviceWifi, bool deviceOpds) {
-  NetworkPaths paths;
-  Root device = "/.crosspoint";
-  join(paths.wifi, deviceWifi ? device : bound.root, "/wifi.json");
-  join(paths.opds, deviceOpds ? device : bound.root, "/opds.json");
-  join(paths.tokens, deviceOpds ? device : bound.root, "/opds_tokens.json");
-  return paths;
-}
-
-void ReaderProfile::bindNetwork(const NetworkPaths& paths) {
-  strcpy(bound.wifi, paths.wifi);
-  strcpy(bound.opds, paths.opds);
-  strcpy(bound.tokens, paths.tokens);
 }
 
 bool ReaderProfile::setInitialName(std::string_view label) {

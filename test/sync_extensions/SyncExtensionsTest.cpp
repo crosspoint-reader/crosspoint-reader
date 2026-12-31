@@ -434,7 +434,6 @@ void profileIsolation() {
   progressFetches.clear();
   assert(syncEngine::pull(book, true).result == KOReaderSyncClient::NO_CREDENTIALS);
   assert(progressFetches.empty());
-  assert(syncEngine::push({}) == KOReaderSyncClient::NO_CREDENTIALS);
   syncCredentials.username = "alice";
   syncCredentials.enabled = false;  // A fresh account has clipping sync off.
   fake::server = [](const std::string& method, const auto&, const auto&) -> std::string {
@@ -443,7 +442,6 @@ void profileIsolation() {
   };
   const auto pull = syncEngine::pull(book, false);
   assert(pull.extensionsSynced && pull.result == KOReaderSyncClient::OK);
-  assert(syncEngine::push({}) == KOReaderSyncClient::OK);
   assert(progressFetches.size() == 1);
   assert(ReaderProfile::selectOnRestart(0));
   syncCredentials.username = "reader";

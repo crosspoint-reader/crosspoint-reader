@@ -14,10 +14,9 @@
 // match, so the stores' temp/backup siblings are covered too.
 namespace protectedpaths {
 
-inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json",           "/.crosspoint/opds.json",
-                                                  "/.crosspoint/koreader.json",       "/.crosspoint/profiles",
-                                                  "/.crosspoint/profile.name",        "/.crosspoint/opds_tokens.json",
-                                                  "/.crosspoint/lcp_passphrases.json"};
+inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json",        "/.crosspoint/opds.json",
+                                                  "/.crosspoint/koreader.json",    "/.crosspoint/profiles",
+                                                  "/.crosspoint/opds_tokens.json", "/.crosspoint/lcp_passphrases.json"};
 
 // The name SdFat opens for a path segment: it skips leading spaces and drops
 // trailing dots and spaces.

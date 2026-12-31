@@ -4,8 +4,6 @@
 
 namespace device_settings {
 constexpr char PATH[] = "/.crosspoint/settings.json";
-// Only the first profile created by the legacy settings split carries this until boot.
-constexpr char INITIALIZE_GROUPS[] = "initializeDeviceGroups";
 
 // These settings are shared even when the first profile is inactive.
 inline constexpr const char* KEYS[] = {"language",
@@ -36,6 +34,8 @@ inline constexpr const char* KEYS[] = {"language",
                                        "frontlightOn",
                                        "screenInverted",
                                        "sleepTimeoutMinutes",
+                                       "opdsDownloadFolder",
+                                       "opdsFilenameFormat",
                                        "libraryUseMetadata",
                                        "libraryRecentOpenedOnly",
                                        "removeReadBooksFromRecents",

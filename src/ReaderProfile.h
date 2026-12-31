@@ -18,7 +18,6 @@ class ReaderProfile {
   };
   struct Paths : SeedPaths {
     char root[ROOT_BYTES];
-    char opds[ROOT_BYTES + sizeof("/opds.json")];
     char state[ROOT_BYTES + sizeof("/state.json")];
     char recent[ROOT_BYTES + sizeof("/recent.json")];
     char bookmarks[ROOT_BYTES + sizeof("/bookmarks/")];
@@ -27,19 +26,10 @@ class ReaderProfile {
     char sessions[ROOT_BYTES + sizeof("/reading_sessions.jsonl")];
     char sessionCursor[ROOT_BYTES + sizeof("/reading_sessions_sync.json")];
     char frame[ROOT_BYTES + sizeof("/sleep_frame.bin")];
-    char wifi[ROOT_BYTES + sizeof("/wifi.json")];
-    char tokens[ROOT_BYTES + sizeof("/opds_tokens.json")];
     char passphrases[ROOT_BYTES + sizeof("/lcp_passphrases.json")];
   };
 
   static bool loadAtBoot(void (*service)() = nullptr);
-  struct NetworkPaths {
-    char wifi[sizeof(Paths::wifi)];
-    char opds[sizeof(Paths::opds)];
-    char tokens[sizeof(Paths::tokens)];
-  };
-  static NetworkPaths networkPaths(bool deviceWifi, bool deviceOpds);
-  static void bindNetwork(const NetworkPaths& paths);
   static bool setInitialName(std::string_view label);
   static bool selectOnRestart(uint32_t id);
   static bool addOnRestart(std::string_view name, bool (*seed)(const SeedPaths&), void (*service)() = nullptr);

@@ -939,7 +939,6 @@ void setup() {
     stopForProfileError(isSilentReboot);
     return;
   }
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(SETTINGS.useDeviceWifi, SETTINGS.useDeviceOpds));
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();

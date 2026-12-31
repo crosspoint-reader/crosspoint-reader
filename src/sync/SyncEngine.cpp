@@ -86,6 +86,5 @@ syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartS
 }
 
 KOReaderSyncClient::Error syncEngine::push(const KOReaderProgress& progress) {
-  if (!KOREADER_STORE.hasCredentials()) return KOReaderSyncClient::NO_CREDENTIALS;
   return KOReaderSyncClient::updateProgress(progress);
 }

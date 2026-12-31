@@ -5,8 +5,6 @@
 #include <string>
 #include <vector>
 
-#include "ReaderProfile.h"
-
 /**
  * OAuth token state for one OPDS server, keyed by server URL.
  * accessToken/refreshToken are bearer credentials, stored XOR-obfuscated with
@@ -23,7 +21,7 @@ struct OpdsTokens {
 };
 
 /**
- * Persists per-server OAuth tokens in the profile’s opds_tokens.json so the
+ * Persists per-server OAuth tokens on SD (/.crosspoint/opds_tokens.json) so the
  * device does not re-authenticate every session, and can refresh an expired
  * access token using its refresh token.
  */
@@ -37,11 +35,10 @@ class OpdsTokenStore : public PersistableStore<OpdsTokenStore> {
   static constexpr size_t MAX_SERVERS = 8;
 
   OpdsTokenStore() = default;
-  friend class ProfileSource;
   friend class PersistableStore<OpdsTokenStore>;
 
  public:
-  static const char* getFilePath() { return ReaderProfile::paths().tokens; }
+  static const char* getFilePath() { return "/.crosspoint/opds_tokens.json"; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 

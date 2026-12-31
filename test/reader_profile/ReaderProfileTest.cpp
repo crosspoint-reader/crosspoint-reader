@@ -137,21 +137,19 @@ TEST(ReaderProfile, ExistingCardAndTwoPositionsAcrossRestarts) {
   EXPECT_EQ(contents(position()), "chapter 8");
 }
 
-void legacyCard() {
+void cardFrom210() {
   fake::reset();
-  fake::add(SELECTOR, R"({"version":1,"active":1,"count":2,"pending":false,"crc32":2723515773})");
-  fake::add("/.crosspoint/profile.name", "Simon");
   fake::add("/.crosspoint/settings.json", R"({"language":"DE","uiTheme":3,"fontSize":18,"touchReaderControls":1})");
-  fake::add("/.crosspoint/profiles/1/profile.name", "Alice");
-  fake::add("/.crosspoint/profiles/1/settings.json", R"({"useDeviceWifi":true,"useDeviceOpds":false})");
-  fake::add("/.crosspoint/profiles/1/txt_12/progress.bin", "second");
   fake::add("/.crosspoint/koreader.json", "first");
   fake::add("/.crosspoint/state.json.bak", "backup");
   fake::add("/.crosspoint/bookmarks/one", "mark");
   fake::add("/.crosspoint/clippings/two", "text");
   fake::add("/.crosspoint/reading_sessions.jsonl", "session");
+  fake::add("/.crosspoint/reading_sessions_sync.json", "cursor");
+  fake::add("/.crosspoint/lcp_passphrases.json", "key");
+  fake::add("/.crosspoint/recent.json", "recent");
   fake::add("/.crosspoint/epub_12/sections/a", "old");
-  fake::add("/.crosspoint/txt_12/progress.bin", "text");
+  fake::add("/.crosspoint/epub_34_567_890/progress.bin", "text");
   fake::add("/.crosspoint/xtc_345/progress.bin", "comic");
   fake::add("/.crosspoint/epub_notes/one", "notes");
   fake::add("/.crosspoint/wifi.json", "wifi");
@@ -159,7 +157,7 @@ void legacyCard() {
   fake::add("/.crosspoint/opds_tokens.json", "token");
 }
 
-TEST(ReaderProfile, OldExportMovesOnlyWhenTheOwnerIsKnown) {
+TEST(ReaderProfile, ExportMovesOnlyDuringTheFirstUpgrade) {
   fake::reset();
   fake::add("/My Clippings.txt", "original");
   ASSERT_TRUE(boot());
@@ -168,12 +166,25 @@ TEST(ReaderProfile, OldExportMovesOnlyWhenTheOwnerIsKnown) {
   ASSERT_TRUE(boot());
   EXPECT_EQ(contents(ReaderProfile::paths().clippingExport), "original");
 
-  legacyCard();
-  fake::add("/My Clippings.txt", "mixed");
+  fake::add("/My Clippings.txt", "later");
   ASSERT_TRUE(boot());
-  EXPECT_EQ(contents("/My Clippings.txt"), "mixed");
-  EXPECT_FALSE(Storage.exists("/.crosspoint/profiles/0/My Clippings.txt"));
-  EXPECT_FALSE(Storage.exists("/.crosspoint/profiles/1/My Clippings.txt"));
+  EXPECT_EQ(contents("/My Clippings.txt"), "later");
+  EXPECT_EQ(contents(ReaderProfile::paths().clippingExport), "original");
+}
+
+TEST(ReaderProfile, UnsupportedProfileIndexIsNotMigrated) {
+  for (const char* path : {SELECTOR, "/.crosspoint/profiles.json.bak"}) {
+    cardFrom210();
+    fake::add(path, R"({"version":1,"active":1,"count":2,"pending":false,"crc32":2723515773})");
+    fake::add("/.crosspoint/profiles/1/profile.name", "Alice");
+    const auto index = contents(path);
+    const auto settings = contents(device_settings::PATH);
+    EXPECT_FALSE(ReaderProfile::loadAtBoot());
+    EXPECT_EQ(contents(path), index);
+    EXPECT_EQ(contents(device_settings::PATH), settings);
+    EXPECT_FALSE(Storage.exists("/.crosspoint/profiles/0"));
+    EXPECT_EQ(contents("/.crosspoint/koreader.json"), "first");
+  }
 }
 
 TEST(ReaderProfile, InterruptedDirectoryScanKeepsMigrationPending) {
@@ -242,14 +253,11 @@ TEST(ReaderProfile, InterruptedClippingExportMovePreservesBothFilesOnConflict) {
   EXPECT_EQ(contents(ReaderProfile::paths().clippingExport), "keep");
 }
 
-TEST(ReaderProfile, UpgradeKeepsActiveUserAndSeparatesDeviceData) {
-  legacyCard();
+TEST(ReaderProfile, UpgradeFrom210KeepsDeviceDataShared) {
+  cardFrom210();
   ASSERT_TRUE(boot());
-  EXPECT_STREQ(ReaderProfile::name(), "Alice");
-  EXPECT_EQ(contents("/.crosspoint/profiles/1/txt_12/progress.bin"), "second");
-  ASSERT_TRUE(ReaderProfile::selectOnRestart(0));
-  ASSERT_TRUE(boot());
-  EXPECT_STREQ(ReaderProfile::name(), "Simon");
+  EXPECT_EQ(ReaderProfile::active(), 0u);
+  EXPECT_EQ(ReaderProfile::count(), 1u);
   ASSERT_TRUE(ReaderProfile::renameActive("Alex"));
   ASSERT_TRUE(boot());
   EXPECT_STREQ(ReaderProfile::root(), "/.crosspoint/profiles/0");
@@ -258,30 +266,28 @@ TEST(ReaderProfile, UpgradeKeepsActiveUserAndSeparatesDeviceData) {
   EXPECT_EQ(contents("/.crosspoint/profiles/0/bookmarks/one"), "mark");
   EXPECT_EQ(contents("/.crosspoint/profiles/0/clippings/two"), "text");
   EXPECT_EQ(contents(ReaderProfile::paths().sessions), "session");
+  EXPECT_EQ(contents(ReaderProfile::paths().sessionCursor), "cursor");
+  EXPECT_EQ(contents(ReaderProfile::paths().passphrases), "key");
+  EXPECT_EQ(contents(ReaderProfile::paths().recent), "recent");
   EXPECT_EQ(contents(ReaderProfile::paths().sync), "first");
   EXPECT_FALSE(Storage.exists("/.crosspoint/koreader.json"));
   EXPECT_EQ(contents("/.crosspoint/epub_notes/one"), "notes");
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(true, true));
-  EXPECT_EQ(contents(ReaderProfile::paths().wifi), "wifi");
-  EXPECT_EQ(contents(ReaderProfile::paths().opds), "catalog");
-  EXPECT_EQ(contents(ReaderProfile::paths().tokens), "token");
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(false, false));
-  EXPECT_STREQ(ReaderProfile::paths().wifi, "/.crosspoint/profiles/0/wifi.json");
-  EXPECT_STREQ(ReaderProfile::paths().opds, "/.crosspoint/profiles/0/opds.json");
-  EXPECT_STREQ(ReaderProfile::paths().tokens, "/.crosspoint/profiles/0/opds_tokens.json");
+  EXPECT_EQ(contents("/.crosspoint/wifi.json"), "wifi");
+  EXPECT_EQ(contents("/.crosspoint/opds.json"), "catalog");
+  EXPECT_EQ(contents("/.crosspoint/opds_tokens.json"), "token");
 }
 
 TEST(ReaderProfile, RetryEveryInterruptedMigrationStep) {
   for (int step = 0; step < 32; ++step) {
     SCOPED_TRACE(step);
-    legacyCard();
+    cardFrom210();
     fake::failRename = step;
     const bool completed = boot();
     fake::failRename = -1;
     ASSERT_TRUE(boot());
     ASSERT_TRUE(boot());
-    EXPECT_EQ(ReaderProfile::active(), 1u);
-    EXPECT_EQ(contents("/.crosspoint/profiles/0/txt_12/progress.bin"), "text");
+    EXPECT_EQ(ReaderProfile::active(), 0u);
+    EXPECT_EQ(contents("/.crosspoint/profiles/0/epub_34_567_890/progress.bin"), "text");
     EXPECT_EQ(contents("/.crosspoint/profiles/0/xtc_345/progress.bin"), "comic");
     EXPECT_EQ(contents("/.crosspoint/profiles/0/epub_12/sections.v1/a"), "old");
     JsonDocument device, personal;
@@ -292,10 +298,7 @@ TEST(ReaderProfile, RetryEveryInterruptedMigrationStep) {
     EXPECT_EQ(device.size(), 2u);
     EXPECT_EQ(personal["fontSize"], 18);
     EXPECT_EQ(personal["touchReaderControls"], 1);
-    EXPECT_EQ(personal["useDeviceWifi"], true);
-    EXPECT_EQ(personal["useDeviceOpds"], true);
-    EXPECT_EQ(personal[device_settings::INITIALIZE_GROUPS], true);
-    EXPECT_EQ(personal.size(), 5u);
+    EXPECT_EQ(personal.size(), 2u);
     if (completed) {
       EXPECT_GT(step, 10);
       return;
@@ -304,19 +307,17 @@ TEST(ReaderProfile, RetryEveryInterruptedMigrationStep) {
   FAIL() << "Migration never completed";
 }
 
-TEST(ReaderProfile, FreshSettingsSeedOnlyDeviceSourcesBeforeBoardDefaults) {
+TEST(ReaderProfile, FreshProfileLeavesReaderAndControlsAtBoardDefaults) {
   fake::reset();
   ASSERT_TRUE(boot());
   JsonDocument profile;
   ASSERT_FALSE(deserializeJson(profile, contents(ReaderProfile::paths().settings)));
-  EXPECT_EQ(profile.size(), 3u);
-  EXPECT_EQ(profile[device_settings::INITIALIZE_GROUPS], true);
-  EXPECT_EQ(profile["useDeviceWifi"], true);
-  EXPECT_EQ(profile["useDeviceOpds"], true);
+  EXPECT_TRUE(profile.is<JsonObject>());
+  EXPECT_EQ(profile.size(), 0u);
 }
 
 TEST(ReaderProfile, NoMemoryForDirectoryScanLeavesDataInPlace) {
-  legacyCard();
+  cardFrom210();
   const auto original = contents(device_settings::PATH);
   fake::failAlloc = 0;
   EXPECT_FALSE(boot());
@@ -327,16 +328,16 @@ TEST(ReaderProfile, NoMemoryForDirectoryScanLeavesDataInPlace) {
 }
 
 TEST(ReaderProfile, LongUnrelatedNamesStayInPlace) {
-  legacyCard();
+  cardFrom210();
   const std::string other = "/.crosspoint/" + std::string(120, 'x') + "/file";
   fake::add(other, "keep");
   ASSERT_TRUE(boot());
   EXPECT_EQ(contents(other), "keep");
-  EXPECT_EQ(contents("/.crosspoint/profiles/0/txt_12/progress.bin"), "text");
+  EXPECT_EQ(contents("/.crosspoint/profiles/0/epub_34_567_890/progress.bin"), "text");
 }
 
 TEST(ReaderProfile, InconsistentLookupsAndDirectoryErrorsStopBeforeOverwritingSettings) {
-  legacyCard();
+  cardFrom210();
   const auto original = contents(device_settings::PATH);
   fake::directoryErrorPath = "/.crosspoint";
   EXPECT_FALSE(boot());
@@ -360,12 +361,15 @@ TEST(ReaderProfile, InconsistentLookupsAndDirectoryErrorsStopBeforeOverwritingSe
 }
 
 TEST(ReaderProfile, ConflictOrBadSettingsStopsMigration) {
-  legacyCard();
+  cardFrom210();
+  fake::failAlloc = 0;
+  ASSERT_FALSE(boot());
+  ASSERT_TRUE(Storage.exists(SELECTOR));
   fake::add("/.crosspoint/profiles/0/koreader.json", "conflict");
   EXPECT_FALSE(boot());
   EXPECT_EQ(contents("/.crosspoint/profiles/0/koreader.json"), "conflict");
   EXPECT_EQ(contents("/.crosspoint/koreader.json"), "first");
-  legacyCard();
+  cardFrom210();
   fake::add("/.crosspoint/settings.json", "{");
   EXPECT_FALSE(boot());
   EXPECT_EQ(contents("/.crosspoint/settings.json"), "{");
@@ -375,12 +379,11 @@ TEST(ReaderProfile, ConflictOrBadSettingsStopsMigration) {
 bool seed(const ReaderProfile::SeedPaths& target) { return Storage.writeFile(target.settings, R"({"language":"DE"})"); }
 
 TEST(ReaderProfile, FailedFolderLookupDoesNotClaimExistingProfiles) {
-  legacyCard();
-  const auto legacy = contents(SELECTOR);
+  cardFrom210();
   fake::add("/.crosspoint/profiles/0/profile.name", "Existing");
-  fake::failExistsPath = "/.crosspoint/profiles/0";
+  fake::failExistsPath = "/.crosspoint/profiles";
   EXPECT_FALSE(boot());
-  EXPECT_EQ(contents(SELECTOR), legacy);
+  EXPECT_FALSE(Storage.exists(SELECTOR));
   EXPECT_EQ(contents("/.crosspoint/profiles/0/profile.name"), "Existing");
   EXPECT_TRUE(Storage.exists("/.crosspoint/koreader.json"));
 
@@ -432,7 +435,8 @@ TEST(ReaderProfile, NamedFoldersAreStableAndStartSignedOut) {
   ASSERT_TRUE(boot());
   ASSERT_TRUE(ReaderProfile::renameActive("Simon"));
   fake::add(ReaderProfile::paths().sync, "first");
-  fake::add(ReaderProfile::paths().tokens, "private");
+  fake::add("/.crosspoint/opds_tokens.json", "shared");
+  fake::add("/.crosspoint/library.idx", "books");
   EXPECT_FALSE(ReaderProfile::addOnRestart(" Simon ", seed));
   EXPECT_FALSE(ReaderProfile::addOnRestart("  ", seed));
   EXPECT_FALSE(ReaderProfile::addOnRestart(std::string(25, 'a'), seed));
@@ -440,7 +444,8 @@ TEST(ReaderProfile, NamedFoldersAreStableAndStartSignedOut) {
   ASSERT_TRUE(boot());
   EXPECT_STREQ(ReaderProfile::name(), "Alice");
   EXPECT_TRUE(Storage.exists(ReaderProfile::paths().settings));
-  EXPECT_FALSE(Storage.exists(ReaderProfile::paths().tokens));
+  EXPECT_EQ(contents("/.crosspoint/opds_tokens.json"), "shared");
+  EXPECT_EQ(contents("/.crosspoint/library.idx"), "books");
   EXPECT_FALSE(Storage.exists(ReaderProfile::paths().sync));
   fake::add(ReaderProfile::paths().sync, "second");
   ASSERT_TRUE(ReaderProfile::renameActive("../Éva"));
@@ -703,7 +708,7 @@ TEST(ReaderProfile, InterruptedCreationReleasesUnpublishedId) {
   ASSERT_FALSE(ReaderProfile::addOnRestart("Carol", seed));
   Storage.mkdir("/.crosspoint/profiles/3");
   fake::add("/.crosspoint/profiles/3/settings.json", "{}");
-  fake::add("/.crosspoint/profiles/3/opds.json.tmp", "{");
+  fake::add("/.crosspoint/profiles/3/settings.json.tmp", "{");
   fake::add("/.crosspoint/profiles/3/koreader.json", "{}");
   fake::add("/.crosspoint/profiles/3/koreader.json.tmp", "{");
   ASSERT_TRUE(boot());
@@ -753,7 +758,7 @@ TEST(DeviceSettings, MergeBothDirectionsPreservesPrivateValuesAndResetsOptionalF
   ASSERT_FALSE(deserializeJson(device, R"({"language":"DE","uiTheme":3,"clockFormat":1,"libraryUseMetadata":1,
     "fontSize":14,"orientation":1,"touchReaderControls":1,"unknown":"keep","pluginsEnabled":0})"));
   ASSERT_FALSE(deserializeJson(profile, R"({"language":"EN","uiTheme":0,"uiFontFamilyName":"Old","keyboardLayouts":8,
-    "fontSize":19,"orientation":2,"touchReaderControls":0,"useDeviceWifi":true,"pluginsEnabled":1})"));
+    "fontSize":19,"orientation":2,"touchReaderControls":0,"pluginsEnabled":1})"));
   bool changed = false;
   ASSERT_TRUE(device_settings::merge(profile, device, changed));
   EXPECT_TRUE(changed);
@@ -767,7 +772,6 @@ TEST(DeviceSettings, MergeBothDirectionsPreservesPrivateValuesAndResetsOptionalF
   EXPECT_EQ(profile["orientation"], 2);
   EXPECT_EQ(profile["touchReaderControls"], 0);
   EXPECT_EQ(profile["pluginsEnabled"], 1);
-  EXPECT_TRUE(profile["useDeviceWifi"].as<bool>());
   ASSERT_TRUE(device_settings::merge(device, profile, changed));
   EXPECT_FALSE(changed);
 
@@ -784,30 +788,8 @@ TEST(DeviceSettings, MergeBothDirectionsPreservesPrivateValuesAndResetsOptionalF
   EXPECT_EQ(device["pluginsEnabled"], 0);
   EXPECT_EQ(device["fontSize"], 14);
   EXPECT_EQ(device["touchReaderControls"], 1);
-  EXPECT_TRUE(device["useDeviceWifi"].isNull());
   EXPECT_FALSE(device_settings::merge(device, profile, changed));
   EXPECT_EQ(device["language"], "DE");
-}
-
-TEST(ReaderProfile, DeviceSourcesCanChangeIndependentlyWithoutSharingSync) {
-  fake::reset();
-  ASSERT_TRUE(boot());
-  ASSERT_TRUE(ReaderProfile::addOnRestart("Alice", seed));
-  ASSERT_TRUE(boot());
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(true, false));
-  EXPECT_STREQ(ReaderProfile::paths().wifi, "/.crosspoint/wifi.json");
-  EXPECT_STREQ(ReaderProfile::paths().opds, "/.crosspoint/profiles/1/opds.json");
-  EXPECT_STREQ(ReaderProfile::paths().tokens, "/.crosspoint/profiles/1/opds_tokens.json");
-  fake::add(ReaderProfile::paths().opds, "own");
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(false, true));
-  EXPECT_STREQ(ReaderProfile::paths().wifi, "/.crosspoint/profiles/1/wifi.json");
-  EXPECT_STREQ(ReaderProfile::paths().opds, "/.crosspoint/opds.json");
-  EXPECT_STREQ(ReaderProfile::paths().tokens, "/.crosspoint/opds_tokens.json");
-  EXPECT_STREQ(ReaderProfile::paths().sync, "/.crosspoint/profiles/1/koreader.json");
-  EXPECT_STREQ(ReaderProfile::paths().settings, "/.crosspoint/profiles/1/settings.json");
-  EXPECT_FALSE(Storage.exists(ReaderProfile::paths().opds));
-  ReaderProfile::bindNetwork(ReaderProfile::networkPaths(false, false));
-  EXPECT_TRUE(Storage.exists(ReaderProfile::paths().opds));
 }
 
 TEST(ReaderProfile, InterruptedNameAndCorruptSelector) {
@@ -820,7 +802,7 @@ TEST(ReaderProfile, InterruptedNameAndCorruptSelector) {
   fake::add("/.crosspoint/profiles/1/profile.name", "uncommitted");
   ASSERT_TRUE(boot());
   EXPECT_STREQ(ReaderProfile::name(), "Alice");
-  fake::add(SELECTOR, R"({"version":1,"active":0,"count":2,"pending":false,"crc32":0})");
+  fake::add(SELECTOR, R"({"version":2,"active":0,"count":2,"pending":false,"migrating":false,"crc32":0})");
   EXPECT_FALSE(ReaderProfile::loadAtBoot());
   fake::add(SELECTOR, std::string(129, 'x'));
   EXPECT_FALSE(ReaderProfile::loadAtBoot());

@@ -329,8 +329,6 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
     RenderLock lock;
     // Any transfer route can replace or delete a file that a loaded font reads.
     sdFontSystem.releaseForStorage(renderer);
-    // Hotspot mode skips the network picker, which normally loads the selected store.
-    wifiStoreReady = WIFI_STORE.loadIfPresent();
   }
 
   // Store AP mode flag for later use (e.g., in handleStatus)
@@ -1837,14 +1835,7 @@ void CrossPointWebServer::handleDeleteOpdsServer() {
 
 // ---- Wi-Fi Credentials API ----
 
-bool CrossPointWebServer::checkWifiStore() const {
-  if (wifiStoreReady) return true;
-  server->send(503, "text/plain", tr(STR_FILE_OPEN_FAILED));
-  return false;
-}
-
 void CrossPointWebServer::handleGetWifiNetworks() const {
-  if (!checkWifiStore()) return;
   const auto credentials = WIFI_STORE.getCredentialSummaries();
 
   // Stream JSON array incrementally to avoid allocating the full response in memory
@@ -1880,7 +1871,6 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
 }
 
 void CrossPointWebServer::handlePostWifiNetwork() {
-  if (!checkWifiStore()) return;
   JsonDocument doc;
   if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
@@ -1938,7 +1928,6 @@ void CrossPointWebServer::handlePostWifiNetwork() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteWifiNetwork() {
-  if (!checkWifiStore()) return;
   JsonDocument doc;
   if (!readJsonBody(doc, ErrorFormat::Text)) return;
 

@@ -12,7 +12,7 @@ TEST(ProtectedPaths, CredentialStoresAreSensitive) {
   EXPECT_TRUE(isSensitivePath("/.crosspoint/wifi.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/profiles.json.bak"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/PROFILES/1/koreader.json"));
-  EXPECT_TRUE(isSensitivePath("/.crosspoint/profiles/2/opds_tokens.json"));
+  EXPECT_TRUE(isSensitivePath("/.crosspoint/profiles/2/profile.name"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/opds_tokens.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/lcp_passphrases.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/opds.json"));
@@ -52,6 +52,7 @@ TEST(ProtectedPaths, EverythingElseStaysReachable) {
 TEST(ProtectedPaths, PluginPathRules) {
   EXPECT_FALSE(isPluginPath("/.crosspoint/plugins/../wifi.json"));
   EXPECT_FALSE(isPluginPath("/.crosspoint/./koreader.json"));
+  EXPECT_FALSE(isPluginPath("/.crosspoint/profiles/2/profile.name.bak"));
   EXPECT_FALSE(isPluginPath("relative/path"));
   EXPECT_FALSE(isPluginPath("/"));
   EXPECT_TRUE(isPluginPath("/.crosspoint/month-wallpaper.json"));

@@ -48,8 +48,6 @@ class UiListActivity : public Activity, protected UiAppHost {
   // wantsTouchLongPress constructor flag (rows must also carry InputLongPress).
   virtual void onRowLongPress(int index) {}
 #if FREEINK_CAP_TOUCH
-  enum class RowTap { Stale, Label, Value };
-  RowTap rowTapPart(const freeink::ui::ListItem& item, int valueInset);
   virtual bool canSwipeDelete(int index) const { return false; }
   virtual void swipeDelete(int index) {}
   void configureSwipeDelete(UiScreen& screen, freeink::ui::ListProps& props);

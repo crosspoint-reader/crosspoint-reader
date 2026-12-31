@@ -280,9 +280,6 @@ inline SettingInfo buildDoublePowerButtonSetting() {
       "doublePwrBtn", StrId::STR_CAT_CONTROLS);
 }
 
-// Only copy settings owned by this section, including its submenus.
-bool copySettingsGroup(SettingsGroup group, JsonObject target, JsonObjectConst source, bool& changed);
-
 using SettingVisitor = void (*)(void* context, SettingInfo& info);
 
 // Visits synchronously in list order. Borrowed references are valid only during

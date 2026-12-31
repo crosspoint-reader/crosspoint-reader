@@ -62,14 +62,9 @@ bool splitSettings(char* name, void (*service)()) {
 
   if (personal) {
     original.clear();
-    if (!PersistableStoreBase::readDocFromFile(SETTINGS_PATH, original) || !original["useDeviceWifi"].is<bool>() ||
-        !original["useDeviceOpds"].is<bool>())
-      return false;
+    if (!PersistableStoreBase::readDocFromFile(SETTINGS_PATH, original) || !original.is<JsonObject>()) return false;
   } else {
     device_settings::removeShared(original);
-    original["useDeviceWifi"] = true;
-    original["useDeviceOpds"] = true;
-    original[device_settings::INITIALIZE_GROUPS] = true;
     if (!PersistableStoreBase::writeDocToFile(SETTINGS_PATH, original)) return false;
   }
   return PersistableStoreBase::writeDocToFile(device_settings::PATH, device);
@@ -79,7 +74,7 @@ bool splitSettings(char* name, void (*service)()) {
 // Never move a user directory just because its name starts with "epub_".
 bool isLegacyCache(std::string_view name) {
   const bool epub = name.starts_with("epub_");
-  if (!epub && !name.starts_with("txt_") && !name.starts_with("xtc_")) return false;
+  if (!epub && !name.starts_with("xtc_")) return false;
   name.remove_prefix(epub ? 5 : 4);
   unsigned fields = 0;
   while (true) {
@@ -95,7 +90,7 @@ bool isLegacyCache(std::string_view name) {
 bool isPersonalFile(const char* name) {
   const size_t size = strlen(name);
   const size_t length = size > 4 && strcasecmp(name + size - 4, ".bak") == 0 ? size - 4 : size;
-  for (const char* file : {"profile.name", "state.json", "recent.json", "koreader.json", "lcp_passphrases.json",
+  for (const char* file : {"state.json", "recent.json", "koreader.json", "lcp_passphrases.json",
                            "reading_sessions.jsonl", "reading_sessions_sync.json", "sleep_frame.bin"}) {
     if (strlen(file) == length && strncasecmp(name, file, length) == 0) return true;
   }
@@ -145,10 +140,9 @@ bool moveEntries(char* name, void (*service)()) {
   } while (moved);
   return true;
 }
-// Only a single-reader card has an unambiguous owner for the old export.
+
 bool moveClippingExport(char* name, void (*service)()) {
   constexpr char legacy[] = "/My Clippings.txt";
-  if (ReaderProfile::sharedDevice()) return true;
   if (!Storage.exists(legacy)) {
     // A transient lookup failure must not leave the export in the shared browser.
     auto root = Storage.open("/");

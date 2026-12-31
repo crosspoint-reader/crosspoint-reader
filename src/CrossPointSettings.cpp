@@ -31,7 +31,6 @@ constexpr size_t OBF_KEY_BUF = 64;
 
 // Null-terminated copy into a fixed-size settings field.
 void copyToField(char* dest, const char* src, const size_t maxLen) {
-  // ArduinoJson can link an unchanged member array during a live source switch.
   if (dest != src) strncpy(dest, src, maxLen - 1);
   dest[maxLen - 1] = '\0';
 }
@@ -151,207 +150,62 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
 #endif
 
-  doc["useDeviceWifi"] = useDeviceWifi;
-  doc["useDeviceOpds"] = useDeviceOpds;
-  doc["useDeviceReader"] = useDeviceReader;
-  doc["useDeviceControls"] = useDeviceControls;
   bleturner::writeJson(ble, doc);
 }
 
-namespace {
-constexpr SettingsGroup GROUPS[] = {SettingsGroup::Reader, SettingsGroup::Controls};
-
-const char* sourceKey(SettingsGroup group) {
-  return group == SettingsGroup::Reader ? "useDeviceReader" : "useDeviceControls";
-}
-
-const char* groupKey(SettingsGroup group) { return group == SettingsGroup::Reader ? "reader" : "controls"; }
-
-bool validGroup(SettingsGroup group, JsonObjectConst values) {
-  // Both are written even when using the built-in font or default button mapping.
-  return values[group == SettingsGroup::Reader ? "fontSize" : "frontButtonConfirm"].is<uint8_t>();
-}
-
-// Publish missing groups before saving the profile. A retry reuses any groups already written.
-bool startWithDeviceGroups(const char* path, JsonDocument& profile, JsonDocument& device, bool deviceChanged = false) {
-  if (profile.overflowed() || !device["language"].is<const char*>()) return false;
-  for (auto group : GROUPS) {
-    const char* key = groupKey(group);
-    if (device[key].isUnbound() &&
-        !copySettingsGroup(group, device[key].to<JsonObject>(), profile.as<JsonObjectConst>(), deviceChanged))
-      return false;
-    if (!validGroup(group, device[key].as<JsonObjectConst>())) return false;
-    profile[sourceKey(group)] = true;
-  }
-  if (profile.overflowed() || device.overflowed()) return false;
-  if (deviceChanged && !CrossPointSettings::writeDocToFile(device_settings::PATH, device)) return false;
-  device_settings::removeShared(profile);
-  return CrossPointSettings::writeDocToFile(path, profile);
-}
-
-bool loadGroups(JsonDocument& profile, const JsonDocument& device) {
-  for (auto group : GROUPS) {
-    const JsonVariantConst choice = profile[sourceKey(group)];
-    if (choice.isUnbound()) continue;  // Profiles from before the selector are personal.
-    if (!choice.is<bool>()) return false;
-    if (!choice.as<bool>()) continue;
-    // Older firmware may have rewritten the device file without these groups.
-    if (device[groupKey(group)].isUnbound()) {
-      profile[sourceKey(group)] = false;
-      continue;
-    }
-    const auto shared = device[groupKey(group)].as<JsonObjectConst>();
-    bool changed = false;
-    if (!validGroup(group, shared) || !copySettingsGroup(group, profile.as<JsonObject>(), shared, changed))
-      return false;
-  }
-  return !profile.overflowed();
-}
-}  // namespace
-
 bool CrossPointSettings::loadAtBoot() {
-  // Boot runs before any other task can save settings.
   JsonDocument profile;
-  bool initialize = false;
-  bool startOnDevice = false;
   if (hasSavedFile(getFilePath())) {
-    if (!readDocFromFile(getFilePath(), profile)) return false;
-    startOnDevice = profile[device_settings::INITIALIZE_GROUPS] | false;
-    profile.remove(device_settings::INITIALIZE_GROUPS);
-    // Without legacy settings the migration seeds only the two network choices.
-    // Use this board's defaults instead of applying old gesture and plugin migrations.
-    initialize = profile.size() == 2 && profile["useDeviceWifi"] == true && profile["useDeviceOpds"] == true;
-    if (initialize) {
-      useDeviceWifi = true;
-      useDeviceOpds = true;
-      toJson(profile);
-    }
-  } else {
-    // A reset profile starts with private network lists.
-    if (!confirmMissing(getFilePath())) return false;
+    if (!readDocFromFile(getFilePath(), profile) || !profile.is<JsonObject>()) return false;
+  } else if (!confirmMissing(getFilePath())) {
+    return false;
+  }
+  // An empty profile has no legacy settings to convert. Use this board's defaults.
+  const bool initialize = profile.size() == 0;
+  if (initialize) {
     toJson(profile);
+    if (profile.overflowed()) return false;
   }
   {
     JsonDocument device;
     bool changed;
     if (!readDocFromFile(device_settings::PATH, device) || !device_settings::merge(profile, device, changed))
       return false;
-    if (startOnDevice) {
-      // Normalize legacy gestures, fonts and button mappings before sharing them.
-      if (!fromJson(profile.as<JsonVariantConst>())) return false;
-      profile.clear();
-      toJson(profile);
-      // Conversions can also produce shared keys such as sleepTimeoutMinutes.
-      if (!device_settings::merge(device, profile, changed) ||
-          !startWithDeviceGroups(getFilePath(), profile, device, changed) ||
-          !device_settings::merge(profile, device, changed))
-        return false;
-      initialize = false;
-    }
-    if (!loadGroups(profile, device)) return false;
   }
   resaveRequested = false;
   if (!fromJson(profile.as<JsonVariantConst>())) return false;
-  if (initialize || resaveRequested) {
-    resaveRequested = false;
-    profile.clear();
-    return saveToFile();
-  }
-  return true;
+  if (!initialize && !resaveRequested) return true;
+  resaveRequested = false;
+  profile.clear();
+  return saveToFile();
 }
 
 bool CrossPointSettings::saveToFile() const {
   std::lock_guard<std::mutex> lock(storeMutex);
-  return saveUnlocked();
-}
-
-bool CrossPointSettings::saveUnlocked() const {
   JsonDocument profile;
   toJson(profile);
   if (profile.overflowed()) return false;
-  {
-    JsonDocument device;
-    bool changed;
-    if (!readDocFromFile(device_settings::PATH, device) || !device["language"].is<const char*>() ||
-        !device_settings::merge(device, profile, changed))
-      return false;
-    for (auto group : GROUPS) {
-      if (!profile[sourceKey(group)].as<bool>()) continue;
-      auto shared = device[groupKey(group)].as<JsonObject>();
-      if (!validGroup(group, shared) || !copySettingsGroup(group, shared, profile.as<JsonObjectConst>(), changed))
-        return false;
-    }
-    // Publish device changes first. Never publish a profile source switch after a device save failure.
-    if (changed && !writeDocToFile(device_settings::PATH, device)) return false;
-  }
-  if (useDeviceReader || useDeviceControls) {
-    // Restore dormant personal values before publishing the profile. Reuse the
-    // device document's memory budget instead of keeping a second settings cache.
-    JsonDocument personal;
-    if (!readDocFromFile(getFilePath(), personal)) return false;
-    for (auto group : GROUPS) {
-      if (!profile[sourceKey(group)].as<bool>()) continue;
-      bool changed = false;
-      const auto saved = personal.as<JsonObjectConst>();
-      if (!validGroup(group, saved) || !copySettingsGroup(group, profile.as<JsonObject>(), saved, changed))
-        return false;
-    }
-  }
+  JsonDocument device;
+  bool changed;
+  if (!readDocFromFile(device_settings::PATH, device) || !device["language"].is<const char*>() ||
+      !device_settings::merge(device, profile, changed))
+    return false;
+  if (changed && !writeDocToFile(device_settings::PATH, device)) return false;
   device_settings::removeShared(profile);
   return writeDocToFile(getFilePath(), profile);
 }
 
-bool CrossPointSettings::setGroupSource(SettingsGroup group, bool useDevice) {
-  std::lock_guard<std::mutex> lock(storeMutex);
-  if ((group == SettingsGroup::Reader ? useDeviceReader : useDeviceControls) == useDevice) return true;
-  if (!saveUnlocked()) return false;
-
-  JsonDocument next;
-  toJson(next);
-  if (next.overflowed()) return false;
-  JsonDocument stored;
-  bool changed = false;
-  if (useDevice) {
-    if (!readDocFromFile(device_settings::PATH, stored)) return false;
-    const char* key = groupKey(group);
-    if (stored[key].isUnbound()) {
-      // The first reader to opt in seeds this group, independently of the other group.
-      if (!copySettingsGroup(group, stored[key].to<JsonObject>(), next.as<JsonObjectConst>(), changed) ||
-          !writeDocToFile(device_settings::PATH, stored))
-        return false;
-    } else {
-      const auto shared = stored[key].as<JsonObjectConst>();
-      if (!validGroup(group, shared) || !copySettingsGroup(group, next.as<JsonObject>(), shared, changed)) return false;
-    }
-    stored.clear();
-  }
-
-  if (!readDocFromFile(getFilePath(), stored)) return false;
-  if (!useDevice && (!validGroup(group, stored.as<JsonObjectConst>()) ||
-                     !copySettingsGroup(group, next.as<JsonObject>(), stored.as<JsonObjectConst>(), changed)))
-    return false;
-  next[sourceKey(group)] = useDevice;
-  stored[sourceKey(group)] = useDevice;
-  if (next.overflowed() || !writeDocToFile(getFilePath(), stored)) return false;
-  return fromJson(next.as<JsonVariantConst>());
-}
-
 bool CrossPointSettings::saveForNewProfile(const char* path) const {
   std::lock_guard<std::mutex> lock(storeMutex);
-  JsonDocument settings;
-  toJson(settings);
-  // Plugin accounts and their outboxes live outside the profile.
-  settings["pluginsEnabled"] = 0;
-  settings["useDeviceWifi"] = true;
-  settings["useDeviceOpds"] = true;
-  JsonDocument device;
-  return readDocFromFile(device_settings::PATH, device) && startWithDeviceGroups(path, settings, device);
+  JsonDocument profile;
+  toJson(profile);
+  // Plugin accounts and their outboxes are shared.
+  profile["pluginsEnabled"] = 0;
+  device_settings::removeShared(profile);
+  return !profile.overflowed() && writeDocToFile(path, profile);
 }
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
-  if (!doc["useDeviceWifi"].is<bool>() || !doc["useDeviceOpds"].is<bool>()) {
-    return false;
-  }
   CrossPointSettings& s = *this;
   bool needsResave = false;
 
@@ -424,11 +278,6 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     sideButtonFollowOrientation = 0;
     needsResave = true;
   }
-
-  useDeviceWifi = doc["useDeviceWifi"].as<bool>();
-  useDeviceOpds = doc["useDeviceOpds"].as<bool>();
-  useDeviceReader = doc["useDeviceReader"] | false;
-  useDeviceControls = doc["useDeviceControls"] | false;
 
   // Plugin System did not exist in older settings files. Preserve the behavior
   // of users who already have SD plugins installed, while keeping the new

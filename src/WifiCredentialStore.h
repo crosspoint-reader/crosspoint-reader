@@ -6,8 +6,6 @@
 #include <string>
 #include <vector>
 
-#include "ReaderProfile.h"
-
 struct WifiCredential {
   std::string ssid;
   std::string password;  // Plaintext in memory; obfuscated with hardware key on disk
@@ -40,11 +38,10 @@ class WifiCredentialStore : public PersistableStore<WifiCredentialStore> {
   // Private constructor for singleton
   WifiCredentialStore() = default;
 
-  friend class ProfileSource;
   friend class PersistableStore<WifiCredentialStore>;
 
  public:
-  static const char* getFilePath() { return ReaderProfile::paths().wifi; }
+  static const char* getFilePath() { return "/.crosspoint/wifi.json"; }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 
