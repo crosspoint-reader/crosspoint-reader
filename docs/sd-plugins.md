@@ -494,9 +494,8 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
 - **After download**: the book's layout cache is invalidated and the optional
   sidecar is written. Use the `{dest}.meta.json` convention so the fields ride
   KOSync progress uploads and event handlers (see `plugin-events.md`).
-  Downloading a book file (`.epub`, `.txt`, `.md`, `.xtc`) marks the active
-  profile's Library index stale. Open a new book in **Browse Files** to add it
-  to the Library.
+  Downloading a book file (`.epub`, `.txt`, `.md`, `.xtc`) also marks the
+  Library index stale, so the book appears the next time the Library opens.
   Hidden files and folders (names that start with `.`) don't mark it, because
   the Library never lists them.
 

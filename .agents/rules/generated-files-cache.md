@@ -91,7 +91,7 @@ completed and partial caches after a format change.
 
 - TXT/Markdown use `lib/Txt/TxtToHtml` and the EPUB layout/reader pipeline.
   Include them in parser, layout, progress, and cache verification.
-- `/.crosspoint/profiles/<id>/library.idx` has independent format/fold versions, freshness,
+- `/.crosspoint/library.idx` has independent format/fold versions, freshness,
   and rebuild rules: see the CLX1 section of [file-formats.md](../../docs/file-formats.md)
   and `lib/LibraryIndex/`.
 - Plugin manifests, outboxes, metadata sidecars, and per-book keys follow

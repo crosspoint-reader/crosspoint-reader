@@ -99,8 +99,7 @@ The File Manager page can:
 - Delete one or more selected files or empty folders, hidden ones included
   (shown when **Show Hidden Files** is on)
 
-Open an uploaded book in **Browse Files** to add it to the active profile's
-Library. Deleting or replacing a book affects all readers. With multiple
+Deleting or replacing a book affects all readers. With multiple
 profiles, the server blocks renaming and moving books. WebDAV also blocks
 directory moves and moves that would replace a book.
 

@@ -146,9 +146,9 @@ are never reused. Switching profiles publishes the next active ID and restarts t
 reader so outstanding operations keep their original paths until shutdown.
 
 `CrossPointSettings` combines device settings in `/.crosspoint/settings.json` with
-the profile's `settings.json`. Reader, Controls, Wi-Fi and OPDS each have a separate
-source selection that can change without a restart. Sync credentials and reading
-data always belong to the active profile. See the [storage layout](../../README.md#data-caching)
+the profile's `settings.json`. Library entries, Wi-Fi and OPDS are shared.
+Reading settings, controls, Sync credentials and reading data belong to
+the active profile. See the [storage layout](../../README.md#data-caching)
 and [profile settings](../file-formats.md#profile-settings).
 
 Each EPUB has a cache under `profiles/<id>/epub_<hash>_<size>_<mtime>/`.

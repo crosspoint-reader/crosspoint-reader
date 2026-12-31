@@ -38,7 +38,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
-- **[Reader profiles](./USER_GUIDE.md#reader-profiles)**. Share books on one SD card while keeping separate libraries, reading positions, annotations and Sync accounts. Back up the entire card before upgrading.
+- **[Reader profiles](./USER_GUIDE.md#reader-profiles)**. Share one library and keep separate reading positions, annotations and Sync accounts. Back up the entire card before upgrading.
 
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
@@ -272,13 +272,13 @@ CrossPoint caches chapters on the SD card as you read. Each profile has its own 
 ```text
 .crosspoint/
 ├── settings.json              # shared device settings
+├── library.idx                # shared book index
 ├── profiles.json              # active profile and next ID
 └── profiles/<id>/
     ├── profile.name           # display name
-    ├── settings.json          # personal settings and source choices
+    ├── settings.json          # personal settings
     ├── state.json             # startup and resume state
     ├── recent.json            # recently opened books
-    ├── library.books          # books in this profile's Library
     ├── bookmarks/
     ├── clippings/
     └── epub_<hash>_<size>_<mtime>/

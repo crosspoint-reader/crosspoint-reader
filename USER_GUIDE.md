@@ -125,18 +125,14 @@ The Browse Files screen acts as a file and folder browser. The full path to the 
 
 * **Navigate List:** Use **Left** (or **Side Up**), or **Right** (or **Side Down**) to move the selection cursor up and down through folders and books. You can also long-press these buttons to scroll a full page up or down.
 * **Open Selection:** Press **Confirm** to open a folder or start reading a selected book. Selecting a `.bmp` file will open the image viewer.
-* **Manage a file or folder** by holding **Confirm** on one entry. Select **Delete** and confirm to remove it from the SD card for everyone. To keep the book on the card, use **Remove from Library** on the Library screen.
+* **Manage a file or folder** by holding **Confirm** on one entry. Select **Delete** and confirm to remove it from the SD card for everyone.
 * **Rename** is available for files. You can rename books only when one profile remains.
 
 ### 3.4 Library Screen
 
-Each profile has its own Library of up to 4,096 books. When you first install this version, the first profile gets the supported books already on the SD card. Other profiles start with an empty Library, including profiles created earlier. Reading history and progress stay in place.
+All profiles share the same books. **Remove from Recents** changes only your own list. **Delete** removes the file from the SD card for everyone.
 
-Download a book through OPDS or open it in **Browse Files** to add it to your Library. Use up to five folder levels and at most 255 UTF-8 bytes each for the folder path and filename. Two profiles can use one file and keep separate reading positions. If an OPDS download has the same path and contents as an existing book, the reader keeps the original file. For a different book with the same filename, choose another download folder.
-
-**Remove from Library** removes a book from your Library and Recents. The book, progress and annotations stay on the card. Open it again in **Browse Files** to add it back. Deleting a file in **Browse Files** affects everyone. A complete refresh frees slots for deleted books. Suggestions at the end of a book only show books from your Library.
-
-The Library shows titles and authors. Its three tabs provide different views. An arrow beside the active tab shows the sort direction:
+The Library indexes up to 4,096 supported books on the SD card and shows their titles and authors without requiring you to remember their folders. It scans up to five folders deep. The folder path and the filename must each fit in 255 UTF-8 bytes. Its three tabs provide different views. An arrow beside the active tab shows the sort direction:
 
 - **Recent** shows the books you opened most recently (up to ten) at the top, followed by the rest of the library ordered by when each file arrived on the card. Down shows the newest first; up shows the oldest files first, without the opened books on top. With **Hide New Files in Recent** turned on, the tab lists only the books you opened: down shows the most recently opened first, and up shows the least recently opened first. The setting applies only while no search is active; search results include books you have not opened.
 - **Title** groups books by the first letter of the title. Up sorts A-Z and down sorts Z-A. Titles beginning with numbers or punctuation appear under `#`; letters from non-English scripts, including Hebrew, have their own groups.
@@ -149,15 +145,13 @@ On a button-only device:
 - Use **Up/Down** or **Left/Right** to move one row at a time. Hold a direction to move a page at a time.
 - Press **Confirm** to open the selected book.
 - Press **Back** from the book list to focus the tabs. While the tabs are focused, press **Confirm** to switch to the next tab, hold **Confirm** to reverse the sort direction, press **Up** to open Search, or press **Down** to return to the list.
-- In the Recent view, hold **Confirm** on a book to open its options: **Open**, **Remove from Recents** (opened books only), **Remove from Library**, and **Refresh Library**.
+- In the Recent view, hold **Confirm** on a book to open its options: **Open**, **Remove from Recents** (opened books only), **Delete**, and **Refresh Library**.
 - In the Title or Author views, hold **Confirm** on a book to collapse the list to its letter or author groups. The matching group remains selected. Press **Confirm** to enter a group, or **Back** to restore the exact book and position you came from.
-- While a search is active in the Title or Author views, hold **Confirm** on a book to remove it from this profile. Press **Back** to clear the search.
+- While a search is active in the Title or Author views, hold **Confirm** on a book to delete it. Press **Back** to clear the search.
 
-On a touch device, tap tabs, books, and the Search icon directly. Tap the active tab again to reverse its sort direction. Swipe up or down to scroll. Long-press a book in the Recent view to open its options. Long-press a book in a Title or Author view to collapse to the group list, then tap a group to expand it. Swipe a row sideways to remove it from your Library after confirmation. Tap the refresh icon in the header to rebuild the index.
+On a touch device, tap tabs, books, and the Search icon directly. Tap the active tab again to reverse its sort direction. Swipe up or down to scroll. Long-press a book in the Recent view to open its options. In Title or Author, long-press a book to show the group list, then tap a group to expand it. While searching in these two views, a long press asks you to confirm deletion for everyone. Swipe a row sideways to reveal a delete button. Tap the refresh icon in the header to rebuild the index.
 
-The index is created automatically when you first open the Library. Open new books copied by USB or network file transfer in **Browse Files** to add them. Do the same for books moved or renamed outside CrossPoint. With one profile, the built-in web server keeps a listed book in your Library when you rename or move it to another supported path.
-
-Refreshing only updates books in your Library. To pick up other file changes or updated metadata, choose **Refresh Library** from a Recent book's options, or tap the refresh icon on a touch device. **Settings → Library → Refresh Library** does the same from any device, including when the Library shows no books. The **Use Book Metadata** setting controls whether the index reads titles and authors stored inside books.
+The index is created automatically the first time the Library is opened, and it is rebuilt after books are added through file transfer. To pick up other file changes or updated metadata, choose **Refresh Library** from a Recent book's options, or tap the refresh icon on a touch device. **Settings → Library → Refresh Library** does the same from any device, including when the Library shows no books. The **Use Book Metadata** setting controls whether the index reads titles and authors stored inside books.
 
 ### 3.5 File Transfer Screen
 
@@ -224,15 +218,15 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 #### Reader profiles
 
-**Before upgrading, back up the entire SD card, including the hidden `/.crosspoint` directory.** Leave the card in place and keep the reader powered during the first startup. Your existing Library, reading positions, settings and Sync account belong to the first profile. To return to older firmware, restore the matching pre-upgrade backup.
+**Before upgrading, back up the entire SD card, including the hidden `/.crosspoint` directory.** Leave the card in place and keep the reader powered during the first startup. Everyone sees the same Library. The first profile keeps your reading positions, personal settings and Sync account. To return to older firmware, restore the matching pre-upgrade backup.
 
 Tap your name in the **Home** header or open **Settings → Library → Reader Profile**. On a button device, move past Settings on Home and press Confirm on your name. The **Active** row stays at the top of every page. Moving the highlight leaves the active profile unchanged. Profiles have no PIN. Anyone with the reader can switch between them.
 
-- **Add a reader** with **+ Add profile** below the names on any page. Confirm the Sync sign-in reminder, then enter a unique name of up to 24 UTF-8 bytes. The reader restarts on Home with the new profile active. You can add profiles as space allows.
-- **Switch readers** by tapping another name or briefly pressing Confirm on it. Press **Back** to cancel. If you confirm the switch, the reader restarts with that profile active. Use **Next Page** and **Previous Page** to see more names.
-- **Rename yourself** by selecting the active row and choosing **Rename current profile**. Holding the active row opens the same menu.
+- **Add a reader** with **+ Add profile** below the names on any page. Confirm the Sync sign-in reminder, then enter a unique name of up to 32 UTF-8 bytes. The reader restarts on Home with the new profile active. You can add profiles as space allows.
+- **Switch readers** by tapping another name or briefly pressing Confirm on it. The reader immediately restarts with that profile active. Use **Next Page** and **Previous Page** to see more names.
+- **Rename yourself** by selecting the active row and choosing **Rename**. Holding the active row opens the same menu.
 - **Manage another reader** by touching and holding their name or holding a dedicated Confirm button for one second. Choose **Rename** to edit the name without switching.
-- **Delete a profile** from that menu. Check the name and select **Delete**. **Cancel** is selected by default. Switch to another reader before deleting the active profile, including the first one. Back up the card first. Deleting a profile permanently removes its local settings, logins, Library, reading positions, annotations, clipping export, sessions and caches. Shared books, device settings, other profiles and server data remain. Restart the reader to retry interrupted cleanup.
+- **Delete a profile** from that menu. Check the name and select **Delete**. **Cancel** is selected by default. Switch to another reader before deleting the active profile, including the first one. Back up the card first. Deleting a profile permanently removes its personal settings, Sync login, reading positions, annotations, clipping export, sessions and caches. Shared books, device settings, other profiles and server data remain. Restart the reader to retry interrupted cleanup.
 
 Each reader has a numbered folder under `/.crosspoint/profiles/`, starting with `0`. Check `profile.name` to identify a reader. Renaming leaves the folder in place. A folder containing only `deleted.id` belongs to a deleted profile. Leave it in place.
 
@@ -241,17 +235,14 @@ Each reader has a numbered folder under `/.crosspoint/profiles/`, starting with 
 | Setting or data | Who uses it |
 | --- | --- |
 | System, Display and Library settings | Everyone. Changes from any profile apply to all readers. |
-| Reader and Controls | Each starts on **Device** after migration or profile creation. Switch either section to **Profile** for personal settings. |
-| Wi-Fi Networks and OPDS Servers | Each starts on **Device**, including saved logins. A personal list starts empty. |
+| Reader and Controls | New profiles copy these settings from the active reader. Each reader can change them independently. |
+| Wi-Fi and OPDS | All profiles share networks, servers, logins, download folder and filename format. |
 | CrossPoint Sync | Each reader signs in separately. New profiles copy the current Sync settings and custom HTTP header names once. The username, password and header values start empty. If your server requires a header, enter its value after the colon in the new profile (`Name: Value`). |
-| Bluetooth, OPDS download folder and filename format | Personal to each reader. |
-| Library contents, Recents, startup state, reading positions, bookmarks, clippings, exports, sessions and caches | Personal, even when readers share the same book and Reader settings. |
+| Bluetooth, Recents, startup state, reading positions, bookmarks, clippings, exports, sessions and caches | Personal, even when readers open the same book. |
 | Book and font files, display calibration and vocabulary history | Shared. Deleting or replacing a book affects everyone. Keep book paths unchanged. Automatic moves of finished books are disabled while multiple profiles exist. |
 | Plugins | Disabled in new profiles. Enabling them uses shared plugins, accounts and event queues. Plugins can send your reading activity to their configured services. |
 
-Tap the name of **Reader**, **Controls**, **Connectivity → Wi-Fi Networks** or **Connectivity → OPDS Servers** to edit the current settings. Tap **Device** or **Profile** on the right to choose the source. On devices with a dedicated Confirm button, press it to edit or hold it for one second to choose the source. If Confirm and Power share a button, use touch for the selector. The current source is highlighted. Choose a source to apply it immediately, or press Back or tap outside to cancel.
-
-Changes to a **Device** source affect everyone using it. Switching sources keeps both sets of values. Migration uses your original reading and control settings as device defaults. The first time a new reader selects **Profile** for Reader or Controls, they see the copy saved from the creator's effective settings. Private Wi-Fi and OPDS lists stay with their owner. Existing profiles keep their source choices.
+OPDS downloads can replace a shared book with the same filename. Choose a different download folder to keep both copies.
 
 Use a separate account for each reader under **Settings → Connectivity → CrossPoint Sync**. Signing into the same account shares remote reading positions.
 
@@ -405,7 +396,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Time to Auto-Sleep** (**Settings → Display**): Set the duration of inactivity before the device automatically goes to sleep; options are 1, 3, 5, 10 (default), 15 or 30 minutes.
 
-- **Wi-Fi Networks**: Connect to Wi-Fi networks for file transfers and firmware updates. Select the network row label to start a scan. Switching sources alone keeps the reader running. Closing a Wi-Fi scan can still restart it to release radio memory.
+- **Wi-Fi Networks**: Connect to Wi-Fi networks for file transfers and firmware updates.
 
 - **Bluetooth Page Turner** (**Settings → Connectivity**): Enable Bluetooth, then open **Scan for Remotes** to connect a page turner. **Paired Remotes** lists saved remotes; selecting a row marked **Forget** removes it. Once connected, open **Map Buttons**, choose a page, chapter, Confirm, Back, reader menu, or clipping action, and press the remote button within 15 seconds. Release the button within 15 seconds: a hold of at least 0.7 seconds is mapped separately from its tap. If the remote never reports a release, learning waits 15 seconds and saves the press as a tap. Hold Confirm on an action, or long-press its row, to clear it. Back cancels learning or returns to the Bluetooth menu. Mapping is optional: without custom mappings, the default remote controls remain available. Each button gesture maps to one action; assigning it again replaces its previous action. Confirm and Back act like the device buttons while reading and in the reader list menu. Next/Previous Page navigate items while a reader menu is open and turn pages when it is closed. Bluetooth can also be toggled from the reader list menu or the toolbar’s **More** menu.
 
@@ -432,7 +423,7 @@ Older settings carry over when you update: your old tap page-turn choices become
 
 - **Use book metadata**: Read the title and author stored inside each book when the Library index is rebuilt. When disabled or unavailable, the Library uses the filename.
 
-- **Refresh Library** (**Settings → Library**): Refresh the active profile’s books while preserving their arrival history.
+- **Refresh Library** (**Settings → Library**): Rescan the SD card for books while preserving the arrival history of books already in the index.
 
 - **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB. On the EEGO A4, installation progress updates in roughly 10% steps. The screen may flash once when the result appears.
 
@@ -452,7 +443,7 @@ Older settings carry over when you update: your old tap page-turn choices become
 
 CrossPoint supports saving multiple OPDS servers and switching between them when browsing catalogs. Browse them from **OPDS Browser** on the Home screen (plugin system off and a server saved), otherwise from **File Transfer -> OPDS Browser**.
 
-1. Open **Settings → Connectivity → OPDS Servers**. Select the row label to manage the current list.
+1. Open **Settings -> Connectivity -> OPDS Servers**.
 
 2. Select **Add Server** to create a new entry, or select an existing server to edit it.
 
@@ -840,7 +831,7 @@ Each book can store up to **1,024 clippings on ESP32-S3 devices** or **256 on ES
 
 The structured clipping store in the active profile’s `clippings` folder keeps up to **4 KiB of UTF-8 text per clipping**. Longer selections must be shortened before saving. CrossPoint also appends up to **2,000 UTF-8 bytes** of each saved excerpt to `/.crosspoint/profiles/<id>/My Clippings.txt` for the active reader, using Kindle-compatible formatting. If that export fails, the clipping remains saved and the message reports the export failure.
 
-To copy your text export, connect the SD card to a computer and show hidden files. Check `profile.name` in each numbered folder to find yours. The first upgrade from a card without profiles moves the old `/My Clippings.txt` into profile 0. If you already have numbered profile folders or multiple readers, an old root export may contain several readers’ excerpts. It stays in place and receives no new entries. Back it up and move it off the card if you want to keep it out of the shared file browser.
+To copy your text export, connect the SD card to a computer and show hidden files. Check `profile.name` in each numbered folder to find yours. The upgrade from 2.1.0 moves `/My Clippings.txt` into profile 0. Later starts leave files at the root alone.
 
 If the first upgrade stops with both `/My Clippings.txt` and `/.crosspoint/profiles/0/My Clippings.txt` present, back up both files, rename the root file and restart the reader. The upgrade never overwrites an existing export.
 
@@ -912,6 +903,6 @@ Back up the SD card first. Use the affected [profile folder](#reader-profiles). 
 
 On devices that support SD firmware recovery, the recovery button combination opens the firmware picker with default settings before loading profiles or migrating the card. Cancelling returns to the picker. Restoring older firmware still requires the matching SD backup.
 
-If the reader reports a profile error and sleeps, check the card. Back it up and check the active profile’s `profile.name` and `settings.json` first. Resetting a profile’s settings as described above selects private Wi-Fi and OPDS lists. If an upgrade was interrupted, try restarting once with the same card. If the error persists, restore the entire hidden `/.crosspoint` directory from a matching backup, including the index and all profile folders. The reader loads the backup index first if present. Keep the original folder structure.
+If the reader reports a profile error and sleeps, check the card. Back it up and check the active profile’s `profile.name` and `settings.json` first. If an upgrade was interrupted, try restarting once with the same card. If the error persists, restore the entire hidden `/.crosspoint` directory from a matching backup, including the index and all profile folders. The reader loads the backup index first if present. Keep the original folder structure.
 
 Do not delete the `.crosspoint` directory. That folder also holds your bookmarks, clippings, and device settings.
