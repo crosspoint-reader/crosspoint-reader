@@ -18,7 +18,9 @@ std::unique_ptr<TextBlock> roundTrip(const TextBlock& block, const char* name) {
   {
     HalFile out;
     EXPECT_TRUE(out.open(path.c_str(), "wb"));
-    EXPECT_TRUE(block.serialize(out));
+    serialization::BufferedFileWriter buffered(out, 512);
+    EXPECT_TRUE(block.serialize(buffered));
+    EXPECT_TRUE(buffered.flush());
   }
   HalFile in;
   EXPECT_TRUE(in.open(path.c_str(), "rb"));
@@ -81,7 +83,9 @@ TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   {
     HalFile out;
     ASSERT_TRUE(out.open(path.c_str(), "wb"));
-    ASSERT_TRUE(block.serialize(out));
+    serialization::BufferedFileWriter buffered(out, 512);
+    ASSERT_TRUE(block.serialize(buffered));
+    ASSERT_TRUE(buffered.flush());
   }
   // Header: wordCount(2) flags(1) textBytes(2) paragraphStartWord(2) displayBytes(2); then
   // sourceRanges[2], textOff[2], xpos[2], displayOff[2].

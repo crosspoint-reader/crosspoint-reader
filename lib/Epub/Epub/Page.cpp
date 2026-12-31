@@ -10,6 +10,10 @@
 
 namespace {
 
+// Pages start mid-sector, so a buffer of 1 KB or less holds at most one whole sector and SdFat would still
+// write sector by sector.
+constexpr size_t PAGE_WRITE_BUFFER_SIZE = 2048;
+
 template <typename Predicate>
 void renderFilteredPageElements(const std::vector<std::unique_ptr<PageElement>>& elements, GfxRenderer& renderer,
                                 const int fontId, const int xOffset, const int yOffset, Predicate&& predicate) {
@@ -71,7 +75,7 @@ void PageLine::render(GfxRenderer& renderer, const int fontId, const int xOffset
   block->render(renderer, fontId, xPos + xOffset, yPos + yOffset);
 }
 
-bool PageLine::serialize(HalFile& file) {
+bool PageLine::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
 
@@ -108,7 +112,7 @@ void PageImage::renderPlaceholder(GfxRenderer& renderer, const int xOffset, cons
   imageBlock->renderPlaceholder(renderer, xPos + xOffset, yPos + yOffset);
 }
 
-bool PageImage::serialize(HalFile& file) {
+bool PageImage::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
 
@@ -144,7 +148,7 @@ void PageHorizontalRule::render(GfxRenderer& renderer, const int fontId, const i
   renderer.drawLine(xPos + xOffset, yPos + yOffset, xPos + xOffset + width - 1, yPos + yOffset, thickness, true);
 }
 
-bool PageHorizontalRule::serialize(HalFile& file) {
+bool PageHorizontalRule::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
   serialization::writePod(file, width);
@@ -192,7 +196,7 @@ void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const i
   }
 }
 
-bool PageDropCap::serialize(HalFile& file) {
+bool PageDropCap::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
   serialization::writePod(file, fontId);
@@ -200,7 +204,8 @@ bool PageDropCap::serialize(HalFile& file) {
   serialization::writePod(file, static_cast<uint8_t>(style));
   const auto length = static_cast<uint8_t>(strnlen(text, MAX_TEXT_BYTES));
   serialization::writePod(file, length);
-  return file.write(text, length) == length;
+  file.write(text, length);
+  return true;
 }
 
 std::unique_ptr<PageDropCap> PageDropCap::deserialize(HalFile& file) {
@@ -247,7 +252,7 @@ void PageBorderBox::render(GfxRenderer& renderer, const int, const int xOffset, 
   if (right.visible()) drawBorderEdge(renderer, x + width - right.width, y, height, right, false);
 }
 
-bool PageBorderBox::serialize(HalFile& file) {
+bool PageBorderBox::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
   serialization::writePod(file, width);
@@ -334,7 +339,8 @@ void Page::renderWithImagePlaceholders(GfxRenderer& renderer, const int fontId, 
   }
 }
 
-bool Page::serialize(HalFile& file) const {
+bool Page::serialize(HalFile& sectionFile) const {
+  serialization::BufferedFileWriter file(sectionFile, PAGE_WRITE_BUFFER_SIZE);
   const uint16_t count = elements.size();
   serialization::writePod(file, count);
 
@@ -352,27 +358,25 @@ bool Page::serialize(HalFile& file) const {
   serialization::writePod(file, fnCount);
   for (uint16_t i = 0; i < fnCount; i++) {
     const auto& fn = footnotes[i];
-    if (file.write(fn.number, sizeof(fn.number)) != sizeof(fn.number) ||
-        file.write(fn.href, sizeof(fn.href)) != sizeof(fn.href)) {
-      LOG_ERR("PGE", "Failed to write footnote");
-      return false;
-    }
+    file.write(fn.number, sizeof(fn.number));
+    file.write(fn.href, sizeof(fn.href));
   }
 
   const uint16_t linkCount = std::min<uint16_t>(links.size(), MAX_LINKS_PER_PAGE);
   serialization::writePod(file, linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
     const auto& link = links[i];
-    if (file.write(link.href, sizeof(link.href)) != sizeof(link.href)) {
-      LOG_ERR("PGE", "Failed to write link %u", i);
-      return false;
-    }
+    file.write(link.href, sizeof(link.href));
     serialization::writePod(file, link.x);
     serialization::writePod(file, link.y);
     serialization::writePod(file, link.width);
     serialization::writePod(file, link.height);
   }
 
+  if (!file.flush()) {
+    LOG_ERR("PGE", "Failed to write page");
+    return false;
+  }
   return true;
 }
 
