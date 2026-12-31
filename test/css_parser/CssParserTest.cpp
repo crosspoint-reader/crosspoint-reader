@@ -377,6 +377,35 @@ TEST_F(CssParserTest, CacheHydrationRejectsInvalidStyleEnumBytes) {
   }
 }
 
+TEST_F(CssParserTest, CacheHydrationAcceptsAutoOnlyForImageSize) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".a { margin-top: 2em; }\n"), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  const std::vector<uint8_t> validCache = readCache();
+  ASSERT_GE(validCache.size(), kCacheHeaderBytes + sizeof(uint16_t));
+  uint16_t selectorLength = 0;
+  memcpy(&selectorLength, validCache.data() + kCacheHeaderBytes, sizeof(selectorLength));
+  const size_t styleOffset = kCacheHeaderBytes + sizeof(selectorLength) + selectorLength;
+
+  constexpr size_t kImageHeightField = 9;
+  constexpr size_t kImageWidthField = 10;
+  for (size_t i = 0; i < kStyleLengthFieldCount; ++i) {
+    SCOPED_TRACE(i);
+    std::vector<uint8_t> cache = validCache;
+    const size_t unitOffset =
+        styleOffset + kStyleEnumPrefixBytes + i * kStyleLengthBytes + sizeof(decltype(CssLength::value));
+    ASSERT_LT(unitOffset, cache.size());
+    cache[unitOffset] = static_cast<uint8_t>(CssUnit::Auto);
+    writeCache(cache);
+
+    CssParser reader(cachePath());
+    const bool isImageSize = i == kImageHeightField || i == kImageWidthField;
+    EXPECT_EQ(reader.loadFromCache(),
+              isImageSize ? CssParser::CacheLoadResult::Complete : CssParser::CacheLoadResult::Invalid);
+  }
+}
+
 TEST_F(CssParserTest, ParsesFontSizeUnitsAndKeywords) {
   CssParser parser(cachePath());
   ASSERT_EQ(loadCss(parser,

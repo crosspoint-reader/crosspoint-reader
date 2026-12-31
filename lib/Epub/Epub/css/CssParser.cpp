@@ -516,6 +516,8 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
   };
   for (const auto field : STYLE_LENGTH_FIELDS) {
     if (!getLength(style.*field)) return false;
+    const bool isImageSize = field == &CssStyle::imageHeight || field == &CssStyle::imageWidth;
+    if ((style.*field).unit == CssUnit::Auto && !isImageSize) return false;
   }
 
   const uint8_t display = in[offset++];
