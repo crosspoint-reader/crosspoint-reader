@@ -172,6 +172,7 @@ STR_PROFILE_DELETE_INCOMPLETE: "Profile removed. Some files remain on the SD car
 STR_PROFILE_CREATE: "You need to sign in to use CrossPoint Sync."
 STR_PROFILE_FAILED: "Could not save profile. Check the SD card and use a unique name."
 STR_PROFILE_LOAD_FAILED: "Cannot load profile. Check SD card."
+STR_PROFILE_ERROR: "Profile error. Check SD card."
 STR_LIBRARY: "Library"
 STR_LIBRARY_PATH_LIMIT: "Cannot add to Library. Use a shorter name and at most five folders."
 STR_LIBRARY_PROFILE_EMPTY: "This profile has no books yet"

@@ -7,7 +7,7 @@
 // The active ID is fixed until reboot, including during pending sync callbacks.
 class ReaderProfile {
  public:
-  static constexpr size_t NAME_BYTES = 24;
+  static constexpr size_t NAME_BYTES = 32;
   using Name = char[NAME_BYTES + 1];
 
   // Keep the active store paths stable without allocating on reader or sync callbacks.

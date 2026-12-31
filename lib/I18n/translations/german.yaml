@@ -343,6 +343,7 @@ STR_PROFILE_DELETE_INCOMPLETE: "Profil entfernt. Auf der Karte sind noch Dateien
 STR_PROFILE_CREATE: "Um CrossPoint Sync zu verwenden, musst du dich anmelden."
 STR_PROFILE_FAILED: "Profil konnte nicht gespeichert werden. SD-Karte prüfen und eindeutigen Namen wählen."
 STR_PROFILE_LOAD_FAILED: "Profilfehler. SD-Karte prüfen."
+STR_PROFILE_ERROR: "Profilfehler. SD-Karte prüfen."
 STR_LIBRARY: "Bibliothek"
 STR_LOADING_FONT_LIST: "Lade Schriftartenliste…"
 STR_LOADING_POPUP: "Lade…"

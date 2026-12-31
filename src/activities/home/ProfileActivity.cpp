@@ -31,7 +31,7 @@ void ProfileActivity::editProfileName(ProfileEdit edit, uint8_t row) {
   const char* initial = "";
   if (edit == ProfileEdit::Rename)
     initial = row == profile_picker::Page::ACTIVE_ROW ? ReaderProfile::name() : names[row - 1];
-  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_PROFILE_NAME), initial,
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_READER_PROFILE), initial,
                                                            ReaderProfile::NAME_BYTES, InputType::Text);
   if (!keyboard) {
     RenderLock lock;
@@ -103,7 +103,7 @@ void ProfileActivity::confirmDelete(uint32_t row) {
   const char* options[] = {tr(STR_CANCEL), tr(STR_DELETE)};
   RenderLock lock;
   optionPopup.showMessage(
-      tr(STR_PROFILE_DELETE), tr(STR_PROFILE_DELETE_CONFIRM), options, 2, 0,
+      tr(STR_DELETE), tr(STR_PROFILE_DELETE_CONFIRM), options, 2, 0,
       [this, row](int choice) {
         if (choice != 1) return;
         const auto result = ReaderProfile::removeInactive(page.idAt(row), names[row - 1], serviceProfileScan);
@@ -112,26 +112,12 @@ void ProfileActivity::confirmDelete(uint32_t row) {
           return;
         }
         const char* ok[] = {tr(STR_OK_BUTTON)};
-        const auto message = result == ReaderProfile::Removal::Incomplete ? tr(STR_PROFILE_DELETE_INCOMPLETE)
-                                                                          : tr(STR_PROFILE_DELETE_FAILED);
+        const auto message =
+            result == ReaderProfile::Removal::Incomplete ? tr(STR_PROFILE_DELETE_INCOMPLETE) : tr(STR_PROFILE_ERROR);
         RenderLock errorLock;
-        optionPopup.showMessage(tr(STR_PROFILE_DELETE), message, ok, 1, 0, nullptr);
+        optionPopup.showMessage(tr(STR_DELETE), message, ok, 1, 0, nullptr);
       },
       names[row - 1]);
-}
-
-void ProfileActivity::confirmSwitch(uint32_t row) {
-  const char* options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
-  RenderLock lock;
-  optionPopup.showMessage(names[row - 1], tr(STR_PROFILE_SWITCH), options, 2, 0, [this, row](int choice) {
-    if (choice != 1) return;
-    RenderLock switchLock;
-    if (!SETTINGS.saveToFile() || !ReaderProfile::selectOnRestart(page.idAt(row))) {
-      profileError(tr(STR_PROFILE_LOAD_FAILED));
-      return;
-    }
-    silentRestart();
-  });
 }
 
 void ProfileActivity::openProfiles(uint32_t first) {
@@ -139,7 +125,7 @@ void ProfileActivity::openProfiles(uint32_t first) {
   page = {first, ReaderProfile::active(), ReaderProfile::count()};
   if (!page.load(ReaderProfile::idLimit(), ReaderProfile::contains, serviceProfileScan)) {
     RenderLock lock;
-    profileError(tr(STR_PROFILE_LOAD_FAILED));
+    profileError(tr(STR_PROFILE_ERROR));
     return;
   }
   char activeLabel[sizeof(ReaderProfile::Name) + 32];
@@ -149,7 +135,7 @@ void ProfileActivity::openProfiles(uint32_t first) {
   for (uint32_t row = 1; row < page.visible(); ++row) {
     auto& name = names[row - 1];
     if (!ReaderProfile::readName(page.idAt(row), name)) name[0] = 0;
-    labels[count++] = name[0] ? name : tr(STR_PROFILE_LOAD_FAILED);
+    labels[count++] = name[0] ? name : tr(STR_PROFILE_ERROR);
   }
   labels[count++] = tr(STR_PROFILE_ADD);
   if (first > 0) labels[count++] = tr(STR_PREV_PAGE);
@@ -167,27 +153,30 @@ void ProfileActivity::openProfiles(uint32_t first) {
       openProfiles(page.first - Page::SIZE);
     } else if (row == page.nextRow()) {
       openProfiles(page.first + Page::SIZE);
-    } else if (row > 0 && row < page.addRow() && names[row - 1][0]) {
-      confirmSwitch(row);
     } else {
       RenderLock lock;
-      profileError(tr(STR_PROFILE_LOAD_FAILED));
+      if (row <= 0 || row >= page.addRow() || !names[row - 1][0] || !SETTINGS.saveToFile() ||
+          !ReaderProfile::selectOnRestart(page.idAt(row))) {
+        profileError(tr(STR_PROFILE_ERROR));
+        return;
+      }
+      silentRestart();
     }
   });
 }
 
 void ProfileActivity::manageProfile() {
-  const char* options[] = {tr(STR_PROFILE_RENAME), tr(STR_CANCEL)};
+  const char* options[] = {tr(STR_RENAME), tr(STR_CANCEL)};
   RenderLock lock;
-  optionPopup.show(tr(STR_PROFILE_MANAGE), ReaderProfile::name(), options, 2, 0, [this](int choice) {
+  optionPopup.show(tr(STR_READER_PROFILE), ReaderProfile::name(), options, 2, 0, [this](int choice) {
     if (choice == 0) editProfileName(ProfileEdit::Rename);
   });
 }
 
 void ProfileActivity::manageOther(uint32_t row) {
-  const char* options[] = {tr(STR_CANCEL), tr(STR_RENAME), tr(STR_PROFILE_DELETE)};
+  const char* options[] = {tr(STR_CANCEL), tr(STR_RENAME), tr(STR_DELETE)};
   RenderLock lock;
-  optionPopup.show(tr(STR_PROFILE_MANAGE), names[row - 1], options, 3, 0, [this, row](int choice) {
+  optionPopup.show(tr(STR_READER_PROFILE), names[row - 1], options, 3, 0, [this, row](int choice) {
     if (choice == 1) editProfileName(ProfileEdit::Rename, row);
     if (choice == 2) confirmDelete(row);
   });

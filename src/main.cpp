@@ -785,7 +785,7 @@ static void sleepWithoutProfile() {
 
 static void stopForProfileError(bool isSilentReboot) {
   setupDisplayAndBuiltinFonts(isSilentReboot);
-  activityManager.goToFullScreenMessage(tr(STR_PROFILE_LOAD_FAILED), EpdFontFamily::BOLD);
+  activityManager.goToFullScreenMessage(tr(STR_PROFILE_ERROR), EpdFontFamily::BOLD);
   sleepWithoutProfile();
 }
 
@@ -944,7 +944,7 @@ void setup() {
   timezones::applyToClock();
   RECENT_BOOKS.loadFromFile();
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
-  if (!ReaderProfile::setInitialName(tr(STR_PROFILE_DEFAULT))) {
+  if (!ReaderProfile::setInitialName(tr(STR_DEFAULT_VALUE))) {
     stopForProfileError(isSilentReboot);
     return;
   }

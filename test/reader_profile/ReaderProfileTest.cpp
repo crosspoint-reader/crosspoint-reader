@@ -430,6 +430,23 @@ TEST(ReaderProfile, BadIndexOrMissingFolderStopsBootBeforeAccounts) {
   EXPECT_FALSE(ReaderProfile::loadAtBoot());
 }
 
+TEST(ReaderProfile, NameLimitCountsUtf8BytesAcrossRestarts) {
+  fake::reset();
+  ASSERT_TRUE(ReaderProfile::loadAtBoot());
+  const std::string name = std::string(30, 'a') + "ä";
+  ASSERT_TRUE(ReaderProfile::setInitialName(name));
+  EXPECT_EQ(ReaderProfile::name(), name);
+  EXPECT_FALSE(ReaderProfile::renameActive(name + "b"));
+  EXPECT_FALSE(ReaderProfile::addOnRestart(name + "b", seed));
+  ASSERT_TRUE(ReaderProfile::addOnRestart(std::string(32, 'b'), seed));
+  ASSERT_TRUE(boot());
+  EXPECT_EQ(ReaderProfile::name(), std::string(32, 'b'));
+  EXPECT_FALSE(ReaderProfile::renameActive(name));
+  ASSERT_TRUE(ReaderProfile::selectOnRestart(0));
+  ASSERT_TRUE(boot());
+  EXPECT_EQ(ReaderProfile::name(), name);
+}
+
 TEST(ReaderProfile, NamedFoldersAreStableAndStartSignedOut) {
   fake::reset();
   ASSERT_TRUE(boot());
@@ -439,7 +456,6 @@ TEST(ReaderProfile, NamedFoldersAreStableAndStartSignedOut) {
   fake::add("/.crosspoint/library.idx", "books");
   EXPECT_FALSE(ReaderProfile::addOnRestart(" Simon ", seed));
   EXPECT_FALSE(ReaderProfile::addOnRestart("  ", seed));
-  EXPECT_FALSE(ReaderProfile::addOnRestart(std::string(25, 'a'), seed));
   ASSERT_TRUE(ReaderProfile::addOnRestart(" Alice ", seed));
   ASSERT_TRUE(boot());
   EXPECT_STREQ(ReaderProfile::name(), "Alice");

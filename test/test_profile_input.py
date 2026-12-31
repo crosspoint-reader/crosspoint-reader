@@ -65,11 +65,12 @@ struct OptionPopup {
 """ + popup[popup.index('  static constexpr int MAX_VISIBLE_OPTIONS'):] + r"""
 struct RenderLock {};
 static int switches, restarts, deletions;
+static bool canSelect = true;
 void silentRestart() { ++restarts; }
 void serviceProfileScan() {}
 struct Store { bool writable = true; bool saveToFile() { return writable; } } SETTINGS;
 struct ReaderProfile {
-  using Name = char[25];
+  using Name = char[33];
   enum class Removal { Removed, Incomplete };
   static uint32_t active() { return 0; }
   static uint32_t count() { return 2-deletions; }
@@ -77,7 +78,7 @@ struct ReaderProfile {
   static bool contains(uint32_t id) { return !id || (id==2 && !deletions); }
   static const char* name() { return "Alice"; }
   static bool readName(uint32_t id, Name& n) { assert(id==2); strcpy(n,"Bob"); return true; }
-  static bool selectOnRestart(uint32_t id) { assert(id==2); ++switches; return true; }
+  static bool selectOnRestart(uint32_t id) { assert(id==2); ++switches; return canSelect; }
   static Removal removeInactive(uint32_t id, const std::string& n, void(*)()) {
     assert(id==2 && n=="Bob"); ++deletions; return Removal::Removed;
   }
@@ -91,7 +92,6 @@ struct ProfileActivity {
   void loop();
   void openProfiles(uint32_t);
   void confirmDelete(uint32_t);
-  void confirmSwitch(uint32_t);
   void promptAdd() { assert(false); }
   void manageProfile();
   void manageOther(uint32_t);
@@ -122,7 +122,7 @@ int main() {
     for (auto action : {Input::Hold, Input::Tap}) {
       send(action, 0);
       assert(popup.headline=="Alice" && popup.ownedStrings.size()==2);
-      assert(popup.ownedStrings[0]=="STR_PROFILE_RENAME" && popup.ownedStrings[1]=="STR_CANCEL");
+      assert(popup.ownedStrings[0]=="STR_RENAME" && popup.ownedStrings[1]=="STR_CANCEL");
       popup.publishRows();
       send(Input::Confirm);
       assert(view.renameRow==0 && !switches && !deletions);
@@ -133,37 +133,37 @@ int main() {
     send(Input::Hold, 4);
     assert(view.pickingProfile && popup.isActive());
     if (!touch) send(Input::Next);
-    send(touch ? Input::Tap : Input::Confirm, 1);
-    assert(!view.pickingProfile && popup.isActive() && popup.title=="Bob");
-    assert(popup.message=="STR_PROFILE_SWITCH" && popup.ownedStrings.size()==2);
-    assert(popup.selectedIndex==0 && popup.ownedStrings[0]=="STR_CANCEL" && popup.ownedStrings[1]=="STR_CONFIRM");
-    popup.publishRows();
-    send(Input::Confirm);
+    send(Input::Back);
     assert(!popup.isActive() && !switches && !restarts && !deletions);
-    for (bool writable : {false, true}) {
-      SETTINGS.writable = writable;
+    auto chooseOther = [&] {
       view.openProfiles(0);
       popup.publishRows();
       if (!touch) send(Input::Next);
+      assert(view.pickingProfile && !restarts);
       send(touch ? Input::Tap : Input::Confirm, 1);
-      popup.publishRows();
-      if (!touch) send(Input::Next);
-      send(touch ? Input::Tap : Input::Confirm, 1);
-      if (!writable) {
-        assert(popup.isActive() && popup.message=="STR_PROFILE_LOAD_FAILED" && !switches && !restarts);
-        popup.publishRows();
-        send(Input::Confirm);
-      }
-    }
+      assert(!view.pickingProfile);
+    };
+    SETTINGS.writable = false;
+    chooseOther();
+    assert(popup.isActive() && popup.message=="STR_PROFILE_ERROR" && !switches && !restarts);
+    send(Input::Back);
+    SETTINGS.writable = true;
+    canSelect = false;
+    chooseOther();
+    assert(popup.isActive() && popup.message=="STR_PROFILE_ERROR" && switches==1 && !restarts);
+    send(Input::Back);
+    canSelect = true;
+    switches = 0;
+    chooseOther();
     assert(switches == 1 && restarts == 1 && !popup.isActive());
     auto manageOther = [&] {
       view.openProfiles(0);
       popup.publishRows();
       if (!touch) send(Input::Next);
       send(touch ? Input::Hold : Input::HoldButton, 1);
-      assert(!view.pickingProfile && popup.title=="STR_PROFILE_MANAGE" && popup.headline=="Bob");
+      assert(!view.pickingProfile && popup.title=="STR_READER_PROFILE" && popup.headline=="Bob");
       assert(popup.ownedStrings.size()==3 && popup.ownedStrings[1]=="STR_RENAME" &&
-             popup.ownedStrings[2]=="STR_PROFILE_DELETE");
+             popup.ownedStrings[2]=="STR_DELETE");
       popup.publishRows();
       send(Input::Idle);
       assert(popup.isActive() && !deletions && switches==1);
@@ -174,7 +174,7 @@ int main() {
     for (auto answer : {Input::Back, Input::Confirm, Input::Tap}) {
       manageOther();
       send(Input::Tap, 2);
-      assert(popup.title=="STR_PROFILE_DELETE" && popup.headline=="Bob");
+      assert(popup.title=="STR_DELETE" && popup.headline=="Bob" && popup.message=="STR_PROFILE_DELETE_CONFIRM");
       assert(popup.selectedIndex==0 && popup.ownedStrings[0]=="STR_CANCEL");
       popup.publishRows();
       send(Input::Idle);  // mapped input suppresses release of the original hold
