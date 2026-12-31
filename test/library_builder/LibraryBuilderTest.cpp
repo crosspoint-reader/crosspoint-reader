@@ -645,6 +645,7 @@ TEST_F(LibraryBuilderTest, AuthorIdentitySeparatesAuthorsWithEmptyKeys) {
     ASSERT_TRUE(index.readAuthorIdentity(record, identity[path])) << path;
     keyLength[path] = record.authorKeyLen;
   }
+  for (const auto& book : books) ASSERT_EQ(identity.count(book[0]), 1u) << book[0];
   // The names the raw key cannot tell apart.
   ASSERT_EQ(keyLength["/p1.epub"], 0u);
   ASSERT_EQ(keyLength["/p3.epub"], 0u);
@@ -652,6 +653,7 @@ TEST_F(LibraryBuilderTest, AuthorIdentitySeparatesAuthorsWithEmptyKeys) {
   EXPECT_EQ(identity["/p1.epub"], identity["/p2.epub"]);
   EXPECT_NE(identity["/p1.epub"], identity["/p3.epub"]);
   EXPECT_NE(identity["/p1.epub"], identity["/p6.epub"]);
+  EXPECT_NE(identity["/p3.epub"], identity["/p6.epub"]);
   EXPECT_TRUE(identity["/p6.epub"].empty());
   // A key still joins two spellings of one author.
   EXPECT_GT(keyLength["/p4.epub"], 0u);
