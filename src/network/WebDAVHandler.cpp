@@ -6,6 +6,7 @@
 #include <Logging.h>
 
 #include "ClippingStore.h"
+#include "FavoritesStore.h"
 #include "ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
 #include "util/TaskWatchdog.h"
@@ -98,6 +99,9 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     if (_putOk) {
       String tempPath = _putPath + ".davtmp";
       _putOk = Storage.replaceFile(tempPath.c_str(), _putPath.c_str());
+      // A failed replacement can leave no book at this path: drop its favorite
+      // then (a no-op while the file exists).
+      if (!_putOk && _putExisted) FAVORITES.forgetIfGone(_putPath.c_str());
     }
     LOG_DBG("DAV", "PUT END: %u bytes, ok=%d", raw.totalSize, _putOk);
 
@@ -434,13 +438,17 @@ void WebDAVHandler::handleDelete(WebServer& s) {
     }
     file.close();
     if (Storage.rmdir(path.c_str())) {
+      FAVORITES.forgetIfGone(path.c_str());
       s.send(204);
     } else {
       s.send(500, "text/plain", "Failed to remove directory");
     }
   } else {
     file.close();
-    if (removeBookFile(path.c_str())) {
+    const bool removed = removeBookFile(path.c_str());
+    // Also after a partial failure: the book itself may be gone.
+    FAVORITES.forgetIfGone(path.c_str());
+    if (removed) {
       s.send(204);
     } else {
       s.send(500, "text/plain", "Failed to delete file");
@@ -538,9 +546,15 @@ void WebDAVHandler::handleMove(WebServer& s) {
     return;
   }
 
-  if (dstExists && !removeBookFile(dstPath.c_str())) {
-    s.send(500, "text/plain", "Failed to remove destination");
-    return;
+  if (dstExists) {
+    const bool removed = removeBookFile(dstPath.c_str());
+    // The replaced book's favorite goes now, whether or not the move that
+    // follows succeeds (and even if the delete only partly failed).
+    FAVORITES.forgetIfGone(dstPath.c_str());
+    if (!removed) {
+      s.send(500, "text/plain", "Failed to remove destination");
+      return;
+    }
   }
 
   HalFile file = Storage.open(srcPath.c_str());
@@ -554,6 +568,8 @@ void WebDAVHandler::handleMove(WebServer& s) {
   const bool success = ClippingStore::moveBook(srcPath.c_str(), dstPath.c_str());
 
   if (success) {
+    // A moved folder carries its favorites with it (prefix repoint).
+    FAVORITES.updatePath(srcPath.c_str(), dstPath.c_str());
     if (!dstExists) sleepImageChanged(dstPath.c_str());
     s.send(dstExists ? 204 : 201);
   } else {
@@ -627,6 +643,8 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   HalFile dstFile;
   if (!Storage.openFileForWrite("DAV", dstPath, dstFile)) {
     srcFile.close();
+    // An overwritten destination is gone now: drop its favorite.
+    if (dstExists) FAVORITES.forgetIfGone(dstPath.c_str());
     s.send(500, "text/plain", "Failed to create destination");
     return;
   }
@@ -658,6 +676,9 @@ void WebDAVHandler::handleCopy(WebServer& s) {
     s.send(dstExists ? 204 : 201);
   } else {
     Storage.remove(dstPath.c_str());
+    // The overwritten original is gone whether or not the partial copy could
+    // be removed, so its favorite goes unconditionally.
+    if (dstExists) FAVORITES.removeByPath(dstPath.c_str());
     s.send(500, "text/plain", "Copy failed - disk full?");
   }
 }

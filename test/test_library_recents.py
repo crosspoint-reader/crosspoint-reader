@@ -32,12 +32,12 @@ def run_case(simulator, artifacts, name, theme, current_crash, script, expected_
         result = subprocess.run([str(simulator)], env=env, stdout=output, stderr=subprocess.STDOUT, timeout=90)
     assert result.returncode == 0, f"{name}: simulator failed; see {log}"
     screens = [line for line in log.read_text(errors="replace").splitlines() if "SCREEN:" in line]
-    library_screens = [line for line in screens if "| Library | Recent | Title | Author |" in line]
+    library_screens = [line for line in screens if "| Library | Favorites | Recent | Title | Author |" in line]
     if theme == 1:
         assert library_screens, f"{name}: no Library screen; see {log}"
         assert all("crash_report" not in line and "My Clippings" not in line for line in library_screens), log
         if name == "library-no-pins":
-            assert sorted(library_screens[0].split(" | ")[5:-1]) == ["Alpha.txt", "Beta.txt", "Gamma.txt"], library_screens[0]
+            assert sorted(library_screens[0].split(" | ")[6:-1]) == ["Alpha.txt", "Beta.txt", "Gamma.txt"], library_screens[0]
             assert library_screens[0].endswith("1/3 books"), library_screens[0]
         else:
             assert "Alpha | Beta | Gamma | 1/3 books" in library_screens[0], library_screens[0]
@@ -75,10 +75,10 @@ def main():
     library = enter_library + "750:WAIT:SCREEN:.*Library.*Alpha.*Beta.*Gamma;250:DOWN;500:DOWN;"
     opened = r"750:ENTER;750:WAIT:SCREEN: Beta\.txt;250:QUIT"
     removed = ("750:ENTER:1200;750:WAIT:SCREEN:.*Beta.*Open.*Remove from Recents;"
-               "250:DOWN;500:ENTER;500:WAIT:Entering activity: Confirmation;"
+               "250:DOWN;500:DOWN;750:ENTER;750:WAIT:Entering activity: Confirmation;"
                "250:DOWN;500:ENTER;500:WAIT:SCREEN:.*Library.*Alpha.*Gamma.*Beta;250:QUIT")
     deleted = ("750:ENTER:1200;750:WAIT:SCREEN:.*Beta.*Open.*Remove from Recents;"
-               "250:DOWN;500:DOWN;750:ENTER;750:WAIT:Entering activity: Confirmation;"
+               "250:DOWN;500:DOWN;750:DOWN;1000:ENTER;1000:WAIT:Entering activity: Confirmation;"
                "250:DOWN;500:ENTER;500:WAIT:SCREEN:.*Library.*Alpha.*Gamma;250:QUIT")
     no_pins = enter_library + "750:WAIT:SCREEN:.*Library.*3 books;250:QUIT"
     grid = r"0:WAIT:SCREEN: 100% \| Alpha;250:DOWN;500:ENTER;500:WAIT:SCREEN: Beta\.txt;250:QUIT"

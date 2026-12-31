@@ -38,7 +38,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
-- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
+- **Library workflow**: indexed title/author search, a Favorites shelf (mark books from the Library or Browse Files hold menu), recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
   - File transfer web UI
@@ -282,12 +282,13 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 │       └── ...
 ├── settings.json        # device settings
 ├── state.json           # resume/runtime state
-└── recent.json          # recent books list
+├── recent.json          # recent books list
+└── favorites.json       # books marked as favorites (Library and Browse Files hold menus)
 ```
 
 CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay available after an upgrade. The first time CrossPoint uses a book after upgrading, it moves its older `epub_<hash>` cache to the new size-and-date key and keeps the reading position. Chapter layout is rebuilt once. Replacing a book outside CrossPoint selects a new cache when the file size or modification time changes.
 
-To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, and device settings.
+To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, favorites, and device settings.
 
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 
