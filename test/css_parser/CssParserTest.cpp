@@ -432,13 +432,23 @@ TEST_F(CssParserTest, FontWeightFollowsCssMatchingWithTwoFaces) {
                     ".w600 { font-weight: 600; }\n"
                     ".unset { font-weight: unset; }\n"
                     ".unknown { font-weight: var(--weight); font-style: italic; }\n"
-                    ".fallback { font-weight: bold; font-weight: var(--weight); }\n"),
+                    ".fallback { font-weight: bold; font-weight: var(--weight); }\n"
+                    ".decimal { font-weight: bold; font-weight: 400.0; }\n"
+                    ".max { font-weight: 1000; }\n"
+                    ".zero { font-weight: 0; font-style: italic; }\n"
+                    ".negative { font-weight: bold; font-weight: -1; }\n"
+                    ".too-large { font-weight: normal; font-weight: 1001; }\n"),
             CssParser::ParseResult::Complete);
   EXPECT_EQ(parser.resolveStyle("h2", "w500").fontWeight, CssFontWeight::Normal);
   EXPECT_EQ(parser.resolveStyle("h2", "w600").fontWeight, CssFontWeight::Bold);
   EXPECT_EQ(parser.resolveStyle("h2", "unset").fontWeight, CssFontWeight::Inherit);
   EXPECT_FALSE(parser.resolveStyle("h2", "unknown").hasFontWeight());
   EXPECT_EQ(parser.resolveStyle("h2", "fallback").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(parser.resolveStyle("h2", "decimal").fontWeight, CssFontWeight::Normal);
+  EXPECT_EQ(parser.resolveStyle("h2", "max").fontWeight, CssFontWeight::Bold);
+  EXPECT_FALSE(parser.resolveStyle("h2", "zero").hasFontWeight());
+  EXPECT_EQ(parser.resolveStyle("h2", "negative").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(parser.resolveStyle("h2", "too-large").fontWeight, CssFontWeight::Normal);
 }
 
 TEST_F(CssParserTest, MatchesDescendantAndChildSelectorsAgainstAncestors) {

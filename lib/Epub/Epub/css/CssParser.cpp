@@ -769,14 +769,14 @@ CssFontStyle CssParser::interpretFontStyle(std::string_view val) {
 bool CssParser::tryInterpretFontWeight(std::string_view val, CssFontWeight& out) {
   val = trimAsciiWhitespace(val);
 
-  long numericWeight = 0;
+  float numericWeight = 0;
   if (iequalsAscii(val, "inherit") || iequalsAscii(val, "unset")) {
     out = CssFontWeight::Inherit;
   } else if (iequalsAscii(val, "bold") || iequalsAscii(val, "bolder")) {
     out = CssFontWeight::Bold;
   } else if (iequalsAscii(val, "normal") || iequalsAscii(val, "lighter") || iequalsAscii(val, "initial")) {
     out = CssFontWeight::Normal;
-  } else if (tryParseNumber(val, numericWeight)) {
+  } else if (tryParseNumber(val, numericWeight) && numericWeight >= 1 && numericWeight <= 1000) {
     // With only regular and bold faces, CSS font matching picks bold above 500.
     out = numericWeight > 500 ? CssFontWeight::Bold : CssFontWeight::Normal;
   } else {
