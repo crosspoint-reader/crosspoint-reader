@@ -1480,11 +1480,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       return;
     }
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
-      // Log the session first: the cache holds the book's stored original ID, and reader exit would not find it.
-      flushReaderSession();
       {
         RenderLock lock;
         if (epub && section) {
+          // Log the session while the cache still holds the book's stored original ID. Reader exit would not
+          // find it. The lock keeps a render from updating the session meanwhile.
+          flushReaderSession();
           uint16_t backupSpine = currentSpineIndex;
           uint16_t backupPage = section->currentPage;
           uint16_t backupPageCount = section->pageCount;
