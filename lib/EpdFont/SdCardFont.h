@@ -76,6 +76,7 @@ class SdCardFont {
   // Build a compact advance-only table for layout measurement.
   // Extracts ALL unique codepoints from words (no MAX_PAGE_GLYPHS cap),
   // batch-reads advanceX from SD, stores in a sorted per-style table.
+  // Also loads each style's ligatures and the advances of those the text can form.
   // extraText: optional additional codepoints to warm in the same SD pass
   // (e.g. shaped Arabic presentation forms the measurement path will look up).
   // Returns number of codepoints not found in font coverage.
@@ -193,7 +194,7 @@ class SdCardFont {
     bool intervalsAreBmp16 = false;
     // The table may be shared with other styles and other loaded fonts; see releaseIntervals().
 
-    // Ligature table (lazy-loaded on first prewarm). No kern table is resident:
+    // Ligature table (lazy-loaded on first layout or render prewarm). No kern table is resident:
     // buildMiniKernMatrix reads the class-table blocks (~3KB per side per style
     // in total) and the matrix rows it needs from SD for each page.
     EpdLigaturePair* ligaturePairs = nullptr;
@@ -359,6 +360,8 @@ class SdCardFont {
   // packed size of its pixels and its bitmap must lie inside the file. Logs the first few per font.
   bool glyphEntryValid(const PerStyle& s, const EpdGlyph& glyph, uint32_t codepoint);
   int fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCount, uint8_t styleMask);
+  // Adds the advances of ligatures that cached codepoints can form.
+  void fetchLigatureAdvances(uint8_t styleIdx);
   int prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly, bool loadKernLig,
                    bool accumulate);
 

@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 87
+
+Binary layout unchanged from Version 77. Text in `.cpfont` fonts is measured with the
+ligatures it is drawn with, so word positions and line breaks can change. Older sections rebuild.
+
 ### Version 86
 
 Binary layout unchanged from Version 77. Headings follow the

@@ -2829,8 +2829,8 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
                                    const EpdFontFamily::Style style, const int8_t tracking,
                                    const TextMeasureMode mode) const {
   // Advance table fast-path for SD card fonts during layout.
-  // Snap each advance like drawText. Kerning/ligature data is not resident
-  // during layout, so kerned-pair steps can still differ.
+  // Snap each advance and apply ligatures like drawText. Kerning data is not
+  // resident during layout, so kerned-pair steps can still differ.
   auto sdIt = sdCardFonts_.find(resolvedFontId);
   if (mode == TextMeasureMode::Layout && sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     int widthPx = 0;
@@ -2868,7 +2868,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       }
       const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       const bool isSmallCap = smallCapCp != cp;
-      cp = smallCapCp;
+      cp = (style & EpdFontFamily::SMALL_CAPS) ? smallCapCp : font.applyLigatures(cp, text, style);
       const bool fromSmallFont = isSmallCap && smallFontId != 0 && !isSupSub;
       int32_t advFP = 0;
       if (fromSmallFont) {

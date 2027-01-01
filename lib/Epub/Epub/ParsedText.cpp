@@ -824,8 +824,10 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     // used in this paragraph. Style index is the low two bits (regular/bold/
     // italic/bold-italic); the underline bit is irrelevant to advance metrics.
     uint8_t styleMask = 0;
-    for (auto s : wordStyles) {
-      styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(s) & 0x03));
+    for (size_t i = 0; i < wordStyles.size(); ++i) {
+      const uint8_t style = static_cast<uint8_t>(wordStyles[i]) & 0x03;
+      styleMask |= static_cast<uint8_t>(1u << style);
+      if (wordFocusBoundary[i] != 0) styleMask |= static_cast<uint8_t>(1u << (style | EpdFontFamily::BOLD));
     }
     if (styleMask == 0) styleMask = 0x01;  // defensive: regular only
     const bool includeSmallCaps = std::any_of(wordSizeSlots.begin(), wordSizeSlots.end(),

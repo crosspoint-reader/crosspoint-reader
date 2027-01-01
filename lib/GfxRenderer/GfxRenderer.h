@@ -485,7 +485,7 @@ class GfxRenderer {
   void writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src);
 
   // Text
-  // Layout may use advance-only SD font tables; rendered measurement includes kerning and ligatures.
+  // Layout may use SD font advance tables, which have no kerning; rendered measurement includes it.
   enum class TextMeasureMode { Layout, Rendered };
   int getTextWidth(int fontId, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                    BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO) const;

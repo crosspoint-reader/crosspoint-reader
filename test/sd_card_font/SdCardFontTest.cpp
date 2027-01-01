@@ -642,6 +642,48 @@ TEST(SdCardFontTest, SmallCapsPrepareOriginalAndUppercasePackedMetricsWithoutBit
   }
 }
 
+TEST(SdCardFontTest, AdvancePreparationCoversLigaturesTheTextCanForm) {
+  // E+F -> C and C+D -> B chain the way f+f -> ff and ff+i -> ffi do.
+  constexpr size_t GLYPH_OFFSET = 64 + 24;
+  constexpr size_t LIGATURE_OFFSET = GLYPH_OFFSET + 7 * sizeof(EpdGlyph);
+  makeKerningFont(0, 0, 2, true);
+  sdFontTestFile.insert(sdFontTestFile.begin() + LIGATURE_OFFSET, 8, 0);
+  sdFontTestFile[55] = 2;
+  put32(LIGATURE_OFFSET, 'C' << 16 | 'D');
+  put32(LIGATURE_OFFSET + 4, 'B');
+  put32(LIGATURE_OFFSET + 8, 'E' << 16 | 'F');
+  put32(LIGATURE_OFFSET + 12, 'C');
+  put16(GLYPH_OFFSET + 1 * sizeof(EpdGlyph) + offsetof(EpdGlyph, advanceX), 50 << 4);  // 'B'
+  put16(GLYPH_OFFSET + 2 * sizeof(EpdGlyph) + offsetof(EpdGlyph, advanceX), 40 << 4);  // 'C'
+
+  const auto ligated = [](SdCardFont& font, const char* text) {
+    const uint32_t first = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text));
+    return font.getEpdFont()->applyLigatures(first, text);
+  };
+  {
+    SdCardFont font;
+    ASSERT_TRUE(font.load("fixture"));
+    ASSERT_EQ(0, font.buildAdvanceTable("E", 1));
+    EXPECT_EQ(0, font.getAdvance('C', 0));  // no pair is complete yet
+    ASSERT_EQ(0, font.buildAdvanceTable("EFD", 1));
+    EXPECT_EQ(static_cast<uint32_t>('C'), ligated(font, "EF"));
+    EXPECT_EQ(static_cast<uint32_t>('B'), ligated(font, "EFD"));
+    EXPECT_EQ(40 << 4, font.getAdvance('C', 0));
+    EXPECT_EQ(50 << 4, font.getAdvance('B', 0));
+    sdFontTestReads = 0;
+    ASSERT_EQ(0, font.buildAdvanceTable("EFD", 1));
+    EXPECT_EQ(0U, sdFontTestReads);
+  }
+  {
+    // UI text prewarms without ligatures; layout still has to see them.
+    SdCardFont font;
+    ASSERT_TRUE(font.load("fixture"));
+    ASSERT_EQ(0, font.prewarm("EFD", 1, true, false));
+    ASSERT_EQ(0, font.buildAdvanceTable("EFD", 1));
+    EXPECT_EQ(static_cast<uint32_t>('B'), ligated(font, "EFD"));
+  }
+}
+
 TEST(SdCardFontTest, FontsWithTheSameCoverageShareOneIntervalTable) {
   makeFont();
   size_t firstLoad = 0;
