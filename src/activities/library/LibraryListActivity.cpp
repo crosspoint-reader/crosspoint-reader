@@ -91,6 +91,9 @@ void LibraryListActivity::onEnter() {
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
+#if FREEINK_CAP_TOUCH
+  app.on(ACTION_AUTHOR_HEADING, &LibraryListActivity::authorHeadingTrampoline, this);
+#endif
 
   // Recent is backed by the resident store. Prune before opening the index so
   // its persistence write never overlaps the long-lived index reader.
@@ -471,6 +474,12 @@ void LibraryListActivity::openSearch() {
     swallowHeldReleases();
     if (result.isCancelled) return;
     query = std::get<KeyboardResult>(result.data).text;
+#if FREEINK_CAP_TOUCH
+    // A new search starts from its own results, not from an author picked out
+    // of the last one.
+    authorOnly = false;
+    authorOnlyId.clear();
+#endif
     applyFilter();
     auto& nav = activeNav();
     if (!query.empty() && filteredCount == 0 && !degraded) {
@@ -502,6 +511,18 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
 #endif
   if (index < 0 || index >= TAB_SLOTS) return;
   if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
+#if FREEINK_CAP_TOUCH
+  // The author-only view belongs to the Author tab. Reversing it keeps the
+  // view; the saved results position no longer fits the reversed order.
+  if (authorOnly) {
+    if (index != activeTab()) {
+      authorOnly = false;
+      authorOnlyId.clear();
+    } else {
+      searchNav.reset(0);
+    }
+  }
+#endif
   sortOrder = orderForTab(index, descendingTabs);
   // The filter and the overlap rows hold positions in the old order, so they
   // must be rebuilt.
@@ -673,6 +694,14 @@ void LibraryListActivity::applyFilter() {
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
+#if FREEINK_CAP_TOUCH
+    if (authorOnly) {
+      if (index.readAuthorIdentity(record, author) && author == authorOnlyId) {
+        matches[matchCount++] = static_cast<uint16_t>(row);
+      }
+      continue;
+    }
+#endif
     if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
       matches[matchCount++] = static_cast<uint16_t>(row);
       continue;
@@ -694,6 +723,12 @@ void LibraryListActivity::applyFilter() {
 // clear the search, expand collapsed groups, return focus to the tabs, then
 // leave for home.
 void LibraryListActivity::handleBackAction() {
+#if FREEINK_CAP_TOUCH
+  if (authorOnly) {
+    leaveAuthorOnly();
+    return;
+  }
+#endif
   auto& nav = activeNav();
   if (!query.empty()) {
     query.clear();
@@ -719,6 +754,59 @@ void LibraryListActivity::searchActionTrampoline(const fui::ActionEvent&, void* 
 void LibraryListActivity::backActionTrampoline(const fui::ActionEvent&, void* user) {
   static_cast<LibraryListActivity*>(user)->handleBackAction();
 }
+
+#if FREEINK_CAP_TOUCH
+void LibraryListActivity::authorHeadingTrampoline(const fui::ActionEvent& event, void* user) {
+  static_cast<LibraryListActivity*>(user)->toggleAuthorOnly(event.value);
+}
+
+void LibraryListActivity::toggleAuthorOnly(const int entry) {
+  app.clearTapFlash();
+  closeSwipeDelete();
+  if (authorOnly) {
+    leaveAuthorOnly();
+    return;
+  }
+  {
+    // The render task reads the filter and the nav; switch them where it
+    // cannot see them half done.
+    RenderLock lock(*this);
+    if (query.empty() || !isAuthorSort(sortOrder) || groupsCollapsed || entry < 0 || entry >= bookRowCount()) return;
+    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
+    library::ClixRecord record{};
+    std::string identity;
+    if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readAuthorIdentity(record, identity)) return;
+    searchNav = activeNav();
+    authorOnly = true;
+    authorOnlyId = std::move(identity);
+    applyFilter();
+    // The rows changed under any routes still published for the results.
+    closeRouting();
+    auto& nav = activeNav();
+    nav.reset(0);
+  }
+  requestUpdate();
+}
+
+void LibraryListActivity::leaveAuthorOnly() {
+  {
+    RenderLock lock(*this);
+    if (!authorOnly) return;
+    authorOnly = false;
+    authorOnlyId.clear();
+    applyFilter();
+    closeRouting();
+    // Back where the results were. A swipe scrolls without moving the
+    // selection, so following the selection here would lose that position.
+    auto& nav = activeNav();
+    nav = searchNav;
+    const int count = listCount();
+    if (nav.selected > count) nav.selected = count;
+    nav.followOnBuild = false;
+  }
+  requestUpdate();
+}
+#endif
 
 void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void* user) {
   static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
@@ -865,6 +953,11 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
   props.headerUnderline = false;
+#if FREEINK_CAP_TOUCH
+  // In Author-sorted search results (and the author-only view they lead to) a
+  // tap on an author heading switches between the two.
+  if (authorGrouped && !query.empty() && !groupsCollapsed) props.sectionHeadingAction = ACTION_AUTHOR_HEADING;
+#endif
   syncTabListViewport(screen, props);
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
