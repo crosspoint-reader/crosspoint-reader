@@ -1869,6 +1869,30 @@ TEST_F(ChapterInlineSizeTest, FormulaInALeadingSizedSpanKeepsTheFontItWasMeasure
   EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
 }
 
+TEST_F(ChapterInlineSizeTest, FormulaAfterAClosedLeadingSpanIsBodySize) {
+  open("p", nullptr);
+  open("span", "font-size: 2em");
+  text("Lead");
+  close("span");
+  // The fixture's fonts have no glyph data, so the formula is measured without them.
+  const auto fonts = renderer.fontMap;
+  renderer.fontMap.clear();
+  open("math", nullptr);
+  open("mi", nullptr);
+  text("x");
+  close("mi");
+  close("math");
+  renderer.fontMap = fonts;
+  close("p");
+  // The formula is outside the span: it and the block are body size, the lead word keeps its own.
+  EXPECT_EQ(firstLineFontId(), 0);
+  const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  ASSERT_TRUE(MathWord::is(std::string_view(block.wordText(1), block.wordTextLen(1))));
+  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
+}
+
 TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   open("p", nullptr);
   text("Normal ");

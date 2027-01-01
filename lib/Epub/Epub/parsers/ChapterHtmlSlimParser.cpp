@@ -966,6 +966,8 @@ void ChapterHtmlSlimParser::finishMath() {
     mathAttachesToPrevious = false;
   }
 
+  // A formula after a closed leading span ends the span's hold on the block's size, as text there does.
+  if (inlineSize.valid && !inlineSize.open) inlineSize.valid = false;
   BlockStyle& style = currentTextBlock->getBlockStyle();
   // As for a paragraph's first word (flushPartWordBuffer): it picks the block's family. The
   // formula is then measured in the font layoutCurrentBlock() will give the block.
