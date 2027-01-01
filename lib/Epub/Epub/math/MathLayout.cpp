@@ -534,6 +534,7 @@ bool MathLayout::resolveGlyph(const uint32_t cp, const uint8_t variant, const bo
   }
   if (greek >= 0) {
     if (tryFont(MathWord::ReaderFont, base, style)) return true;
+    if (style == (STYLE_BOLD | STYLE_ITALIC) && tryFont(MathWord::MathFont, 0x1D71C + greek, 0)) return true;
     if ((style & STYLE_ITALIC) && tryFont(MathWord::MathFont, 0x1D6E2 + greek, 0)) return true;
     if (style == STYLE_BOLD && tryFont(MathWord::MathFont, 0x1D6A8 + greek, 0)) return true;
     if (tryFont(MathWord::MathFont, base, 0)) return true;
@@ -1196,21 +1197,29 @@ void MathLayout::layoutTable(const uint16_t index) {
   const int strutDesc = em * 5 / 16;
   const int rowGap = std::max(1, em / 10) + (spacious ? em * 3 / 10 : 0);
 
+  // Cells past the last column are set one after another to its right, so they never share a slot.
+  const int columnGap = em * 4 / 5;
+  int extraWidth = 0;
   int columns = 0;
   for (uint16_t row = firstRow; row != MathNode::NONE; row = tree_.node(row).nextSibling) {
     int asc = strutAsc;
     int desc = strutDesc;
     int column = 0;
     if (tree_.node(row).type == MathNode::TableRow) {
+      int rowExtra = 0;
       for (uint16_t cell = tree_.node(row).firstChild; cell != MathNode::NONE; cell = tree_.node(cell).nextSibling) {
         const Box& content = boxes_[cell];
-        const int k = std::min(column, MAX_COLUMNS - 1);
-        columnWidth[k] = std::max(columnWidth[k], clamp16(content.w));
-        if (row == firstRow) columnAlign[k] = tree_.node(cell).align;
+        if (column < MAX_COLUMNS) {
+          columnWidth[column] = std::max(columnWidth[column], clamp16(content.w));
+          if (row == firstRow) columnAlign[column] = tree_.node(cell).align;
+        } else {
+          rowExtra += columnGap + content.w;
+        }
         asc = std::max<int>(asc, content.asc);
         desc = std::max<int>(desc, content.desc);
         column++;
       }
+      extraWidth = std::max(extraWidth, rowExtra);
     } else {
       columnWidth[0] = std::max(columnWidth[0], clamp16(boxes_[row].w));
       asc = std::max<int>(asc, boxes_[row].asc);
@@ -1227,11 +1236,13 @@ void MathLayout::layoutTable(const uint16_t index) {
     if (k > 0) {
       // The two halves of an aligned equation meet with only a relation's space between.
       const bool joined = columnAlign[k - 1] == MathNode::AlignRight && columnAlign[k] == MathNode::AlignLeft;
-      width += joined ? em * 5 / 18 : em * 4 / 5;
+      width += joined ? em * 5 / 18 : columnGap;
     }
     columnX[k] = clamp16(width);
     width += columnWidth[k];
   }
+  const int gridWidth = width;
+  width += extraWidth;
 
   int height = 0;
   for (uint16_t row = firstRow; row != MathNode::NONE; row = tree_.node(row).nextSibling) {
@@ -1252,14 +1263,19 @@ void MathLayout::layoutTable(const uint16_t index) {
     line.x = 0;
     line.w = width;
     int column = 0;
+    int extraX = gridWidth;
     for (uint16_t cell = tree_.node(row).firstChild; cell != MathNode::NONE; cell = tree_.node(cell).nextSibling) {
       Box& content = boxes_[cell];
-      const int k = std::min(column, MAX_COLUMNS - 1);
+      content.y = 0;
+      if (column++ >= MAX_COLUMNS) {
+        content.x = clamp16(extraX + columnGap);
+        extraX += columnGap + content.w;
+        continue;
+      }
+      const int k = column - 1;
       const uint8_t align = tree_.node(cell).align;
       const int slack = columnWidth[k] - static_cast<int>(content.w);
       content.x = columnX[k] + (align == MathNode::AlignLeft ? 0 : align == MathNode::AlignRight ? slack : slack / 2);
-      content.y = 0;
-      column++;
     }
   }
   box.w = width;

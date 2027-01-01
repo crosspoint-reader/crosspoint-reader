@@ -332,6 +332,25 @@ TEST(MathLayout, GreekAndDoubleStruckComeFromTheMathFont) {
   ASSERT_NE(glyphOf(laid, 0x211D), nullptr);
 }
 
+TEST(MathLayout, BoldItalicGreekUsesItsOwnAlphabet) {
+  const Laid laid = layOut("<mi mathvariant=\"bold-italic\">\xCE\xB1</mi>");
+  ASSERT_TRUE(laid.ok);
+  // U+1D736 MATHEMATICAL BOLD ITALIC SMALL ALPHA, not the plain italic U+1D6FC.
+  EXPECT_NE(glyphOf(laid, 0x1D736), nullptr);
+  EXPECT_EQ(glyphOf(laid, 0x1D6FC), nullptr);
+}
+
+TEST(MathLayout, CellsPastTheLastTableColumnDoNotOverlap) {
+  std::string xml = "<mtable><mtr>";
+  for (int i = 0; i < 24; ++i) xml += "<mtd><mn>1</mn></mtd>";
+  xml += "<mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd></mtr></mtable>";
+  const Laid laid = layOut(xml, "block", 4000);
+  ASSERT_TRUE(laid.ok);
+  ASSERT_NE(glyphOf(laid, 'c'), nullptr);
+  EXPECT_GT(glyphOf(laid, 'b')->x, glyphOf(laid, 'a')->x);
+  EXPECT_GT(glyphOf(laid, 'c')->x, glyphOf(laid, 'b')->x);
+}
+
 TEST(MathLayout, WithoutAMathFontTheReaderFontStandsIn) {
   FixtureMetrics metrics;
   metrics.mathFontPresent = false;
