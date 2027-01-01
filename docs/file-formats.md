@@ -7,10 +7,12 @@ All POD fields are written in the ESP32 little-endian representation used by
 
 ## `book.bin`
 
-### Version 10
+### Version 12
 
 `book.bin` stores EPUB metadata plus lookup tables for spine and TOC entries.
-The current firmware writes this version from `BookMetadataCache`.
+Version 12 keeps the first nonempty language tag when an EPUB lists several.
+Version 11 removed soft hyphens from TOC titles. The reader can still use
+version 11 spine sizes to show progress until it rebuilds the metadata.
 
 ImHex pattern:
 
@@ -19,7 +21,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 10
+#define EXPECTED_VERSION 12
 #define MAX_STRING_LENGTH 65535
 
 struct String {
@@ -90,6 +92,13 @@ if (parsedSize != fileSize) {
 ```
 
 ## `section.bin`
+
+### Version 98
+
+Korean serif text uses a wider advance. For multilingual EPUBs the first
+nonempty language tag determines punctuation and hyphenation. The reader
+rebuilds older completed and partial sections on first use. The binary layout
+is unchanged. Version 97 belongs to the separate outline layout.
 
 ### Version 96
 
@@ -523,15 +532,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 96 only and
-rejects partial Sections marked `0xBA`.
+ImHex pattern for completed Sections. This pattern accepts version 98 only and
+rejects partial Sections marked `0xB8`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 96
+#define EXPECTED_VERSION 98
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -802,6 +811,14 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## Recent books (`.crosspoint/recent.json`)
+
+`primaryLanguage` stores the first nonempty language tag. An empty string
+means no language was found. When the key is absent, Home or Library reads
+the language from the EPUB. Failed reads stay pending until the next visit
+or until the entry is removed. This also refreshes books whose older
+`language` value could contain several tags joined together.
+
 ## CLX1 — library index (`.crosspoint/library.idx`)
 
 Written by `lib/LibraryIndex/LibraryBuilder.cpp`, read by `LibraryIndexFile`. One
@@ -832,6 +849,8 @@ Two variants used fold version 6. One hashed the author's words except initials
 for `authorKey`. The other added the book's language to the name blob.
 Fold version 7 combines both changes. The reader rebuilds either version 6
 index and preserves `firstSeen`.
+Fold version 8 rereads the first nonempty language tag for book titles
+and preserves `firstSeen`.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 

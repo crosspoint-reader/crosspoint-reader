@@ -18,7 +18,8 @@ class FreeInkTypeExportTest(unittest.TestCase):
             subprocess.run(run, check=True)
             library = Path(directory) / "FreeInkNeural"
             report = json.loads((library / "freeinktype.json").read_text())
-            self.assertEqual(report["profile"], "small")
+            self.assertEqual(report["profile"], "regional")
+            self.assertIn("HangulSerif.krp", report["assets"])
             self.assertIn("Menu.net", report["assets"])
             self.assertIn("Menu.gpos", report["assets"])
             header = library / "src/FreeInkNeuralData.inc"

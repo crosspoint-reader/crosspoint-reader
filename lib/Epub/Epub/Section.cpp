@@ -103,7 +103,8 @@ namespace {
 // v89: Neural family IDs, advances and ligatures change line breaks.
 // v95: Proportional apostrophes in Latin words can change line breaks in Chinese books.
 // v96: Headings follow CSS weight. Hyphenation no longer moves a footnote away from its reference.
-constexpr uint8_t SECTION_FILE_VERSION = 96;
+// v98: Korean serif advances and the first OPF language can change line breaks.
+constexpr uint8_t SECTION_FILE_VERSION = 98;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

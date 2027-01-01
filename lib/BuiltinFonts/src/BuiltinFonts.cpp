@@ -395,7 +395,7 @@ void setLanguage(std::string_view language) {
   const auto primary = language.substr(0, pos);
   region = FIN_DEFAULT;
   bookPunctuation::style = bookPunctuation::Style::Latin;
-  if (same(primary, "ja")) {
+  if (same(primary, "ja") || same(primary, "jpn")) {
     region = FIN_JAPANESE;
     bookPunctuation::style = bookPunctuation::Style::Japanese;
   } else if (same(primary, "ko")) {

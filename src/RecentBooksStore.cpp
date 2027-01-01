@@ -1,5 +1,7 @@
 #include "RecentBooksStore.h"
 
+#include <Epub.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -14,7 +16,7 @@ void RecentBooksStore::toJson(JsonDocument& doc) const {
     obj["author"] = book.author;
     obj["coverBmpPath"] = book.coverBmpPath;
     // Left out while it still has to be read
-    if (!languagesMissing || !book.language.empty()) obj["language"] = book.language;
+    if (!languagesMissing || !book.language.empty()) obj["primaryLanguage"] = book.language;
   }
 }
 
@@ -32,8 +34,9 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
-    book.language = obj["language"] | "";
-    languagesMissing |= obj["language"].isNull();
+    // The old language field could contain several tags joined together.
+    book.language = obj["primaryLanguage"] | "";
+    languagesMissing |= obj["primaryLanguage"].isNull();
     recentBooks.push_back(book);
   }
 
@@ -81,9 +84,13 @@ void RecentBooksStore::updateBook(const std::string& path, const std::string& ti
   }
 }
 
-void RecentBooksStore::setLanguages(std::vector<std::string> languages, const bool allRead) {
-  for (size_t i = 0; i < recentBooks.size() && i < languages.size(); ++i) {
-    recentBooks[i].language = std::move(languages[i]);
+void RecentBooksStore::readMissingLanguages() {
+  if (!languagesMissing) return;
+  bool allRead = true;
+  for (auto& book : recentBooks) {
+    if (!book.language.empty() || !FsHelpers::hasEpubExtension(book.path)) continue;
+    std::string title, author;
+    if (!Epub(book.path, "/.crosspoint").loadMetadata(title, author, book.language)) allRead = false;
   }
   languagesMissing = !allRead;
   if (allRead) saveToFile();

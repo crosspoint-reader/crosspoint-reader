@@ -41,28 +41,9 @@ int HomeActivity::getMenuItemCount() const {
   return count;
 }
 
-// Once, after an update from firmware that did not save languages.
-static void readRecentLanguages() {
-  std::vector<std::string> languages;
-  languages.reserve(RECENT_BOOKS.getBooks().size());
-  bool allRead = true;
-  for (const auto& book : RECENT_BOOKS.getBooks()) {
-    std::string language = book.language;
-    if (language.empty() && FsHelpers::hasEpubExtension(book.path)) {
-      std::string title, author;
-      if (!Epub(book.path, "/.crosspoint").loadMetadata(title, author, language) &&
-          !RecentBooksStore::isMissing(book)) {
-        allRead = false;
-      }
-    }
-    languages.push_back(std::move(language));
-  }
-  RECENT_BOOKS.setLanguages(std::move(languages), allRead);
-}
-
 void HomeActivity::loadRecentBooks(int maxBooks) {
   recentBooks.clear();
-  if (RECENT_BOOKS.needsLanguages()) readRecentLanguages();
+  RECENT_BOOKS.readMissingLanguages();
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 

@@ -152,6 +152,22 @@ TEST(BookMetadataCacheSizes, SpineIndexForSizeMatchesLinearScan) {
   }
 }
 
+TEST(BookMetadataCacheSizes, PreviousLanguageCacheOnlySuppliesProgress) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  const auto cumulative = buildBook(dir, 3);
+  const auto file = tempDir.path() / "book.bin";
+  ASSERT_TRUE(std::fstream(file, std::ios::in | std::ios::out | std::ios::binary).put(11));
+  EXPECT_FALSE(BookMetadataCache(dir).load());
+  uint32_t before = 0, through = 0, total = 0, first = 0;
+  ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, 1, before, through, total, first));
+  EXPECT_EQ(before, cumulative[0]);
+  EXPECT_EQ(through, cumulative[1]);
+  EXPECT_EQ(total, cumulative[2]);
+  ASSERT_TRUE(std::fstream(file, std::ios::in | std::ios::out | std::ios::binary).put(10));
+  EXPECT_FALSE(BookMetadataCache::readProgressSizes(dir, 1, before, through, total, first));
+}
+
 TEST(BookMetadataCacheSizes, CachedProgressReadsOnlyRequiredSpines) {
   for (const int count : {30, 5000}) {
     const ScopedTempDir tempDir;

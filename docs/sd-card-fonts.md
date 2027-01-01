@@ -130,12 +130,18 @@ black and white text. A book can use grayscale antialiasing independently.
 
 ## Shared scripts
 
-The built-in model covers the 20,992 characters in the basic Han block and
-all 11,172 modern Hangul syllables. Some Han characters have regional forms.
-The language declared in the book guides the choice. Kana, Bopomofo, Arabic,
-Hebrew and other shared scripts use the built-in data as well. Choosing a
-different family mainly changes Latin text. Han uses a shared sans or serif
-design selected by the family.
+The built-in model covers all 20,992 characters in the basic Han block.
+For EPUBs the first nonempty language tag selects the regional forms in
+the book and its title. Japanese (`ja`, `ja-JP` or `jpn`) selects 4,231
+Japanese forms. Other characters use the shared drawing. An untagged book
+uses the default forms.
+
+All 11,172 modern Hangul syllables follow the selected family, even in
+mixed-language text. For Korean serif, choose Literata, Bitter,
+Merriweather, Alegreya or Gentium Book Plus. They share a design trained on
+Noto Serif KR. The five sans families share the original sans design.
+An installed `.inkpack` uses the same serif or sans model according to its
+style. Kana, Bopomofo, Arabic and Hebrew also use built-in data.
 
 ## Indic scripts
 

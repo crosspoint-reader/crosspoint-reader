@@ -29,7 +29,7 @@ set(FREEINK_TYPE ${REPO_ROOT}/freeink-type/src/freeinktype/crosspoint)
 set(FONT_EXPORT ${CMAKE_CURRENT_BINARY_DIR}/freeink-type)
 set(FONT_BUILDER ${REPO_ROOT}/lib/EpdFont/scripts/freeink_type.py)
 file(GLOB_RECURSE FONT_INPUTS CONFIGURE_DEPENDS
-    ${FREEINK_TYPE}/common/* ${FREEINK_TYPE}/profiles/small/*)
+    ${FREEINK_TYPE}/common/* ${FREEINK_TYPE}/profiles/small/* ${FREEINK_TYPE}/profiles/regional/*)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${FONT_BUILDER} ${FONT_INPUTS} ${FREEINK_TYPE}/exports.txt ${FREEINK_TYPE}/edges.ecn
     ${FREEINK_TYPE}/library.py ${FREEINK_TYPE}/embed.py ${FREEINK_TYPE}/compile_edge_model.py)

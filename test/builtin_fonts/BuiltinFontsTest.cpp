@@ -247,6 +247,58 @@ TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   EXPECT_EQ(draw(data, 0x76F4), simplified);
 }
 
+TEST_F(BuiltinFontsTest, JapaneseBookAndMenuUseLocalFormsWithoutChangingChineseText) {
+  builtinFonts::beginPage();
+  for (const auto* font : {builtinFonts::readerFamily(FIN_MERRIWEATHER, 14).getFont(Style::REGULAR),
+                           builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont(Style::BOLD)}) {
+    for (const auto cp : {U'幼', U'頃', U'戻', U'切', U'肩', U'房'}) {
+      builtinFonts::setLanguage("zh-CN");
+      const auto chinese = draw(font, cp);
+      builtinFonts::setLanguage("ja-JP");
+      const auto japanese = draw(font, cp);
+      ASSERT_GT(ink(japanese), 0);
+      EXPECT_NE(japanese, chinese) << std::hex << uint32_t(cp);
+      builtinFonts::setLanguage("JPN");
+      EXPECT_EQ(draw(font, cp), japanese);
+      builtinFonts::setLanguage("zh-Hans");
+      EXPECT_EQ(draw(font, cp), chinese);
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, JapaneseTitleKeepsBoldAcrossKanjiAndKana) {
+  const builtinFonts::LanguageScope language("ja");
+  for (int pt : {8, 10, 12, 15, 18}) {
+    const auto menu = builtinFonts::uiFamily(FIN_NOTO_SANS, pt);
+    const auto* bold = menu.getFont(Style::BOLD);
+    for (const auto cp : {U'幼', U'い', U'頃', U'に', U'戻', U'る', U'切', U'符', U'を'}) {
+      const int regular = ink(draw(menu.getFont(Style::REGULAR), cp));
+      ASSERT_GT(regular, 0);
+      EXPECT_GT(ink(draw(bold, cp)), regular) << pt << " " << std::hex << uint32_t(cp);
+    }
+    // In 切符 the first character uses a regional form and the second uses shared strokes.
+    EXPECT_GT(ink(draw(bold, U'符')) * 4, ink(draw(bold, U'切')) * 3);
+  }
+}
+
+TEST_F(BuiltinFontsTest, KoreanSerifFollowsTheFamilyEvenInMixedLanguageText) {
+  builtinFonts::beginPage();
+  for (const auto cp : {U'가', U'한', U'끝', U'타', U'힣'}) {
+    const auto sans = builtinFonts::readerFamily(FIN_NOTO_SANS, 14);
+    const auto serif = builtinFonts::readerFamily(FIN_MERRIWEATHER, 14);
+    const auto regular = draw(sans.getFont(Style::REGULAR), cp);
+    const auto batang = draw(serif.getFont(Style::REGULAR), cp);
+    ASSERT_GT(ink(batang), 0);
+    EXPECT_NE(regular, batang);
+    EXPECT_GT(serif.getAdvance(cp), sans.getAdvance(cp));
+    const builtinFonts::LanguageScope language("ko-KR");
+    for (uint8_t i = 0; i < FIN_FAMILY_COUNT; ++i) {
+      const auto book = builtinFonts::readerFamily(i, 14);
+      EXPECT_EQ(draw(book.getFont(Style::REGULAR), cp), i < FIN_LITERATA ? regular : batang);
+    }
+  }
+}
+
 TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
   const auto* data = builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont(EpdFontFamily::REGULAR);
   for (const uint32_t cp : {0x76F4u, 0x9AA8u, 0x4EE4u}) {

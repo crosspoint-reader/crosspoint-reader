@@ -38,10 +38,8 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
   void updateBook(const std::string& path, const std::string& title, const std::string& author,
                   const std::string& coverBmpPath);
 
-  // True when the list was saved by firmware that did not keep languages. setLanguages() takes one
-  // for each of getBooks(). They stay missing until all could be read.
-  bool needsLanguages() const { return languagesMissing; }
-  void setLanguages(std::vector<std::string> languages, bool allRead);
+  // Home and Library can each open first. Retry missing or unreadable EPUBs on the next visit.
+  void readMissingLanguages();
 
   // Remove the entry whose path matches (used when a book is removed from recents or finished/read).
   // Returns true if an entry was found and removed (no-op + false otherwise).
