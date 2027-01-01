@@ -2029,9 +2029,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     const auto style = getWordStyleAt(logical);
     const bool rtl = BidiUtils::startsWithRtl(lineWords[i].c_str());
     outSplitX.push_back(boundary == 0 ? 0
-                        : rtl ? measureFocusRtlSplitAdvance(renderer, wordFont, lineWords[i], style, boundary,
-                                                            blockStyle.characterSpacing, wordEdges(logical))
-                              : measureFocusPrefixAdvance(
+                        : rtl         ? measureFocusRtlSplitAdvance(renderer, wordFont, lineWords[i], style, boundary,
+                                                                    blockStyle.characterSpacing, wordEdges(logical))
+                                      : measureFocusPrefixAdvance(
                                     renderer, wordFont, lineWords[i], style, boundary, blockStyle.characterSpacing,
                                     bookPunctuation::split(lineWords[i], boundary, wordEdges(logical))));
   }

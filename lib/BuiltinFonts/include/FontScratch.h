@@ -15,5 +15,5 @@ class FontScratch {
 
  private:
   bool scanning_ = false;
-  uint32_t codes_[MAX_CODES + 1];
+  uint32_t codes_[MAX_CODES + 1]{};
 };
