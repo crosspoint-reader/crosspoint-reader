@@ -202,8 +202,7 @@ int TextBlock::renderFontId(const GfxRenderer& renderer, const int fontId, const
 }
 
 int TextBlock::wordFontId(const uint16_t i, const int sectionFontId) const {
-  if (!wordFontData) return blockFontId(sectionFontId);
-  const uint8_t slot = wordFontData[sizeof(int32_t) * MAX_WORD_FONTS + i] & ~SMALL_CAPS_SLOT_FLAG;
+  const uint8_t slot = wordSlot(i) & FONT_SLOT_MASK;
   if (slot == 0) return blockFontId(sectionFontId);
   int32_t font = 0;
   memcpy(&font, wordFontData.get() + sizeof(int32_t) * (slot - 1), sizeof(font));
@@ -439,8 +438,11 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       const bool rtl = BidiUtils::startsWithRtl(word);
       const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
       const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
-      renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      const auto split = bookPunctuation::split({word, wordTextLen(i)}, boldLen, laidOut.edges);
+      renderer.drawText(wordFont, prefixX, wordY, GfxRenderer::LaidOutText{boldBuf, nullptr, split.prefix}, true,
+                        boldStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, GfxRenderer::LaidOutText{word + boldLen, nullptr, split.suffix}, true,
+                        currentStyle, baseDir, tracking);
     } else {
       renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking);
     }
@@ -492,7 +494,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       if (wordTextLen(i) >= 3 && startsWithEmSpace(word)) {
         const char* visibleDisplay =
             laidOut.display && startsWithEmSpace(laidOut.display) ? laidOut.display + 3 : nullptr;
-        const GfxRenderer::LaidOutText visibleText{word + 3, visibleDisplay};
+        const GfxRenderer::LaidOutText visibleText{word + 3, visibleDisplay, laidOut.edges};
         lineStartX += renderer.getTextAdvanceX(wordFont, "\xe2\x80\x83", currentStyle, tracking, baseDir,
                                                GfxRenderer::TextMeasureMode::Rendered);
         lineWidth = renderer.getTextAdvanceX(wordFont, visibleText, currentStyle, tracking, baseDir,
@@ -746,7 +748,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
     }
     const uint8_t* slots = block->wordFontData.get() + sizeof(int32_t) * MAX_WORD_FONTS;
     for (uint16_t i = 0; i < wc; ++i) {
-      const uint8_t slot = slots[i] & ~SMALL_CAPS_SLOT_FLAG;
+      const uint8_t slot = slots[i] & ~SLOT_FLAGS;
       int32_t font = 1;
       if (slot > 0 && slot <= MAX_WORD_FONTS) {
         memcpy(&font, block->wordFontData.get() + sizeof(int32_t) * (slot - 1), sizeof(font));

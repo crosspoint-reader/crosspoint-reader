@@ -40,6 +40,8 @@ class EpdFontFamily {
   ~EpdFontFamily() = default;
   float getSizeInPixels() const { return sizeInPixels; }
   void getTextDimensions(const char* string, int* w, int* h, Style style = REGULAR) const;
+  // Use the resolved font for face-dependent callbacks. Data alone only identifies shared metrics.
+  const EpdFont* getFont(Style style = REGULAR) const;
   const EpdFontData* getData(Style style = REGULAR) const;
   std::optional<EpdGlyph> getGlyph(uint32_t cp, Style style = REGULAR) const;
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
@@ -81,6 +83,4 @@ class EpdFontFamily {
 
   const EpdFont* fallbackFont(Style style) const;
   const EpdFont* glyphFont(uint32_t cp, Style style) const;
-
-  const EpdFont* getFont(Style style) const;
 };

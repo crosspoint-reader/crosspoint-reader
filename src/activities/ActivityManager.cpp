@@ -100,7 +100,7 @@ void ActivityManager::renderTaskLoop() {
       const uint32_t renderingVisit = screenVisit;
       // The reader keeps its own drawn glyphs from page to page.
       const bool ui = !isReaderActivity();
-      if (ui) builtinFonts::beginPage(builtinFonts::MENU_RESERVE);
+      if (ui) builtinFonts::beginPage();
 #if CROSSPOINT_GRAY_UI
       // Frames this render shows go out as 16-level images.
       const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();

@@ -5,7 +5,7 @@ This guide helps you build and run CrossPoint locally.
 ## Prerequisites
 
 - [pioarduino Core](https://github.com/pioarduino/platformio-core) (`pio`) or VS Code + [pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide), using the pinned core below
-- Python 3.10+ (CI uses 3.13)
+- Python 3.11+ (CI uses 3.13)
 - `clang-format` 21+ in your `PATH` (CI uses clang-format 21)
 - USB-C cable
 - A device matching the build profile for hardware testing
@@ -52,6 +52,15 @@ If you already cloned without submodules:
 ```sh
 git submodule update --init --recursive
 ```
+
+PlatformIO and the host tests export the `small` reader library from the pinned
+[FreeInkType submodule](https://github.com/Free-Ink/FreeInkType/tree/06a248dce69b97c19551b511607a1e63a6912f0f/src/freeinktype/crosspoint) into their build directories.
+The ten families share 543 KB of model data. This excludes decoder code,
+layout tables and caches. The export uses the Python standard library and
+requires no training tools or SD card. The SDK supplies script layout and
+positioning data. Use the [reader conversion script](../sd-card-fonts.md#converting-custom-fonts)
+for optional `.inkpack` families. Run the submodule update
+above after switching branches or changing either dependency.
 
 Enable the repository-managed Git hooks (required once per clone):
 

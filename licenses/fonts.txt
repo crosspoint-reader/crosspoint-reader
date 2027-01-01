@@ -1,7 +1,9 @@
 CrossPoint font licenses and copyright notices
 
-These notices cover the SD card font catalog. The notices of the built-in fonts are in
-freeink-sdk/libs/font/FreeInkNoto/licenses.
+These notices cover the ten built-in book families and the SD card font catalog.
+See freeink-type/src/freeinktype/crosspoint/common/NOTICE.md for the built-in model sources.
+The SDK layout data has additional notices in freeink-sdk/libs/font/FreeInkNoto/licenses.
+Han stroke training data came from GlyphWiki (https://glyphwiki.org/dump.tar.gz).
 Each font keeps its own license, including converted copies and subsets.
 Keep the applicable notices with copies that you distribute.
 

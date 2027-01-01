@@ -198,6 +198,48 @@ void expectPageBitmaps(SdCardFont& font, uint32_t first, uint32_t count) {
 }
 }  // namespace
 
+TEST(SdCardFontTest, InstallationChecksVersionStyleCountAndTableLength) {
+  const auto supported = [] {
+    HalFile file;
+    return Storage.openFileForRead("TEST", "fixture", file) && SdCardFont::supports(file);
+  };
+  makeFont();
+  EXPECT_TRUE(supported());
+  sdFontTestFile[32] = SdCardFont::MAX_STYLES;
+  EXPECT_FALSE(supported());
+  sdFontTestFile[32] = 0;
+  put32(56, UINT32_MAX);
+  EXPECT_FALSE(supported());
+  put32(56, 64);
+  sdFontTestFile.resize(64);
+  EXPECT_FALSE(supported());
+  makeFont();
+  sdFontTestFile[0] = 'X';
+  EXPECT_FALSE(supported());
+  makeFont();
+  put16(8, CPFONT_VERSION + 1);
+  EXPECT_FALSE(supported());
+  put16(8, CPFONT_VERSION);
+  sdFontTestFile[12] = 0;
+  EXPECT_FALSE(supported());
+  sdFontTestFile[12] = SdCardFont::MAX_STYLES + 1;
+  EXPECT_FALSE(supported());
+  sdFontTestFile[12] = 2;
+  sdFontTestFile.resize(32 + 2 * 32 - 1);
+  EXPECT_FALSE(supported());
+  sdFontTestFile.resize(8);
+  EXPECT_FALSE(supported());
+}
+
+TEST(SdCardFontTest, BitmapPathsMatchTheRegistryLimit) {
+  makeFont();
+  SdCardFont font;
+  for (const size_t size : {127u, 128u, 159u}) {
+    ASSERT_TRUE(font.load(std::string(size, 'a').c_str())) << size;
+  }
+  EXPECT_FALSE(font.load(std::string(SdCardFontFamilyInfo::PATH_BUFFER_SIZE, 'a').c_str()));
+}
+
 TEST(SdCardFontTest, FullWidthRecordsKeepTheirOverflowAndResidentBitmaps) {
   makeFont();
   constexpr size_t glyphOffset = 64 + 24;
@@ -528,6 +570,9 @@ TEST(SdCardFontTest, AdvancesBuildForAStyleStoredInAnotherSlot) {
   ASSERT_TRUE(font.load("fixture"));
   ASSERT_TRUE(font.hasStyle(2));
   ASSERT_FALSE(font.hasStyle(0));
+  for (uint8_t style = 0; style < SdCardFont::MAX_STYLES; ++style) {
+    ASSERT_EQ(font.getEpdFont(font.resolveStyle(style)), font.getEpdFont(2));
+  }
   const auto text = page(FIRST, 100);
   ASSERT_EQ(0, font.buildAdvanceTable(text.c_str(), 1 << 2));
   for (uint32_t cp = FIRST; cp < FIRST + 100; ++cp) {

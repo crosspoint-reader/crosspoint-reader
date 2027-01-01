@@ -29,21 +29,28 @@ class VectorFontRegistryTest : public ::testing::Test {
   SdCardFontRegistry registry;
 };
 
-TEST_F(VectorFontRegistryTest, OutlineFamiliesShareSizesAndIgnoreLegacyBitmaps) {
+TEST_F(VectorFontRegistryTest, NeuralFamiliesShareSizesAndTakePriorityOverBitmapAndVectorFiles) {
   fake::add("/fonts/Legacy/Legacy_14.cpfont");
-  fake::add("/fonts/Alpha/Alpha.inkfont");
-  fake::add("/fonts/Family/Family.inkfont");
+  fake::add("/fonts/Legacy/Legacy_18.cpfont");
+  fake::add("/fonts/Alpha/Alpha.inkpack");
+  fake::add("/fonts/Family/Family_12.cpfont");
+  fake::add("/fonts/Family/Family.inkpack");
   addFace("Family-Regular.ttf", 400, false);
   const std::string longName(90, 'X');
-  fake::add("/fonts/" + longName + "/" + longName + ".inkfont");
+  fake::add("/fonts/" + longName + "/" + longName + ".inkpack");
   ASSERT_TRUE(registry.discover());
-  EXPECT_EQ(registry.findFamily("Legacy"), nullptr);
+  const auto* bitmap = registry.findFamily("Legacy");
+  ASSERT_NE(bitmap, nullptr);
+  EXPECT_FALSE(bitmap->neural);
+  EXPECT_FALSE(bitmap->vector);
+  EXPECT_EQ(bitmap->availableSizes(), (std::vector<uint8_t>{14, 18}));
+  EXPECT_EQ(bitmap->findNearestSize(16)->pointSize, 14u);
   EXPECT_EQ(registry.findFamily(longName), nullptr);
   const auto* family = registry.findFamily("Family");
   const auto* alpha = registry.findFamily("Alpha");
   ASSERT_NE(family, nullptr);
   ASSERT_NE(alpha, nullptr);
-  ASSERT_TRUE(family->outline && alpha->outline);
+  ASSERT_TRUE(family->neural && alpha->neural);
   EXPECT_FALSE(family->vector);
   EXPECT_EQ(family->findFile(14), alpha->findFile(14));
   EXPECT_EQ(family->availableSizes().size(), 15u);
@@ -484,7 +491,7 @@ TEST_F(VectorFontRegistryTest, FamilyFoundInOtherRootIsNotUnavailable) {
 TEST_F(VectorFontRegistryTest, AlternateCopyOutsideCapCanRecoverOnRetry) {
   for (int i = 0; i < SdCardFontRegistry::MAX_SD_FAMILIES; ++i) {
     const auto name = "Family" + std::to_string(i);
-    fake::add("/fonts/" + name + "/" + name + ".inkfont");
+    fake::add("/fonts/" + name + "/" + name + ".inkpack");
   }
   const char bytes[12] = {'\x01', '\x90', '\0'};
   fake::add("/.fonts/ZUi.ttf", std::string(bytes, sizeof(bytes)));
@@ -524,13 +531,13 @@ TEST_F(VectorFontRegistryTest, EveryDiscoveryInvalidatesPreviousScanGeneration) 
 TEST_F(VectorFontRegistryTest, RetryScanKeepsReaderAndUiFamiliesAtTheLimit) {
   for (int i = 0; i < SdCardFontRegistry::MAX_SD_FAMILIES - 1; ++i) {
     const auto name = "Family" + std::to_string(i);
-    fake::add("/fonts/" + name + "/" + name + ".inkfont");
+    fake::add("/fonts/" + name + "/" + name + ".inkpack");
   }
-  fake::add("/fonts/ZReader/ZReader.inkfont");
+  fake::add("/fonts/ZReader/ZReader.inkpack");
   ASSERT_TRUE(registry.discover());
   ASSERT_NE(registry.findFamily("ZReader"), nullptr);
 
-  fake::add("/fonts/ARecovered/ARecovered.inkfont");
+  fake::add("/fonts/ARecovered/ARecovered.inkpack");
   SdCardFontRegistry::SavedFamilies saved{"ZReader", "ARecovered", /*retain=*/true};
   ASSERT_TRUE(registry.discover(&saved));
   EXPECT_EQ(registry.getFamilyCount(), SdCardFontRegistry::MAX_SD_FAMILIES);
@@ -540,7 +547,7 @@ TEST_F(VectorFontRegistryTest, RetryScanKeepsReaderAndUiFamiliesAtTheLimit) {
   ASSERT_TRUE(registry.discover());
   EXPECT_EQ(registry.findFamily("ZReader"), nullptr);
 
-  fake::add("/fonts/ZUi/ZUi.inkfont");
+  fake::add("/fonts/ZUi/ZUi.inkpack");
   saved.ui = "ZUi";
   ASSERT_TRUE(registry.discover(&saved));
   EXPECT_EQ(registry.getFamilyCount(), SdCardFontRegistry::MAX_SD_FAMILIES);

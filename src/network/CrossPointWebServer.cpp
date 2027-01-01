@@ -3140,7 +3140,7 @@ static void addFontFiles(const SdCardFontFamilyInfo& family, JsonArray files) {
       *slash = '\0';
       strcpy(folder, path);
     }
-    if (family.outline) break;  // One file for all sizes
+    if (family.neural) break;  // One file for all sizes
   }
   if (!folder[0]) return;
   HalFile dir = Storage.open(folder);
@@ -3234,7 +3234,7 @@ void CrossPointWebServer::handleFontUploadData() {
       String filename = upload.filename;
       filename.replace(' ', '_');
       // Validate filename: rejects path traversal (../, /, \) and enforces
-      // an .inkfont/.cpfont/.ttf/.otf basename of alphanumeric + hyphen + underscore.
+      // an .inkpack/.cpfont/.ttf/.otf basename of alphanumeric + hyphen + underscore.
       // Without this an attacker could supply
       // "../../.crosspoint/settings.json" as a "filename" and have it written
       // outside the fonts directory. Vector fonts need PSRAM to stay
@@ -3246,8 +3246,8 @@ void CrossPointWebServer::handleFontUploadData() {
         break;
       }
 
-      // The reader looks for an outline font under the name of its family.
-      if (FontInstaller::isInkFontFilename(filename.c_str())) filename = family + ".inkfont";
+      // The reader looks for a neural pack under the name of its family.
+      if (FontInstaller::isInkPackFilename(filename.c_str())) filename = family + ".inkpack";
 
       char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
       if (!FontInstaller::buildFontPath(family.c_str(), filename.c_str(), path, sizeof(path))) break;

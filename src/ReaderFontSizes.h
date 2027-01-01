@@ -18,16 +18,13 @@ inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {8, 9, 10, 11, 12, 13, 1
 inline int builtinReaderFontVariant(const int fontId, const float scale) {
   constexpr float MIN = BUILTIN_READER_POINT_SIZES[0];
   constexpr float MAX = BUILTIN_READER_POINT_SIZES[std::size(BUILTIN_READER_POINT_SIZES) - 1];
-  for (const bool serif : {false, true}) {
-    if ((fontId & ~0xFF) != readerFontId(serif, 0)) continue;
-    const int points = fontId & 0xFF;
-    if (points < MIN || points > MAX) continue;
-    const float target = points * scale;
-    // Shrinking rounds down; growing takes the nearest size, the smaller of two equally near.
-    const float size = scale < 1.0f ? std::floor(target) : std::ceil(target - 0.5f);
-    return readerFontId(serif, static_cast<uint8_t>(std::clamp(size, MIN, MAX)));
-  }
-  return 0;
+  const auto family = static_cast<uint8_t>(static_cast<unsigned>(fontId) >> 8);
+  const int points = fontId & 0xFF;
+  if (family >= FIN_FAMILY_COUNT || fontId != readerFontId(family, points) || points < MIN || points > MAX) return 0;
+  const float target = points * scale;
+  // Shrink down, grow to the nearest size with ties going to the smaller one.
+  const float size = scale < 1.0f ? std::floor(target) : std::ceil(target - 0.5f);
+  return readerFontId(family, static_cast<uint8_t>(std::clamp(size, MIN, MAX)));
 }
 
 // Point sizes selectable for the active reader font, ascending: the vector set

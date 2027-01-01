@@ -558,9 +558,16 @@ void EpubReaderActivity::idlePrewarmTick() {
   }
 
   HalPowerManager::Lock powerLock;
-  if (!PRERENDER_BUILT && packPage(targetPage, 5000) != PackResult::Skipped) {
-    ++idlePrewarmOffset;
-    return;
+  if (!PRERENDER_BUILT) {
+    const auto result = packPage(targetPage, 5000);
+    if (result == PackResult::NoRoom) {
+      idlePrewarmOffset = maxLookahead;
+      return;
+    }
+    if (result != PackResult::Skipped) {
+      ++idlePrewarmOffset;
+      return;
+    }
   }
   // A button press may have stopped packPage(): handle it before preparing more.
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
@@ -2249,9 +2256,7 @@ void EpubReaderActivity::renderBook() {
 
   // Glyphs of a damaged font file draw as blanks; say why, once per loaded font.
   bool fontDamaged = InkFont::takeDamageNotice();
-#if CROSSPOINT_CPFONT
   fontDamaged |= SdCardFont::takeCorruptGlyphNotice();
-#endif
   if (fontDamaged) {
     showFontDamagedMessage = true;
     fontDamagedMessageTime = millis();
@@ -2879,8 +2884,18 @@ EpubReaderActivity::PackResult EpubReaderActivity::packPage(const int target, co
     if (!scope.endScanAndPrewarm()) return PackResult::Skipped;
   }
   if (stop()) return PackResult::Skipped;
-  const auto band = mayGrow(rowBytes * ROWS) ? makeUniqueNoThrow<uint8_t[]>(rowBytes * ROWS) : nullptr;
-  if (!band) return PackResult::Warmed;
+  auto band = mayGrow(rowBytes * ROWS) ? makeUniqueNoThrow<uint8_t[]>(rowBytes * ROWS) : nullptr;
+  const auto withoutPlane = [&] {
+    plane.clear();
+    band.reset();
+    const auto& fonts = renderer.getFontMap();
+    const auto face = fonts.find(pageFontId);
+    if (face == fonts.end()) return PackResult::NoRoom;
+    if (builtinFonts::isNeural(face->second.getData(EpdFontFamily::REGULAR)) && !builtinFonts::warmedPage())
+      return PackResult::NoRoom;
+    return PackResult::Warmed;
+  };
+  if (!band) return withoutPlane();
   renderer.setRenderMode(GfxRenderer::BW);
   for (int y = 0; y < height; y += ROWS) {
     if (stop()) {
@@ -2893,7 +2908,7 @@ EpubReaderActivity::PackResult EpubReaderActivity::packPage(const int target, co
     drawClippingHighlights(*p, pageFontId, pageMarginTop, pageMarginLeft, target);
     EpubReaderUtils::renderPage(renderer, *p, pageFontId, pageMarginLeft, pageMarginTop);
     renderer.endStripTarget();
-    if (!plane.add(band.get(), rowBytes * rows, rowBytes, mayGrow)) return PackResult::Warmed;
+    if (!plane.add(band.get(), rowBytes * rows, rowBytes, mayGrow)) return withoutPlane();
   }
   pagePrerender.page = target;
   pagePrerender.pageCount = section->pageCount;

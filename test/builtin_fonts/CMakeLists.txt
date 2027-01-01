@@ -1,6 +1,4 @@
-# The built-in fonts, also for tests that measure text with them.
-function(add_builtin_fonts NAME PARTIAL)
-  add_library(${NAME} STATIC
+add_library(crosspoint_builtin_fonts STATIC
     ${REPO_ROOT}/lib/BuiltinFonts/src/BuiltinFonts.cpp
     ${REPO_ROOT}/lib/BuiltinFonts/src/ScriptLayout.cpp
     ${REPO_ROOT}/lib/EpdFont/ComplexShaper.cpp
@@ -12,7 +10,7 @@ function(add_builtin_fonts NAME PARTIAL)
     ${OT_SHAPER_SOURCES}
     stubs/UzlibChecksums.cpp
   )
-  target_include_directories(${NAME} PUBLIC
+target_include_directories(crosspoint_builtin_fonts PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${REPO_ROOT}/test/complex_shaper/stubs
     ${REPO_ROOT}/lib/BuiltinFonts/include
@@ -21,27 +19,12 @@ function(add_builtin_fonts NAME PARTIAL)
     ${REPO_ROOT}/lib/Utf8
     ${REPO_ROOT}/lib/uzlib/src
     ${OT_SHAPER_INCLUDE_DIR}
-    ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkType/include
+    ${REPO_ROOT}/test/ink_font/stubs
     ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkNoto/include
   )
-  target_compile_definitions(${NAME} PRIVATE SIMULATOR)
-  target_compile_definitions(${NAME} PUBLIC FREEINK_NOTO_PARTIAL=${PARTIAL})
-  target_link_libraries(${NAME} PRIVATE crosspoint_test_common)
-endfunction()
-add_builtin_fonts(crosspoint_builtin_fonts 1)  # as in the firmware
-target_compile_definitions(crosspoint_builtin_fonts PUBLIC FREEINK_NOTO_LATIN_SERIF=1)
-add_builtin_fonts(crosspoint_builtin_fonts_sans 1)  # as in env:fonts_sans
-target_compile_definitions(crosspoint_builtin_fonts_sans PUBLIC FREEINK_NOTO_COMPACT=1)
-add_builtin_fonts(crosspoint_builtin_fonts_full 0)  # as in env:fonts_full
+target_compile_definitions(crosspoint_builtin_fonts PRIVATE SIMULATOR)
+target_link_libraries(crosspoint_builtin_fonts PUBLIC FreeInkNeural PRIVATE crosspoint_test_common)
 
 add_executable(BuiltinFontsTest BuiltinFontsTest.cpp)
 target_link_libraries(BuiltinFontsTest PRIVATE crosspoint_builtin_fonts crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(BuiltinFontsTest)
-
-add_executable(BuiltinFontsSansTest BuiltinFontsTest.cpp)
-target_link_libraries(BuiltinFontsSansTest PRIVATE crosspoint_builtin_fonts_sans crosspoint_test_common GTest::gtest_main)
-gtest_discover_tests(BuiltinFontsSansTest TEST_PREFIX Sans.)
-
-add_executable(BuiltinFontsFullTest BuiltinFontsTest.cpp)
-target_link_libraries(BuiltinFontsFullTest PRIVATE crosspoint_builtin_fonts_full crosspoint_test_common GTest::gtest_main)
-gtest_discover_tests(BuiltinFontsFullTest TEST_PREFIX Full.)

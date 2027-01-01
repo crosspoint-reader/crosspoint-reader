@@ -1,7 +1,7 @@
+#include <BookPunctuation.h>
 #include <BuiltinFonts.h>
 #include <DrawnLetters.h>
 #include <EpdFont.h>
-#include <FontScratch.h>
 #include <GfxRenderer/FallbackChoice.h>
 #include <HalMemory.h>
 #include <gtest/gtest.h>
@@ -15,22 +15,19 @@ using Style = EpdFontFamily::Style;
 
 class BuiltinFontsTest : public ::testing::Test {
  protected:
-  FontScratch scratch;
-  void SetUp() override { builtinFonts::setScratch(&scratch); }
+  void SetUp() override { ASSERT_TRUE(builtinFonts::begin()); }
   void TearDown() override {
     builtinFonts::endPage();
     builtinFonts::setLanguage({});
-    builtinFonts::setScratch(nullptr);
+    builtinFonts::releaseLetters();
     HalMemory::internalHeap = {};
   }
 
-  // Bitmap bytes of one character, empty when it has none.
-  static std::vector<uint8_t> draw(const EpdFontData* data, const uint32_t codepoint) {
-    const EpdFont font(data);
+  static std::vector<uint8_t> draw(const EpdFont* font, uint32_t cp) {
     EpdGlyph decoded{};
-    const auto* glyph = font.getGlyph(codepoint, decoded);
+    const auto* glyph = font->getGlyph(cp, decoded);
     if (!glyph) return {};
-    const auto* pixels = data->vectorBitmapHandler(data->glyphMissCtx, glyph);
+    const auto* pixels = font->data->vectorBitmapHandler(font->context(), glyph);
     return pixels ? std::vector<uint8_t>(pixels, pixels + glyph->dataLength) : std::vector<uint8_t>{};
   }
 };
@@ -44,125 +41,152 @@ int ink(const std::vector<uint8_t>& pixels) {
   return total;
 }
 
-TEST_F(BuiltinFontsTest, LetterBoundsSurviveGrowthAndClearWithThePixels) {
+TEST_F(BuiltinFontsTest, KeysSurviveGrowthWithoutConfusingOpenStylesOrLanguage) {
   DrawnLetters cache;
-  DrawnLetters::Bounds box{};
-  const uint8_t pixels[] = {0xa3, 0x5c};
-  ASSERT_TRUE(cache.add(DrawnLetters::MAX_KEY, pixels, sizeof(pixels), {127, 127, -128, 127}));
-  for (unsigned key = 1; key <= 128; ++key) ASSERT_TRUE(cache.add(key, pixels, sizeof(pixels), {3, 2, -1, 2}));
-  ASSERT_TRUE(cache.bounds(DrawnLetters::MAX_KEY, box));
-  EXPECT_EQ(box.width, 127);
-  EXPECT_EQ(box.height, 127);
-  EXPECT_EQ(box.left, -128);
-  EXPECT_EQ(box.top, 127);
-  ASSERT_TRUE(cache.bounds(7, box));
-  EXPECT_EQ(box.left, -1);
-  EXPECT_EQ(box.top, 2);
-  ASSERT_TRUE(cache.add(129, pixels, sizeof(pixels), {128, 1, 0, 0}));
-  EXPECT_FALSE(cache.bounds(129, box));
-  ASSERT_NE(cache.find(129), nullptr);
-  EXPECT_EQ(cache.find(129)[0], pixels[0]);
-  EXPECT_FALSE(cache.add(DrawnLetters::MAX_KEY + 1, pixels, sizeof(pixels), {}));
+  const unsigned keys[] = {1, 0x80000001, 0x85004e2d, 0xf0001, 0xc2018, 0xffffffff};
+  unsigned i = 0;
+  for (auto key : keys) {
+    auto* block = cache.reserve(key, 3);
+    ASSERT_NE(block, nullptr);
+    block[2] = ++i;
+  }
+  for (unsigned j = 1; j < 512; ++j) ASSERT_NE(cache.reserve(0x400000 + j, 13), nullptr);
+  for (unsigned k = 0; k < std::size(keys); ++k) {
+    ASSERT_NE(cache.find(keys[k]), nullptr);
+    EXPECT_EQ(cache.find(keys[k])[2], k + 1);
+  }
+  EXPECT_EQ(cache.find(0), nullptr);
   cache.clear();
-  EXPECT_FALSE(cache.bounds(7, box));
-  EXPECT_EQ(cache.find(DrawnLetters::MAX_KEY), nullptr);
+  for (auto key : keys) EXPECT_EQ(cache.find(key), nullptr);
 }
 
-TEST_F(BuiltinFontsTest, CardKeysAndBuiltinBoundsStayDistinctAcrossGrowth) {
+TEST_F(BuiltinFontsTest, RetainsTheLastChunkButDoesNotAllocateAnEighthOnC3) {
   DrawnLetters cache;
-  DrawnLetters::Bounds box{};
-  const uint8_t pixels[] = {0x71, 0x23};
-  // These bounds fill every dimension bit, giving the same packed value as the last card key.
-  ASSERT_TRUE(cache.add(DrawnLetters::MAX_KEY, pixels, sizeof(pixels), {127, 127, -128, 127}));
-  const uint32_t cards[] = {0x80000000u, 0x8003ffffu, 0x8007ffffu, 0x8013ffffu, 0x8103ffffu, 0xffffffffu};
-  for (unsigned i = 0; i < std::size(cards); ++i) {
-    auto* dest = cache.reserveCard(cards[i], 4);
-    ASSERT_NE(dest, nullptr);
-    dest[0] = uint8_t(i);
+  cache.nextPage();
+  EXPECT_FALSE(cache.warmed());
+  for (unsigned i = 1; i <= 7; ++i) {
+    ASSERT_TRUE(cache.hasRoom(4000));
+    auto* ptr = cache.reserve(i, 4000);
+    ASSERT_NE(ptr, nullptr);
+    ptr[0] = i;
   }
-  for (unsigned k = 1; k <= 256; ++k) ASSERT_TRUE(cache.add(k, pixels, sizeof(pixels), {3, 2, -1, 2}));
-  for (unsigned i = 0; i < std::size(cards); ++i) {
-    ASSERT_NE(cache.find(cards[i]), nullptr);
-    EXPECT_EQ(cache.find(cards[i])[0], i);
-    EXPECT_FALSE(cache.bounds(cards[i], box));
+  EXPECT_TRUE(cache.hasRoom(96));
+  EXPECT_FALSE(cache.hasRoom(97));
+  ASSERT_NE(cache.reserve(8, 96), nullptr);
+  EXPECT_FALSE(cache.hasRoom(1));
+  EXPECT_EQ(cache.reserve(9, 1), nullptr);
+  EXPECT_TRUE(cache.warmed());
+  for (unsigned i = 1; i <= 7; ++i) EXPECT_EQ(cache.find(i)[0], i);
+  HalMemory::internalHeap.freeBytes = builtinFonts::PAGE_CACHE_RESERVE;
+  EXPECT_TRUE(cache.warmed());
+  --HalMemory::internalHeap.freeBytes;
+  EXPECT_FALSE(cache.warmed());
+}
+
+TEST_F(BuiltinFontsTest, AReusedHeadingDoesNotPreventTheBodyReclaimingThePreviousPage) {
+  DrawnLetters cache;
+  for (unsigned key = 1; key <= 7; ++key) ASSERT_NE(cache.reserve(key, 4096), nullptr);
+  cache.nextPage();
+  ASSERT_NE(cache.find(1), nullptr);
+  EXPECT_FALSE(cache.hasRoom(1));
+  cache.prepare(1, 48, 48 * 400);
+  EXPECT_EQ(cache.find(1), nullptr);
+  EXPECT_TRUE(cache.hasRoom(49 * 400));
+  ASSERT_NE(cache.reserve(8, 4096), nullptr);
+  EXPECT_TRUE(cache.warmed());
+}
+
+TEST_F(BuiltinFontsTest, OneNewHeadingDoesNotDiscardTheCachedBody) {
+  DrawnLetters cache;
+  for (unsigned key = 1; key <= 7; ++key) ASSERT_NE(cache.reserve(key, 4096), nullptr);
+  cache.nextPage();
+  cache.prepare(7, 1, 400);
+  EXPECT_FALSE(cache.hasRoom(400));
+  for (unsigned key = 1; key <= 7; ++key) ASSERT_NE(cache.find(key), nullptr);
+  cache.hit();
+  EXPECT_TRUE(cache.warmed());
+}
+
+TEST_F(BuiltinFontsTest, WarmingTracksNewAndReusedLettersForTheCurrentPageOnly) {
+  const auto face = builtinFonts::readerFamily(FIN_NOTO_SANS, 22);
+  const auto* font = face.getFont(EpdFontFamily::REGULAR);
+  builtinFonts::enterPage();
+  font->prewarm("中文");
+  EXPECT_TRUE(builtinFonts::warmedPage());
+  builtinFonts::leavePage();
+  builtinFonts::enterPage();
+  EXPECT_FALSE(builtinFonts::warmedPage());
+  font->prewarm("中文");
+  EXPECT_TRUE(builtinFonts::warmedPage());
+  builtinFonts::leavePage();
+  builtinFonts::releaseLetters();
+  HalMemory::internalHeap.freeBytes = builtinFonts::PAGE_CACHE_RESERVE;
+  builtinFonts::enterPage();
+  font->prewarm("中文");
+  EXPECT_FALSE(builtinFonts::warmedPage());
+  builtinFonts::leavePage();
+}
+
+TEST_F(BuiltinFontsTest, ExtendedLatinStaysInTheSelectedFamily) {
+  for (unsigned f = 0; f < FIN_FAMILY_COUNT; ++f) {
+    const auto menu = builtinFonts::uiFamily(f, 8);
+    const auto book = builtinFonts::readerFamily(f, 14);
+    for (uint32_t cp = 0x226; cp <= 0x233; ++cp) {
+      EXPECT_TRUE(menu.hasCodepoint(cp));
+      EXPECT_GT(book.getAdvance(cp), 0);
+      EXPECT_FALSE(draw(book.getFont(Style::BOLD_ITALIC), cp).empty());
+    }
+    EXPECT_NE(draw(menu.getFont(), U'ȳ'), draw(menu.getFont(), U'ỹ'));
+    EXPECT_NE(draw(menu.getFont(), U'Ȳ'), draw(menu.getFont(), U'Ỹ'));
+    EXPECT_NE(draw(menu.getFont(), U'Ȱ'), draw(menu.getFont(), U'Ȯ'));
   }
-  ASSERT_NE(cache.find(DrawnLetters::MAX_KEY), nullptr);
-  EXPECT_EQ(cache.find(DrawnLetters::MAX_KEY)[0], pixels[0]);
-  ASSERT_TRUE(cache.bounds(DrawnLetters::MAX_KEY, box));
-  EXPECT_EQ(box.height, 127);
-  EXPECT_EQ(cache.reserveCard(1, 4), nullptr);
-  EXPECT_EQ(cache.reserveCard(cards[0], 0), nullptr);
-  EXPECT_FALSE(cache.add(cards[0], pixels, sizeof(pixels), {}));
-  cache.clear();
-  for (const auto key : cards) EXPECT_EQ(cache.find(key), nullptr);
 }
 
 TEST_F(BuiltinFontsTest, EverySizeAndStyleDrawsLetters) {
-  for (const bool serif : {false, true}) {
+  for (uint8_t serif = 0; serif < FIN_FAMILY_COUNT; ++serif) {
     int previousHeight = 0;
     for (uint8_t points = builtinFonts::MIN_POINT_SIZE; points <= builtinFonts::MAX_POINT_SIZE; ++points) {
       const auto family = builtinFonts::readerFamily(serif, points);
       for (const Style style :
            {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC, EpdFontFamily::BOLD_ITALIC}) {
-        const auto* data = family.getData(style);
-        ASSERT_TRUE(builtinFonts::isBuiltin(data));
+        const auto* data = family.getFont(style);
+        ASSERT_TRUE(builtinFonts::isNeural(data->data));
         for (const uint32_t cp : {0x41u, 0x67u, 0xE9u, 0x416u, 0x3A9u}) {
           EXPECT_FALSE(draw(data, cp).empty()) << serif << " " << int(points) << " " << int(style) << " " << cp;
         }
       }
-      const auto* regular = family.getData(EpdFontFamily::REGULAR);
-      EXPECT_GT(regular->advanceY, previousHeight);
-      previousHeight = regular->advanceY;
-      EXPECT_NE(draw(regular, 'g'), draw(family.getData(EpdFontFamily::BOLD), 'g'));
+      const auto* regular = family.getFont(EpdFontFamily::REGULAR);
+      EXPECT_GT(regular->data->advanceY, previousHeight);
+      previousHeight = regular->data->advanceY;
+      EXPECT_NE(draw(regular, 'g'), draw(family.getFont(EpdFontFamily::BOLD), 'g'));
     }
   }
-  // Without Serif, both choices draw Sans.
-  EXPECT_EQ(draw(builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR), 'g') !=
-                draw(builtinFonts::readerFamily(true, 14).getData(EpdFontFamily::REGULAR), 'g'),
-            builtinFonts::HAS_SERIF);
 }
 
-TEST_F(BuiltinFontsTest, SerifFiguresAndSharedScriptsSurviveFamilySwitches) {
-  const auto check = [](const EpdFontFamily& sans, const EpdFontFamily& serif, const Style style) {
-    const auto* a = sans.getData(style);
-    const auto* b = serif.getData(style);
-    ASSERT_EQ(a != b, builtinFonts::HAS_SERIF);
-    for (unsigned cp = ' '; cp <= '~'; ++cp) {
-      ASSERT_EQ(EpdFont(a).getAdvance(cp), EpdFont(b).getAdvance(cp)) << cp;
-      if (cp != ' ') ASSERT_GT(ink(draw(b, cp)), 0) << cp;
-    }
-    for (unsigned cp = '0'; cp <= '9'; ++cp) {
-      const auto first = draw(b, cp);
-      EXPECT_EQ(first != draw(a, cp), builtinFonts::HAS_SERIF) << cp;
-      EXPECT_EQ(draw(b, cp), first) << cp;
-    }
-    for (const unsigned cp : {0xC5u, 0xE9u, 0xF1u, 0x141u, 0x17Eu, 0x18Fu, 0x219u, 0x259u, 0x1EA5u, 0x1EEAu}) {
-      const auto letter = draw(b, cp);
-      EXPECT_GT(ink(letter), 0) << cp;
-      EXPECT_EQ(letter != draw(a, cp), builtinFonts::HAS_SERIF) << cp;
-      EXPECT_EQ(EpdFont(a).getAdvance(cp), EpdFont(b).getAdvance(cp)) << cp;
-    }
-    for (const unsigned cp : {0x5D0u, 0xFE8Eu, 0x3042u, 0x9AA8u, 0xAC00u, 0xD7A3u}) {
-      const auto first = draw(a, cp);
-      ASSERT_FALSE(first.empty()) << cp;
-      EXPECT_EQ(draw(b, cp), first) << cp;
-    }
-  };
+TEST_F(BuiltinFontsTest, FamiliesKeepTheirOwnAdvancesAndDrawings) {
+  const auto* sans = builtinFonts::readerFamily(FIN_INTER, 14).getFont();
+  const auto* serif = builtinFonts::readerFamily(FIN_LITERATA, 14).getFont();
+  ASSERT_NE(sans, serif);
+  ASSERT_NE(sans->context(), serif->context());
+  EXPECT_NE(sans->getAdvance('A'), serif->getAdvance('A'));
   builtinFonts::beginPage();
-  for (const Style style :
-       {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC, EpdFontFamily::BOLD_ITALIC}) {
-    check(builtinFonts::readerFamily(false, 14), builtinFonts::readerFamily(true, 14), style);
+  for (unsigned cp = '0'; cp <= '9'; ++cp) {
+    auto before = draw(sans, cp);
+    EXPECT_NE(draw(serif, cp), before);
+    EXPECT_EQ(draw(sans, cp), before);
   }
-  for (const Style style : {EpdFontFamily::REGULAR, EpdFontFamily::BOLD}) {
-    check(builtinFonts::uiFamily(false, 10), builtinFonts::uiFamily(true, 10), style);
-    check(builtinFonts::scaledUiFamily(false, 15), builtinFonts::scaledUiFamily(true, 15), style);
+  for (unsigned cp : {0xC5u, 0xE9u, 0xF1u, 0x141u, 0x17Eu, 0x18Fu, 0x219u, 0x259u, 0x1EA5u, 0x1EEAu, 0x5D0u, 0xFE8Eu,
+                      0x3042u, 0x9AA8u, 0xAC00u, 0xD7A3u}) {
+    auto before = draw(serif, cp);
+    EXPECT_GT(ink(before), 0) << cp;
+    EXPECT_GT(ink(draw(sans, cp)), 0) << cp;
+    EXPECT_EQ(draw(serif, cp), before);
   }
 }
 
 TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {
-  const auto* data = builtinFonts::readerFamily(false, 15).getData(EpdFontFamily::REGULAR);
+  const auto* data = builtinFonts::readerFamily(FIN_NOTO_SANS, 15).getFont(EpdFontFamily::REGULAR);
   for (const uint32_t cp : {0x51u, 0x6587u, 0xAC01u, 0x915u, 0x623u, 0x2474u, 0x3220u, 0x282E2u}) {
-    builtinFonts::setScratch(&scratch);
     builtinFonts::beginPage();
     const auto drawn = draw(data, cp);
     ASSERT_FALSE(drawn.empty()) << cp;
@@ -173,18 +197,17 @@ TEST_F(BuiltinFontsTest, GlyphsMatchWithAndWithoutWorkingMemory) {
     EXPECT_EQ(draw(data, cp), drawn) << cp;
     builtinFonts::endPage();
     HalMemory::internalHeap = {};
-    builtinFonts::setScratch(nullptr);
     EXPECT_EQ(draw(data, cp), drawn) << cp;
   }
 }
 
 TEST_F(BuiltinFontsTest, DrawsPronunciations) {
   // Every IPA letter, stress mark and tone, as dictionaries print them.
-  const auto family = builtinFonts::readerFamily(false, 14);
-  for (const auto* data :
-       {family.getData(EpdFontFamily::REGULAR), family.getData(EpdFontFamily::BOLD),
-        family.getData(EpdFontFamily::ITALIC), builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR)}) {
-    const EpdFont font(data);
+  const auto family = builtinFonts::readerFamily(FIN_NOTO_SANS, 14);
+  for (const auto* data : {family.getFont(EpdFontFamily::REGULAR), family.getFont(EpdFontFamily::BOLD),
+                           family.getFont(EpdFontFamily::ITALIC),
+                           builtinFonts::uiFamily(FIN_NOTO_SANS, 10).getFont(EpdFontFamily::REGULAR)}) {
+    const EpdFont font = *data;
     for (uint32_t cp = 0x250; cp < 0x300; ++cp) {
       EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
       EXPECT_FALSE(draw(data, cp).empty()) << std::hex << cp;
@@ -196,10 +219,10 @@ TEST_F(BuiltinFontsTest, DrawsPronunciations) {
 }
 
 TEST_F(BuiltinFontsTest, CachedPhoneticLettersKeepTheirWeight) {
-  const auto family = builtinFonts::readerFamily(false, 10);
-  const auto* menu = builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR);
-  const auto* regular = family.getData(EpdFontFamily::REGULAR);
-  const auto* bold = family.getData(EpdFontFamily::BOLD);
+  const auto family = builtinFonts::readerFamily(FIN_NOTO_SANS, 10);
+  const auto* menu = builtinFonts::uiFamily(FIN_NOTO_SANS, 10).getFont(EpdFontFamily::REGULAR);
+  const auto* regular = family.getFont(EpdFontFamily::REGULAR);
+  const auto* bold = family.getFont(EpdFontFamily::BOLD);
   std::vector<std::vector<uint8_t>> plain;
   for (const auto* data : {regular, bold, menu}) plain.push_back(draw(data, 0x283));
   builtinFonts::beginPage();
@@ -212,7 +235,7 @@ TEST_F(BuiltinFontsTest, CachedPhoneticLettersKeepTheirWeight) {
 }
 
 TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
-  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
+  const auto* data = builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(EpdFontFamily::REGULAR);
   builtinFonts::beginPage();
   const auto simplified = draw(data, 0x76F4);
   builtinFonts::setLanguage("ja-JP");
@@ -225,7 +248,7 @@ TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
 }
 
 TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
-  const auto* data = builtinFonts::uiFamily(false, 12).getData(EpdFontFamily::REGULAR);
+  const auto* data = builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont(EpdFontFamily::REGULAR);
   for (const uint32_t cp : {0x76F4u, 0x9AA8u, 0x4EE4u}) {
     const auto simplified = draw(data, cp);
     {
@@ -237,8 +260,8 @@ TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
 }
 
 TEST_F(BuiltinFontsTest, DrawsTheSignsOfJapanesePrint) {
-  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
-  const EpdFont font(data);
+  const auto* data = builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(EpdFontFamily::REGULAR);
+  const EpdFont font = *data;
   for (const uint32_t cp : {0x5861u, 0x9830u, 0x20B9Fu, 0x2606u, 0x2605u, 0x25CBu, 0x25CFu, 0x25CEu, 0x2460u, 0x2473u,
                             0x2161u, 0x2170u, 0x2103u, 0x3231u, 0x3349u, 0x266Au, 0xFFE5u}) {
     EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
@@ -254,9 +277,9 @@ TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
       U"佢哋喺嘅咗祂啲嘢冇嚟咁啱嗰瞓攞搵喎啫啩噉嘥噃嗱嘜噏冚冧嗮攰掹餸摷揼孭諗靚噚唞搣揾嚿燶咇奀㗎𠵱𨋢㖞𠺘㨃𥄫";
   for (const char* language : {"yue-HK", "zh-Hant", "zh-CN"}) {
     const builtinFonts::LanguageScope scope(language);
-    for (const auto* data : {builtinFonts::readerFamily(false, 14).getData(Style::REGULAR),
-                             builtinFonts::uiFamily(true, 10).getData(Style::BOLD)}) {
-      const EpdFont font(data);
+    for (const auto* data : {builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(Style::REGULAR),
+                             builtinFonts::uiFamily(FIN_LITERATA, 10).getFont(Style::BOLD)}) {
+      const EpdFont font = *data;
       const auto replacement = draw(data, 0xFFFD);
       const auto check = [&](uint32_t cp) {
         ASSERT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
@@ -272,11 +295,68 @@ TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
   }
 }
 
-TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
+TEST_F(BuiltinFontsTest, ChineseQuotesAndWordApostrophesShareAPage) {
   builtinFonts::beginPage();
-  for (const bool serif : {false, true}) {
+  constexpr auto apostrophe = bookPunctuation::APOSTROPHE;
+  for (uint8_t family = 0; family < FIN_FAMILY_COUNT; ++family) {
+    const auto book = builtinFonts::readerFamily(family, 14);
+    for (const auto style : {Style::REGULAR, Style::BOLD, Style::ITALIC, Style::BOLD_ITALIC}) {
+      const EpdFont& font = *book.getFont(style);
+      const auto width = [&](const char* text) {
+        int w, h;
+        font.getTextDimensions(text, &w, &h);
+        return w;
+      };
+      const auto latin = draw(&font, U'’');
+      const int advance = font.getAdvance(U'’');
+      const auto before = font.getKerning('A', U'’'), after = font.getKerning(U'’', 'A');
+      for (const auto text :
+           {"It’s", "McDonald’s", "l’été", "A’B", "office’s", "fi’s", "Tiếng’Việt", "Gəncə’s", "ə’r"}) {
+        const int expected = width(text);
+        const builtinFonts::LanguageScope scope("zh-Hant");
+        EXPECT_EQ(width(text), expected) << text;
+        EXPECT_EQ(font.getAdvance(U'’'), font.getAdvance(U'中'));
+        EXPECT_EQ(font.getAdvance(apostrophe), advance);
+        EXPECT_EQ(font.getKerning('A', apostrophe), before);
+        EXPECT_EQ(font.getKerning(apostrophe, 'A'), after);
+        EXPECT_EQ(draw(&font, apostrophe), latin);
+        EXPECT_EQ(font.getAdvance(U'’'), font.getAdvance(U'中'));
+      }
+      const builtinFonts::LanguageScope scope("zh");
+      EXPECT_GT(width("‘It’s’"), width("It’s") + 29);
+      EXPECT_GT(width("A’中"), width("A'中"));
+      EXPECT_GT(width("中’A"), width("中'A"));
+      EXPECT_GT(width("1’2"), width("1'2"));
+      EXPECT_GT(width("A’×"), width("A'×"));
+      EXPECT_GT(width("÷’A"), width("÷'A"));
+      EXPECT_GT(width("A’ B"), width("A' B"));
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, JapaneseBoldIncludesKanjiHiraganaAndKatakana) {
+  const builtinFonts::LanguageScope scope("ja-JP");
+  builtinFonts::beginPage();
+  for (uint8_t family : {FIN_NOTO_SANS, FIN_LITERATA}) {
+    for (int pt : {8, 14, 22}) {
+      const auto book = builtinFonts::readerFamily(family, pt);
+      for (const auto cp : {U'漢', U'字', U'か', U'が', U'カ', U'パ', U'ー'}) {
+        const auto normal = draw(book.getFont(Style::REGULAR), cp);
+        const auto heavy = draw(book.getFont(Style::BOLD), cp);
+        ASSERT_GT(ink(normal), 0);
+        EXPECT_GT(ink(heavy), ink(normal)) << pt << " " << std::hex << uint32_t(cp);
+        EXPECT_EQ(book.getAdvance(cp), book.getAdvance(cp, Style::BOLD));
+        EXPECT_EQ(draw(book.getFont(Style::REGULAR), cp), normal);
+      }
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthQuotationMarks) {
+  builtinFonts::beginPage();
+  for (const auto serif : {FIN_INTER, FIN_LITERATA}) {
     for (const Style style : {Style::REGULAR, Style::BOLD, Style::ITALIC, Style::BOLD_ITALIC}) {
-      const EpdFont font(builtinFonts::readerFamily(serif, 14).getData(style));
+      const EpdFont font(*builtinFonts::readerFamily(serif, 14).getFont(style));
       const auto width = font.getAdvance(U'中');
       const auto latin = font.getAdvance(U'“');
       const auto single = font.getAdvance(U'’');
@@ -286,11 +366,14 @@ TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
         const builtinFonts::LanguageScope scope(language);
         EXPECT_EQ(font.getAdvance(U'“'), width) << language;
         EXPECT_EQ(font.getAdvance(U'”'), width) << language;
-        EXPECT_EQ(font.getAdvance(U'’'), single);
+        EXPECT_EQ(font.getAdvance(U'’'), width);
+        EXPECT_EQ(font.getAdvance(U'‘'), width);
+        EXPECT_LT(font.getAdvance(U'ʼ'), width);
+        EXPECT_LT(font.getAdvance('\''), width);
         EXPECT_EQ(font.getKerning(U'“', 'A'), 0);
         EXPECT_EQ(font.getKerning('A', U'”'), 0);
-        const auto opening = draw(font.data, U'“');
-        const auto closing = draw(font.data, U'”');
+        const auto opening = draw(&font, U'“');
+        const auto closing = draw(&font, U'”');
         EXPECT_GT(ink(opening), 0);
         EXPECT_GT(ink(closing), 0);
         EXPECT_NE(opening, closing);
@@ -298,6 +381,7 @@ TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
       for (const char* language : {"", "en", "ja", "ko-KR", "zho"}) {
         const builtinFonts::LanguageScope scope(language);
         EXPECT_EQ(font.getAdvance(U'“'), latin) << language;
+        EXPECT_EQ(font.getAdvance(U'’'), single);
         EXPECT_EQ(font.getKerning(U'“', 'A'), kern) << language;
       }
     }
@@ -305,8 +389,8 @@ TEST_F(BuiltinFontsTest, OnlyChineseUsesFullWidthDoubleQuotes) {
 }
 
 TEST_F(BuiltinFontsTest, CjkBooksHaveFullWidthDashesAndEllipses) {
-  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
-  const EpdFont font(data);
+  const auto* data = builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(EpdFontFamily::REGULAR);
+  const EpdFont font = *data;
   const auto glyph = [&](const uint32_t cp) {
     EpdGlyph decoded{};
     return *font.getGlyph(cp, decoded);
@@ -330,60 +414,63 @@ TEST_F(BuiltinFontsTest, CjkBooksHaveFullWidthDashesAndEllipses) {
 }
 
 TEST_F(BuiltinFontsTest, HanWithoutADrawingLeavesTheCharacterToOtherFonts) {
-  const EpdFont font(builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR));
+  const EpdFont font(*builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(EpdFontFamily::REGULAR));
   EXPECT_TRUE(font.hasCodepoint(0x4E00));
   EXPECT_TRUE(font.hasCodepoint(0xAC00));
-  EXPECT_FALSE(font.hasCodepoint(0x9F98));
+  EXPECT_TRUE(font.hasCodepoint(0x9F98));
+  EXPECT_FALSE(font.hasCodepoint(0x20000));
 
   // With no other font it still keeps its place on the line, as a box.
   EpdGlyph decoded{};
-  const auto* glyph = font.getGlyph(0x9F98, decoded);
+  const auto* glyph = font.getGlyph(0x20000, decoded);
   ASSERT_NE(glyph, nullptr);
   EXPECT_GT(glyph->advanceX, 0);
-  EXPECT_FALSE(draw(font.data, 0x9F98).empty());
+  EXPECT_FALSE(draw(&font, 0x20000).empty());
 }
 
 TEST_F(BuiltinFontsTest, KerningAndLigaturesWork) {
-  for (const bool serif : {false, true}) {
-    const EpdFont font(builtinFonts::readerFamily(serif, 18).getData(EpdFontFamily::REGULAR));
+  for (const auto serif : {FIN_INTER, FIN_LITERATA}) {
+    const EpdFont font(*builtinFonts::readerFamily(serif, 18).getFont(EpdFontFamily::REGULAR));
     EXPECT_LT(font.getKerning('A', 'V'), 0);
     EXPECT_EQ(font.getKerning('n', 'n'), 0);
-    EXPECT_NE(font.getLigature('f', 'i'), 0u);
+    if (serif == FIN_LITERATA) {
+      EXPECT_EQ(font.getLigature('f', 'i'), 0xfb01u);
+      EXPECT_EQ(font.getLigature(0xfb00, 'l'), 0xfb04u);
+    } else {
+      EXPECT_EQ(font.getLigature('f', 'i'), 0u);
+      EXPECT_TRUE(font.hasCodepoint(0xfb01));
+    }
   }
 }
 
 TEST_F(BuiltinFontsTest, ShapesComplexScripts) {
-  const auto* data = builtinFonts::readerFamily(false, 14).getData(EpdFontFamily::REGULAR);
+  const auto* data = builtinFonts::readerFamily(FIN_NOTO_SANS, 14).getFont(EpdFontFamily::REGULAR);
   for (const char* text : {"\u0E19\u0E49\u0E33", "\u0939\u093F\u0928\u094D\u0926\u0940", "\u0B95\u0BCA"}) {
-    const bool indic = text[1] != '\xB8';
-    if (indic && !FREEINK_NOTO_INDIC) {
-      EXPECT_FALSE(EpdFont(data).hasCodepoint(0x0939));
-      EXPECT_FALSE(EpdFont(data).hasCodepoint(0x0B95));
-      break;
-    }
+    EXPECT_TRUE(data->hasCodepoint(0x0939));
+    EXPECT_TRUE(data->hasCodepoint(0x0B95));
     std::string shaped;
-    EXPECT_TRUE(data->shapeHandler(data->glyphMissCtx, text, &shaped)) << text;
+    EXPECT_TRUE(data->data->shapeHandler(data->context(), text, &shaped)) << text;
     EXPECT_FALSE(shaped.empty());
     EXPECT_NE(shaped, text);
   }
 }
 
 TEST_F(BuiltinFontsTest, MonochromeMenuKerningMovesLettersAfterRounding) {
-  for (const bool serif : {false, true}) {
+  for (const auto serif : {FIN_INTER, FIN_LITERATA}) {
     for (const uint8_t points : {8, 10, 12}) {
       const auto menu = builtinFonts::uiFamily(serif, points);
       for (const Style style : {Style::REGULAR, Style::BOLD}) {
-        const EpdFont font(menu.getData(style));
+        const EpdFont font(*menu.getFont(style));
         const auto step = [&](uint32_t a, uint32_t b) {
           return fp4::toPixel(font.getAdvance(a) + menu.getKerning(a, b, style));
         };
         EXPECT_LT(step('A', 'V'), fp4::toPixel(font.getAdvance('A')));
         EXPECT_LT(step('T', 'o'), fp4::toPixel(font.getAdvance('T')));
-        if (serif && builtinFonts::HAS_SERIF) EXPECT_GT(step('l', 'l'), fp4::toPixel(font.getAdvance('l')));
+
         EXPECT_EQ(step('1', '1'), step('4', '4'));
         EXPECT_EQ(step('0', '0'), step('9', '9'));
         EXPECT_EQ(font.getKerning('A', U'中'), 0);
-        const EpdFont book(builtinFonts::readerFamily(serif, points).getData(style));
+        const EpdFont book(*builtinFonts::readerFamily(serif, points).getFont(style));
         EXPECT_EQ(book.getKerning('l', 'l'), 0);
       }
     }
@@ -391,44 +478,40 @@ TEST_F(BuiltinFontsTest, MonochromeMenuKerningMovesLettersAfterRounding) {
 }
 
 TEST_F(BuiltinFontsTest, MenuFontsShareLineMetrics) {
-  for (const bool serif : {false, true}) {
+  for (const auto serif : {FIN_INTER, FIN_LITERATA}) {
     EXPECT_EQ(builtinFonts::uiFamily(serif, 8).getData(EpdFontFamily::REGULAR)->advanceY, 20);
     EXPECT_EQ(builtinFonts::uiFamily(serif, 10).getData(EpdFontFamily::REGULAR)->advanceY, 25);
     EXPECT_EQ(builtinFonts::uiFamily(serif, 12).getData(EpdFontFamily::BOLD)->advanceY, 30);
   }
   for (const uint8_t points : {8, 10, 12}) {
-    const auto sans = draw(builtinFonts::uiFamily(false, points).getData(EpdFontFamily::REGULAR), 'g');
-    const auto serif = draw(builtinFonts::uiFamily(true, points).getData(EpdFontFamily::REGULAR), 'g');
+    const auto sans = draw(builtinFonts::uiFamily(FIN_NOTO_SANS, points).getFont(EpdFontFamily::REGULAR), 'g');
+    const auto serif = draw(builtinFonts::uiFamily(FIN_LITERATA, points).getFont(EpdFontFamily::REGULAR), 'g');
     EXPECT_FALSE(serif.empty());
-    EXPECT_EQ(sans != serif, builtinFonts::HAS_SERIF);
+    EXPECT_NE(sans, serif);
   }
 }
 
-TEST_F(BuiltinFontsTest, ScaledMenuFontsAreGrayAndHalfAsTallAgain) {
-  for (const bool serif : {false, true}) {
-    for (const uint8_t points : {8, 10, 12}) {
-      const auto family = builtinFonts::scaledUiFamily(serif, points * 3 / 2);
-      const auto* regular = family.getData(EpdFontFamily::REGULAR);
-      EXPECT_TRUE(regular->is2Bit);
-      const auto bookSize = builtinFonts::readerFamily(serif, points * 3 / 2);
-      EXPECT_EQ(family.getKerning('A', 'V'), bookSize.getKerning('A', 'V'));
-      EXPECT_EQ(family.getKerning('l', 'l'), bookSize.getKerning('l', 'l'));
-      const int menuLine = builtinFonts::uiFamily(serif, points).getData(EpdFontFamily::REGULAR)->advanceY;
-      EXPECT_EQ(regular->advanceY, (menuLine * 3 + 1) / 2);
-      // Heavier than book text, in every script the menus are translated to.
-      const auto* book = builtinFonts::readerFamily(serif, points * 3 / 2).getData(EpdFontFamily::REGULAR);
-      for (const uint32_t cp : {0x6Cu, 0x67u, 0x416u, 0x5D0u, 0xFE8Eu, 0x259u}) {
-        EXPECT_GT(ink(draw(regular, cp)), ink(draw(book, cp)) * 11 / 10) << std::hex << cp;
-      }
-      if (points > 8) {
-        EXPECT_GT(ink(draw(family.getData(EpdFontFamily::BOLD), 'g')), ink(draw(regular, 'g')));
+TEST_F(BuiltinFontsTest, MenuMasksUseOnlyBlackAndWhiteAtBothScales) {
+  for (uint8_t family = 0; family < FIN_FAMILY_COUNT; ++family) {
+    for (uint8_t points : {8, 10, 12}) {
+      auto small = builtinFonts::uiFamily(family, points);
+      auto large = builtinFonts::uiFamily(family, points * 3 / 2);
+      EXPECT_EQ(large.getData()->advanceY, (small.getData()->advanceY * 3 + 1) / 2);
+      for (auto menu : {small, large}) {
+        for (auto style : {Style::REGULAR, Style::BOLD}) {
+          for (unsigned cp : {0x67u, 0x416u, 0x5d0u, 0xfe8eu, 0x259u, 0x9aa8u, 0x915u, 0xac01u}) {
+            auto letters = draw(menu.getFont(style), cp);
+            ASSERT_GT(ink(letters), 0) << cp;
+            for (unsigned byte : letters) ASSERT_EQ((byte ^ (byte >> 1)) & 0x55, 0) << cp;
+          }
+        }
       }
     }
   }
 }
 
 TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
-  const auto menu = builtinFonts::uiFamily(false, 10);
+  const auto menu = builtinFonts::uiFamily(FIN_NOTO_SANS, 10);
   const auto drawsWith = [&](const std::vector<EpdUnicodeInterval>& installed, const char* title) {
     EpdFontData data{};
     data.intervals = installed.data();
@@ -439,7 +522,7 @@ TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
   const EpdUnicodeInterval latin{0x20, 0x17F, 0}, marks{0x3000, 0x303F, 0}, kana{0x3040, 0x30FF, 0};
   const EpdUnicodeInterval han{0x4E00, 0x9FFF, 0}, hangul{0xAC00, 0xD7A3, 0};
   ASSERT_TRUE(menu.hasCodepoint(0x4E2D));
-  ASSERT_FALSE(menu.hasCodepoint(0x9F98));
+  ASSERT_TRUE(menu.hasCodepoint(0x9F98));
 
   // Common and rare characters alike, so a list keeps one typeface.
   EXPECT_TRUE(drawsWith({latin, marks, kana, han}, "\u4E2D\u6587"));
@@ -455,6 +538,7 @@ TEST_F(BuiltinFontsTest, InstalledFontsDrawTheirOwnCjkTitles) {
   EXPECT_FALSE(drawsWith({latin, marks, kana, han}, "\u4E2D\u03A9"));
   EXPECT_FALSE(drawsWith({marks, kana, han}, "A\u4E2D"));
   // Both would leave a hole: the font with the rare character is used.
-  EXPECT_TRUE(drawsWith({marks, kana, han}, "A\u9F98"));
+  const EpdUnicodeInterval rare{0x20000, 0x20000, 0};
+  EXPECT_TRUE(drawsWith({marks, kana, han, rare}, "A\U00020000"));
 }
 }  // namespace

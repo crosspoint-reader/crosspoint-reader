@@ -25,6 +25,9 @@
 #include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
+// An installed pack can have the same name as a built-in family.
+inline std::string sdFontLabelPrefix() { return std::string(tr(STR_SD_CARD)) + " / "; }
+
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
 // are appended after the built-in fonts. Otherwise only built-in fonts are listed.
 inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
@@ -35,8 +38,8 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   }
   if (registry) {
     const auto& families = registry->getFamilies();
-    std::transform(families.begin(), families.end(), std::back_inserter(allStringValues),
-                   [](const SdCardFontFamilyInfo& f) { return f.name; });
+    const auto prefix = sdFontLabelPrefix();
+    for (const auto& family : families) allStringValues.emplace_back(prefix + family.name);
   }
 
   SettingInfo s;

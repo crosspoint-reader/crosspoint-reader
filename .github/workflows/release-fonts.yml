@@ -1,7 +1,7 @@
 name: Build & Publish SD Card Fonts
 
 # Fonts change rarely — run manually when font sources or the conversion
-# pipeline are updated.  Publishes .cpfont and .inkfont files, each with a
+# pipeline are updated.  Publishes .cpfont and .inkpack files, each with a
 # fonts.json manifest, as
 # GitHub Release assets on the crosspoint-fonts repo so font releases don't
 # clutter the firmware releases page.
@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Current readers use .inkfont. Keep the separate .cpfont catalog for released readers.
-        format: [cpfont, inkfont]
+        # Keep the bitmap and neural catalogs separate so their family names can overlap.
+        format: [cpfont, inkpack]
 
     steps:
       - uses: actions/checkout@v6
@@ -33,7 +33,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install font tools
-        run: pip install freetype-py fonttools pyyaml
+        run: pip install -r lib/EpdFont/scripts/requirements.txt
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libfreetype6-dev
@@ -42,8 +42,8 @@ jobs:
         id: versions
         run: |
           cd lib/EpdFont/scripts
-          # The same as FONT_MANIFEST_FORMAT in FontDownloadActivity.h
-          echo "binary=$(FORMAT=${{ matrix.format }} python3 -c 'import os; from cpfont_version import *; print(f"b{CPFONT_VERSION}" if os.environ["FORMAT"] == "cpfont" else f"ink{INKFONT_VERSION}")')" >> "$GITHUB_OUTPUT"
+          # The bitmap tag must match FONT_MANIFEST_URL in FontDownloadActivity.h.
+          echo "binary=$(FORMAT=${{ matrix.format }} python3 -c 'import os; from cpfont_version import *; print(f"b{CPFONT_VERSION}" if os.environ["FORMAT"] == "cpfont" else f"net{INKPACK_VERSION}")')" >> "$GITHUB_OUTPUT"
           echo "metadata=$(python3 -c 'from cpfont_version import FONTS_MANIFEST_VERSION; print(FONTS_MANIFEST_VERSION)')" >> "$GITHUB_OUTPUT"
 
       - name: Build SD card fonts

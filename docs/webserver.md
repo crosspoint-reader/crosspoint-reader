@@ -121,7 +121,8 @@ not returned by the API.
 
 ### Fonts
 
-The Fonts page lists installed SD card families. Choose a single `.inkfont` file.
+The Fonts page lists installed SD card families. Choose one `.inkpack`
+or one family’s `.cpfont` files, one per size.
 On devices with external RAM you can also select one family’s `.ttf` or `.otf`
 files. The server checks the family name, filename and file header before
 replacing an installed file. A failed header check leaves the previous file in place.

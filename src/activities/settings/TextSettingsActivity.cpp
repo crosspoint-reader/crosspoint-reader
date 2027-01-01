@@ -230,7 +230,7 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   for (int i = 0; i < count; i++) {
     switch (tab_) {
       case Tab::Family:
-        rowValues_[i] = (i == currentFamilyIndex_) ? tr(STR_SELECTED) : "";
+        rowValues_[i] = (i == currentFamilyIndex_) ? tr(STR_SELECTED) : (fonts_[i].isBuiltin ? "" : tr(STR_SD_CARD));
         break;
       case Tab::Size:
         rowValues_[i] = (i == currentSizeIndex_) ? tr(STR_SELECTED) : "";

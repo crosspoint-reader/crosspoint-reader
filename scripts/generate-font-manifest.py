@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a fonts.json manifest from a directory of .cpfont or .inkfont files.
+"""Generate a fonts.json manifest from a directory of .cpfont or .inkpack files.
 
 Scans the input directory (flat or nested by family) for font files, reads
 their binary headers to extract style metadata, and produces a JSON manifest
@@ -11,8 +11,8 @@ Usage:
         --base-url "https://example.com/fonts/" \
         --output dist/fonts.json
 
-The current catalog uses <FamilyName>.inkfont. Separate legacy releases
-for older firmware use <FamilyName>_<size>.cpfont.
+Neural catalogs use <FamilyName>.inkpack. Bitmap catalogs use
+<FamilyName>_<size>.cpfont.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 
 # Import canonical version constants from the shared file in lib/EpdFont/scripts/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib" / "EpdFont" / "scripts"))
-from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION, INKFONT_VERSION
+from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION, INKPACK_VERSION
 
 # --- .cpfont binary format constants ---
 # Global header: 8s magic, H version, H flags, B styleCount, 19x reserved
@@ -150,99 +150,18 @@ def parse_filename(filename: str) -> tuple[str, str] | None:
     return family, size_str
 
 
-INDEX_LIMIT = 128 * 1024
+def read_inkpack_styles(filepath: Path) -> list[str]:
+    """Validate the bounded pack and its checksum using the pinned FreeInkType writer."""
+    from freeink_type import neural_pack
 
-
-def ink_checksum(data: bytes) -> int:
-    checksum = 2166136261
-    for b in data:
-        checksum = (checksum ^ b) * 16777619 & 0xFFFFFFFF
-    return checksum | 1
-
-
-def check_companions(filepath: Path, offset: int, end: int) -> None:
-    """Check IKX2, the contiguous index group and all spans before publishing."""
-    offset = (offset + 7) & ~7
-    error = ValueError(f"{filepath.name}: invalid companion directory")
+    if INKPACK_VERSION != neural_pack.MAGIC[-1]:
+        raise ValueError("FreeInkType and reader disagree on pack version")
     with filepath.open("rb") as f:
-        f.seek(offset)
-        header = f.read(16)
-        if len(header) != 16 or header[:4] != b"IKX2":
-            raise error
-        digest, count, shared_hash = struct.unpack_from("<3I", header, 4)
-        if not 1 <= count <= 32:
-            raise error
-        directory = f.read(40 * count)
-        if len(directory) != 40 * count or ink_checksum(header[8:] + directory) != digest:
-            raise error
-        rows = list(struct.iter_unpack("<10I", directory))
-        first = cursor = f.tell()
-        for row in rows:
-            start, length, checksum = row[:3]
-            if not checksum or not 0 < length <= INDEX_LIMIT:
-                raise error
-            if row[9] != 1:
-                if start != cursor:
-                    raise error
-                cursor += (length + 7) & ~7
-        if cursor > end or cursor - first > INDEX_LIMIT or ink_checksum(f.read(cursor - first)) != shared_hash:
-            raise error
-    next_region = 0
-    seen = set()
-    for row in rows:
-        kind = row[9]
-        if kind > 4 or ((kind >= 3 or next_region) and kind != next_region):
-            raise error
-        if kind and kind in seen:
-            raise error
-        seen.add(kind)
-        next_region = kind + 1 if kind in (2, 3) else 0
-        if kind == 1 and (not row[4] or row[7]):
-            raise error
-        for i in range(0 if kind == 1 else 3, 9, 3):
-            start, length, digest = row[i:i + 3]
-            if not length:
-                if start or digest:
-                    raise error
-                continue
-            if not digest or start != ((cursor + 7) & ~7) or start + length > end:
-                raise error
-            cursor = start + length
-    if next_region or cursor != end:
-        raise error
-
-
-def read_inkfont_styles(filepath: Path) -> list[str]:
-    """Read the style directory shared by ordinary and regional families."""
-    with filepath.open("rb") as f:
-        header = f.read(144)
-    if len(header) < 116 or header[:7] != b"INKFONT":
-        raise ValueError(f"{filepath.name}: missing .inkfont header")
-    version = header[7]
-    if version in (4, 0x84):
-        if len(header) != 144:
-            raise ValueError(f"{filepath.name}: short regional header")
-        start, length, index_hash, payload, size, data_hash, flags = struct.unpack_from("<7I", header, 116)
-        end = filepath.stat().st_size
-        if (start < 144 or start % 4 or not 0 < length <= INDEX_LIMIT or not index_hash
-                or payload < start + length or payload % 4 or not 0 < size <= 1 << 24 or not data_hash
-                or payload + size > end or flags & 0xFF > 2 or flags >= 512
-                or (not flags & 256 and payload + size != end)):
-            raise ValueError(f"{filepath.name}: invalid regional directory")
-        if version == 0x84 and struct.unpack_from("<I", header, 12)[0] > INDEX_LIMIT:
-            raise ValueError(f"{filepath.name}: ordinary index exceeds one flash slot")
-        if flags & 256:
-            check_companions(filepath, payload + size, end)
-        if version == 4:
-            if any(header[8:116]):
-                raise ValueError(f"{filepath.name}: unexpected ordinary face")
-            return ["regular"]
-    elif version != INKFONT_VERSION:
-        raise ValueError(f"{filepath.name}: unsupported .inkfont version {version}")
-    faces = struct.unpack_from("<8I", header, 68)
-    if not faces[1] or not struct.unpack_from("<I", header, 12)[0]:
-        raise ValueError(f"{filepath.name}: missing regular face")
-    return [name for style, name in STYLE_NAMES.items() if faces[2 * style + 1]]
+        data = f.read(neural_pack.LIMIT + 1)
+    try:
+        return neural_pack.read_header(data)
+    except ValueError as exc:
+        raise ValueError(f"{filepath.name}: {exc}") from exc
 
 
 def compute_crc32(filepath: Path) -> int:
@@ -261,7 +180,7 @@ def scan_font_files(input_dir: Path, font_format: str) -> dict[str, list[Path]]:
     for path in sorted(input_dir.rglob(f"*.{font_format}")):
         if not path.is_file():
             continue
-        if font_format == "inkfont":
+        if font_format == "inkpack":
             families[path.stem] = [path]
             continue
         parsed = parse_filename(path.name)
@@ -286,7 +205,7 @@ def build_manifest(
 
         # Read styles from the first file (all files in a family have the
         # same styles since they're generated from the same source fonts).
-        read_styles = read_inkfont_styles if files[0].suffix == ".inkfont" else read_cpfont_styles
+        read_styles = read_inkpack_styles if files[0].suffix == ".inkpack" else read_cpfont_styles
         styles = read_styles(files[0])
 
         # Get description
@@ -300,6 +219,10 @@ def build_manifest(
             description = family_name
 
         scripts = FAMILY_SCRIPTS.get(family_name, [])
+        if files[0].suffix == ".inkpack" and "latin" in scripts:
+            # Catalog packs style Latin. The shared model covers the rest.
+            scripts = ["latin"]
+            description = description.partition(" (")[0]
         used_script_tags.update(scripts)
 
         file_entries = []
@@ -341,10 +264,10 @@ def build_manifest(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate fonts.json from .inkfont or legacy .cpfont families"
+        description="Generate fonts.json from .inkpack or .cpfont families"
     )
-    parser.add_argument("--format", choices=("inkfont", "cpfont"), default="inkfont",
-                        help="File type for this catalog (default: inkfont)")
+    parser.add_argument("--format", choices=("inkpack", "cpfont"), default="inkpack",
+                        help="File type for this catalog (default: inkpack)")
     parser.add_argument(
         "--input",
         required=True,

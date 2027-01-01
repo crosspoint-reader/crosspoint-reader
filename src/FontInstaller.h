@@ -34,10 +34,11 @@ class FontInstaller {
   /// creates it under SdCardFontRegistry::defaultWriteRoot().
   bool ensureFamilyDir(const char* familyName);
 
-  /// Whether the file is an outline font, which is named after its family: "Libron/Libron.inkfont".
-  static bool isInkFontFilename(const char* name);
+  /// Whether the file is a neural pack named after its family, e.g. "Libron/Libron.inkpack".
+  static bool isInkPackFilename(const char* name);
 
   /// Validate the completed transfer before replacing the installed font.
+  static bool supportsFile(const char* temporary, const char* destination);
   static bool installFile(const char* temporary, const char* destination);
 
   /// Build the full SD path for a font file.

@@ -683,13 +683,10 @@ void setupDisplayAndFonts(bool seamless = false) {
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
 
-  builtinFonts::setScratch(fontCacheManager.scratch());
+  if (!builtinFonts::begin()) LOG_ERR("MAIN", "Cannot initialize built-in fonts");
   renderer.setFontCacheManager(&fontCacheManager);
-  for (const bool serif : {false, true}) {
-    if (serif && !builtinFonts::HAS_SERIF) break;
-    for (uint8_t points = builtinFonts::MIN_POINT_SIZE; points <= builtinFonts::MAX_POINT_SIZE; ++points) {
-      renderer.insertFont(readerFontId(serif, points), builtinFonts::readerFamily(serif, points));
-    }
+  for (uint8_t points = builtinFonts::MIN_POINT_SIZE; points <= builtinFonts::MAX_POINT_SIZE; ++points) {
+    renderer.insertFont(readerFontId(FIN_NOTO_SANS, points), builtinFonts::readerFamily(FIN_NOTO_SANS, points));
   }
 #if CROSSPOINT_HIRES_UI_ICONS
   renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));

@@ -10,7 +10,6 @@
 #include <ImageOpsConfig.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
-#include <LatinParts.h>
 #include <Logging.h>
 #include <MemoryManager.h>
 #include <SdCardFont.h>
@@ -47,7 +46,6 @@ constexpr int trackingBetween(const uint32_t leftCp, const uint32_t rightCp, con
   return leftCp == 0 || isSpace(leftCp) || isSpace(rightCp) ? 0 : tracking;
 }
 
-#if CROSSPOINT_CPFONT
 /**
  * Resolves the requested style to the best available style in the given SD card font.
  * Falls back gracefully when the font lacks the requested variant.
@@ -68,7 +66,6 @@ uint16_t getSdCardSpaceAdvance(SdCardFont& font, const EpdFontFamily::Style styl
   const EpdGlyph* glyph = epdFont ? epdFont->getGlyph(' ', scratch) : nullptr;
   return glyph ? glyph->advanceX : 0;
 }
-#endif
 }  // namespace
 
 namespace {
@@ -103,7 +100,6 @@ int trackingUnlessShaped(const uint32_t leftCp, const uint32_t rightCp, const in
   return trackingBetween(leftCp, rightCp, tracking);
 }
 
-#if CROSSPOINT_CPFONT
 // Appends the shaped visual form of every RTL token in `text` to `shapedOut`.
 // getTextAdvanceX() measures the bidi-reordered, Arabic-shaped codepoint stream,
 // so the SD advance table must be warmed with the presentation forms as well as
@@ -133,7 +129,6 @@ void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
     }
   }
 }
-#endif
 }  // namespace
 
 const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, const EpdGlyph* glyph) const {
@@ -142,7 +137,7 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
   // the EpdGlyph the miss handler returned. Checked first so it never reaches the
   // SdCardFont overflow cast below. nullptr = zero-width glyph (e.g. space).
   if (fontData->vectorBitmapHandler != nullptr) {
-    return fontData->vectorBitmapHandler(fontData->glyphMissCtx, glyph);
+    return fontData->vectorBitmapHandler(source.context, glyph);
   }
   // For SD card fonts, check if the glyph was loaded on demand into the overflow
   // buffer.  getOverflowBitmap() returns:
@@ -150,20 +145,17 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
   //   - nullptr for overflow glyphs without bitmap data (e.g. space: width=0, height=0)
   //   - nullptr for non-overflow glyphs (normal prewarmed path)
   // We distinguish overflow-with-no-bitmap from non-overflow by checking isOverflowGlyph().
-#if CROSSPOINT_CPFONT
   if (fontData->glyphMissCtx) {
     auto* sdFont = SdCardFont::fromMissCtx(fontData->glyphMissCtx);
     if (sdFont->isOverflowGlyph(glyph)) {
       return sdFont->getOverflowBitmap(glyph);  // may be nullptr for zero-width glyphs
     }
   }
-#endif
   if (!fontData->bitmap) return nullptr;
   return &fontData->bitmap[glyph->dataOffset];
 }
 
 void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask) const {
-#if CROSSPOINT_CPFONT
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
     std::string shaped;
@@ -178,13 +170,11 @@ void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_
   // (glyphMissHandler), and the page's set is batch-warmed by the render scan's
   // prewarmCache(). Pre-faulting a whole chapter's text during layout would just
   // thrash the page-bounded cache, so it is intentionally omitted.
-#endif
 }
 
 void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* segments, const size_t* segmentLens,
                                         const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
                                         const uint8_t styleMask, const bool includeSmallCaps) const {
-#if CROSSPOINT_CPFONT
   auto it = sdCardFonts_.find(fontId);
   if (it != sdCardFonts_.end()) {
     // Augment the persistent advance-only table for layout measurement.
@@ -209,7 +199,6 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
   }
   // TTF (vector) fonts: nothing to do — glyphs fault in on demand at getGlyph
   // and the page is batch-warmed by the render scan (see the other overload).
-#endif
 }
 
 void GfxRenderer::begin() {
@@ -242,7 +231,6 @@ void GfxRenderer::begin() {
   // run cache) rebuilds from the font file on the next run that needs it.
   // Released last: a rebuild costs an SD read of the layout tables.
   memoryManager.registerSink({"gfx.complexShaping", 80, [](size_t) -> size_t { return ComplexShaper::releaseAll(); }});
-#if CROSSPOINT_CPFONT
   memoryManager.registerSink({"gfx.sdFontMini", 60, [this](size_t) -> size_t {
                                 const size_t before = freeink::MemoryManager::instance().freeBytes();
                                 for (auto& entry : sdCardFonts_) {
@@ -251,7 +239,6 @@ void GfxRenderer::begin() {
                                 const size_t after = freeink::MemoryManager::instance().freeBytes();
                                 return after > before ? after - before : 0;
                               }});
-#endif
 #if CROSSPOINT_VECTOR_FONTS
   // TTF glyph arenas are safe to shed mid-layout, unlike the SD-font advance
   // table: metrics re-fault through FreeType with identical values, so layout
@@ -356,7 +343,6 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
 
 void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
                                       const uint32_t textCount, const EpdFontFamily::Style style) const {
-#if CROSSPOINT_CPFONT
   if (getter == nullptr || textCount == 0) {
     return;
   }
@@ -392,17 +378,14 @@ void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter,
   // loadKernLig=false: see ensureSdGlyphsResident below.
   sdIt->second->prewarm(withEllipsis, &wrap, textCount + 1, styleMask, /*metadataOnly=*/false,
                         /*loadKernLig=*/false);
-#endif
 }
 
 void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style style,
                                          const bool metadataOnly) const {
   if (!metadataOnly) {
     const auto it = fontMap.find(fontId);
-    const auto* data = it != fontMap.end() ? it->second.getData(style) : nullptr;
-    if (data && data->prewarmHandler) data->prewarmHandler(data->glyphMissCtx, text);
+    if (it != fontMap.end()) it->second.getFont(style)->prewarm(text);
   }
-#if CROSSPOINT_CPFONT
   const auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt == sdCardFonts_.end()) {
     return;
@@ -417,7 +400,6 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   // matrix up in prewarmStyle without re-reading glyphs.
   const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
   sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
-#endif
 }
 
 // Output of screenRectToAlignedMemRect: a rectangle in panel-memory
@@ -804,12 +786,13 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const Lai
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking);
+  drawVisualText(fontId, resolvedFontId, x, y, visualText.text, visualText.shaped, black, style, tracking, text.edges);
 }
 
 void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, const int x, const int y,
                                  const char* renderedText, const bool shapedText, const bool black,
-                                 const EpdFontFamily::Style style, const int8_t tracking) const {
+                                 const EpdFontFamily::Style style, const int8_t tracking,
+                                 bookPunctuation::Edges edges) const {
   // Baseline from the resolved font; when the string was redirected to the
   // fallback, the caller positioned this line with the REQUESTED font's
   // metrics (row bands, icon centering), so center the fallback's line box
@@ -826,8 +809,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
 
   const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
-    fontCacheManager_->recordText(renderedText, resolvedFontId, style);
-    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
+    fontCacheManager_->recordText(renderedText, resolvedFontId, style, edges);
+    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style, edges);
     return;
   }
   const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
@@ -848,7 +831,8 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&textCursor)))) {
+  bookPunctuation::Decoder decoder(font, style, edges);
+  while ((cp = decoder.next(textCursor))) {
     if (shapedText && shaped.consume(cp)) continue;
     const bool isShapedGlyph = shapedText && shaping::isGlyphToken(cp);
     // RTL vowel marks (Hebrew niqqud, Arabic harakat) ride the combining-mark
@@ -930,7 +914,7 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     if (scaleNum != scaleDen) {
       // For SUP/SUB, yPos already carries the vertical offset applied by TextBlock::render().
       renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style, scaleNum, scaleDen);
-    } else if (glyph == &scratch && builtinFonts::isBuiltin(source.font)) {
+    } else if (glyph == &scratch && builtinFonts::isNeural(source.font)) {
       renderMeasured<TextRotation::None>(*this, renderMode, source, glyph, lastBaseX + dx, yPos + dy, black);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
@@ -981,23 +965,23 @@ const char* replaceTokenPlanes(const char* text, std::string& visualBuffer) {
 // contains a complex script (utf8ScanText).
 VisualText resolveComplexText(const char* text, std::string& visualBuffer, const EpdFontFamily* font,
                               const EpdFontFamily::Style style) {
-  const auto* shapingFont = font ? font->getData(style) : nullptr;
+  const auto* face = font ? font->getFont(style) : nullptr;
+  const auto* shapingFont = face ? face->data : nullptr;
   bool canShape = shapingFont && shapingFont->shapeHandler;
   if (canShape && font->hasGlyphFallback()) {
     // A missing input character would become a glyph ID of zero, losing the
     // original codepoint before the per-glyph fallback can see it.
-    const EpdFont face(shapingFont);
     auto* cursor = reinterpret_cast<const uint8_t*>(text);
     while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
       const bool visibleIndic = indic::scriptOf(cp) || (indic::isShared(cp) && cp != indic::ZWJ && cp != indic::ZWNJ);
-      if (visibleIndic && !face.hasCodepoint(cp)) {
+      if (visibleIndic && !face->hasCodepoint(cp)) {
         canShape = false;
         break;
       }
     }
   }
   std::string rewritten;
-  const bool shaped = canShape && shapingFont->shapeHandler(shapingFont->glyphMissCtx, text, &rewritten);
+  const bool shaped = canShape && shapingFont->shapeHandler(face->context(), text, &rewritten);
   if (!shaped && !indicReorderForDisplay(text, rewritten)) return {text, false};
   visualBuffer.swap(rewritten);
   return {visualBuffer.c_str(), shaped};
@@ -1008,23 +992,17 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
                              const EpdFontFamily::Style style) {
   if (!text || *text == '\0') return {text, false};
   const Utf8TextScan scan = utf8ScanText(text);
-  // Only the built-in fonts have the joined forms of these letters.
+  // Built-in families and neural packs share the Arabic joining forms.
   bool supplement = false;
   if (scan.arabicSupplement && !scan.tokenPlanes) {
     const auto face = fonts.find(fontId);
     const auto* data = face == fonts.end() ? nullptr : face->second.getData(style);
-    supplement = builtinFonts::isBuiltin(data);
+    supplement = builtinFonts::isNeural(data);
   }
   const char* plain = scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL
                           ? resolveBidiText(text, visualBuffer, baseDir, supplement)
                           : text;
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
-  // The built-in fonts draw some accented letters from a base letter and a mark.
-  if (latin::mayNeedParts(plain)) {
-    const auto face = fonts.find(fontId);
-    const auto* data = face == fonts.end() ? nullptr : face->second.getData(style);
-    if (builtinFonts::isBuiltin(data)) plain = latin::split(plain, visualBuffer);
-  }
   if (!scan.complexScript) return {plain, false};
   const auto it = fonts.find(fontId);
   return resolveComplexText(plain, visualBuffer, it == fonts.end() ? nullptr : &it->second, style);
@@ -2820,13 +2798,11 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
     const PhysicalScope off(*this);
     return lp(getSpaceWidth(fontId, style));
   }
-#if CROSSPOINT_CPFONT
   // Advance table fast-path for SD card fonts during layout
   auto sdIt = sdCardFonts_.find(fontId);
   if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
   }
-#endif
 
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
@@ -2844,7 +2820,6 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
     const PhysicalScope off(*this);
     return lp(getSpaceAdvance(fontId, leftCp, rightCp, style));
   }
-#if CROSSPOINT_CPFONT
   // Advance table fast-path for SD card fonts during layout.
   // Kern data is not loaded during layout (consistent with previous metadataOnly behavior),
   // so we return just the space advance without kerning.
@@ -2852,7 +2827,6 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
   }
-#endif
 
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
@@ -2866,14 +2840,20 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   return fp4::toPixel(spaceAdvanceFP + kernFP);
 }
 
-int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
+int GfxRenderer::getKerning(const int fontId, uint32_t leftCp, uint32_t rightCp, const EpdFontFamily::Style style,
+                            const int8_t tracking) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
     return lp(getKerning(fontId, leftCp, rightCp, style, tracking));
   }
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
+  if (bookPunctuation::style == bookPunctuation::Style::Chinese &&
+      (leftCp == bookPunctuation::APOSTROPHE || rightCp == bookPunctuation::APOSTROPHE) &&
+      !fontIt->second.getData(style)->metricsHandler) {
+    leftCp = bookPunctuation::source(leftCp);
+    rightCp = bookPunctuation::source(rightCp);
+  }
   const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
   return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
 }
@@ -2907,13 +2887,12 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
   const int resolvedFontId = resolveTextFontId(fontId, text.text, style);
   std::string visual;
   const VisualText visualText = resolveLaidOutText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
+  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode, text.edges);
 }
 
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
-                                   const EpdFontFamily::Style style, const int8_t tracking,
-                                   const TextMeasureMode mode) const {
-#if CROSSPOINT_CPFONT
+                                   const EpdFontFamily::Style style, const int8_t tracking, const TextMeasureMode mode,
+                                   bookPunctuation::Edges edges) const {
   // Advance table fast-path for SD card fonts during layout.
   // Snap each advance like drawText. Kerning/ligature data is not resident
   // during layout, so kerned-pair steps can still differ.
@@ -2981,7 +2960,6 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
     return widthPx;
   }
-#endif
 
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
@@ -2999,7 +2977,8 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
   bool prevFromSmallFont = false;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
+  bookPunctuation::Decoder decoder(font, style, edges);
+  while ((cp = decoder.next(text))) {
     if (shapedText && shaped.consume(cp)) continue;
     const bool isShapedGlyph = shapedText && shaping::isGlyphToken(cp);
     // RTL vowel marks (niqqud/harakat) are zero-advance overlays in drawText — no width.
@@ -3259,7 +3238,8 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
+  bookPunctuation::Decoder decoder(font, style);
+  while ((cp = decoder.next(text))) {
     if (visualText.shaped && shaped.consume(cp)) continue;
     const bool isShapedGlyph = visualText.shaped && shaping::isGlyphToken(cp);
     // RTL vowel marks (Hebrew niqqud, Arabic harakat) ride the combining-mark

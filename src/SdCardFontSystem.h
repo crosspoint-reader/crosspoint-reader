@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Epub/blocks/TextBlock.h>
+#include <FreeInkNeural.h>
 #include <HalStorage.h>  // HalFile (kept open for streamed TTFs)
 #include <SdCardFontManager.h>
 #include <SdCardFontRegistry.h>
@@ -48,7 +49,7 @@ class SdCardFontSystem {
   /// RenderLock after startup.
   bool applyUiFont(GfxRenderer& renderer, const char* name);
   /// Never empty: names the built-in family when no installed one is active.
-  const char* activeUiFontName() const;
+  const char* activeUiFontKey() const;
 #if CROSSPOINT_VECTOR_FONTS
   bool uiTtfFailed() const { return uiTtfFailed_.load(std::memory_order_relaxed); }
   void recoverUiFont(GfxRenderer& renderer);
@@ -150,7 +151,9 @@ class SdCardFontSystem {
   SdCardFontManager manager_;
   SdCardFontManager uiConvertedFonts_;
   int convertedUiIds_[3] = {};
-  bool uiSerif_ = false;                                                  // Which built-in family menus use
+  void registerReaderFamily(GfxRenderer& renderer);
+  uint8_t readerFamily_ = FIN_NOTO_SANS;
+  uint8_t uiFamily_ = FIN_NOTO_SANS;                                      // Which built-in family menus use
   char activeUiFontName_[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";  // Empty for a built-in family
   std::atomic<bool> registryDirty_{false};
 

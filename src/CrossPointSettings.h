@@ -104,20 +104,31 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Font family options (built-in fonts only; SD card fonts use sdFontFamilyName)
-  enum FONT_FAMILY { NOTOSANS = 0, FREEINK_SERIF, FONT_FAMILY_COUNT };
   static constexpr uint8_t LEGACY_NOTOSERIF = 0;
-  // Persisted IDs stay stable even though the built-in menu now starts at zero.
   static constexpr uint8_t STORED_NOTOSANS = 1;
-  static constexpr uint8_t STORED_FREEINK_SERIF = 3;
-  static constexpr const char* builtinFontName(uint8_t index) {
-    return index == FREEINK_SERIF ? "FreeInk Serif" : "FreeInk Sans";
+  // Values below four were assigned to the original reader fonts.
+  static constexpr uint8_t FIRST_FAMILY = 4;
+  static constexpr uint8_t BUILTIN_FONT_COUNT = FIN_FAMILY_COUNT;
+  // A slash cannot occur in an installed family name. Keep UI selection unambiguous even for two copies of Inter.
+  inline static constexpr const char* BUILTIN_FAMILIES[] = {"/Atkinson Hyperlegible Next",
+                                                            "/Inter",
+                                                            "/Noto Sans",
+                                                            "/Alef",
+                                                            "/IBM Plex Sans",
+                                                            "/Literata",
+                                                            "/Bitter",
+                                                            "/Merriweather",
+                                                            "/Alegreya",
+                                                            "/Gentium Book Plus"};
+  static_assert(std::size(BUILTIN_FAMILIES) == BUILTIN_FONT_COUNT);
+  static constexpr const char* builtinFontKey(uint8_t index) {
+    return BUILTIN_FAMILIES[index < BUILTIN_FONT_COUNT ? index : static_cast<uint8_t>(FIN_NOTO_SANS)];
   }
-  static constexpr uint8_t BUILTIN_FONT_COUNT = builtinFonts::HAS_SERIF ? FONT_FAMILY_COUNT : FREEINK_SERIF;
-  // -1 for the name of an SD family. An empty UI font setting means Sans, and so does Serif without it.
+  static constexpr const char* builtinFontName(uint8_t index) { return builtinFontKey(index) + 1; }
   static constexpr int builtinFontIndex(const std::string_view name) {
-    if (name.empty()) return NOTOSANS;
-    for (uint8_t i = 0; i < FONT_FAMILY_COUNT; ++i) {
-      if (name == builtinFontName(i)) return i < BUILTIN_FONT_COUNT ? i : NOTOSANS;
+    if (name.empty()) return FIN_NOTO_SANS;
+    for (uint8_t i = 0; i < BUILTIN_FONT_COUNT; ++i) {
+      if (name == BUILTIN_FAMILIES[i]) return i;
     }
     return -1;
   }
@@ -318,7 +329,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t frontButtonLeft = FRONT_HW_LEFT;
   uint8_t frontButtonRight = FRONT_HW_RIGHT;
   // Reader font settings
-  uint8_t fontFamily = NOTOSANS;
+  uint8_t fontFamily = FIN_NOTO_SANS;
   // Point size of the reader font. Only sizes the active family actually ships
   // are selectable; SdCardFontSystem::ensureLoaded() snaps this to the nearest
   // available size (and persists the snap) whenever the family changes.

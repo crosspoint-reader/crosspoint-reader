@@ -13,18 +13,11 @@
 #include "ComplexShaper.h"
 #include "EpdFont.h"
 #include "EpdFontData.h"
+#include "SdCardFontRegistry.h"
 
 class HalFile;
 
-// On-disk binary format version for .cpfont files. Defined as a preprocessor
-// macro (rather than a constexpr) so it can be stringified into the SD-fonts
-// release URL — see FONT_MANIFEST_URL in FontDownloadActivity.h. No integer
-// suffix because stringification would include it (e.g. `4U` → `"4U"`).
-//
-// The canonical version for the build tooling lives in
-// lib/EpdFont/scripts/cpfont_version.py. This firmware-side copy must be
-// bumped manually when the firmware is updated to support a new format.
-// Reader enforcement: SdCardFont::load().
+// Keep the bitmap format version in sync with scripts/cpfont_version.py.
 #define CPFONT_VERSION 4
 
 class SdCardFont {
@@ -43,6 +36,9 @@ class SdCardFont {
   SdCardFont& operator=(const SdCardFont&) = delete;
   SdCardFont(SdCardFont&&) = delete;
   SdCardFont& operator=(SdCardFont&&) = delete;
+
+  // Check the version, style IDs and table bounds before installing a downloaded file.
+  static bool supports(HalFile& file);
 
   // Load .cpfont file: reads header + intervals into RAM, records file layout offsets.
   // Supports v4 (multi-style) format.
@@ -166,8 +162,7 @@ class SdCardFont {
     uint8_t ligaturePairCount = 0;
   };
 
-  // All per-style data: file offsets, intervals, kern/lig, prewarm cache, EpdFont
-  struct PerStyle {
+  struct StyleLayout {
     CpFontHeader header{};
 
     // File layout offsets for this style's data sections
@@ -178,7 +173,15 @@ class SdCardFont {
     uint32_t kernMatrixFileOffset = 0;
     uint32_t ligatureFileOffset = 0;
     uint32_t bitmapFileOffset = 0;
+  };
 
+  struct StyleRecord {
+    StyleLayout layout;
+    uint32_t shapingOffset;
+    uint8_t id;
+  };
+
+  struct PerStyle : StyleLayout {
     // Full intervals loaded from file (kept in RAM for codepoint lookup)
     EpdUnicodeInterval* fullIntervals = nullptr;
     EPD_PACKED_BEGIN
@@ -288,7 +291,7 @@ class SdCardFont {
   PerStyle& styleData(uint8_t style) { return styles_[styleSlots_[style] - 1]; }
   uint8_t styleCount_ = 0;
 
-  char filePath_[128] = {};
+  char filePath_[SdCardFontFamilyInfo::PATH_BUFFER_SIZE] = {};
 
   // Overflow context: glyphMissHandler needs to know which style it's serving
   struct OverflowContext {
@@ -365,7 +368,8 @@ class SdCardFont {
   // Global helpers
   void freeAll();
   void clearOverflow();
-  static void computeStyleFileOffsets(PerStyle& s, uint32_t baseOffset);
+  static void computeStyleFileOffsets(StyleLayout& s, uint32_t baseOffset);
+  static bool readStyleEntry(HalFile& file, const uint8_t* header, uint8_t& seen, uint32_t& hash, StyleRecord& record);
 
   // Static callback for EpdFontData::glyphMissHandler (per-style via OverflowContext)
   static const EpdGlyph* onGlyphMiss(void* ctx, uint32_t codepoint);

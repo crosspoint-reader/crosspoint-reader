@@ -1,654 +1,421 @@
 #include "BuiltinFonts.h"
 
+#include <BookPunctuation.h>
 #include <EpdFont.h>
-#include <HalMemory.h>
-#include <Logging.h>
-#include <Memory.h>
 #include <Utf8.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <new>
 #include <optional>
-#include <utility>
 
 #include "DrawnLetters.h"
-#include "FontScratch.h"
-#include "FreeInkNoto.h"
+#include "InkFont.h"
 #include "ScriptLayout.h"
-#include "noto/Menu.h"
-#include "noto/Sunuwar.h"
-#include "noto/Text.h"
-
-DrawnLetters drawnLetters;
 
 namespace builtinFonts {
 namespace {
-namespace noto = freeink::noto;
-using freeink::inktype::BandWorkspace;
-
 constexpr unsigned SIZE_COUNT = MAX_POINT_SIZE - MIN_POINT_SIZE + 1;
-constexpr unsigned STYLE_COUNT = 4;
-constexpr unsigned FAMILY_COUNT = HAS_SERIF ? 2 : 1;
-enum UiFace : unsigned { Ui8, Ui10, Ui10Bold, Ui12, Ui12Bold, UI_FACE_COUNT };
-constexpr unsigned UI_FIRST = FAMILY_COUNT * SIZE_COUNT * STYLE_COUNT;
-constexpr unsigned UI_SERIF_FIRST = UI_FIRST + UI_FACE_COUNT;
-constexpr unsigned FACE_COUNT = UI_FIRST + FAMILY_COUNT * UI_FACE_COUNT;
-
-struct Face {
-  noto::Font font;
-  uint32_t firstKey;   // Cache key of glyph 0
-  uint32_t letterKey;  // The same for letters, which differ between Sans and Serif
+constexpr unsigned UI_COUNT = 5;
+constexpr unsigned PER_FAMILY = 4 * SIZE_COUNT + 2 * UI_COUNT;
+constexpr EpdUnicodeInterval INTERVAL{0, 0x10ffff, 0};
+constexpr EpdLigaturePair LIGATURES[] = {
+    {(uint32_t('f') << 16) | 'f', 0xfb00}, {(uint32_t('f') << 16) | 'i', 0xfb01}, {(uint32_t('f') << 16) | 'l', 0xfb02},
+    {(0xfb00u << 16) | 'i', 0xfb03},       {(0xfb00u << 16) | 'l', 0xfb04},
 };
+// The widest Myanmar forms need 2,419 bytes at the largest book size.
+constexpr size_t CANVAS_BYTES = 2432;
 
 struct Size {
-  uint8_t pixels, advanceY, ascender;
+  uint8_t pixels, advance, ascender;
   int8_t descender;
 };
-constexpr Size SIZES[SIZE_COUNT] = {{17, 23, 19, -5},  {19, 26, 21, -6},  {21, 29, 23, -7},  {23, 31, 25, -7},
-                                    {25, 34, 27, -8},  {27, 37, 29, -8},  {29, 40, 32, -9},  {31, 42, 34, -10},
-                                    {33, 45, 36, -10}, {35, 48, 38, -11}, {38, 51, 41, -11}, {40, 54, 43, -12},
-                                    {42, 57, 45, -13}, {44, 60, 48, -13}, {46, 63, 50, -14}};
 
-struct UiSize {
-  Size size;
-  noto::Style style;
+constexpr Size SIZES[] = {{17, 23, 19, -5},  {19, 26, 21, -6},  {21, 29, 23, -7},  {23, 31, 25, -7},
+                          {25, 34, 27, -8},  {27, 37, 29, -8},  {29, 40, 32, -9},  {31, 42, 34, -10},
+                          {33, 45, 36, -10}, {35, 48, 38, -11}, {38, 51, 41, -11}, {40, 54, 43, -12},
+                          {42, 57, 45, -13}, {44, 60, 48, -13}, {46, 63, 50, -14}, {17, 20, 16, -5},
+                          {21, 25, 20, -6},  {25, 30, 24, -7},  {31, 38, 30, -9},  {38, 45, 36, -10}};
+static_assert(std::size(SIZES) == SIZE_COUNT + UI_COUNT && std::size(SIZES) <= 32);
+
+uint8_t region = FIN_DEFAULT;
+DrawnLetters letters;
+uint8_t canvas[CANVAS_BYTES];
+bool retain = false;
+bool reading = false;
+
+bool fullWidth(uint32_t cp) {
+  if (bookPunctuation::style == bookPunctuation::Style::Latin) return false;
+  if (cp - 0x2014u < 2 || cp - 0x2025u < 2) return true;
+  return bookPunctuation::style == bookPunctuation::Style::Chinese && (cp - 0x2018u < 2 || cp - 0x201cu < 2);
+}
+
+// The top 12 bits of a cache key identify family (5), size (5) and style (2).
+// Only card faces have to store a pointer to a mapped font.
+constexpr FaceId faceId(unsigned family, unsigned size, unsigned style) {
+  return {static_cast<uint16_t>((family << 7) | (size << 2) | style)};
+}
+
+struct Face {
+  FinFace font;
+  uint32_t prefix;
+  unsigned estimatedBytes() const { return font.pixels * font.pixels / 5; }
 };
-constexpr UiSize UI_SIZES[UI_FACE_COUNT] = {{{17, 20, 16, -5}, noto::Style::Regular},
-                                            {{21, 25, 20, -6}, noto::Style::Regular},
-                                            {{21, 25, 20, -6}, noto::Style::Bold},
-                                            {{25, 30, 24, -7}, noto::Style::Regular},
-                                            {{25, 30, 24, -7}, noto::Style::Bold}};
 
-// The tables of FreeInkNoto in the structures of EpdFont. Kerning is in sixteenths of a pixel.
-constexpr auto INTERVALS = [] {
-  std::array<EpdUnicodeInterval, std::size(noto::characters)> out{};
-  for (size_t i = 0; i < out.size(); ++i) {
-    out[i] = {noto::characters[i].first, noto::characters[i].last, noto::characters[i].index};
-  }
-  return out;
-}();
-constexpr auto LIGATURES = [] {
-  std::array<EpdLigaturePair, std::size(noto::ligatures)> out{};
-  for (size_t i = 0; i < out.size(); ++i) {
-    const auto& pair = noto::ligatures[i];
-    out[i] = {uint32_t(pair.left) << 16 | pair.right, pair.ligature};
-  }
-  return out;
-}();
-using KerningScale = std::array<int8_t, noto::kerning::unitCount>;
-constexpr auto KERNING = [] {
-  std::array<KerningScale, SIZE_COUNT> out{};
-  for (unsigned i = 0; i < SIZE_COUNT; ++i) out[i] = noto::kerning::scale((MIN_POINT_SIZE + i) * 150, 72);
-  return out;
-}();
-constexpr auto UI_KERNING = [] {
-  std::array<KerningScale, UI_FACE_COUNT> out{};
-  for (unsigned i = 0; i < UI_FACE_COUNT; ++i) out[i] = noto::kerning::scale(UI_SIZES[i].size.pixels);
-  return out;
-}();
-
-constexpr unsigned faceIndex(const bool serif, const unsigned size, const unsigned style) {
-  return (serif * SIZE_COUNT + size) * STYLE_COUNT + style;
+Face resolve(void* context) {
+  const auto& id = *static_cast<const FaceId*>(context);
+  const uint8_t family = id.value >> 7;
+  const unsigned size = (id.value >> 2) & 31;
+  const auto flags = static_cast<uint8_t>((id.value & 3) | (size >= SIZE_COUNT ? FIN_MONO : 0));
+  const FinPack* pack = nullptr;
+  if (family >= FIN_FAMILY_COUNT) pack = static_cast<const CardFace&>(id).pack;
+  const uint8_t base = pack ? static_cast<uint8_t>(FIN_NOTO_SANS) : family;
+  return {{base, SIZES[size].pixels, flags, FIN_DEFAULT, pack}, uint32_t(id.value) << 20};
 }
 
-// Sans and Serif share the extension glyphs, so they share a range of keys. Serif letters go after them.
-constexpr unsigned SERIF_KEYS = noto::marksFirst;
-constexpr unsigned KEYS_PER_FACE = SERIF_KEYS + noto::extensionFirst + 13;
-
-constexpr Face makeFace(const unsigned index) {
-  if (index >= UI_FIRST) {
-    const bool serif = index >= UI_SERIF_FIRST;
-    const unsigned i = (index - UI_FIRST) % UI_FACE_COUNT;
-    const uint32_t firstKey = 1 + (SIZE_COUNT * STYLE_COUNT + i) * KEYS_PER_FACE;
-    const auto& ui = UI_SIZES[i];
-    return {noto::menu::font(serif, ui.style, ui.size.pixels), firstKey, firstKey + serif * SERIF_KEYS};
-  }
-  const unsigned style = index % STYLE_COUNT, row = index / STYLE_COUNT, size = row % SIZE_COUNT;
-  const bool serif = row >= SIZE_COUNT;
-  const uint32_t firstKey = 1 + (size * STYLE_COUNT + style) * KEYS_PER_FACE;
-  return {noto::font(serif, noto::Style(style), SIZES[size].pixels), firstKey, firstKey + serif * SERIF_KEYS};
+uint32_t cacheKey(const Face& face, uint32_t cp) {
+  if (cp >= 0x100000) return 0;
+  if (region && cp - 0x4e00u < 20992) cp += (7u + region) << 16;
+  if (fullWidth(cp)) cp += 0xc0000;
+  return face.prefix | cp;
 }
 
-template <size_t... I>
-constexpr std::array<Face, sizeof...(I)> makeFaces(std::index_sequence<I...>) {
-  return {makeFace(I)...};
+FinFace regionalFace(const Face& face) {
+  auto font = face.font;
+  font.region = region;
+  return font;
 }
-constexpr auto FACES = makeFaces(std::make_index_sequence<FACE_COUNT>());
 
-enum class Punctuation : uint8_t { Latin, Chinese, Japanese };
-Punctuation punctuation = Punctuation::Latin;
-#if FREEINK_NOTO_CJK
-constexpr unsigned DASHES = noto::glyphFor(0x2014), DOTS = noto::glyphFor(0x2025), QUOTES = noto::glyphFor(0x201C);
-
-constexpr unsigned symbolGlyph(const uint32_t codepoint) {
-  for (const auto& range : noto::symbols::ranges) {
-    if (codepoint >= range.first && codepoint <= range.last) {
-      return noto::symbols::first + range.index + codepoint - range.first;
-    }
-  }
-  return 0;
+// Packed atomically so layout never observes a width belonging to a different key.
+// The 21-bit key contains the active family, style and scalar below U+4000.
+std::atomic<uint32_t> widths[256]{};
+int units(const Face& face, uint32_t cp) {
+  if (cp >= 0x4000) return fin_advance(face.font, bookPunctuation::source(cp));
+  if (fullWidth(cp)) return 1000;
+  const uint32_t key = (face.prefix >> 27) << 16 | (face.font.flags & 3u) << 14 | cp;
+  auto& slot = widths[cp % std::size(widths)];
+  const uint32_t saved = slot.load(std::memory_order_relaxed);
+  if (saved && (saved >> 11) == key) return saved & 2047;
+  const int value = fin_advance(face.font, cp);
+  if (value >= 0 && value < 2048) slot.store(key << 11 | unsigned(value), std::memory_order_relaxed);
+  return value;
 }
-constexpr unsigned CJK_DASHES = symbolGlyph(0x2014), CJK_DOTS = symbolGlyph(0x2025), CJK_QUOTES = symbolGlyph(0x201C);
-static_assert(CJK_DASHES && CJK_DOTS && CJK_QUOTES);
-static_assert(symbolGlyph(0x2015) == CJK_DASHES + 1 && symbolGlyph(0x2026) == CJK_DOTS + 1 &&
-              symbolGlyph(0x201D) == CJK_QUOTES + 1);
-#endif
 
-// Drawn glyphs of one page. Latin and other small glyphs are stored as they are from the start.
-// Han, Hangul and Indic glyphs are packed (blank bytes left out) from the end.
-struct Cache {
-  struct Slot {
-    uint32_t key;
-    uint16_t offset;
-  };
-  static constexpr unsigned SLOTS = 128;
-  static constexpr unsigned PACKED = 0x8000;
-  static constexpr unsigned MAX_GLYPH = 900;
+uint16_t advance(void* context, unsigned cp) {
+  const auto face = resolve(context);
+  // Counters in menus use tabular figures. Book text keeps the original spacing.
+  const int em = units(face, (face.font.flags & FIN_MONO) && cp - '0' < 10 ? '0' : cp);
+  if (em < 0) return 0xffff;
+  return static_cast<uint16_t>((em * face.font.pixels * 16 + 500) / 1000);
+}
 
-  Slot slots[SLOTS]{};
-  uint8_t pixels[8192];
-  unsigned used = 0;
-  unsigned floor = sizeof(pixels);
-  bool usedOnPage = false;
-  bool resident = false;  // Holds glyphs of an earlier page
-  bool full = false;
-  bool keep = false;  // Holds Han or another font's glyphs, which are slow to draw
+bool covers(void* context, unsigned cp) {
+  cp = bookPunctuation::source(cp);
+  const auto f = resolve(context).font;
+  return f.pack ? fin_face_covers(f, cp) : fin_covers(cp);
+}
 
-  static unsigned bucket(const unsigned key) { return (key * 2654435761u) >> 25; }
+struct Saved {
+  uint8_t width, height;
+  int16_t left, top;
+  uint16_t advance;
 
-  void clear() {
-    used = 0;
-    floor = sizeof(pixels);
-    memset(slots, 0, sizeof(slots));
+  static const Saved* find(uint32_t key) { return key ? reinterpret_cast<const Saved*>(letters.find(key)) : nullptr; }
+  EpdGlyph metrics(unsigned cp) const {
+    return {width, height, static_cast<uint16_t>(advance & 0x7FFF),
+            left,  top,    static_cast<uint16_t>((width * height + 3) / 4),
+            cp};
   }
-
-  template <class Draw>
-  const uint8_t* packedGlyph(const unsigned key, const unsigned variant, const unsigned size, uint8_t* out,
-                             Draw&& draw) {
-    unsigned i = bucket(key);
-    for (unsigned tries = 0; tries < SLOTS && slots[i].key; ++tries, i = (i + 1) % SLOTS) {
-      const auto slot = slots[i];
-      if (slot.key != key || !(slot.offset & PACKED)) continue;
-      const uint8_t* src = pixels + (slot.offset & ~PACKED);
-      if (*src++ != variant) continue;
-      unsigned j = 8u * *src++;
-      const unsigned end = size - 8u * *src++;
-      memset(out, 0, j);
-      memset(out + end, 0, size - end);
-      while (j < end) {
-        const unsigned mask = *src++;
-        for (unsigned bit = 1; bit <= 128 && j < end; bit *= 2) out[j++] = (mask & bit) ? *src++ : 0;
-      }
-      return out;
+  const uint8_t* pixels() const {
+    const auto* ptr = reinterpret_cast<const uint8_t*>(this + 1);
+    if (!(advance & 0x8000)) return ptr;
+    const unsigned size = (width * height + 3) / 4;
+    for (unsigned i = 0; i < size; i += 8) {
+      const unsigned mask = *ptr++;
+      for (unsigned j = 0; j < 8 && i + j < size; ++j) canvas[i + j] = (mask >> j) & 1 ? *ptr++ : 0;
     }
-    const auto* image = draw();
-    if (!image || storePacked(i, key, variant, size, image)) return image;
-    if (resident) {
-      // Only the first overflow may discard glyphs from the preceding page.
-      resident = false;
-      clear();
-      full = !storePacked(bucket(key), key, variant, size, image);
-    } else {
-      full = true;
-    }
-    return image;
-  }
-
-  // Three header bytes, then a mask of the nonzero bytes in each group of eight.
-  bool storePacked(const unsigned i, const unsigned key, const unsigned variant, const unsigned size,
-                   const uint8_t* image) {
-    if (slots[i].key) return false;
-    unsigned begin = 0, limit = size;
-    static constexpr uint8_t blank[8]{};
-    while (begin + 8 <= size && !memcmp(image + begin, blank, 8)) begin += 8;
-    while (limit >= begin + 8 && !memcmp(image + limit - 8, blank, 8)) limit -= 8;
-    if (floor - used < 3 + (limit - begin + 7) / 8) return false;
-    // Build backwards so an entry that does not fit leaves both cursors intact.
-    unsigned cursor = floor;
-    for (unsigned end = limit; end > begin;) {
-      const unsigned start = (end - 1) & ~7u;
-      unsigned mask = 0;
-      while (end > start) {
-        --end;
-        if (!image[end]) continue;
-        if (cursor == used) return false;
-        pixels[--cursor] = image[end];
-        mask |= 1u << (end - start);
-      }
-      if (cursor == used) return false;
-      pixels[--cursor] = mask;
-    }
-    if (cursor - used < 3) return false;
-    pixels[--cursor] = (size - limit) / 8;
-    pixels[--cursor] = begin / 8;
-    pixels[--cursor] = variant;
-    floor = cursor;
-    slots[i] = {key, uint16_t(cursor | PACKED)};
-    return true;
-  }
-
-  // Slot of a plain glyph, or the free slot it would take.
-  unsigned find(const uint32_t key) const {
-    unsigned i = bucket(key);
-    for (unsigned tries = 0; tries < SLOTS; ++tries, i = (i + 1) % SLOTS) {
-      if (holds(i, key) || !slots[i].key) break;
-    }
-    return i;
-  }
-
-  bool holds(const unsigned i, const uint32_t key) const { return slots[i].key == key && !(slots[i].offset & PACKED); }
-
-  static uint32_t keyOf(const Face& face, const unsigned glyph) {
-    constexpr unsigned MARKS_FIRST_KEY = 1 + (SIZE_COUNT * STYLE_COUNT + UI_FACE_COUNT) * KEYS_PER_FACE;
-    constexpr unsigned MARKS_PER_SIZE = 640;
-    static_assert(std::size(noto::marks::widths) <= MARKS_PER_SIZE);
-    static_assert(MARKS_FIRST_KEY + (noto::maxPixels - 17 + 1) * MARKS_PER_SIZE - 1 <= DrawnLetters::MAX_KEY);
-    if (glyph >= noto::marksFirst) {
-      return MARKS_FIRST_KEY + (face.font.size - 17) * MARKS_PER_SIZE + (glyph - noto::marksFirst);
-    }
-    return glyph + (glyph < noto::extensionFirst ? face.letterKey : face.firstKey);
-  }
-
-  template <class Draw>
-  const uint8_t* glyph(const uint32_t key, const unsigned length, Draw&& draw) {
-    unsigned i = find(key);
-    if (holds(i, key)) return pixels + slots[i].offset;
-    if (slots[i].key || used + length > floor) {
-      if (floor < sizeof(pixels)) return nullptr;
-      clear();
-      i = bucket(key);
-    }
-    if (length > floor - used) return nullptr;
-    const int size = draw(pixels + used, sizeof(pixels) - used);
-    if (size != int(length)) return nullptr;
-    slots[i] = {key, uint16_t(used)};
-    used += size;
-    return pixels + used - size;
+    return canvas;
   }
 };
-static_assert(FREEINK_NOTO_IPA, "The cache has a range of keys for the phonetic letters");
-static_assert(noto::maxPixels < 64);  // Two flags above the size in the cache variant of a phonetic letter
-static_assert(noto::glyphNumbering == 1, "FreeInkNoto renumbered its glyphs. Update MarkLayout.h and ScriptLayout.cpp");
 
-bool onPage = false;  // A page of a book: its letters are kept with those of other fonts
-FontScratch* scratch = nullptr;
-std::unique_ptr<Cache> cache;
-bool cacheWanted = false;
-size_t cacheReserve = READER_RESERVE;
-noto::HanRegion hanRegion = noto::HanRegion::Simplified;
-bool hasLanguage = false;
-
-void metrics(void* context, unsigned index, EpdGlyph& out) {
-#if FREEINK_NOTO_CJK
-  if (punctuation != Punctuation::Latin) {
-    if (index - DASHES < 2) index += CJK_DASHES - DASHES;
-    if (index - DOTS < 2) index += CJK_DOTS - DOTS;
-    if (punctuation == Punctuation::Chinese && index - QUOTES < 2) index += CJK_QUOTES - QUOTES;
+void keep(uint32_t key, const EpdGlyph& glyph) {
+  unsigned count = glyph.dataLength;
+  unsigned cost = (count + 7) / 8;
+  for (unsigned i = 0; i < count; ++i) cost += canvas[i] != 0;
+  bool pack = cost < count;
+  auto* ptr = letters.reserve(key, sizeof(Saved) + (pack ? cost : count));
+  if (!ptr) return;
+  new (ptr) Saved{glyph.width, glyph.height, glyph.left, glyph.top,
+                  static_cast<uint16_t>(glyph.advanceX | (pack ? 0x8000 : 0))};
+  ptr += sizeof(Saved);
+  if (!pack) {
+    memcpy(ptr, canvas, count);
+    return;
   }
-#endif
-  const auto& face = *static_cast<const Face*>(context);
-  if (onPage && index < noto::han::first) {
-    DrawnLetters::Bounds box;
-    if (drawnLetters.bounds(Cache::keyOf(face, index), box)) {
-      out = {box.width, box.height, face.font.advance(index),
-             box.left,  box.top,    uint16_t((box.width * box.height + 3) / 4),
-             index};
-      return;
+  for (unsigned i = 0; i < count; i += 8) {
+    auto* mask = ptr++;
+    *mask = 0;
+    for (unsigned j = 0; j < 8 && i + j < count; ++j) {
+      if (canvas[i + j]) {
+        *mask |= 1 << j;
+        *ptr++ = canvas[i + j];
+      }
     }
   }
-  noto::metrics(face.font, index, out);
 }
 
-bool memoryLeft(const size_t bytes, const size_t reserve) {
-  const auto heap = HalMemory::getInternalHeap();
-  return heap.freeBytes >= bytes + reserve && heap.largestBlockBytes >= bytes + 16 * 1024;
-}
-
-void makeCache() {
-  cacheWanted = false;
-  if (memoryLeft(sizeof(Cache), cacheReserve)) cache = makeUniqueNoThrow<Cache>();
-}
-
-// Shown for a character whose drawing cannot be read. Keeps its cell.
-const uint8_t* missingGlyph(const EpdGlyph& glyph, uint8_t* pixels) {
-  const unsigned w = glyph.width, h = glyph.height;
-  if (w < 6 || h < 6) return nullptr;
-  memset(pixels, 0, glyph.dataLength);
-  for (unsigned y = 2; y < h - 2; ++y) {
-    for (unsigned x = 1; x < w - 1; ++x) {
-      if (x != 1 && x != w - 2 && y != 2 && y != h - 3) continue;
-      const unsigned at = y * w + x;
-      pixels[at / 4] |= uint8_t(3u << (6 - 2 * (at & 3)));
-    }
+void metrics(void* context, unsigned cp, EpdGlyph& out) {
+  const auto face = resolve(context);
+  if (const auto* cached = Saved::find(cacheKey(face, cp))) {
+    out = cached->metrics(cp);
+    return;
   }
-  return pixels;
-}
-
-// Keeps a letter for the rest of the page and the pages after it. False when there is no room: the
-// small cache then takes the rest of the page.
-bool keepLetter(const uint32_t key, const uint8_t* pixels, const EpdGlyph& glyph) {
-  const unsigned bytes = glyph.dataLength;
-  if (!drawnLetters.hasRoom(bytes)) {
-    if (drawnLetters.addedOnThisPage()) return false;
-    drawnLetters.clear();
-    if (!drawnLetters.hasRoom(bytes)) return false;
+  const auto font = regionalFace(face);
+  auto width = advance(context, cp);
+  FinBounds box{};
+  if (width == 0xffff || !fin_bounds(font, bookPunctuation::source(cp), &box) || box.width > 255 || box.height > 255 ||
+      (unsigned(box.width) * box.height + 3) / 4 > CANVAS_BYTES) {
+    if (font.pack) InkFont::reportDamage();
+    cp = 0xfffd;
+    width = advance(context, cp);
+    if (!fin_bounds(font, cp, &box)) box = {};
   }
-  drawnLetters.addingNow();
-  return drawnLetters.add(key, pixels, bytes, {glyph.width, glyph.height, glyph.left, glyph.top});
+  out = {static_cast<uint8_t>(box.width),
+         static_cast<uint8_t>(box.height),
+         width,
+         box.left,
+         static_cast<int16_t>(-box.top),
+         static_cast<uint16_t>((box.width * box.height + 3) / 4),
+         cp};
+  if ((font.flags & FIN_MONO) && cp - '0' < 10) out.left += (units(face, '0') - units(face, cp)) * font.pixels / 2000;
+  if (!fullWidth(cp)) return;
+  if (cp - 0x2014u < 2) {
+    // Two adjoining East Asian dashes must meet without a gap.
+    out.width = font.pixels;
+    out.height = std::max(1, (font.pixels * ((font.flags & FIN_BOLD) ? 8 : 5) + 50) / 100);
+    out.dataLength = (out.width * out.height + 3) / 4;
+    out.left = 0;
+    out.top = (font.pixels * 3 / 4 + out.height) / 2;
+    return;
+  }
+  const int space = font.pixels - box.width;
+  if (cp - 0x2025u < 2) {
+    out.left = space / 2;
+    out.top = (font.pixels * 3 / 4 + box.height) / 2;
+  } else {
+    out.left = (cp & 1) ? 0 : space;
+  }
 }
 
 const uint8_t* bitmap(void* context, const EpdGlyph* glyph) {
-  if (!glyph->width || !glyph->height) return nullptr;
-  const auto& face = *static_cast<const Face*>(context);
-  const unsigned index = glyph->dataOffset, size = glyph->dataLength;
-  static BandWorkspace<1> slowBands;
-  auto* const pixels = canvas();
-  auto* bands = scratch ? scratch->raster() : nullptr;
-  auto paint = [&](uint8_t* out, const size_t capacity) -> const uint8_t* {
-    const int drawn = bands ? noto::draw(face.font, index, *glyph, hanRegion, *bands, out, capacity)
-                            : noto::draw(face.font, index, *glyph, hanRegion, slowBands, out, capacity);
-    return drawn == int(size) ? out : nullptr;
-  };
-
-  if (index >= noto::han::first) {
-    // An isolated list number or Chinese quote can use the canvas without starting a page cache.
-    if (cacheWanted && index < noto::symbols::first) makeCache();
-    const bool han = index < noto::hangul::first;
-    if (size > CANVAS_BYTES) {
-      // A few wide Indic ligatures. They use the cache's memory as a canvas.
-      if (!cache) cache = makeUniqueNoThrow<Cache>();
-      if (!cache || size > sizeof(cache->pixels)) {
-        LOG_ERR("GLY", "No memory for a %u byte glyph", size);
-        return nullptr;
-      }
-      cache->resident = false;
-      cache->full = true;
-      cache->clear();
-      return paint(cache->pixels, sizeof(cache->pixels));
-    }
-    const uint8_t* image;
-    if (cache && bands) {
-      cache->usedOnPage = true;
-      if (han) cache->keep = true;
-      unsigned variant = han ? face.font.size * 4 + unsigned(hanRegion) : face.font.size;
-      if (index >= noto::ipa::first) variant |= face.font.isBold() << 7 | (face.font.hint.boldX != 0) << 6;
-      image = cache->packedGlyph(index, variant, size, pixels, [&] { return paint(pixels, CANVAS_BYTES); });
-    } else {
-      image = paint(pixels, CANVAS_BYTES);
-    }
-    return image || !han ? image : missingGlyph(*glyph, pixels);
+  if (!glyph || !glyph->dataLength || glyph->dataLength > sizeof(canvas)) return nullptr;
+  const auto face = resolve(context);
+  const auto key = cacheKey(face, glyph->dataOffset);
+  if (const auto* cached = Saved::find(key)) return cached->pixels();
+  if (glyph->dataOffset - 0x2014u < 2 && fullWidth(glyph->dataOffset)) {
+    memset(canvas, 255, glyph->dataLength);
+    const unsigned tail = glyph->width * glyph->height % 4;
+    if (tail) canvas[glyph->dataLength - 1] <<= 2 * (4 - tail);
+  } else if (fin_draw(regionalFace(face), bookPunctuation::source(glyph->dataOffset), canvas, sizeof(canvas)) !=
+             glyph->dataLength) {
+    if (face.font.pack) InkFont::reportDamage();
+    return nullptr;
   }
-
-  const uint32_t key = Cache::keyOf(face, index);
-  if (onPage) {
-    if (const auto* known = drawnLetters.find(key)) return known;
-  }
-  if (onPage && bands) {
-    const auto* image = paint(pixels, CANVAS_BYTES);
-    if (image) onPage = keepLetter(key, image, *glyph);
-    return image;
-  }
-  if (cacheWanted) makeCache();
-  if (cache && bands) {
-    cache->usedOnPage = true;
-    const auto* image = cache->glyph(key, size, [&](uint8_t* out, const size_t capacity) {
-      return noto::draw(face.font, index, *glyph, noto::HanRegion::Simplified, *bands, out, capacity);
-    });
-    if (image) return image;
-  }
-  return paint(pixels, CANVAS_BYTES);
+  if (retain && key) keep(key, *glyph);
+  return canvas;
 }
 
-}  // namespace
-
-const uint8_t* drawCached(const uint32_t key, const EpdGlyph& glyph, const void* font, const DrawGlyph draw) {
-  auto* const pixels = canvas();
-  auto* bands = scratch ? scratch->raster() : nullptr;
-  if (!bands) return nullptr;
-  if (cacheWanted) makeCache();
-  // A few wide letters need the cache's memory as a canvas.
-  if (!cache && glyph.dataLength > CANVAS_BYTES) cache = makeUniqueNoThrow<Cache>();
-  if (cache) {
-    cache->usedOnPage = true;
-    cache->keep = true;
-    const auto* image = cache->glyph(key, glyph.dataLength, [&](uint8_t* out, const size_t capacity) {
-      return draw(font, glyph, *bands, out, capacity);
-    });
-    if (image) return image;
+void prewarm(void* context, const char* text) {
+  const auto face = resolve(context);
+  const auto* cur = reinterpret_cast<const uint8_t*>(text);
+  const unsigned estimate = face.estimatedBytes();
+  while (const auto cp = utf8NextCodepoint(&cur)) {
+    if (InkFont::cancelled()) break;
+    if (letters.find(cacheKey(face, cp))) {
+      letters.hit();
+      continue;
+    }
+    if (!letters.hasRoom(estimate) || !covers(context, cp)) continue;
+    EpdGlyph glyph{};
+    metrics(context, cp, glyph);
+    bitmap(context, &glyph);
   }
-  return draw(font, glyph, *bands, pixels, CANVAS_BYTES) == int(glyph.dataLength) ? pixels : nullptr;
-}
-
-namespace {
-bool isDrawn(const unsigned index) {
-  if (index >= noto::symbols::first) return FREEINK_NOTO_CJK;
-  return index < noto::han::first || index >= noto::hangul::first || noto::han::find(index, hanRegion);
 }
 
 bool shape(void* context, const char* text, std::string* out) {
-  return scriptLayout::shape(static_cast<const Face*>(context)->font.size, text, *out);
+  return scriptLayout::shape(resolve(context).font.pixels, text, *out);
 }
 
-std::optional<int8_t> kerning(void* context, const uint32_t left, const uint32_t right) {
-  const auto& face = *static_cast<const Face*>(context);
-  if (left - 0x11BC0u < 58) return noto::sunuwar::kerning(face.font.size, left, right);
-#if FREEINK_NOTO_CJK
-  // A Latin pair adjustment would shorten the full-width cell next to an English word.
-  if (punctuation != Punctuation::Latin) {
-    const auto fullWidth = [](uint32_t cp) {
-      return cp - 0x2014u < 2 || cp - 0x2025u < 2 || (punctuation == Punctuation::Chinese && cp - 0x201Cu < 2);
-    };
-    if (fullWidth(left) || fullWidth(right)) return 0;
-  }
-#endif
-  return std::nullopt;
+std::optional<int8_t> kerning(void* context, uint32_t left, uint32_t right) {
+  if (fullWidth(left) || fullWidth(right)) return 0;
+  const auto font = resolve(context).font;
+  if ((font.flags & FIN_MONO) && left - '0' < 10 && right - '0' < 10) return 0;
+  int value = fin_kern(font, bookPunctuation::source(left), bookPunctuation::source(right)) * font.pixels * 16;
+  return static_cast<int8_t>(std::clamp((value + (value < 0 ? -500 : 500)) / 1000, -128, 127));
 }
 
-template <bool Serif>
-std::optional<int8_t> menuKerning(void* context, const uint32_t left, const uint32_t right) {
-  const auto& face = *static_cast<const Face*>(context);
-  const auto adjusted = noto::menu::kerning(Serif, face.font.size, left, right);
-  return adjusted ? adjusted : kerning(context, left, right);
-}
+bool allowsLigature(void* context, uint32_t replacement) { return fin_ligature(resolve(context).font, replacement); }
 
-constexpr EpdFontData makeData(const unsigned index) {
-  const bool ui = index >= UI_FIRST;
-  const unsigned row = index / STYLE_COUNT % SIZE_COUNT;
-  const auto& uiSize = UI_SIZES[ui ? (index - UI_FIRST) % UI_FACE_COUNT : 0];
-  const auto& size = ui ? uiSize.size : SIZES[row];
-  const unsigned style = ui ? unsigned(uiSize.style) : index % STYLE_COUNT;
-  const auto& kern = noto::kerning::faces[style];
+constexpr EpdFontData fontData(const FaceId& face, unsigned size) {
   EpdFontData data{};
-  data.intervals = INTERVALS.data();
-  data.intervalCount = INTERVALS.size();
-  data.advanceY = size.advanceY;
-  data.ascender = size.ascender;
-  data.descender = size.descender;
+  data.intervals = &INTERVAL;
+  data.intervalCount = 1;
+  data.advanceY = SIZES[size].advance;
+  if ((face.value >> 7) < FIN_FAMILY_COUNT) {
+    data.ligaturePairs = LIGATURES;
+    data.allowsLigature = allowsLigature;
+    data.ligaturePairCount = std::size(LIGATURES);
+  }
+  data.ascender = SIZES[size].ascender;
+  data.descender = SIZES[size].descender;
   data.is2Bit = true;
-  data.kernLeftCodepoints = kern.left;
-  data.kernLeftClassIds = kern.leftClasses;
-  data.kernRightCodepoints = kern.right;
-  data.kernRightClassIds = kern.rightClasses;
-  data.kernMatrix = (ui ? UI_KERNING[(index - UI_FIRST) % UI_FACE_COUNT] : KERNING[row]).data();
-  data.kernRowOffsets = kern.rows;
-  data.kernSparseCols = kern.columns;
-  data.kernSparseValues = kern.values;
-  data.kernLeftEntryCount = kern.leftCount;
-  data.kernRightEntryCount = kern.rightCount;
-  data.kernLeftClassCount = kern.leftClassCount;
-  data.kernRightClassCount = kern.rightClassCount;
-  data.ligaturePairs = LIGATURES.data();
-  data.ligaturePairCount = LIGATURES.size();
-  data.glyphMissCtx = const_cast<Face*>(&FACES[index]);
+  data.glyphMissCtx = const_cast<FaceId*>(&face);
   data.vectorBitmapHandler = bitmap;
   data.kernHandler = kerning;
   data.shapeHandler = shape;
   data.metricsHandler = metrics;
-  data.drawnHandler = isDrawn;
+  data.drawnHandler = covers;
+  data.advanceHandler = advance;
+  data.prewarmHandler = prewarm;
   return data;
 }
 
-constexpr EpdFontData makeUiData(const unsigned index) {
-  auto data = makeData(UI_FIRST + index);
-  data.kernHandler = index < UI_FACE_COUNT ? menuKerning<false> : menuKerning<true>;
-  return data;
+constexpr unsigned sizeSlot(unsigned index) {
+  index %= PER_FAMILY;
+  return index < 4 * SIZE_COUNT ? index / 4 : SIZE_COUNT + (index - 4 * SIZE_COUNT) / 2;
+}
+
+// A consumer holding only the size descriptor sees the default regular face.
+constexpr auto DEFAULT_IDS = [] {
+  std::array<FaceId, std::size(SIZES)> ids{};
+  for (unsigned i = 0; i < ids.size(); ++i) ids[i] = faceId(FIN_NOTO_SANS, i, 0);
+  return ids;
+}();
+constexpr auto DATA = [] {
+  std::array<EpdFontData, std::size(SIZES)> a{};
+  for (unsigned i = 0; i < a.size(); ++i) a[i] = fontData(DEFAULT_IDS[i], i);
+  return a;
+}();
+
+constexpr EpdFont fontAt(unsigned index) {
+  const unsigned size = sizeSlot(index);
+  const unsigned style = index % PER_FAMILY % (size < SIZE_COUNT ? 4 : 2);
+  return EpdFont(&DATA[size], faceId(index / PER_FAMILY, size, style));
 }
 
 template <size_t... I>
-constexpr std::array<EpdFontData, sizeof...(I)> makeAllData(EpdFontData (*make)(unsigned), std::index_sequence<I...>) {
-  return {make(I)...};
+constexpr auto makeFonts(std::index_sequence<I...>) {
+  return std::array<EpdFont, sizeof...(I)>{fontAt(I)...};
+}
+constexpr auto FONTS = makeFonts(std::make_index_sequence<FIN_FAMILY_COUNT * PER_FAMILY>{});
+
+constexpr unsigned menuSlot(uint8_t pt) {
+  constexpr uint8_t points[] = {8, 10, 12, 15, 18};
+  static_assert(std::size(points) == UI_COUNT);
+  for (unsigned i = 0; i < UI_COUNT; ++i)
+    if (pt == points[i]) return SIZE_COUNT + i;
+  return SIZE_COUNT + 2;
 }
 
-template <size_t... I>
-constexpr std::array<EpdFont, sizeof...(I)> makeFonts(const EpdFontData* data, std::index_sequence<I...>) {
-  return {EpdFont(&data[I])...};
+const EpdFont* first(uint8_t family, unsigned offset) {
+  if (family >= FIN_FAMILY_COUNT) family = FIN_NOTO_SANS;
+  return &FONTS[family * PER_FAMILY + offset];
 }
 
-// Separate arrays let the linker drop the unused menu fonts and their kerning tables.
-constexpr auto BOOK_INDICES = std::make_index_sequence<UI_FIRST>();
-constexpr auto UI_INDICES = std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>();
-constexpr auto DATA = makeAllData(makeData, BOOK_INDICES);
-constexpr auto FONTS = makeFonts(DATA.data(), BOOK_INDICES);
-constexpr auto UI_DATA = makeAllData(makeUiData, UI_INDICES);
-constexpr auto UI_FONTS = makeFonts(UI_DATA.data(), UI_INDICES);
-
-// Gray menu text at 1.5 times the size, for a board with a UI scale. Its cache keys are those of the
-// black and white menu fonts, which such a board does not use.
-constexpr UiSize SCALED_UI_SIZES[UI_FACE_COUNT] = {{{25, 30, 24, -7}, noto::Style::Regular},
-                                                   {{31, 38, 30, -9}, noto::Style::Regular},
-                                                   {{31, 38, 30, -9}, noto::Style::Bold},
-                                                   {{38, 45, 36, -10}, noto::Style::Regular},
-                                                   {{38, 45, 36, -10}, noto::Style::Bold}};
-constexpr uint8_t SCALED_UI_POINTS[UI_FACE_COUNT] = {12, 15, 15, 18, 18};  // Reader sizes with the same kerning
-
-constexpr Face makeScaledUiFace(const unsigned index) {
-  Face face = FACES[UI_FIRST + index];
-  const auto& ui = SCALED_UI_SIZES[index % UI_FACE_COUNT];
-  face.font = noto::font(index >= UI_FACE_COUNT, ui.style, ui.size.pixels, nullptr, noto::Use::Menu);
-  face.font.hint.mono = false;
-  return face;
-}
-
-template <size_t... I>
-constexpr std::array<Face, sizeof...(I)> makeScaledUiFaces(std::index_sequence<I...>) {
-  return {makeScaledUiFace(I)...};
-}
-constexpr auto SCALED_UI_FACES = makeScaledUiFaces(std::make_index_sequence<FAMILY_COUNT * UI_FACE_COUNT>());
-
-constexpr EpdFontData makeScaledUiData(const unsigned index) {
-  const auto& ui = SCALED_UI_SIZES[index % UI_FACE_COUNT];
-  auto data = makeData(UI_FIRST + index);
-  data.advanceY = ui.size.advanceY;
-  data.ascender = ui.size.ascender;
-  data.descender = ui.size.descender;
-  data.kernMatrix = KERNING[SCALED_UI_POINTS[index % UI_FACE_COUNT] - MIN_POINT_SIZE].data();
-  data.glyphMissCtx = const_cast<Face*>(&SCALED_UI_FACES[index]);
-  return data;
-}
-
-constexpr auto SCALED_UI_DATA = makeAllData(makeScaledUiData, UI_INDICES);
-constexpr auto SCALED_UI_FONTS = makeFonts(SCALED_UI_DATA.data(), UI_INDICES);
-
-// Keeps the cache for the next page only if it was used and enough memory is left.
-void keepCache(const bool useful) {
-  if (!cache || cache->full || !useful) {
-    endPage();
-    return;
-  }
-  cacheWanted = false;
-  if (!memoryLeft(0, MENU_RESERVE)) {
-    cache.reset();
-    return;
-  }
-  cache->keep = false;
-  cache->resident = true;
-  cache->usedOnPage = false;
+bool same(std::string_view text, std::string_view name) {
+  if (text.size() != name.size()) return false;
+  for (size_t i = 0; i < text.size(); ++i)
+    if ((text[i] | 32) != name[i]) return false;
+  return true;
 }
 }  // namespace
 
-EpdFontFamily readerFamily(const bool serif, const uint8_t pointSize) {
-  const auto* fonts = &FONTS[faceIndex(serif && HAS_SERIF, pointSize - MIN_POINT_SIZE, 0)];
-  return EpdFontFamily(pointSize, fonts, fonts + 1, fonts + 2, fonts + 3);
+bool begin() { return fin_open(); }
+
+EpdFontFamily readerFamily(uint8_t family, uint8_t pt) {
+  pt = std::clamp(pt, MIN_POINT_SIZE, MAX_POINT_SIZE);
+  const auto* font = first(family, (pt - MIN_POINT_SIZE) * 4);
+  return EpdFontFamily(pt, font, font + 1, font + 2, font + 3);
 }
 
-EpdFontFamily uiFamily(const bool serif, const uint8_t pointSize) {
-  const auto* fonts = &UI_FONTS[serif && HAS_SERIF ? UI_FACE_COUNT : 0];
-  if (pointSize == 8) return EpdFontFamily(8, fonts + Ui8);
-  if (pointSize == 10) return EpdFontFamily(10, fonts + Ui10, fonts + Ui10Bold);
-  return EpdFontFamily(12, fonts + Ui12, fonts + Ui12Bold);
+EpdFontFamily uiFamily(uint8_t family, uint8_t pt) {
+  const auto* font = first(family, 4 * SIZE_COUNT + 2 * (menuSlot(pt) - SIZE_COUNT));
+  return EpdFontFamily(pt, font, font + 1);
 }
 
-EpdFontFamily scaledUiFamily(const bool serif, const uint8_t pointSize) {
-  const auto* fonts = &SCALED_UI_FONTS[serif && HAS_SERIF ? UI_FACE_COUNT : 0];
-  if (pointSize == 12) return EpdFontFamily(12, fonts + Ui8);
-  if (pointSize == 15) return EpdFontFamily(15, fonts + Ui10, fonts + Ui10Bold);
-  return EpdFontFamily(18, fonts + Ui12, fonts + Ui12Bold);
+void cardFace(CardFace& face, EpdFontData& data, const FinPack& pack, uint8_t slot, uint8_t points, uint8_t style,
+              Use use) {
+  const unsigned size = use == Use::Menu ? menuSlot(points) : points - MIN_POINT_SIZE;
+  face = {faceId(FIN_FAMILY_COUNT + slot, size, style), &pack};
+  data = fontData(face, size);
 }
 
-void setScratch(FontScratch* memory) { scratch = memory; }
-uint8_t* canvas() {
-  static uint8_t bytes[CANVAS_BYTES];
-  return bytes;
-}
-freeink::inktype::Workspace* raster() { return scratch ? scratch->raster() : nullptr; }
-
-void beginPage(const size_t reserve) {
-  cacheReserve = reserve;
-  cacheWanted = !cache;
-}
+void beginPage() { retain = true; }
 
 void endPage() {
-  cacheWanted = false;
-  cache.reset();
+  retain = false;
+  if (!reading) letters.clear();
 }
-
-void releaseLetters() { drawnLetters.clear(); }
 
 void enterPage() {
-  onPage = true;
-  drawnLetters.nextPage();
-  keepCache(cache && cache->resident);
+  reading = true;
+  letters.nextPage();
+  beginPage();
 }
+
+void PageEstimate::add(const EpdFont* font, uint32_t cp) {
+  if (!font || !isNeural(font->data)) return;
+  const auto face = resolve(font->context());
+  if (letters.find(cacheKey(face, cp))) {
+    ++hits_;
+  } else {
+    ++misses_;
+    bytes_ += face.estimatedBytes();
+  }
+}
+
+void PageEstimate::prepare() const { letters.prepare(hits_, misses_, bytes_); }
+
+bool warmedPage() { return letters.warmed(); }
 
 void leavePage() {
-  onPage = false;
-  keepCache(cache && cache->usedOnPage && cache->keep);
+  reading = retain = false;
+  if (!letters.hasRoom(0)) letters.clear();
 }
 
-void reservePage(const EpdFontData* data, const char* text) {
-  if (!cache || !cache->resident || !cache->used || cache->floor != sizeof(cache->pixels)) return;
-  const auto& face = *static_cast<const Face*>(data->glyphMissCtx);
-  const EpdFont font(data);
-  unsigned remaining = cache->floor - cache->used;
-  const auto* cursor = reinterpret_cast<const uint8_t*>(text);
-  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
-    EpdGlyph decoded{};
-    const auto* glyph = font.getGlyph(cp, decoded);
-    if (!glyph || !glyph->dataLength || glyph->dataOffset >= noto::han::first) continue;
-    const auto key = Cache::keyOf(face, glyph->dataOffset);
-    if (cache->holds(cache->find(key), key)) continue;
-    if (glyph->dataLength > remaining) {
-      cache->clear();
-      return;
+void releaseLetters() {
+  letters.clear();
+  for (auto& saved : widths) saved.store(0, std::memory_order_relaxed);
+}
+
+void setLanguage(std::string_view language) {
+  auto pos = language.find_first_of("-_");
+  const auto primary = language.substr(0, pos);
+  region = FIN_DEFAULT;
+  bookPunctuation::style = bookPunctuation::Style::Latin;
+  if (same(primary, "ja")) {
+    region = FIN_JAPANESE;
+    bookPunctuation::style = bookPunctuation::Style::Japanese;
+  } else if (same(primary, "ko")) {
+    region = FIN_KOREAN;
+  } else if (same(primary, "zh") || same(primary, "cmn") || same(primary, "yue")) {
+    bookPunctuation::style = bookPunctuation::Style::Chinese;
+    if (same(primary, "yue")) region = FIN_HONG_KONG;
+    while (pos != std::string_view::npos) {
+      language.remove_prefix(pos + 1);
+      pos = language.find_first_of("-_");
+      const auto tag = language.substr(0, pos);
+      if (same(tag, "hk") || same(tag, "mo"))
+        region = FIN_HONG_KONG;
+      else if (same(tag, "hant") || same(tag, "tw"))
+        region = FIN_TRADITIONAL;
+      else if (same(tag, "hans") || same(tag, "cn") || same(tag, "sg"))
+        region = FIN_DEFAULT;
     }
-    remaining -= glyph->dataLength;
   }
 }
 
-unsigned hanForm(const unsigned defaultForm) { return hasLanguage ? unsigned(hanRegion) : defaultForm; }
-
-void setLanguage(const std::string_view language) {
-  hasLanguage = !language.empty();
-  hanRegion = noto::han::region(language);
-  const auto end = language.find_first_of("-_");
-  const auto primary = language.substr(0, end);
-  if (noto::han::same(primary, "zh") || noto::han::same(primary, "cmn") || noto::han::same(primary, "yue")) {
-    punctuation = Punctuation::Chinese;
-  } else {
-    punctuation = noto::han::same(primary, "ja") ? Punctuation::Japanese : Punctuation::Latin;
-  }
-}
-
-bool usesChinesePunctuation() { return punctuation == Punctuation::Chinese; }
-
+bool usesChinesePunctuation() { return bookPunctuation::style == bookPunctuation::Style::Chinese; }
 }  // namespace builtinFonts

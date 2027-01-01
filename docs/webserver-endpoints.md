@@ -271,8 +271,9 @@ section instead. Settings for hardware the board lacks, such as the frontlight
 on an X4, are left out of both the list and `POST /api/settings`.
 
 `value` is always an index into `options`, never the option's text. The
-`fontSize` options depend on the selected family. Built-in and `.inkfont` families
-offer every whole size from 8 to 22 pt. TTF/OTF/TTC limits depend on the device.
+`fontSize` options depend on the selected family. Built-in and `.inkpack` families
+offer every whole size from 8 to 22 pt. Bitmap families offer the installed
+point sizes. TTF/OTF/TTC limits depend on the device.
 Look up each index in `options` before sending a selection. The `fontFamily` and
 `dictionaryName` options also depend on the SD card contents.
 
@@ -285,7 +286,8 @@ Types:
 | `value` | `value`, `min`, `max`, `step` |
 | `string` | `value` |
 
-The font-family setting includes SD-card font families when they are installed.
+In the font family list, installed families have a localized **SD card /** prefix.
+The prefix is only part of the label. The API still uses the option index.
 
 ### `POST /api/settings`
 
@@ -324,13 +326,13 @@ Response:
 {
   "maxFamilies": 128,
   "vectorFonts": false,
-  "uploadHint": "Choose one .inkfont file for all sizes.",
+  "uploadHint": "Choose one .inkpack or one family’s .cpfont files, one per size.",
   "families": [
     {
       "name": "Literata",
       "sizes": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
       "files": [
-        {"name": "Literata.inkfont", "size": 123456}
+        {"name": "Literata.inkpack", "size": 123456}
       ]
     }
   ]
@@ -339,22 +341,23 @@ Response:
 
 ### `POST /api/fonts/upload`
 
-Upload one file per request. Send the `family` field first, then an `.inkfont`
-file. When `GET /api/fonts` returns `vectorFonts: true`, the endpoint also accepts
+Upload one file per request. Send the `family` field first, then an `.inkpack`
+or a version 4 bitmap named `<family>_<size>.cpfont`. Send each size separately. When `GET /api/fonts` returns `vectorFonts: true`, the endpoint also accepts
 `.ttf` and `.otf` files.
 
 ```bash
 curl -X POST \
   -F "family=Literata" \
-  -F "file=@Literata.inkfont" \
+  -F "file=@Literata.inkpack" \
   http://crosspoint.local/api/fonts/upload
 ```
 
 The handler checks the family name, filename extension, completed byte count and
-file header. For `.inkfont` files it checks the face bounds and any companion
-directory before replacing `<family>/<family>.inkfont`. A failed check returns
-HTTP 400 and leaves the installed file in place. The reader checks the indexes
-when it opens the family and reads individual glyphs as it draws text.
+file header. For bitmap files it checks the signature, version, style count and
+space for the style table. For `.inkpack` files it also checks the size, style flags, space
+widths, model length, payload checksum and the structure of both the model
+and kerning tables before replacing `<family>/<family>.inkpack`. A failed check
+returns HTTP 400 and leaves the installed file in place.
 
 Successful response:
 

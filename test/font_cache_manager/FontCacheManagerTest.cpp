@@ -1,11 +1,12 @@
-#include <InkFont.h>
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <new>
 #include <string>
 
+#include "BookPunctuation.h"
 #include "BuiltinFonts.h"
 #include "FontCacheManager.h"
 #include "SdCardFont.h"
@@ -135,6 +136,22 @@ TEST(FontCacheManagerTest, ReleaseCallbackFiresOnReleaseSdFontCaches) {
   EXPECT_EQ(1, callbackCallCount);
 }
 
+TEST(FontCacheManagerTest, OtherFontsReceiveTheOriginalApostrophe) {
+  SdCardFont readerFont;
+  const EpdFontData data;
+  const std::map<int, EpdFontFamily> fonts{{-17, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> sdFonts{{-17, &readerFont}};
+  FontCacheManager manager(fonts, sdFonts, kNoTtfFonts);
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  auto scope = manager.createPrewarmScope();
+  manager.recordText("It’s", -17, EpdFontFamily::REGULAR);
+  EXPECT_TRUE(scope.endScanAndPrewarm());
+  bookPunctuation::style = saved;
+  ASSERT_EQ(1, readerFont.prewarmCallCount);
+  EXPECT_NE(nullptr, std::strstr(readerFont.prewarmCalls[0].text, "’"));
+}
+
 TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   const std::map<int, EpdFontFamily> noBuiltinFonts;
   const std::map<int, SdCardFont*> noSdFonts;
@@ -143,9 +160,48 @@ TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   EXPECT_EQ(1, manager.getIdleLookaheadPages(7));
 }
 
+TEST(FontCacheManagerTest, PrewarmDistinguishesApostropheFromChineseClosingQuote) {
+  EpdFontData data;
+  int calls = 0;
+  data.glyphMissCtx = &calls;
+  data.metricsHandler = true;
+  data.prewarmHandler = [](void* context, const char* text) {
+    ++*static_cast<int*>(context);
+    bool closed = false, apostrophe = false;
+    const auto* cursor = reinterpret_cast<const unsigned char*>(text);
+    while (const auto cp = utf8NextCodepoint(&cursor)) {
+      closed |= cp == U'’';
+      apostrophe |= cp == bookPunctuation::APOSTROPHE;
+    }
+    EXPECT_TRUE(closed);
+    EXPECT_TRUE(apostrophe);
+  };
+  const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
+  const auto saved = bookPunctuation::style;
+  bookPunctuation::style = bookPunctuation::Style::Chinese;
+  for (const auto text : {"‘It’s’", "‘文’ McDonald’s"}) {
+    auto scope = manager.createPrewarmScope();
+    manager.recordText(text, 5, EpdFontFamily::REGULAR);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+  }
+  {
+    auto scope = manager.createPrewarmScope();
+    manager.recordText("’s", 5, EpdFontFamily::REGULAR, {true, false});
+    manager.recordText("’", 5, EpdFontFamily::REGULAR);
+    EXPECT_TRUE(scope.endScanAndPrewarm());
+  }
+  bookPunctuation::style = saved;
+  EXPECT_EQ(3, calls);
+}
+
 TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
-  const EpdFontData data;
-  builtinFonts::builtin = &data;
+  EpdFontData data;
+  data.prewarmHandler = [](void*, const char* text) {
+    EXPECT_NE(std::strchr(text, 'P'), nullptr);
+    ++builtinFonts::pagesReserved;
+  };
   builtinFonts::pagesBegun = builtinFonts::pagesReserved = builtinFonts::pagesEntered = 0;
   builtinFonts::pagesLeft = builtinFonts::cachesFreed = 0;
   const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&data, nullptr, nullptr, nullptr)}};
@@ -155,9 +211,11 @@ TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
     auto scope = manager.createPrewarmScope();
     EXPECT_EQ(1, builtinFonts::pagesEntered);
     manager.recordText("Page", 5, EpdFontFamily::REGULAR);
+    manager.recordText("Page", 5, EpdFontFamily::REGULAR);
     EXPECT_TRUE(scope.endScanAndPrewarm());
     EXPECT_EQ(1, builtinFonts::pagesBegun);
     EXPECT_EQ(1, builtinFonts::pagesReserved);
+    EXPECT_EQ(4u, builtinFonts::planned);
     EXPECT_EQ(0, builtinFonts::pagesLeft);
   }
   EXPECT_EQ(1, builtinFonts::pagesLeft);
@@ -165,10 +223,9 @@ TEST(FontCacheManagerTest, BuiltinFontsDrawOnDemandAndKeepGlyphsBetweenPages) {
 
   manager.releaseSdFontCaches();
   EXPECT_EQ(1, builtinFonts::cachesFreed);
-  builtinFonts::builtin = nullptr;
 }
 
-TEST(FontCacheManagerTest, OutlineFontsReadThePageAheadForEachStyle) {
+TEST(FontCacheManagerTest, CardPacksPrewarmEachStyleAndUseTheSameCache) {
   std::string regularText, boldText;
   const auto note = [](void* out, const char* text) { *static_cast<std::string*>(out) += text; };
   EpdFontData regular, bold;
@@ -178,7 +235,7 @@ TEST(FontCacheManagerTest, OutlineFontsReadThePageAheadForEachStyle) {
   const std::map<int, EpdFontFamily> fonts{{5, EpdFontFamily(&regular, &bold, nullptr, nullptr)}};
   const std::map<int, SdCardFont*> noSdFonts;
   FontCacheManager manager(fonts, noSdFonts, kNoTtfFonts);
-  InkFont::cachesFreed = 0;
+  builtinFonts::cachesFreed = 0;
   {
     auto scope = manager.createPrewarmScope();
     manager.recordText("ab", 5, EpdFontFamily::REGULAR);
@@ -189,5 +246,5 @@ TEST(FontCacheManagerTest, OutlineFontsReadThePageAheadForEachStyle) {
   EXPECT_EQ(regularText.find('c'), std::string::npos);
   EXPECT_NE(boldText.find('d'), std::string::npos);
   manager.releaseSdFontCaches();
-  EXPECT_EQ(1, InkFont::cachesFreed);
+  EXPECT_EQ(1, builtinFonts::cachesFreed);
 }

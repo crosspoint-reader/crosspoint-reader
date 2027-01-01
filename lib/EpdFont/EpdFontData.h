@@ -248,41 +248,36 @@ struct EpdFontData {
   /// nullptr for fonts whose interval table is already complete (built-ins).
   bool (*coverageHandler)(void* ctx, uint32_t codepoint);
 
-  /// Vector-font bitmap accessor (FreeInkFont / TtfEpdFont). When non-null,
-  /// GfxRenderer::getGlyphBitmap() returns vectorBitmapHandler(glyphMissCtx, glyph)
-  /// instead of indexing ->bitmap or going through the SdCardFont overflow path.
-  /// This lets a runtime-rasterized TTF fault + cache glyphs on ANY draw path
-  /// (via glyphMissHandler) without pre-warming. nullptr for every other font,
-  /// so the SD/built-in bitmap paths are unaffected (all fonts zero-init this).
+  /// Neural and TTF faces draw through this callback. Use the resolved EpdFont's
+  /// context because several faces can share these metrics and handlers.
   const uint8_t* (*vectorBitmapHandler)(void* ctx, const EpdGlyph* glyph);
 
   /// Returns a 4.4 pixel adjustment, including zero to suppress table kerning.
-  /// Returning nullopt leaves the pair to the static tables. Shares glyphMissCtx.
+  /// Returning nullopt leaves the pair to the static tables. Use EpdFont::context().
   std::optional<int8_t> (*kernHandler)(void* ctx, uint32_t leftCp, uint32_t rightCp);
 
   /// Complex-script shaping (ComplexShaper). When non-null, the renderer hands
   /// it any text containing a complex-script run and draws the ShapingTokens.h
   /// stream written to `out` instead. Returns false to draw the text unshaped.
-  /// Shares glyphMissCtx. nullptr for fonts without shaping data (all fonts
-  /// zero-init this).
+  /// Use EpdFont::context(). Null for fonts without shaping data.
   bool (*shapeHandler)(void* ctx, const char* utf8, std::string* out);
 
   /// Computes a glyph's metrics (BuiltinFonts). When non-null, `glyph` is null and intervals map
-  /// codepoints to the indices passed here. Shares glyphMissCtx.
+  /// codepoints to the indices passed here. Use EpdFont::context().
   void (*metricsHandler)(void* ctx, unsigned index, EpdGlyph& out) = nullptr;
-  /// Whether a mapped glyph has a drawing (set with metricsHandler). Rare Han characters have a
-  /// width but only a box to show, so another font that has them is used when there is one.
-  bool (*drawnHandler)(unsigned index) = nullptr;
-  /// The advance alone, for a font whose outlines are on the SD card: laying out a chapter must not
-  /// read one for every letter. Takes a codepoint, and returns 0xFFFF when only the glyph can tell.
+  /// A projected font may have holes within its Unicode interval.
+  bool (*drawnHandler)(void* ctx, unsigned index) = nullptr;
+  /// Returns the advance in 12.4 px without drawing a glyph, or 0xFFFF for fallback.
   uint16_t (*advanceHandler)(void* ctx, unsigned codepoint) = nullptr;
-  /// Reads the glyphs of `text` from the SD card in one pass. Null for fonts that need no storage.
+  /// Prepares a batch of distinct glyphs before drawing a page.
   void (*prewarmHandler)(void* ctx, const char* text) = nullptr;
+  // Families sharing a substitution table can opt out of forms their designer omitted.
+  bool (*allowsLigature)(void* ctx, uint32_t replacement) = nullptr;
 
   // SD caches identify resident glyphs by their original addresses.
-  const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded) const {
+  const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded, void* context) const {
     if (metricsHandler) {
-      metricsHandler(glyphMissCtx, index, decoded);
+      metricsHandler(context, index, decoded);
       return decoded;
     }
     return glyph[index];
@@ -294,6 +289,7 @@ struct GlyphBitmapSource {
   static constexpr uint32_t SOLID = UINT32_MAX;
   const EpdFontData* font = nullptr;
   uint32_t index = 0;
+  void* context = nullptr;
 };
 
 // Solid Unicode symbols can be drawn as rectangles when the font lacks them.

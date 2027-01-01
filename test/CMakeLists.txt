@@ -24,6 +24,22 @@ FetchContent_MakeAvailable(googletest)
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(FREEINK_TYPE ${REPO_ROOT}/freeink-type/src/freeinktype/crosspoint)
+set(FONT_EXPORT ${CMAKE_CURRENT_BINARY_DIR}/freeink-type)
+set(FONT_BUILDER ${REPO_ROOT}/lib/EpdFont/scripts/freeink_type.py)
+file(GLOB_RECURSE FONT_INPUTS CONFIGURE_DEPENDS
+    ${FREEINK_TYPE}/common/* ${FREEINK_TYPE}/profiles/small/*)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${FONT_BUILDER} ${FONT_INPUTS} ${FREEINK_TYPE}/exports.txt ${FREEINK_TYPE}/edges.ecn
+    ${FREEINK_TYPE}/library.py ${FREEINK_TYPE}/embed.py ${FREEINK_TYPE}/compile_edge_model.py)
+execute_process(COMMAND ${Python3_EXECUTABLE} -B ${FONT_BUILDER} build ${FONT_EXPORT}
+    RESULT_VARIABLE export_result)
+if(NOT export_result EQUAL 0)
+  message(FATAL_ERROR "Could not export FreeInkType from the pinned submodule")
+endif()
+add_subdirectory(${FONT_EXPORT}/FreeInkNeural ${FONT_EXPORT}/build)
+
 # lib/OtShaper, the Indic shaping engine, for tests that shape.
 file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
 set(OT_SHAPER_INCLUDE_DIR ${REPO_ROOT}/lib/OtShaper)
@@ -33,7 +49,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Fnv1a
-  ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkNoto/include
+  ${FONT_EXPORT}/FreeInkNeural/include
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -123,7 +139,7 @@ add_subdirectory(protected_paths)
 add_subdirectory(ota_version)
 add_subdirectory(edge_light_slide)
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME FreeInkTypeExport COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_freeink_type.py)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
 add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
   "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"

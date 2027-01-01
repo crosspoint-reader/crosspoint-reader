@@ -91,6 +91,25 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 95
+
+Chinese books use a proportional right single quote (’) between Latin letters,
+as in It’s or McDonald’s. Quotation marks still take a full cell. This can
+change line breaks, so the reader rebuilds completed and partial sections.
+The reader preserves the source text and saved progress.
+
+The decision follows the logical text across style changes, ruby annotations
+and CJK breaks with no intervening space. The existing `hasWordFonts` table
+can appear solely to record it. In each slot the low two bits (`0x03`)
+select the font. Bits `0x04` and `0x08` select a proportional U+2019 at the
+start and end of the word, respectively. A token containing only this mark
+can carry both bits. Bit `0x80` still marks small caps. The slot stays one byte.
+
+### Version 89
+
+New family IDs, text advances and ligature support change line breaks. Rebuild
+completed and partial sections on first use. The binary layout is unchanged.
+
 ### Version 88
 
 Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
@@ -491,15 +510,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 85 only and
-rejects partial Sections marked `0xC7`.
+ImHex pattern for completed Sections. This pattern accepts version 95 only and
+rejects partial Sections marked `0xBB`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 85
+#define EXPECTED_VERSION 95
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -598,7 +617,7 @@ struct TextBlock {
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
         s32 wordFonts[3];
-        u8 wordFontSlot[wordCount] [[comment("0 = block font, n = wordFonts[n - 1]; bit 0x80 = small caps")]];
+        u8 wordFontSlot[wordCount] [[comment("0x03 selects block (0) or wordFonts[n - 1]. 0x04/0x08: proportional leading/trailing U+2019. 0x80: small caps")]];
     }
 };
 
@@ -870,32 +889,34 @@ make a real book disappear.
 `selfSize` is the expected file size. Comparing it against the real one is a free
 truncation guard: a build cut short by a power failure cannot pass.
 
-## `.inkfont` families
+## `.inkpack` families
 
-A file starts with `INKFONT` and a format byte. Integers are little-endian.
-The version 3 header is 116 bytes. It describes a common index, four optional
-layout tables, four faces and the starts of their glyph records. Each face
-uses an `IKC1` index to look up Unicode ranges, widths and record lengths.
-The reader shares these tables between sizes and reads outlines on demand.
+A neural pack holds a single family with one to four styles. Its maximum
+length is 131,072 bytes. All integers are little endian.
 
-Version 4 uses a 144-byte header. A standalone bank (`0x04`) has no ordinary
-faces. A combined file (`0x84`) also holds ordinary faces, which may share
-outline data through one backward `REF1` record. An offset, length and
-checksum at bytes 116 and 128 locate the regional index and its payload.
-The last word stores the default form and flags an optional `IKX2` directory
-for extra script faces. The directory groups ordinary indexes into one
-aligned span. Compact regional banks (`HNC1`) store contours in their index.
-Larger banks (`HNS2`) keep frequent contours in that index and let the
-reader fetch the rest from the card, at most 512 bytes per contour.
-Groups of eight contours share a start offset. Their lengths and that
-offset take 12 bytes per group. These locations sit in the regional index
-or in a separate checksummed table.
-See the [SDK format notes](../freeink-sdk/libs/font/FreeInkNoto/CARD-FONTS.md).
+| Offset | Bytes | Value |
+| --- | --- | --- |
+| 0 | 8 | `INKNET`, a zero byte and version 1 |
+| 8 | 4 | Total file length |
+| 12 | 4 | FNV-1a over bytes 16 to the end, with bit zero set |
+| 16 | 1 | Style bits for regular, bold, italic and bold italic. Regular is required |
+| 17 | 1 | 0 for sans or 1 for serif |
+| 18 | 2 | Zero |
+| 20 | 8 | Four unsigned 16-bit space advances in thousandths of an em |
+| 28 | 4 | Length of the `FNE2` model in bytes, a multiple of 32 |
+| 32 | variable | `FNE2` weights and parameters followed by the compact `GPOS` v2 kerning table |
 
-## Legacy `.cpfont` shaping section
+Before replacing a pack, the reader checks its header, checksum, model and
+kerning tables. A failed check leaves the installed file in place. The reader
+also validates both sections when it opens a pack. All sizes share one mapping.
+Generated masks are cached in RAM. Built-in script data stays in the firmware.
+See [Converting custom fonts](sd-card-fonts.md#converting-custom-fonts) to build a pack
+and [the FreeInkType drawing example](https://github.com/Free-Ink/FreeInkType/blob/06a248dce69b97c19551b511607a1e63a6912f0f/docs/reader.md#draw-a-character)
+for the runtime API.
 
-The following layout applies to bitmap files for older firmware. Current
-reader builds ignore these files.
+## `.cpfont` shaping section
+
+CrossPoint reads version 4 `.cpfont` files, one per installed point size.
 
 A style that shapes an Indic script carries a shaping section after every
 style's bitmap data. Its absolute file offset is the style TOC's last `u32`

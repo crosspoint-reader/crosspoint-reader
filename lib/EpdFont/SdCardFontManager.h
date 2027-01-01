@@ -19,7 +19,7 @@ class SdCardFontManager {
   SdCardFontManager(const SdCardFontManager&) = delete;
   SdCardFontManager& operator=(const SdCardFontManager&) = delete;
 
-  // Load the reader size. All sizes of one .inkfont share the same file index.
+  // Load the reader size. All sizes of a neural pack share one mapping.
   bool loadFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize);
 
   // Load an additional size at the exact physical `pointSize`
@@ -33,7 +33,7 @@ class SdCardFontManager {
   // (a sized variant of the reader font). Returns false when the size is not installed or
   // loading failed.
   bool loadFamilyVariant(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize, int fontId,
-                         const EpdFontFamily* glyphFallback = nullptr);
+                         const EpdFontFamily* menuFallback = nullptr);
 
   // Unload and unregister one font loaded by loadFamilyVariant.
   void unloadFont(GfxRenderer& renderer, int fontId);
@@ -54,7 +54,7 @@ class SdCardFontManager {
 
  private:
   struct LoadedFont {
-    SdCardFont* font;  // heap-allocated, owned. Null for an outline font
+    std::unique_ptr<SdCardFont> font;
     std::unique_ptr<InkFont> ink;
     int fontId;
     uint8_t size;
@@ -64,7 +64,7 @@ class SdCardFontManager {
   // Load and register one size of `family` and append it to loaded_.
   // Returns the font id, or 0 on failure (allocation, read, or id collision).
   int loadFile(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file, GfxRenderer& renderer,
-               int fontIdOverride = 0, const EpdFontFamily* glyphFallback = nullptr);
+               int fontIdOverride = 0, const EpdFontFamily* menuFallback = nullptr);
 
   std::string loadedFamilyName_;
   uint8_t loadedPointSize_ = 0;

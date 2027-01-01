@@ -1,7 +1,5 @@
 #pragma once
 
-#include <SdCardFontMap.h>
-
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,18 +15,15 @@
 #define FONTS_MANIFEST_VERSION 1
 
 #ifndef FONT_MANIFEST_URL
-// Select the catalog that matches the enabled card reader.
-#if CROSSPOINT_CPFONT
-#define FONT_MANIFEST_FORMAT "b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION)
-#else
-#define FONT_MANIFEST_FORMAT "ink" FONT_MANIFEST_URL_STRINGIFY(INKFONT_VERSION)
-#endif
-// Keep the stable tag in sync with .github/workflows/release-fonts.yml.
+// Manifest + .cpfont assets are published by .github/workflows/release-fonts.yml
+// to the crosspoint-fonts repo under the "sd-fonts-m<META>-b<BIN>" tag. The tag
+// pattern must stay in sync with the workflow; it derives its version numbers
+// from lib/EpdFont/scripts/cpfont_version.py.
 #define FONT_MANIFEST_URL_STRINGIFY_INNER(x) #x
 #define FONT_MANIFEST_URL_STRINGIFY(x) FONT_MANIFEST_URL_STRINGIFY_INNER(x)
 #define FONT_MANIFEST_URL                                                                                           \
   "https://github.com/crosspoint-reader/crosspoint-fonts/releases/download/sd-fonts-m" FONT_MANIFEST_URL_STRINGIFY( \
-      FONTS_MANIFEST_VERSION) "-" FONT_MANIFEST_FORMAT "/fonts.json"
+      FONTS_MANIFEST_VERSION) "-b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION) "/fonts.json"
 #endif
 
 class FontDownloadActivity final : public UiListActivity {
@@ -153,6 +148,7 @@ class FontDownloadActivity final : public UiListActivity {
   bool fontsSuspended_ = false;
   void suspendFontsForMutation(const char* familyName);
   void downloadFamily(ManifestFamily& family);
+  uint32_t stageFamilyFiles(const ManifestFamily& family);
   void downloadAll();
   void updateAll();
   static bool computeFileCrc32(const char* path, uint32_t& outCrc);

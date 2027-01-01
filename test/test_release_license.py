@@ -46,6 +46,12 @@ class SourceReferenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SDK checkout differs"):
                 release_license.build_license("default", "owner/reader", Path("packages"))
 
+    def test_freeink_type_mismatch_rejects_the_release(self):
+        revisions = ["reader-sha", "sdk", "sdk", "pinned-type", "other-type"]
+        with patch.object(release_license, "git", side_effect=revisions):
+            with self.assertRaisesRegex(ValueError, "FreeInkType checkout differs"):
+                release_license.build_license("default", "owner/reader", Path("packages"))
+
 
 if __name__ == "__main__":
     unittest.main()

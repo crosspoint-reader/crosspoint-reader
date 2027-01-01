@@ -10,6 +10,7 @@
 #   name:        Output family name (used in filenames and on-device UI)
 #   description: Human-readable description (shown in download UI and manifest)
 #   scripts:     Browser groups this family appears under (declared in scriptGroups)
+#   neural:      Include the Latin pack in the .inkpack catalog. Choose sans or serif.
 #   intervals:   Comma-separated Unicode interval presets for fontconvert_sdcard.py
 #   sizes:       Point sizes to generate (8, 10, and 12 also enable UI use)
 #   force_autohint: (optional) Force FreeType auto-hinter instead of native hinting
@@ -68,6 +69,7 @@ families:
   # ── Serif ──────────────────────────────────────────────────────────────
 
   - name: Libron
+    neural: serif
     description: "Serif optimized for digital reading and e-readers (Latin)"
     scripts: [latin]
     intervals: latin-ext
@@ -79,6 +81,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/nicoverbruggen/ebook-fonts/main/fonts/core/Libron-BoldItalic.ttf"}
 
   - name: Literata
+    neural: serif
     description: "Screen-optimized serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -90,6 +93,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/googlefonts/literata/main/fonts/ttf/Literata-BoldItalic.ttf"}
 
   - name: SourceSerif4
+    neural: serif
     description: "Adobe transitional serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -101,6 +105,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/adobe-fonts/source-serif/release/TTF/SourceSerif4-BoldIt.ttf"}
 
   - name: NotoSerif
+    neural: serif
     description: "Former built-in serif (Latin, Cyrillic)"
     scripts: [latin, cyrillic]
     intervals: builtin,(0x018F-0x018F),(0x0259-0x0259)
@@ -112,6 +117,7 @@ families:
       bolditalic: {path: "builtinFonts/source/NotoSerif/NotoSerif-BoldItalic.ttf"}
 
   - name: NotoSerifExtended
+    neural: serif
     description: "Serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -123,6 +129,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/notofonts/NotoSerif-Italic/main/fonts/ttf/unhinted/instance_ttf/NotoSerif-BoldItalic.ttf"}
 
   - name: Merriweather
+    neural: serif
     description: "Warm serif for long-form reading (Latin, Cyrillic)"
     scripts: [latin, cyrillic]
     intervals: latin-ext,cyrillic,ipa-chars
@@ -134,6 +141,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/SorkinType/Merriweather/master/fonts/ttf/Merriweather-BoldItalic.ttf"}
 
   - name: Lora
+    neural: serif
     description: "Calligraphic serif for literary reading (Latin, Cyrillic)"
     scripts: [latin, cyrillic]
     intervals: latin-ext,cyrillic,ipa-chars
@@ -145,6 +153,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/cyrealtype/Lora-Cyrillic/main/fonts/ttf/Lora-BoldItalic.ttf"}
 
   - name: GentiumBookPlus
+    neural: serif
     description: "Scholarly serif with wide Unicode coverage (Latin, Greek, Cyrillic, IPA)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -156,6 +165,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/gentiumbookplus/GentiumBookPlus-BoldItalic.ttf"}
 
   - name: IBMPlexSerif
+    neural: serif
     description: "Professional serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -167,6 +177,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexserif/IBMPlexSerif-BoldItalic.ttf"}
 
   - name: Bitter
+    neural: serif
     description: "Slab serif designed for e-ink (Latin, Cyrillic)"
     scripts: [latin, cyrillic]
     intervals: latin-ext,cyrillic,ipa-chars
@@ -178,6 +189,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bitter/Bitter-Italic%5Bwght%5D.ttf", variable: {wght: 700}}
 
   - name: Domitian
+    neural: serif
     description: "A humanist serif for literary reading (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -189,6 +201,7 @@ families:
       bolditalic: {url: "https://mirrors.ctan.org/fonts/domitian/opentype/Domitian-BoldItalic.otf"}
 
   - name: LibreBaskerville
+    neural: serif
     description: "A serif reimplementing the classic Baskerville (Latin)"
     scripts: [latin]
     intervals: latin-ext,ipa-chars
@@ -200,6 +213,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/impallari/Libre-Baskerville/master/fonts/ttf/LibreBaskerville-BoldItalic.ttf"}
 
   - name: Vollkorn
+    neural: serif
     description: "A serif for bread and butter use by Friedrich Althausen (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -213,6 +227,7 @@ families:
   # ── Sans-serif ─────────────────────────────────────────────────────────
 
   - name: NotoSansExtended
+    neural: sans
     description: "Sans-serif (Latin, Greek, Cyrillic, Georgian, Armenian, Ethiopic)"
     scripts: [latin, cyrillic, greek, georgian, armenian, ethiopic]
     intervals: latin-ext,greek,cyrillic,georgian,armenian,ethiopic,ipa-chars
@@ -224,6 +239,7 @@ families:
       bolditalic: {path: "builtinFonts/source/NotoSans/NotoSans-BoldItalic.ttf"}
 
   - name: Inter
+    neural: sans
     description: "Modern sans-serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -235,6 +251,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter-Italic%5Bopsz%2Cwght%5D.ttf", variable: {wght: 700, opsz: 14}}
 
   - name: SourceSans3
+    neural: sans
     description: "Adobe humanist sans-serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -246,6 +263,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/adobe-fonts/source-sans/release/TTF/SourceSans3-BoldIt.ttf"}
 
   - name: IBMPlexSans
+    neural: sans
     description: "IBM corporate sans-serif (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -257,6 +275,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/IBM/plex/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-BoldItalic.ttf"}
 
   - name: Alegreya
+    neural: serif
     description: "Calligraphic serif/display (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -270,6 +289,7 @@ families:
   # ── Monospace ──────────────────────────────────────────────────────────
 
   - name: IBMPlexMono
+    neural: sans
     description: "Monospace for code and technical reading (Latin, Greek, Cyrillic)"
     scripts: [latin, cyrillic, greek]
     intervals: latin-ext,greek,cyrillic,ipa-chars
@@ -281,6 +301,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexmono/IBMPlexMono-BoldItalic.ttf"}
 
   - name: SourceCodePro
+    neural: sans
     description: "Adobe monospace with excellent hinting (Latin)"
     scripts: [latin]
     intervals: latin-ext,ipa-chars
@@ -294,6 +315,7 @@ families:
   # ── Dyslexia ───────────────────────────────────────────────────────────────
 
   - name: OpenDyslexic
+    neural: sans
     description: "Dyslexia-friendly font (Latin)"
     scripts: [latin]
     intervals: latin-ext,ipa-chars
@@ -307,6 +329,7 @@ families:
   # ── Accessibility ──────────────────────────────────────────────────────
 
   - name: AtkinsonHyperlegibleNext
+    neural: sans
     description: "Accessibility font for low vision (Latin)"
     scripts: [latin]
     intervals: latin-ext,ipa-chars
@@ -318,6 +341,7 @@ families:
       bolditalic: {url: "https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/main/fonts/ttf/AtkinsonHyperlegibleNext-BoldItalic.ttf"}
 
   - name: LexicaUltralegible
+    neural: sans
     description: "Accessibility font for low vision / dyslexia (Latin)"
     scripts: [latin]
     intervals: latin-ext,ipa-chars

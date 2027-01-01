@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string>
 
-#include "FreeInkNoto.h"
+#include "noto/MarkRules.h"
 
 // Mark placement for Thai, Lao, Hmong, Meetei Mayek and Thaana. These scripts need no reordering,
 // so small tables replace a full layout font. Tables are generated from the Noto fonts.

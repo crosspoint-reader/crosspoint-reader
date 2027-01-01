@@ -3,13 +3,14 @@
 #include <HalStorage.h>
 #include <InkFont.h>
 #include <Logging.h>
-#include <SdCardFontMap.h>
+#include <SdCardFont.h>
 #include <VectorFontSupport.h>
 
 #include <cctype>
 #include <cstring>
 
 #include "CrossPointSettings.h"
+#include "activities/RenderLock.h"
 
 FontInstaller::FontInstaller(const SdCardFontRegistry& registry) : registry_(registry) {}
 
@@ -57,10 +58,11 @@ static bool isValidFontFilenameWithExt(const char* name, const char* ext) {
   return true;
 }
 
-bool FontInstaller::isInkFontFilename(const char* name) { return isValidFontFilenameWithExt(name, ".inkfont"); }
+bool FontInstaller::isInkPackFilename(const char* name) { return isValidFontFilenameWithExt(name, ".inkpack"); }
 
 bool FontInstaller::isValidFontFilename(const char* name) {
-  return isInkFontFilename(name) || (CROSSPOINT_CPFONT && isValidFontFilenameWithExt(name, ".cpfont"));
+  return isInkPackFilename(name) ||
+         (isValidFontFilenameWithExt(name, ".cpfont") && SdCardFontRegistry::cpfontPointSize(name) != 0);
 }
 
 bool FontInstaller::isValidVectorFontFilename(const char* name) {
@@ -92,13 +94,14 @@ bool FontInstaller::ensureFamilyDir(const char* familyName) {
   return true;
 }
 
-bool FontInstaller::installFile(const char* temporary, const char* destination) {
+bool FontInstaller::supportsFile(const char* temporary, const char* destination) {
   const char* slash = strrchr(destination, '/');
   const char* name = slash ? slash + 1 : destination;
   HalFile file;
   if (!Storage.openFileForRead("FONT", temporary, file)) return false;
   bool supported = false;
-  if (isInkFontFilename(name)) {
+  if (isInkPackFilename(name)) {
+    RenderLock lock;
     supported = InkFont::supports(file);
   }
 #if CROSSPOINT_VECTOR_FONTS
@@ -108,14 +111,15 @@ bool FontInstaller::installFile(const char* temporary, const char* destination) 
                 (!memcmp(magic, "\0\1\0\0", 4) || !memcmp(magic, "OTTO", 4) || !memcmp(magic, "true", 4));
   }
 #endif
-#if CROSSPOINT_CPFONT
   else if (isValidFontFilename(name)) {
-    uint8_t magic[8];
-    supported = file.read(magic, sizeof(magic)) == sizeof(magic) && !memcmp(magic, "CPFONT\0\0", 8);
+    supported = SdCardFont::supports(file);
   }
-#endif
   file.close();
-  return supported && Storage.replaceFile(temporary, destination);
+  return supported;
+}
+
+bool FontInstaller::installFile(const char* temporary, const char* destination) {
+  return supportsFile(temporary, destination) && Storage.replaceFile(temporary, destination);
 }
 
 bool FontInstaller::buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize) {

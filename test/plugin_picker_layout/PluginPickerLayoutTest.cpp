@@ -11,6 +11,7 @@ namespace fui = freeink::ui;
 namespace {
 class FontTarget final : public fui::DrawTarget {
  public:
+  FontTarget() { EXPECT_TRUE(builtinFonts::begin()); }
   fui::Size measureText(fui::FontId font, const char* text, fui::TextStyle) const override {
     int width = 0;
     int height = 0;
@@ -26,8 +27,8 @@ class FontTarget final : public fui::DrawTarget {
   void bitmap(fui::Rect, fui::BitmapRef, fui::BitmapMode, fui::Paint, fui::Rotation) override {}
 
  private:
-  EpdFont small{builtinFonts::uiFamily(false, 10).getData(EpdFontFamily::REGULAR)};
-  EpdFont body{builtinFonts::uiFamily(false, 12).getData(EpdFontFamily::REGULAR)};
+  EpdFont small{*builtinFonts::uiFamily(FIN_NOTO_SANS, 10).getFont()};
+  EpdFont body{*builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont()};
 };
 
 fui::ListProps pickerProps() {

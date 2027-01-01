@@ -7,7 +7,7 @@
 // ~380KB of internal DRAM, and the ~110KB of FreeType flash rides along.
 // Gating on BOARD_HAS_PSRAM (from the board definition or platformio.ini)
 // compiles the whole path out: FreeType never links, .ttf/.otf files are
-// invisible to the font registry. Converted .inkfont files still work.
+// invisible to the font registry. Both .inkpack and .cpfont work on all boards.
 #ifdef BOARD_HAS_PSRAM
 #define CROSSPOINT_VECTOR_FONTS 1
 #else

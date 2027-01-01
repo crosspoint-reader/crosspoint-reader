@@ -263,7 +263,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
 
-- **UI Font** lets you choose FreeInk Sans (default), FreeInk Serif or an installed font for menus and library titles. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+- **UI Font** lets you choose one of ten built-in families or an installed font for menus and library titles. You can use a different font for books.
 
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   
@@ -274,11 +274,11 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - In **Text Settings → Font**, choose the font for books.
   
-  - "FreeInk Sans" (default) - based on Google's Noto Sans
-  - "FreeInk Serif" - built-in Latin letters, digits and punctuation with regular, bold, italic and bold italic styles. Other characters use the same drawings as FreeInk Sans.
-  - Installed SD card families
+  - Built-in sans families include Atkinson Hyperlegible Next, Inter, Noto Sans (default), Alef and IBM Plex Sans.
+  - Built-in serif families include Literata, Bitter, Merriweather, Alegreya and Gentium Book Plus.
+  - Installed families appear alongside the built-in fonts.
 
-- **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in and `.inkfont` families. Direct TTF/OTF/TTC fonts start at 8 pt and have a device-dependent maximum.
+- **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in and `.inkpack` families. Bitmap families offer the sizes installed on the card. Direct TTF/OTF/TTC fonts start at 8 pt and have a device-dependent maximum.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -403,7 +403,7 @@ Older settings carry over when you update: your old tap page-turn choices become
   - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
   - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
 
-- **Language**: Set the UI language. CrossPoint supports 32 languages: English, Spanish, French, German, Czech, Brazilian Portuguese, European Portuguese, Russian, Swedish, Romanian, Catalan, Ukrainian, Belarusian, Italian, Polish, Finnish, Danish, Dutch, Turkish, Kazakh, Hungarian, Lithuanian, Slovenian, Valencian, Hebrew, Arabic, Slovak, Bosnian, Vietnamese, Norwegian Bokmål, Indonesian, and Orangutan.
+- **Language** changes the menu language. The reader includes 35 translations, including Azerbaijani, Bulgarian, Persian and Vietnamese. It keeps the current book in its original language.
 
 - **Manage Fonts**: Browse, download, and manage custom font families installed from the SD card. See [Custom Fonts (SD Card)](#38-custom-fonts-sd-card) for more information.
 
@@ -656,27 +656,21 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 
 ### 3.8 Custom Fonts (SD Card)
 
-FreeInk Serif works without an SD card font. Noto Serif and OpenDyslexic are
-separate, optional SD card fonts. On upgrade, an existing Noto Serif selection
-uses the `NotoSerif` family if installed and FreeInk Sans otherwise. Select a font in
-**Settings → Reader → Text Settings → Font**.
+All ten built-in families work without an SD card font. One [`.inkpack` file](https://font.ink/#families) adds a family at all 15 sizes. If you downloaded a ZIP, extract the family folder first.
 
-One `.inkfont` file adds a font family, including its styles and sizes. The built-in fonts work without it. Older `.cpfont` files are ignored. Download the family again or convert it from the original font.
+Existing version 4 `.cpfont` bitmap files work on every board. Keep one file for each size you want, such as `/fonts/Lora/Lora_14.cpfont`. No conversion is needed.
 
-1. On Wi-Fi, open **Settings → Reader → Manage Fonts** and choose a family.
-2. To upload a font, start **File Transfer** and choose one `.inkfont` in the browser’s **Fonts** tab. Devices with external RAM also accept one family’s `.ttf` or `.otf` files.
-3. To install by hand, copy the file to `/.fonts/Example/Example.inkfont` or `/fonts/Example/Example.inkfont`. Use the same name for the folder and file. Devices with external RAM can also read TTF, OTF and TTC files directly from either font directory.
+SDK outline files (`.inkfont`) require a different renderer. To use those typefaces, [convert the original TTF or OTF files](docs/sd-card-fonts.md#converting-custom-fonts).
+
+1. On Wi-Fi, open **Settings → Reader → Manage Fonts** and choose a bitmap family from the `.cpfont` catalog.
+2. To upload a font, start **File Transfer** and choose one `.inkpack` or one family’s `.cpfont` files in the browser’s **Fonts** tab. Devices with external RAM also accept one family’s `.ttf` or `.otf` files.
+3. To install by hand, copy the file to `/.fonts/Example/Example.inkpack` or `/fonts/Example/Example.inkpack`. Use the same name for the folder and file. Devices with external RAM can also read TTF, OTF and TTC files directly from either font directory.
 
 Once installed, custom fonts appear in **Settings → Reader → Text Settings → Font** alongside the built-in fonts.
 
-The full FreeInk Serif `.inkfont` covers the basic Han block, all modern
-Hangul syllables and ten Indic scripts. It works without external RAM.
-Install it as `/.fonts/FreeInkSerif/FreeInkSerif.inkfont` and select
-**FreeInkSerif**. The built-in face is named **FreeInk Serif** with a space.
-Keep the SD card inserted. The reader caches the indexes and reads the
-outlines it needs from the card.
+The built-in model supplies the shared scripts, including the basic Han block, all modern Korean syllables and ten Indic scripts. Packs can add their own Latin, Greek and Cyrillic designs. Keep the card inserted while using an installed pack.
 
-If the reader shows **Damaged font file**, it could not read some glyphs. Reinstall the affected `.inkfont` file and check the SD card if the problem persists.
+If the reader shows **Damaged font file**, it could not read some glyphs. Reinstall the affected font file and check the SD card if the problem persists.
 
 See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation details and SD card folder structure.
 
@@ -739,17 +733,15 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### Supported Languages
 
-CrossPoint renders text using the following Unicode character blocks, enabling support for a wide range of languages:
+The ten built-in families work in books and menus. They share many scripts, so changing the family can change Latin text while leaving other letters the same. You can read the following scripts without installing a font.
 
-* **Latin Script (Basic, Supplement, Extended-A/B):** Covers English, German, French, Spanish, Portuguese, Italian, Dutch, Swedish, Norwegian, Danish, Finnish, Polish, Czech, Hungarian, Romanian, Slovak, Slovenian, Turkish, Catalan, and others.
-* **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
-* **Greek and Vietnamese.**
-* **Korean:** All modern syllables.
-* **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives “ and ” a full character cell. For other characters, choose an SD card font that includes them.
-* **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
-* **Indic scripts:** Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam, Sinhala, and others, fully shaped (conjuncts, reph, and vowel-sign placement). These need an [SD card font](docs/sd-card-fonts.md) and show `�` without one.
+* **Latin** includes Vietnamese, Latin Extended-A, Latin Extended Additional and part of Latin Extended-B. The reader also covers Greek and Cyrillic.
+* **Chinese and Japanese** share all 20,992 characters in the basic Han block (U+4E00–U+9FFF). The reader selects regional forms for Simplified Chinese, Traditional Chinese and Japanese. It also draws kana, Bopomofo, common Cantonese characters such as 嘅, 佢, 咗 and 喺, and list numbers such as ⑴ and ㈠. Chinese EPUBs use a full character cell for single and double curly quotation marks. In ‘It’s’, the apostrophe between the Latin letters stays narrow.
+* **Korean** includes all 11,172 modern Hangul syllables.
+* **Arabic, Hebrew, Thai, Lao, Ethiopic and Thaana** use shared designs.
+* **Indic text** includes Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala.
 
-The built-in font covers all of these except the Indic scripts, in books and menus. Chinese, Japanese, and Korean text has one weight. For more characters or other styles, install [custom SD card fonts](#38-custom-fonts-sd-card).
+Some characters, including rare Han extensions, can still show as `�`. [Optional neural families](#38-custom-fonts-sd-card) use the same shared script coverage. Devices with external RAM can also use a TTF, OTF or TTC font with other characters.
 
 ---
 

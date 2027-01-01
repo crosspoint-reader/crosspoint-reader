@@ -88,7 +88,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
   // A page can have warm glyphs even if the packed image did not fit.
-  enum class PackResult { Skipped, Warmed, Packed };
+  enum class PackResult { Skipped, NoRoom, Warmed, Packed };
   PackResult packPage(int target, unsigned long limitMs);
   int pageFontId = 0, pageMarginLeft = 0, pageMarginTop = 0;  // Of the last render
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);

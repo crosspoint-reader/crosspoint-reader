@@ -76,7 +76,7 @@ bool DessenAppActivity::loadApp() {
       [](void* context, const uint8_t points) -> fui::FontId {
         constexpr auto SLOT = fui::GfxRendererTarget::FONT_NOTOSANS_12;
         const uint8_t size = std::min(scaledFontPointSize(points), builtinFonts::MAX_POINT_SIZE);
-        static_cast<fui::GfxRendererTarget*>(context)->setFont(SLOT, readerFontId(false, size));
+        static_cast<fui::GfxRendererTarget*>(context)->setFont(SLOT, readerFontId(FIN_NOTO_SANS, size));
         return SLOT;
       },
       &uiTarget);

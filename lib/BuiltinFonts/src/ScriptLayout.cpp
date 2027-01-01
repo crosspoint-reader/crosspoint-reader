@@ -12,15 +12,14 @@
 #include <iterator>
 
 #include "MarkLayout.h"
-#include "noto/Config.h"
-#if FREEINK_NOTO_INDIC
+#include "noto/GlyphNumbering.h"
 #include "noto/LayoutData.h"
-#endif
 
 namespace scriptLayout {
-#if FREEINK_NOTO_INDIC
 namespace {
 using namespace freeink::noto::layout;
+
+static_assert(freeink::noto::glyphNumbering == 1, "Update the FreeInkNeural layout codes with the Noto tables");
 
 constexpr uint32_t BLOCK_BYTES = 4096;
 
@@ -124,12 +123,6 @@ bool shapeComplex(const unsigned pixels, const char* text, std::string& out) {
   });
 }
 }  // namespace
-#else
-namespace {
-// Installed fonts shape these scripts themselves.
-bool shapeComplex(unsigned, const char*, std::string&) { return false; }
-}  // namespace
-#endif
 
 bool shape(const unsigned pixels, const char* text, std::string& out) {
   if (!markLayout::contains(text)) return shapeComplex(pixels, text, out);

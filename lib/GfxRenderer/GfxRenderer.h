@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 #include <HalMemory.h>
@@ -241,9 +242,7 @@ class GfxRenderer {
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
     fontMap.erase(fontId);
-#if CROSSPOINT_CPFONT
     sdCardFonts_.erase(fontId);
-#endif
     glyphFallbackIds_.erase(fontId);
     relinkGlyphFallbacks();
   }
@@ -271,12 +270,8 @@ class GfxRenderer {
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   const SdCardFontMap& getSdCardFonts() const { return sdCardFonts_; }
-#if CROSSPOINT_CPFONT
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
-#else
-  static constexpr bool isSdCardFont(int) { return false; }
-#endif
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
   // ordinary EpdFontFamily (insertFont), plus tracked here so ensureSdCardFontReady()
   // rebuilds their per-page glyph set on demand — the eager analogue of the SD
@@ -516,6 +511,7 @@ class GfxRenderer {
   struct LaidOutText {
     const char* text;
     const char* display;
+    bookPunctuation::Edges edges{};
   };
   void drawText(int fontId, int x, int y, const LaidOutText& text, bool black = true,
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
@@ -569,9 +565,9 @@ class GfxRenderer {
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                      EpdFontFamily::Style style, int8_t tracking) const;
+                      EpdFontFamily::Style style, int8_t tracking, bookPunctuation::Edges edges = {}) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
-                        int8_t tracking, TextMeasureMode mode) const;
+                        int8_t tracking, TextMeasureMode mode, bookPunctuation::Edges edges = {}) const;
 
  public:
   int getFontAscenderSize(int fontId) const;

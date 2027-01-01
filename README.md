@@ -54,7 +54,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
 
-- **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
+- **Localization** includes 35 menu translations, with built-in CJK and Indic text and support for right-to-left reading.
 
 - **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
 
@@ -139,9 +139,16 @@ See [Development quick start](#development-quick-start) below.
 
 ## Custom SD-card fonts
 
-Install one `.inkfont` file per family from **Settings > Reader > Manage Fonts**. It contains the styles and outlines for every reader size from 8 to 22 pt. To install one manually, copy it to `/fonts/YourFont/YourFont.inkfont` and select it in **Settings > Reader > Text Settings > Font**.
-
-Readers with external RAM also support `.ttf`, `.otf` and `.ttc` files. If you used `.cpfont` files, download the family again or convert the original outlines. See the [SD card font guide](./docs/sd-card-fonts.md) for coverage, sizes and conversion instructions.
+The built-in neural model draws text on demand across ten families. No font
+installation is required. **Settings > Reader > Manage Fonts** downloads
+bitmap families from the `.cpfont` catalog. To add a neural family,
+extract a [sample ZIP](https://font.ink/#families) and copy its folder to
+`/fonts/` on the SD card. For example, FreeInkBook loads from
+`/fonts/FreeInkBook/FreeInkBook.inkpack`. One pack covers all reader sizes from 8 to 22 pt.
+Existing version 4 `.cpfont` files work on every board. Keep one file per size,
+for example `/fonts/Lora/Lora_14.cpfont`. Devices with external RAM can also
+use TTF, OTF and TTC files.
+See the [SD card font guide](./docs/sd-card-fonts.md) for details.
 
 ---
 
@@ -161,7 +168,7 @@ Readers with external RAM also support `.ttf`, `.otf` and `.ttc` files. If you u
 ### Prerequisites
 
 - [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.10+ (CI uses 3.13)
+- Python 3.11+ (CI uses 3.13)
 - `clang-format` 21
 - USB-C cable supporting data transfer
 
