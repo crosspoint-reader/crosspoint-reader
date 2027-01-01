@@ -162,9 +162,10 @@ void trimSurroundingPunctuationAndFootnote(std::vector<CodepointInfo>& cps) {
     }
   }
 
-  while (!cps.empty() && isTrimmableEdge(cps.front().value)) {
-    cps.erase(cps.begin());
-  }
+  // One erase for the whole leading run (a long run of joiners must not shift the vector once per codepoint).
+  size_t first = 0;
+  while (first < cps.size() && isTrimmableEdge(cps[first].value)) ++first;
+  cps.erase(cps.begin(), cps.begin() + static_cast<std::ptrdiff_t>(first));
   while (!cps.empty() && isTrimmableEdge(cps.back().value)) {
     cps.pop_back();
   }

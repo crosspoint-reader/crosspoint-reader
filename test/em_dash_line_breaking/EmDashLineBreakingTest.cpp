@@ -309,3 +309,17 @@ TEST(DashEdgeHyphenation, WordJoinedToDashIsHyphenated) {
   const std::vector<std::vector<std::string>> expected{{"go", "extraordi-"}, {"nary\u2060—"}};
   EXPECT_EQ(wordsOf(lines), expected);
 }
+
+TEST(DashEdgeHyphenation, FallbackBreaksIgnoreEdgeDashesToo) {
+  // No hyphenation patterns for this language: the first-word fallback breaks of a decorated word are those of the
+  // bare word, shifted by the leading dash's bytes.
+  Hyphenator::setPreferredLanguage("zz");
+  const auto bare = Hyphenator::breakOffsets("abcdefghijk", true);
+  ASSERT_FALSE(bare.empty());
+  for (const auto& [decorated, shift] : std::vector<std::pair<std::string, size_t>>{
+           {"\u2014abcdefghijk", 3}, {"abcdefghijk\u2014", 0}, {"\u2060\u2060\u2014abcdefghijk", 9}}) {
+    const auto breaks = Hyphenator::breakOffsets(decorated, true);
+    ASSERT_EQ(breaks.size(), bare.size()) << decorated;
+    for (size_t i = 0; i < breaks.size(); ++i) EXPECT_EQ(breaks[i].byteOffset, bare[i].byteOffset + shift) << decorated;
+  }
+}
