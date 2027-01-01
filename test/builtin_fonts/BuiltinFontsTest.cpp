@@ -491,6 +491,25 @@ TEST_F(BuiltinFontsTest, MenuFontsShareLineMetrics) {
   }
 }
 
+TEST_F(BuiltinFontsTest, MenuAndBookWidthsSurviveSwitchingSizes) {
+  // A menu letter and its book counterpart can have different advances at the same size.
+  for (const auto style : {Style::REGULAR, Style::BOLD}) {
+    const auto flags = static_cast<uint8_t>(style == Style::BOLD ? FIN_BOLD : 0);
+    for (const uint8_t pt : {8, 10, 12, 15, 18, 8}) {
+      const auto px = static_cast<uint8_t>((pt * 150 + 36) / 72);
+      const auto menu = builtinFonts::uiFamily(FIN_NOTO_SANS, pt);
+      const auto book = builtinFonts::readerFamily(FIN_NOTO_SANS, pt);
+      const auto width = [&](uint8_t mode) {
+        FinFace face{FIN_NOTO_SANS, px, mode, FIN_DEFAULT, nullptr};
+        return (fin_advance(face, 'k') * px * 16 + 500) / 1000;
+      };
+      EXPECT_EQ(menu.getFont(style)->getAdvance('k'), width(flags | FIN_MONO));
+      EXPECT_EQ(book.getFont(style)->getAdvance('k'), width(flags));
+      EXPECT_EQ(menu.getFont(style)->getAdvance('k'), width(flags | FIN_MONO));
+    }
+  }
+}
+
 TEST_F(BuiltinFontsTest, MenuMasksUseOnlyBlackAndWhiteAtBothScales) {
   for (uint8_t family = 0; family < FIN_FAMILY_COUNT; ++family) {
     for (uint8_t points : {8, 10, 12}) {
@@ -499,7 +518,7 @@ TEST_F(BuiltinFontsTest, MenuMasksUseOnlyBlackAndWhiteAtBothScales) {
       EXPECT_EQ(large.getData()->advanceY, (small.getData()->advanceY * 3 + 1) / 2);
       for (auto menu : {small, large}) {
         for (auto style : {Style::REGULAR, Style::BOLD}) {
-          for (unsigned cp : {0x67u, 0x416u, 0x5d0u, 0xfe8eu, 0x259u, 0x9aa8u, 0x915u, 0xac01u}) {
+          for (unsigned cp : {0x46u, 0x50u, 0x67u, 0x69u, 0x416u, 0x5d0u, 0xfe8eu, 0x259u, 0x9aa8u, 0x915u, 0xac01u}) {
             auto letters = draw(menu.getFont(style), cp);
             ASSERT_GT(ink(letters), 0) << cp;
             for (unsigned byte : letters) ASSERT_EQ((byte ^ (byte >> 1)) & 0x55, 0) << cp;

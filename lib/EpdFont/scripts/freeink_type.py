@@ -27,7 +27,7 @@ def export(directory):
     target = directory / "FreeInkNeural"
     with TemporaryDirectory(dir=directory) as tmp:
         generated = Path(tmp) / "new"
-        report = library.build("small", generated, quiet=True)
+        report = library.build("small", generated, quiet=True, hinted_ui=True)
         if target.exists():
             if target.is_symlink() or not (target / "freeinktype.json").is_file():
                 raise SystemExit(f"Unexpected directory at {target}")

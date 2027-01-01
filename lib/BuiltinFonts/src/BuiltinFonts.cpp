@@ -89,12 +89,12 @@ FinFace regionalFace(const Face& face) {
 }
 
 // Packed atomically so layout never observes a width belonging to a different key.
-// The 21-bit key contains the active family, style and scalar below U+4000.
+// The slot supplies the low eight scalar bits. The face ID distinguishes menu and book widths.
 std::atomic<uint32_t> widths[256]{};
 int units(const Face& face, uint32_t cp) {
   if (cp >= 0x4000) return fin_advance(face.font, bookPunctuation::source(cp));
   if (fullWidth(cp)) return 1000;
-  const uint32_t key = (face.prefix >> 27) << 16 | (face.font.flags & 3u) << 14 | cp;
+  const uint32_t key = (face.prefix >> 12) | (cp >> 8);
   auto& slot = widths[cp % std::size(widths)];
   const uint32_t saved = slot.load(std::memory_order_relaxed);
   if (saved && (saved >> 11) == key) return saved & 2047;

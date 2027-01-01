@@ -54,8 +54,9 @@ git submodule update --init --recursive
 ```
 
 PlatformIO and the host tests export the `small` reader library from the pinned
-[FreeInkType submodule](https://github.com/Free-Ink/FreeInkType/tree/06a248dce69b97c19551b511607a1e63a6912f0f/src/freeinktype/crosspoint) into their build directories.
-The ten families share 543 KB of model data. This excludes decoder code,
+[FreeInkType submodule](../../freeink-type) into their build directories.
+The reader enables `--hinted-ui` for scalable monochrome Noto Sans menus.
+The ten families and menu fit use 575 KB of model data. This excludes decoder code,
 layout tables and caches. The export uses the Python standard library and
 requires no training tools or SD card. The SDK supplies script layout and
 positioning data. Use the [reader conversion script](../sd-card-fonts.md#converting-custom-fonts)
