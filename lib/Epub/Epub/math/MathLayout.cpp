@@ -620,7 +620,7 @@ void MathLayout::layoutToken(const uint16_t index) {
   box.asc = clamp16(top);
   box.desc = clamp16(bottom);
   if (box.itemCount == 1 && !large) box.flags |= FLAG_CHAR;
-  if ((box.flags & FLAG_FENCE) && node.minSize != MathNode::NO_LENGTH) {
+  if ((box.flags & FLAG_FENCE) && node.stretchy != MathNode::No && node.minSize != MathNode::NO_LENGTH) {
     const int wanted = node.minSize * em_[level] / 1000;
     if (wanted > box.asc + box.desc + std::max(1, em_[level] / 12)) stretchFence(index, wanted);
   }

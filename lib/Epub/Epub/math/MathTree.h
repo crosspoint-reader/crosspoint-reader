@@ -62,9 +62,11 @@ struct MathNode {
   uint8_t accent = Unset;        // Operator; Over, UnderOver: accent attribute
   uint8_t accentUnder = Unset;   // Under, UnderOver
   uint8_t displayStyle = Unset;  // Style, Table, the root Row
-  uint8_t align = AlignCenter;   // TableCell; Table: the default for its cells
-  uint8_t notation = 0;          // Enclose
-  bool noBar = false;            // Frac with linethickness 0
+  // TableCell: an Align. Table, TableRow: the columnalign list for their cells, one Align
+  // in two bits per column; the fourth also serves every later column.
+  uint8_t align = AlignCenter;
+  uint8_t notation = 0;  // Enclose
+  bool noBar = false;    // Frac with linethickness 0
   // Lengths in 1/1000 em.
   int16_t lspace = NO_LENGTH;   // Operator
   int16_t rspace = NO_LENGTH;   // Operator
@@ -115,6 +117,10 @@ class MathTree {
   uint16_t current_ = MathNode::NONE;
   uint16_t skipDepth_ = 0;     // inside <annotation>
   uint16_t unbuiltDepth_ = 0;  // elements opened after an overflow
+  // Token text met after an overflow is kept behind the built nodes' text, for plainText().
+  static constexpr uint16_t NO_TAIL = UINT16_MAX;
+  uint16_t tailStart_ = NO_TAIL;
+  bool unbuiltToken_ = false;  // the open unbuilt element is a token
   bool displayBlock_ = false;
   bool overflowed_ = false;
 

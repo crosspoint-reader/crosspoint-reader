@@ -518,6 +518,42 @@ TEST_F(ChapterHtmlSlimParserTest, SpanWithHiddenAttributeShouldBeSkipped) {
   ASSERT_EQ(parser.currentTextBlock->wordAt(1), "After");
 }
 
+TEST_F(ChapterHtmlSlimParserTest, MathWithHiddenAttributeIsSkippedAndVisibleMathIsKept) {
+  const XML_Char* hidden[] = {"hidden", "hidden", nullptr};
+  const auto addFormula = [this](const XML_Char** attributes) {
+    ChapterHtmlSlimParser::startElement(&parser, "math", attributes);
+    ChapterHtmlSlimParser::startElement(&parser, "mi", nullptr);
+    ChapterHtmlSlimParser::characterData(&parser, "x", 1);
+    ChapterHtmlSlimParser::endElement(&parser, "mi");
+    ChapterHtmlSlimParser::endElement(&parser, "math");
+  };
+
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "Before ", 7);
+  addFormula(hidden);
+  ChapterHtmlSlimParser::characterData(&parser, " After ", 7);
+  ASSERT_EQ(parser.currentTextBlock->size(), 2);
+  ASSERT_EQ(parser.currentTextBlock->wordAt(0), "Before");
+  ASSERT_EQ(parser.currentTextBlock->wordAt(1), "After");
+
+  addFormula(nullptr);
+  ASSERT_EQ(parser.currentTextBlock->size(), 3);
+  EXPECT_FALSE(clippingText::hasVisibleText(std::string(parser.currentTextBlock->wordAt(2)).c_str()));
+}
+
+TEST(ClippingTextMath, OnlyAWholeMathWordIsNotText) {
+  EXPECT_FALSE(
+      clippingText::hasVisibleText("\xEF\xA3\xB0"
+                                   "1 2 3"
+                                   "\xEF\xA3\xB0"));
+  // A private-use character that merely opens a word is drawn as text, so it can be selected.
+  EXPECT_TRUE(
+      clippingText::hasVisibleText("\xEF\xA3\xB0"
+                                   "word"));
+  EXPECT_TRUE(clippingText::hasVisibleText("word"));
+}
+
 TEST_F(ChapterHtmlSlimParserTest, DivWithHiddenAttributeContentShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
@@ -3428,6 +3464,34 @@ TEST_F(ChapterHtmlSlimParserTest, InlineFootnoteAnchorsInMultiPageParagraphResol
     ASSERT_TRUE(recorded.has_value());
     ASSERT_LT(*recorded, pageWords.size());
     EXPECT_NE(pageWords[*recorded].find(" [" + std::to_string(n) + "] "), std::string::npos);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorsOnAndBeforeAFormulaResolveToTheFormulasPage) {
+  const std::string formula = "<mi>x</mi><mo>=</mo><mn>1</mn></math>";
+  std::string body;
+  for (int block = 0; block < 2; ++block) {
+    body += "<p>";
+    for (int i = 0; i < 40; ++i) body += "word" + std::to_string(i) + " ";
+    body += "</p>";
+    // The id on the formula itself, then on the paragraph that holds nothing but a formula.
+    body +=
+        block == 0 ? "<p><math id=\"on-math\">" + formula + "</p>" : "<p id=\"before-math\"><math>" + formula + "</p>";
+  }
+  body += "<p>";
+  for (int i = 0; i < 40; ++i) body += "tail" + std::to_string(i) + " ";
+  body += "</p>";
+
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, "<html><body>" + body + "</body></html>", 160, 60);
+  ASSERT_GE(pageWords.size(), 3u);
+  size_t formulaPages = 0;
+  for (const auto& words : pageWords) formulaPages += words.find("\xEF\xA3\xB0") != std::string::npos;
+  ASSERT_EQ(formulaPages, 2u);  // each formula on a page of its own
+  for (const char* id : {"on-math", "before-math"}) {
+    const auto recorded = findRecordedAnchor(parser, id);
+    ASSERT_TRUE(recorded.has_value()) << id;
+    ASSERT_LT(*recorded, pageWords.size());
+    EXPECT_NE(pageWords[*recorded].find("\xEF\xA3\xB0"), std::string::npos) << id;
   }
 }
 

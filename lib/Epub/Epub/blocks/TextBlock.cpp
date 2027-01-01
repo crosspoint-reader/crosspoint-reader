@@ -257,12 +257,13 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
-int TextBlock::extraDescent(const GfxRenderer& renderer, const int sectionFontId) const {
+int TextBlock::extraDescent(const GfxRenderer& renderer, const int sectionFontId, const int spacedHeight) const {
   int mathAscent = 0;
   int mathDescent = 0;
   if (!mathExtent(mathAscent, mathDescent)) return 0;
   const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
-  const int room = renderer.getLineHeight(fontId) - renderer.getFontAscenderSize(fontId);
+  // The line advances by its spaced height, which tight line spacing makes less than the font's own.
+  const int room = spacedHeight - renderer.getFontAscenderSize(fontId);
   return std::max(0, mathDescent + MATH_LINE_GAP - room);
 }
 

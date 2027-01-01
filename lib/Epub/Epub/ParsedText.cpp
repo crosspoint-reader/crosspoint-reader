@@ -445,7 +445,7 @@ bool ParsedText::storeWord(const std::string_view text, WordStore::StoredWord& o
 }
 
 void ParsedText::addMathWord(const std::string_view word, const bool attachToPrevious, const bool noSpaceBefore,
-                             const uint32_t visibleTextOffset) {
+                             const uint32_t visibleTextOffset, const uint8_t linkId) {
   // Not through addWord: the drawing list is not text to compose, scan or split.
   WordStore::StoredWord stored;
   if (word.empty() || !storeWord(word, stored)) return;
@@ -455,7 +455,7 @@ void ParsedText::addMathWord(const std::string_view word, const bool attachToPre
   wordContinues.push_back(attach);
   wordNoSpaceBefore.push_back(noSpaceBefore);
   wordFocusBoundary.push_back(0);
-  wordLinkIds.push_back(0);
+  wordLinkIds.push_back(linkId);
   wordSizeSlots.push_back(0);
   pushVisibleOffset(visibleTextOffset);
   if (!rubyTexts.empty()) rubyTexts.push_back("");

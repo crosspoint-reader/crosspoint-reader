@@ -148,8 +148,9 @@ class TextBlock final : public Block {
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
   // Extra height the line needs beyond its block font for taller words and math.
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
-  // Extra height the line needs below its font's descent for math.
-  int extraDescent(const GfxRenderer& renderer, int sectionFontId) const;
+  // Extra height the line needs below its font's descent for math, given the height the
+  // line advances by at the current line spacing.
+  int extraDescent(const GfxRenderer& renderer, int sectionFontId, int spacedHeight) const;
   // Tallest ascent and descent among the line's math words; false when it has none.
   bool mathExtent(int& ascent, int& descent) const;
   // Offset from the line top to its reading guideline, or 0 for headings and blank lines.

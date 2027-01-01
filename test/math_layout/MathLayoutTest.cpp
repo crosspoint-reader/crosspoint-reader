@@ -237,12 +237,62 @@ TEST(MathTree, OversizedFormulaIsIncompleteButStillGivesItsText) {
   for (size_t i = 0; i < MathTree::MAX_NODES + 10; ++i) xml += "<mi>a</mi>";
   build(tree, xml);
   EXPECT_FALSE(tree.complete());
-  EXPECT_FALSE(tree.plainText().empty());
+  // The tokens that got no node are still in the text the reader falls back to.
+  EXPECT_EQ(tree.plainText(), std::string(MathTree::MAX_NODES + 10, 'a'));
   std::vector<std::string> words;
   const FixtureMetrics metrics;
   MathLayout layout(tree, metrics);
   EXPECT_FALSE(layout.layout(480, 700, words));
   EXPECT_TRUE(words.empty());
+}
+
+TEST(MathTree, TextAfterAnOverflowSkipsAnnotationsAndWhiteSpace) {
+  MathTree tree;
+  std::string xml;
+  for (size_t i = 0; i < MathTree::MAX_NODES; ++i) xml += "<mi>a</mi>";
+  xml += "<mrow> <mn>1</mn> <annotation>tex</annotation><mo> + </mo></mrow>";
+  build(tree, xml);
+  EXPECT_FALSE(tree.complete());
+  // The root row takes one node, so the last <mi> is already past the limit.
+  EXPECT_EQ(tree.plainText(), std::string(MathTree::MAX_NODES, 'a') + "1+");
+}
+
+TEST(MathLayout, MstyleVariantReachesItsTokens) {
+  const Laid laid = layOut(
+      "<mrow><mstyle mathvariant=\"bold\"><mrow><mi>x</mi><mi mathvariant=\"italic\">y</mi></mrow></mstyle>"
+      "<mi>z</mi></mrow>");
+  ASSERT_TRUE(laid.ok);
+  EXPECT_EQ(glyphOf(laid, 'x')->style, 1);  // bold from the mstyle
+  EXPECT_EQ(glyphOf(laid, 'y')->style, 2);  // its own attribute wins
+  EXPECT_EQ(glyphOf(laid, 'z')->style, 2);  // outside: the default italic
+}
+
+TEST(MathLayout, MinsizeDoesNotStretchAnOperatorMarkedNotStretchy) {
+  const Laid fixed = layOut("<mrow><mo stretchy=\"false\" minsize=\"3em\">(</mo><mi>x</mi></mrow>");
+  ASSERT_TRUE(fixed.ok);
+  EXPECT_NE(glyphOf(fixed, '('), nullptr);
+  EXPECT_EQ(shapeOf(fixed, MathWord::ParenLeft), nullptr);
+  const Laid grown = layOut("<mrow><mo minsize=\"3em\">(</mo><mi>x</mi></mrow>");
+  ASSERT_TRUE(grown.ok);
+  EXPECT_NE(shapeOf(grown, MathWord::ParenLeft), nullptr);
+}
+
+TEST(MathLayout, TableTakesColumnAlignmentsFromItsList) {
+  // The list on the table, as LaTeXML and MathJax write it; the third column reuses the last value.
+  const Laid laid = layOut(
+      "<mtable columnalign=\"right left\"><mtr><mtd><mi>a</mi></mtd><mtd><mo>=</mo><mi>b</mi></mtd>"
+      "<mtd><mi>u</mi></mtd></mtr>"
+      "<mtr><mtd><mi>c</mi><mi>d</mi><mi>e</mi></mtd><mtd><mo>=</mo><mi>f</mi><mi>g</mi><mi>h</mi></mtd>"
+      "<mtd><mi>v</mi><mi>w</mi></mtd></mtr>"
+      "<mtr columnalign=\"left\"><mtd><mi>k</mi></mtd><mtd><mi>m</mi></mtd><mtd columnalign=\"right\"><mi>n</mi></mtd>"
+      "</mtr></mtable>",
+      "block");
+  ASSERT_TRUE(laid.ok);
+  EXPECT_EQ(glyphOf(laid, 'a')->x, glyphOf(laid, 'e')->x);  // first column ends together
+  EXPECT_EQ(glyphOf(laid, 'b')->x, glyphOf(laid, 'f')->x);  // second column starts together
+  EXPECT_EQ(glyphOf(laid, 'u')->x, glyphOf(laid, 'v')->x);  // third column: left again
+  EXPECT_EQ(glyphOf(laid, 'k')->x, glyphOf(laid, 'c')->x);  // a row's own list: left
+  EXPECT_EQ(glyphOf(laid, 'n')->x, glyphOf(laid, 'w')->x);  // a cell's own value: right
 }
 
 TEST(MathLayout, IdentifierIsItalicAndNumberUpright) {

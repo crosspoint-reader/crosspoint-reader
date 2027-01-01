@@ -96,6 +96,28 @@ uint8_t parseAlign(const char* value) {
   return MathNode::AlignCenter;
 }
 
+constexpr int ALIGN_LIST_COLUMNS = 4;
+
+// columnalign="right left": one value per column, the last for the columns after it.
+uint8_t parseAlignList(const char* value) {
+  uint8_t list = 0;
+  uint8_t last = MathNode::AlignCenter;
+  const char* cursor = value;
+  for (int column = 0; column < ALIGN_LIST_COLUMNS; ++column) {
+    while (*cursor == ' ' || *cursor == '\n' || *cursor == '\r' || *cursor == '\t') cursor++;
+    if (*cursor != '\0') {
+      last = parseAlign(cursor);
+      while (*cursor != '\0' && *cursor != ' ' && *cursor != '\n' && *cursor != '\r' && *cursor != '\t') cursor++;
+    }
+    list = static_cast<uint8_t>(list | (last << (2 * column)));
+  }
+  return list;
+}
+
+uint8_t alignOfColumn(const uint8_t list, const int column) {
+  return (list >> (2 * std::min(column, ALIGN_LIST_COLUMNS - 1))) & 3;
+}
+
 uint8_t parseNotation(const char* value) {
   uint8_t notation = 0;
   if (strstr(value, "box")) notation |= MathNode::ENCLOSE_BOX;
@@ -120,6 +142,8 @@ void MathTree::clear() {
   current_ = MathNode::NONE;
   skipDepth_ = 0;
   unbuiltDepth_ = 0;
+  tailStart_ = NO_TAIL;
+  unbuiltToken_ = false;
   displayBlock_ = false;
   overflowed_ = false;
 }
@@ -189,10 +213,6 @@ void MathTree::startElement(const char* name, const char** atts) {
     skipDepth_++;
     return;
   }
-  if (overflowed_) {
-    unbuiltDepth_++;
-    return;
-  }
   const char* local = localName(name);
   if (strcmp(local, "annotation") == 0 || strcmp(local, "annotation-xml") == 0) {
     skipDepth_ = 1;
@@ -205,14 +225,18 @@ void MathTree::startElement(const char* name, const char** atts) {
       break;
     }
   }
-  const uint16_t index = addNode(type);
+  const uint16_t index = overflowed_ ? MathNode::NONE : addNode(type);
   if (index == MathNode::NONE) {
+    // No node for it, but its text still reaches plainText().
     unbuiltDepth_++;
+    unbuiltToken_ = isTokenType(type);
     return;
   }
   current_ = index;
-  if (atts == nullptr) return;
   MathNode& node = nodes_[index];
+  // mathvariant set on an enclosing mstyle reaches the tokens inside it.
+  if (node.parent != MathNode::NONE) node.variant = nodes_[node.parent].variant;
+  if (atts == nullptr) return;
   for (int i = 0; atts[i]; i += 2) {
     const char* key = atts[i];
     const char* value = atts[i + 1];
@@ -244,21 +268,42 @@ void MathTree::startElement(const char* name, const char** atts) {
     } else if (strcmp(key, "linethickness") == 0) {
       node.noBar = value[0] == '0' && strtod(value, nullptr) == 0.0;
     } else if (strcmp(key, "columnalign") == 0) {
-      node.align = parseAlign(value);
+      node.align = type == MathNode::Table || type == MathNode::TableRow ? parseAlignList(value) : parseAlign(value);
     } else if (strcmp(key, "notation") == 0) {
       node.notation = parseNotation(value);
     }
   }
-  // A cell without its own alignment takes its row's or table's.
+  // A row without its own list takes its table's; a cell without its own alignment takes
+  // its column's from the row.
   if (type == MathNode::TableCell || type == MathNode::TableRow) {
     bool given = false;
     for (int i = 0; atts[i]; i += 2) given = given || strcmp(atts[i], "columnalign") == 0;
-    if (!given && node.parent != MathNode::NONE) node.align = nodes_[node.parent].align;
+    if (!given && node.parent != MathNode::NONE) {
+      const MathNode& parent = nodes_[node.parent];
+      if (type == MathNode::TableRow) {
+        node.align = parent.align;
+      } else {
+        int column = 0;
+        for (uint16_t c = parent.firstChild; c != index && c != MathNode::NONE; c = nodes_[c].nextSibling) column++;
+        node.align = alignOfColumn(parent.align, column);
+      }
+    }
   }
 }
 
 void MathTree::characters(const char* text, const int length) {
-  if (skipDepth_ > 0 || overflowed_ || current_ == MathNode::NONE) return;
+  if (skipDepth_ > 0) return;
+  if (unbuiltDepth_ > 0) {
+    if (!unbuiltToken_) return;
+    for (int i = 0; i < length; ++i) {
+      if (isXmlSpace(text[i])) continue;
+      const uint16_t at = textBytes_;
+      if (!addTextByte(text[i])) return;
+      if (tailStart_ == NO_TAIL) tailStart_ = at;
+    }
+    return;
+  }
+  if (overflowed_ || current_ == MathNode::NONE) return;
   MathNode& node = nodes_[current_];
   if (!isTokenType(node.type)) return;
   // Token text collapses its white space and drops it at both ends. mtext keeps one
@@ -279,11 +324,13 @@ void MathTree::endElement() {
   }
   if (unbuiltDepth_ > 0) {
     unbuiltDepth_--;
+    unbuiltToken_ = false;
     return;
   }
   if (current_ == MathNode::NONE) return;
   MathNode& node = nodes_[current_];
-  if (isTokenType(node.type) && node.type != MathNode::Text && node.textLength > 0 && text_[textBytes_ - 1] == ' ') {
+  if (isTokenType(node.type) && node.type != MathNode::Text && node.textLength > 0 && tailStart_ == NO_TAIL &&
+      text_[textBytes_ - 1] == ' ') {
     textBytes_--;
     node.textLength--;
   }
@@ -297,5 +344,6 @@ std::string MathTree::plainText() const {
     if (!isTokenType(node.type) || node.textLength == 0) continue;
     out.append(text_.get() + node.textOffset, node.textLength);
   }
+  if (tailStart_ != NO_TAIL) out.append(text_.get() + tailStart_, textBytes_ - tailStart_);
   return out;
 }

@@ -5,6 +5,13 @@
 # Usage: convert-math-font.sh [output file]
 set -e
 
+# A relative output path is the caller's, so resolve it before changing directory.
+OUTPUT="${1:-math.cpfont}"
+case "$OUTPUT" in
+  /*) ;;
+  *) OUTPUT="$PWD/$OUTPUT" ;;
+esac
+
 cd "$(dirname "$0")"
 
 MATH_INTERVALS=(
@@ -41,7 +48,6 @@ MATH_INTERVALS=(
   "(0x1D7D8-0x1D7E1)"   # double-struck digits
 )
 
-OUTPUT="${1:-math.cpfont}"
 python fontconvert_sdcard.py ../builtinFonts/source/STIXTwoMath/STIXTwoMath-Regular.otf \
   --size 18 --name math --no-shaping --intervals "$(IFS=,; echo "${MATH_INTERVALS[*]}")" -o "$OUTPUT"
 echo "Generated $OUTPUT"

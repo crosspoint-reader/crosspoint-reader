@@ -54,6 +54,8 @@ class ChapterHtmlSlimParser {
   uint32_t mathVisibleOffset = 0;
   void beginMath(const XML_Char** atts);
   void finishMath();
+  // Lays out all but the last line of a paragraph that has grown long.
+  void softFlushTextBlock();
   // Ruby text state
   bool inRuby = false;
   int rubyStartWordIndex = -1;
