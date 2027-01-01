@@ -52,6 +52,9 @@ class ChapterHtmlSlimParser {
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;
   int16_t currentPageNextY = 0;
+  // Bottom margin already in currentPageNextY that the next top margin overlaps. Extra paragraph
+  // spacing comes on top. noteContent() resets it; blank lines and table separators do so themselves.
+  int16_t trailingMargin = 0;
   int fontId;
   float lineCompression;
   bool extraParagraphSpacing;
@@ -122,6 +125,8 @@ class ChapterHtmlSlimParser {
   bool bodyFontDetected = false;
   bool detectBodyFont();
   bool pendingPageBreak = false;  // set when a page-break-after element closes
+  int pageBreakDepth = 0;         // a pending break came before the elements opened at this depth or deeper
+  void requestPageBreak();
 
   // Initial letter captured from a ::first-letter block or a leading float/initial-letter span,
   // drawn as a PageDropCap when its block is laid out.
@@ -145,7 +150,8 @@ class ChapterHtmlSlimParser {
     int16_t right = 0;
     int16_t padTop = 0;  // outer edge to content, border included
     int16_t padBottom = 0;
-    CssBorderSide sides[4];  // top, right, bottom, left
+    int16_t outerPadding = 0;  // padding of ancestors still waiting above the frame when it opened
+    CssBorderSide sides[4];    // top, right, bottom, left
     bool shaded = false;
     int16_t top = -1;  // content extent on the current page
     int16_t bottom = -1;
@@ -165,6 +171,7 @@ class ChapterHtmlSlimParser {
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
+  size_t carryLeavingRoom(size_t carry, int height) const;
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
@@ -276,6 +283,13 @@ class ChapterHtmlSlimParser {
   void completeCurrentPage();
   void emitCurrentPage();
   void noteContent(int top, int bottom);
+  int remainingTopMargin(int marginTop) const;
+  int collapsedTopSpacing(const BlockStyle& style) const;
+  void addBottomSpacing(int margin, int padding);
+  void addTopSpacing(BlockStyle& pending, int margin, int padding) const;
+  void mergeIntoCurrentBlock(const BlockStyle& child);
+  void placeTopSpacing(BlockStyle& pending);
+  void closeContainerSpacing(const BlockStyle& closing, bool framed);
   int lastLineGlyphBottom() const;
   void openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle);
   void closeBoxScope();
