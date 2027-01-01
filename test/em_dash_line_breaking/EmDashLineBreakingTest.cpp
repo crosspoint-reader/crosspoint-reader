@@ -255,3 +255,30 @@ TEST(PartialLineLayout, FollowingTextCanAbsorbRubyOverhang) {
     }
   }
 }
+
+TEST(DashEdgeHyphenation, WordBeforeClosedDashIsHyphenated) {
+  Hyphenator::setPreferredLanguage("en");
+  // The parser splits "extraordinary—then" after the dash; "go extraordinary—" (132 px) overflows 120, but
+  // "go extraordi-" (100 px) fits. Before the fix the trailing dash blocked hyphenation and "go" stood alone.
+  const auto lines = layout({"go", "extraordinary—then"}, /*hyphenation=*/true, 120);
+  ASSERT_GE(lines.size(), 2u);
+  EXPECT_EQ(wordsOf(lines)[0], (std::vector<std::string>{"go", "extraordi-"}));
+}
+
+TEST(DashEdgeHyphenation, WordAfterLeadingDashIsHyphenated) {
+  Hyphenator::setPreferredLanguage("en");
+  const auto lines = layout({"go", "—extraordinary"}, /*hyphenation=*/true, 100);
+  ASSERT_GE(lines.size(), 2u);
+  const auto first = wordsOf(lines)[0];
+  ASSERT_EQ(first.size(), 2u);
+  EXPECT_EQ(first[1].rfind("—extra", 0), 0u);
+  EXPECT_EQ(first[1].back(), '-');
+}
+
+TEST(DashEdgeHyphenation, WordJoinedToDashIsHyphenated) {
+  Hyphenator::setPreferredLanguage("en");
+  // Standard Ebooks style: a word joiner keeps the dash on the word's line.
+  const auto lines = layout({"go", "extraordinary\u2060—\u2060then"}, /*hyphenation=*/true, 132);
+  ASSERT_GE(lines.size(), 2u);
+  EXPECT_EQ(wordsOf(lines)[0], (std::vector<std::string>{"go", "extraordi-"}));
+}

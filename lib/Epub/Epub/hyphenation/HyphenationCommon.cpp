@@ -134,10 +134,16 @@ void trimSurroundingPunctuationAndFootnote(std::vector<CodepointInfo>& cps) {
     }
   }
 
-  while (!cps.empty() && isPunctuation(cps.front().value)) {
+  // A dash or an invisible joiner at the edge is not part of the word either. The parser splits a closed dash
+  // after it ("extraordinary—then" -> "extraordinary—", "then"), and Standard Ebooks glue dashes with a word
+  // joiner ("word\u2060—"); left in place, the letter test fails and the word is never hyphenated.
+  const auto trimmable = [](const uint32_t cp) {
+    return isPunctuation(cp) || isExplicitHyphen(cp) || cp == 0x2060 /* word joiner */ || cp == 0xFEFF;
+  };
+  while (!cps.empty() && trimmable(cps.front().value)) {
     cps.erase(cps.begin());
   }
-  while (!cps.empty() && isPunctuation(cps.back().value)) {
+  while (!cps.empty() && trimmable(cps.back().value)) {
     cps.pop_back();
   }
 }
