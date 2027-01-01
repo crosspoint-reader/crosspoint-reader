@@ -222,12 +222,15 @@ uint16_t measureFocusPrefixAdvance(const GfxRenderer& renderer, const int fontId
   prefixBuf[prefixLen] = '\0';
 
   const auto boldStyle = static_cast<EpdFontFamily::Style>(style | EpdFontFamily::BOLD);
-  const auto* suffixPtr = reinterpret_cast<const unsigned char*>(word.data() + focusBoundary);
-  const uint32_t suffixFirst = utf8NextCodepoint(&suffixPtr);
-  const bool rtl = BidiUtils::startsWithRtl(prefixBuf);
+  const char* suffix = word.data() + focusBoundary;
+  if (!BidiUtils::startsWithRtl(prefixBuf)) {
+    return static_cast<uint16_t>(renderer.getTextAdvanceX(fontId, prefixBuf, boldStyle, characterSpacing,
+                                                          BidiUtils::BidiBaseDir::AUTO,
+                                                          GfxRenderer::TextMeasureMode::Layout, suffix));
+  }
+  const auto* suffixPtr = reinterpret_cast<const unsigned char*>(suffix);
   const int kerning =
-      rtl ? renderer.getKerning(fontId, suffixFirst, lastCodepoint(prefixBuf), style, characterSpacing)
-          : renderer.getKerning(fontId, lastCodepoint(prefixBuf), suffixFirst, boldStyle, characterSpacing);
+      renderer.getKerning(fontId, utf8NextCodepoint(&suffixPtr), lastCodepoint(prefixBuf), style, characterSpacing);
   return static_cast<uint16_t>(renderer.getTextAdvanceX(fontId, prefixBuf, boldStyle, characterSpacing) + kerning);
 }
 

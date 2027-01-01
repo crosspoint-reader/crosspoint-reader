@@ -152,7 +152,7 @@ class GfxRenderer {
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO,
-                      TextMeasureMode mode = TextMeasureMode::Layout) const {
+                      TextMeasureMode mode = TextMeasureMode::Layout, const char* next = nullptr) const {
     int width = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
@@ -167,6 +167,11 @@ class GfxRenderer {
       width += advance + trackingBetween(previous, cp, tracking);
       if (previous != 0 && mode == TextMeasureMode::Rendered) width += renderedKerning;
       previous = cp;
+    }
+    const uint32_t following = next ? utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&next)) : 0;
+    if (following != 0) {
+      width += trackingBetween(previous, following, tracking);
+      if (mode == TextMeasureMode::Rendered) width += renderedKerning;
     }
     return width;
   }

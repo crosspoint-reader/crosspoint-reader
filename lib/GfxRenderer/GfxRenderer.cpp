@@ -2794,10 +2794,11 @@ int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint3
 }
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style style, const int8_t tracking,
-                                 const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode) const {
+                                 const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode,
+                                 const char* next) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);
-    return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode));
+    return lp(getTextAdvanceX(fontId, text, style, tracking, baseDir, mode, next));
   }
   // Match the font drawText would use for non-Latin strings (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
@@ -2809,7 +2810,7 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
   // right margin.
   std::string visual;
   const VisualText visualText = resolveVisualText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
+  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode, next);
 }
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, const EpdFontFamily::Style style,
@@ -2826,8 +2827,8 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
 }
 
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
-                                   const EpdFontFamily::Style style, const int8_t tracking,
-                                   const TextMeasureMode mode) const {
+                                   const EpdFontFamily::Style style, const int8_t tracking, const TextMeasureMode mode,
+                                   const char* next) const {
   // Advance table fast-path for SD card fonts during layout.
   // Snap each advance and apply ligatures like drawText. Kerning data is not
   // resident during layout, so kerned-pair steps can still differ.
@@ -2892,6 +2893,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, isSmallCap, fromSmallFont);
       prevCp = cp;
     }
+    if (const uint32_t cp = next ? utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&next)) : 0) {
+      widthPx += trackingBetween(prevCp, cp, tracking);
+    }
     widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
     return widthPx;
   }
@@ -2950,6 +2954,18 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     shaped.reset();
     prevCp = cp;
     prevFromSmallFont = fromSmallFont;
+  }
+  cp = next && prevCp != 0 ? utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&next)) : 0;
+  if (cp != 0) {
+    // Same glyph choice and single rounding step as between two glyphs above.
+    const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
+    const bool fromSmallFont =
+        smallCapCp != cp && smallFont != nullptr && !(style & (EpdFontFamily::SUP | EpdFontFamily::SUB));
+    cp = (style & EpdFontFamily::SMALL_CAPS) ? smallCapCp : font.applyLigatures(cp, next, style);
+    if (prevFromSmallFont == fromSmallFont) {
+      prevAdvanceFP += kernUnlessShaped(fromSmallFont ? *smallFont : font, prevCp, cp, style, shapedText);
+    }
+    widthPx += trackingUnlessShaped(prevCp, cp, tracking, shapedText);
   }
   widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
   return widthPx;

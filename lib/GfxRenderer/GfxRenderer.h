@@ -523,9 +523,11 @@ class GfxRenderer {
   int getSpaceAdvance(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style) const;
   /// Returns kerning plus optional tracking between two adjacent codepoints.
   int getKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style, int8_t tracking = 0) const;
+  // `next`: text drawn directly to the right, such as the rest of a word in another
+  // weight. The width then includes its tracking and, when available, its kerning.
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
-                      TextMeasureMode mode = TextMeasureMode::Layout) const;
+                      TextMeasureMode mode = TextMeasureMode::Layout, const char* next = nullptr) const;
   int getTextAdvanceX(int fontId, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode mode = TextMeasureMode::Layout) const;
@@ -559,7 +561,7 @@ class GfxRenderer {
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
                       EpdFontFamily::Style style, int8_t tracking) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
-                        int8_t tracking, TextMeasureMode mode) const;
+                        int8_t tracking, TextMeasureMode mode, const char* next = nullptr) const;
 
  public:
   int getFontAscenderSize(int fontId) const;

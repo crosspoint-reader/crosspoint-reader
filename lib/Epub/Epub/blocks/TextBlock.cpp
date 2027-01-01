@@ -428,24 +428,24 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       // Numeric runs keep LTR order even inside an RTL paragraph. Match layout.
       const bool rtl = BidiUtils::startsWithRtl(word);
       const char* suffix = word + boldLen;
-      const auto* suffixCursor = reinterpret_cast<const unsigned char*>(suffix);
-      const uint32_t suffixFirst = utf8NextCodepoint(&suffixCursor);
-      uint32_t prefixLast = 0;
-      const auto* prefixCursor = reinterpret_cast<const unsigned char*>(boldBuf);
-      while (const uint32_t cp = utf8NextCodepoint(&prefixCursor)) prefixLast = cp;
+      const char* prefixLast = boldBuf + boldLen;
+      while (prefixLast > boldBuf && (static_cast<uint8_t>(*--prefixLast) & 0xC0) == 0x80) {
+      }
       // The left run's style kerns the pair across the split.
       const auto joinStyle = rtl ? currentStyle : boldStyle;
+      const char* joinText = rtl ? prefixLast : suffix;
       int splitX = 0;
       if (scanning) {
-        // That style's kerning is loaded only for letters recorded in it.
-        char joinChar[5] = {};
-        utf8AppendCodepoint(joinChar, rtl ? prefixLast : suffixFirst);
-        renderer.drawText(wordFont, drawX, wordY, joinChar, true, joinStyle, baseDir, tracking);
+        // That style's kerning is loaded only for letters recorded in it. A ligature such as ffi needs three.
+        const int joinLetters = *joinText == 'f' ? 3 : 1;
+        const auto* joinEnd = reinterpret_cast<const unsigned char*>(joinText);
+        for (int n = 0; n < joinLetters && *joinEnd; ++n) utf8NextCodepoint(&joinEnd);
+        char joinBuf[3 * 4 + 1] = {};
+        memcpy(joinBuf, joinText, reinterpret_cast<const char*>(joinEnd) - joinText);
+        renderer.drawText(wordFont, drawX, wordY, joinBuf, true, joinStyle, baseDir, tracking);
       } else {
         splitX = renderer.getTextAdvanceX(wordFont, rtl ? suffix : boldBuf, joinStyle, tracking, baseDir,
-                                          GfxRenderer::TextMeasureMode::Rendered) +
-                 renderer.getKerning(wordFont, rtl ? suffixFirst : prefixLast, rtl ? prefixLast : suffixFirst,
-                                     joinStyle, tracking);
+                                          GfxRenderer::TextMeasureMode::Rendered, joinText);
       }
       const int prefixX = drawX + (rtl ? splitX : 0);
       const int suffixX = drawX + (rtl ? 0 : splitX);

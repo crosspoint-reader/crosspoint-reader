@@ -197,9 +197,13 @@ TEST(TextBlockDisplay, FontScanRecordsBothSidesOfTheFocusKerningPair) {
     return std::any_of(renderer.textDraws.begin(), renderer.textDraws.end(),
                        [&](const auto& draw) { return draw.text == text && draw.style == style; });
   };
-  TextBlock ltr({"Valor"}, {0}, {EpdFontFamily::REGULAR}, {2});
-  ltr.render(renderer, 0, 0, 100);
+  TextBlock valor({"Valor"}, {0}, {EpdFontFamily::REGULAR}, {2});
+  valor.render(renderer, 0, 0, 100);
   EXPECT_TRUE(recorded("l", EpdFontFamily::BOLD));
+  // The suffix can start with a ligature of up to three letters.
+  TextBlock ltr({"office"}, {0}, {EpdFontFamily::REGULAR}, {1});
+  ltr.render(renderer, 0, 0, 100);
+  EXPECT_TRUE(recorded("ffi", EpdFontFamily::BOLD));
   TextBlock rtl({"שלום"}, {0}, {EpdFontFamily::REGULAR}, {2});
   rtl.render(renderer, 0, 0, 100);
   EXPECT_TRUE(recorded("ש", EpdFontFamily::REGULAR));
