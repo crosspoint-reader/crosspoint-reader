@@ -71,7 +71,10 @@ class GfxRenderer {
   }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
   // Fixture glyphs: 8 px advance, capitals 10 px tall.
-  int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
+  // The font of every glyph drawScaledCodepoint received, in order.
+  mutable std::vector<int> scaledCodepointFonts;
+  int drawScaledCodepoint(int fontId, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
+    scaledCodepointFonts.push_back(fontId);
     return 8 * scale256 / 256;
   }
   bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top) const {

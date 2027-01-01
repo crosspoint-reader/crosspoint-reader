@@ -1867,6 +1867,11 @@ TEST_F(ChapterInlineSizeTest, FormulaInALeadingSizedSpanKeepsTheFontItWasMeasure
   ASSERT_TRUE(MathWord::is(std::string_view(block.wordText(0), block.wordTextLen(0))));
   EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
   EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
+  // And it is drawn in that font, not in the block's.
+  renderer.scaledCodepointFonts.clear();
+  block.render(renderer, NOTOSANS_14_FONT_ID, 0, 0);
+  ASSERT_EQ(renderer.scaledCodepointFonts.size(), 1u);
+  EXPECT_EQ(renderer.scaledCodepointFonts[0], NOTOSANS_18_FONT_ID);
 }
 
 TEST_F(ChapterInlineSizeTest, FormulaAfterAClosedLeadingSpanIsBodySize) {
