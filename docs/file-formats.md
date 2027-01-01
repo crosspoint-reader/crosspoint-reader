@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 88
+
+TextBlocks no longer store `wordFocusSuffixX`. The reader measures where a Focus Reading word
+changes from bold to regular when it draws the page, with the font's kerning. Older sections rebuild.
+
 ### Version 87
 
 Binary layout unchanged from Version 77. Text in `.cpfont` fonts is measured with the
@@ -489,15 +494,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
-rejects partial Sections marked `0xC7`.
+ImHex pattern for completed Sections. This pattern accepts version 88 only and
+rejects partial Sections marked `0xC2`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 88
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -564,7 +569,7 @@ struct BlockStyle {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("Bit 0: focus split arrays present. Bit 1: display text present (v74). Bit 2: HTML heading (v83)")]];
+    u8 flags [[comment("Bit 0: focus boundaries present. Bit 1: display text present (v74). Bit 2: HTML heading (v83)")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first logical word, 0xFFFF = continuation line")]];
     if ((flags & 2) != 0) {
@@ -575,9 +580,6 @@ struct TextBlock {
         u32 sourceRange[wordCount * 2] [[comment("Chapter codepoint range of each word: start, end (exclusive)")]];
         u16 textOff[wordCount] [[comment("Byte offset of word i's text within text[]")]];
         s16 wordXPos[wordCount];
-        if ((flags & 1) != 0) {
-            u16 wordFocusSuffixX[wordCount] [[comment("Suffix x offset from word start")]];
-        }
         if ((flags & 2) != 0) {
             u16 displayOff[wordCount] [[comment("Offset within display[], 0xFFFF = resolve text[] when drawn")]];
         }

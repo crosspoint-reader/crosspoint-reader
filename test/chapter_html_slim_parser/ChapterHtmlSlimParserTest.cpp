@@ -3197,9 +3197,9 @@ TEST(ReadingGuidelines, SitAQuarterEmBelowTheBaselineWhateverTheLetters) {
   GfxRenderer renderer;
   Page page;
   const auto addLine = [&page](const std::vector<std::string>& words, const int16_t y, const BlockStyle& style = {}) {
-    auto block = std::make_unique<TextBlock>(words, std::vector<int16_t>(words.size()),
-                                             std::vector<EpdFontFamily::Style>(words.size()), std::vector<uint8_t>{},
-                                             std::vector<uint16_t>{}, style);
+    auto block =
+        std::make_unique<TextBlock>(words, std::vector<int16_t>(words.size()),
+                                    std::vector<EpdFontFamily::Style>(words.size()), std::vector<uint8_t>{}, style);
     page.elements.push_back(std::make_unique<PageLine>(std::move(block), style.leftInset(), y));
   };
   BlockStyle heading;
@@ -3224,8 +3224,7 @@ TEST(ReadingGuidelines, StopAtTheScreenEdge) {
   BlockStyle wide;
   wide.marginRight = -50;
   auto block = std::make_unique<TextBlock>(std::vector<std::string>{"aaa"}, std::vector<int16_t>(1),
-                                           std::vector<EpdFontFamily::Style>(1), std::vector<uint8_t>{},
-                                           std::vector<uint16_t>{}, wide);
+                                           std::vector<EpdFontFamily::Style>(1), std::vector<uint8_t>{}, wide);
   page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, 0));
   page.renderGuidelines(renderer, 0, 10, 0, renderer.getScreenWidth() - 20);
   ASSERT_EQ(renderer.lines.size(), 1u);
@@ -3238,9 +3237,9 @@ TEST(ReadingGuidelines, FollowTheBaselineOfRubyAndLargerWords) {
   renderer.fontAscenders[7] = 20;
   const std::vector<std::string> words{"word"};
   const std::vector<EpdFontFamily::Style> styles{EpdFontFamily::REGULAR};
-  const TextBlock ruby(words, {0}, styles, {}, {}, BlockStyle(), {"ruby"});
+  const TextBlock ruby(words, {0}, styles, {}, BlockStyle(), {"ruby"});
   EXPECT_EQ(ruby.guidelineOffset(renderer, 0), 6 + 12 + 4);
-  TextBlock larger(words, {0}, styles, {}, {});
+  TextBlock larger(words, {0}, styles, {});
   const uint8_t slots[] = {1};
   ASSERT_TRUE(larger.setWordFonts(slots, {7, 0, 0}));
   EXPECT_EQ(larger.guidelineOffset(renderer, 0), 20 + 4);
@@ -3623,7 +3622,7 @@ void fillLargePage(Page& page, const std::string& prefix) {
       positions.push_back(i * 40);
     }
     const std::vector<EpdFontFamily::Style> styles(words.size(), EpdFontFamily::REGULAR);
-    auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+    auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{});
     page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, line * 12));
   }
   page.addFootnote("1", (prefix + "note").c_str());

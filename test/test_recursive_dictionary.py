@@ -106,8 +106,7 @@ struct TextBlock {
   std::vector<int16_t> positions;
   std::vector<SourceRange> ranges;
   TextBlock(const std::vector<std::string>& words, const std::vector<int16_t>& positions,
-            const std::vector<EpdFontFamily::Style>&, const std::vector<uint8_t>&,
-            const std::vector<uint16_t>&, BlockStyle, std::vector<std::string>, std::vector<LinkSpan>,
+            const std::vector<EpdFontFamily::Style>&, const std::vector<uint8_t>&, BlockStyle, std::vector<std::string>, std::vector<LinkSpan>,
             const std::vector<SourceRange>& ranges) : words(words), positions(positions), ranges(ranges) {}
   bool valid() const { return true; }
 };

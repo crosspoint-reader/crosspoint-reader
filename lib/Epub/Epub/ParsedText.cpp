@@ -212,8 +212,7 @@ bool allowsBreakAfterPreviousHyphen(const std::string_view prevToken, const std:
 // pagination and must not allocate.
 constexpr size_t FOCUS_PREFIX_BUF_SIZE = 40;
 
-// Bold prefix width plus kerning across the weight change. In LTR this is also
-// the offset to the regular suffix; in RTL it contributes to the total word width.
+// Bold prefix width plus kerning across the weight change.
 uint16_t measureFocusPrefixAdvance(const GfxRenderer& renderer, const int fontId, const std::string_view word,
                                    const EpdFontFamily::Style style, const uint8_t focusBoundary,
                                    const int8_t characterSpacing) {
@@ -250,16 +249,6 @@ uint16_t measureFocusWordWidth(const GfxRenderer& renderer, const int fontId, co
   const uint16_t suffixWidth = measureWordWidth(renderer, fontId, word.substr(focusBoundary), style, characterSpacing,
                                                 wordSpacingPercent, appendHyphen);
   return measureFocusPrefixAdvance(renderer, fontId, word, style, focusBoundary, characterSpacing) + suffixWidth;
-}
-
-// RTL draws the regular suffix on the left and the bold prefix on the right.
-uint16_t measureFocusRtlSplitAdvance(const GfxRenderer& renderer, const int fontId, const std::string_view word,
-                                     const EpdFontFamily::Style style, const uint8_t boundary,
-                                     const int8_t characterSpacing) {
-  const auto suffix = word.substr(boundary);
-  const int kerning = renderer.getKerning(fontId, firstCodepoint(suffix), lastCodepoint(word.substr(0, boundary)),
-                                          style, characterSpacing);
-  return measureWordWidth(renderer, fontId, suffix, style, characterSpacing, 100) + kerning;
 }
 
 // Focus boundaries for the two halves of a token split at `splitOffset`.
@@ -1931,8 +1920,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     return !mixed || block.setWordFonts(slots, fonts);
   };
 
-  // Fast path: no word on this line carries focus emphasis, so pass empty boundary/suffixX
-  // vectors. TextBlock pays zero per-word RAM cost for these annotations when they are empty.
+  // Fast path: no word on this line carries focus emphasis, so pass an empty boundary
+  // vector. TextBlock pays zero per-word RAM cost for it then.
   bool lineHasFocusSplit = false;
   for (size_t i = 0; i < lineWordCount; i++) {
     if (focusBoundaryAt(i) != 0) {
@@ -1962,9 +1951,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
   if (!lineHasFocusSplit) {
     // TextBlock flattens the vectors into its arena; they stay owned here and die at return.
-    auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, std::vector<uint8_t>{},
-                                              std::vector<uint16_t>{}, blockStyle, std::move(lineRubyTexts),
-                                              std::move(lineLinks), sourceRanges, paragraphStartWord, lineDisplay);
+    auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, std::vector<uint8_t>{}, blockStyle,
+                                              std::move(lineRubyTexts), std::move(lineLinks), sourceRanges,
+                                              paragraphStartWord, lineDisplay);
     if (!block || !block->valid() || !attachWordFonts(*block)) {
       LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
       // Latch through the same flag as addWord() OOM: the caller releases the
@@ -1977,26 +1966,11 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     return;
   }
 
-  // Each word is one TextBlock entry carrying its own boundary and an offset
-  // to the second visual run: the bold prefix in RTL, the regular suffix in LTR.
   std::vector<uint8_t> outBoundaries;
-  std::vector<uint16_t> outSplitX;
   outBoundaries.reserve(lineWordCount);
-  outSplitX.reserve(lineWordCount);
-  for (size_t i = 0; i < lineWordCount; i++) {
-    const uint8_t boundary = focusBoundaryAt(i);
-    outBoundaries.push_back(boundary);
-    const int wordFont = wordFontId(lastBreakAt + (willReorder ? visualOrderScratch[i] : i), fontId);
-    const auto style = getWordStyleAt(lastBreakAt + (willReorder ? visualOrderScratch[i] : i));
-    const bool rtl = BidiUtils::startsWithRtl(lineWords[i].c_str());
-    outSplitX.push_back(boundary == 0 ? 0
-                        : rtl         ? measureFocusRtlSplitAdvance(renderer, wordFont, lineWords[i], style, boundary,
-                                                                    blockStyle.characterSpacing)
-                                      : measureFocusPrefixAdvance(renderer, wordFont, lineWords[i], style, boundary,
-                                                                  blockStyle.characterSpacing));
-  }
+  for (size_t i = 0; i < lineWordCount; i++) outBoundaries.push_back(focusBoundaryAt(i));
 
-  auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, outBoundaries, outSplitX, blockStyle,
+  auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, outBoundaries, blockStyle,
                                             std::move(lineRubyTexts), std::move(lineLinks), sourceRanges,
                                             paragraphStartWord, lineDisplay);
   if (!block || !block->valid() || !attachWordFonts(*block)) {

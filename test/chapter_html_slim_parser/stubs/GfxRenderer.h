@@ -22,6 +22,9 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   int boldGlyphAdvance = 8;
+  // Added between letters in Rendered measurement and getKerning(), not in Layout.
+  int renderedKerning = 0;
+  bool scanning = false;
   mutable size_t fontPreparations = 0;
   std::function<void()> onFontPrepare;
   enum class TextMeasureMode { Layout, Rendered };
@@ -40,7 +43,7 @@ class GfxRenderer {
   static int trackingBetween(uint32_t left, uint32_t right, int8_t tracking) {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
   }
-  bool isFontCacheScanning() const { return false; }
+  bool isFontCacheScanning() const { return scanning; }
   // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it
   // matches everything, as the real renderer does outside strip mode.
   struct StripBand {
@@ -149,7 +152,7 @@ class GfxRenderer {
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO,
-                      TextMeasureMode = TextMeasureMode::Layout) const {
+                      TextMeasureMode mode = TextMeasureMode::Layout) const {
     int width = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
@@ -162,6 +165,7 @@ class GfxRenderer {
       }
       const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
       width += advance + trackingBetween(previous, cp, tracking);
+      if (previous != 0 && mode == TextMeasureMode::Rendered) width += renderedKerning;
       previous = cp;
     }
     return width;
@@ -172,7 +176,7 @@ class GfxRenderer {
     return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking, baseDir, mode);
   }
   int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
-    return trackingBetween(left, right, tracking);
+    return trackingBetween(left, right, tracking) + renderedKerning;
   }
   int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style) const { return 4; }
   bool isSdCardFont(int) const { return sdFont; }
