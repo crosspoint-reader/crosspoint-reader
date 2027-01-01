@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -264,19 +263,6 @@ uint32_t firstFontFamily(const std::string_view value) {
   return CssParser::hashFontFamily(name);
 }
 
-// Parse the entirety of s as a number into `out`. Accepts an optional leading
-// '+' (which std::from_chars rejects by spec) so callers can pass CSS-style
-// signed numbers without manual trimming. Returns false on empty input, a
-// non-numeric suffix, or any from_chars error.
-template <typename T>
-bool tryParseNumber(std::string_view s, T& out) {
-  const char* begin = s.data();
-  const char* end = s.data() + s.size();
-  if (begin < end && *begin == '+') ++begin;
-  const auto r = std::from_chars(begin, end, out);
-  return r.ec == std::errc{} && r.ptr == end;
-}
-
 // Collect up to 4 whitespace-separated tokens for a CSS edge-value shorthand
 // (margin, padding, and the border-* family). Returns the number of tokens
 // written; extras are silently dropped. Callers apply the 1/2/3/4-value
@@ -523,13 +509,15 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
     memcpy(&value, in + offset, sizeof(value));
     offset += sizeof(length.value);
     const uint8_t unit = in[offset++];
-    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Percent)) return false;
+    if (!std::isfinite(value) || unit > static_cast<uint8_t>(CssUnit::Auto)) return false;
     length.value = value;
     length.unit = static_cast<CssUnit>(unit);
     return true;
   };
   for (const auto field : STYLE_LENGTH_FIELDS) {
     if (!getLength(style.*field)) return false;
+    const bool isImageSize = field == &CssStyle::imageHeight || field == &CssStyle::imageWidth;
+    if ((style.*field).unit == CssUnit::Auto && !isImageSize) return false;
   }
 
   const uint8_t display = in[offset++];
@@ -780,22 +768,23 @@ CssFontStyle CssParser::interpretFontStyle(std::string_view val) {
   return CssFontStyle::Normal;
 }
 
-CssFontWeight CssParser::interpretFontWeight(std::string_view val) {
+bool CssParser::tryInterpretFontWeight(std::string_view val, CssFontWeight& out) {
   val = trimAsciiWhitespace(val);
 
-  if (iequalsAscii(val, "inherit")) return CssFontWeight::Inherit;
-  // Named values
-  if (iequalsAscii(val, "bold") || iequalsAscii(val, "bolder")) return CssFontWeight::Bold;
-  if (iequalsAscii(val, "normal") || iequalsAscii(val, "lighter")) return CssFontWeight::Normal;
-
-  // Numeric values: 100-900
-  // CSS spec: 400 = normal, 700 = bold
-  // We use: 0-400 = normal, 700+ = bold, 500-600 = normal (conservative)
-  long numericWeight = 0;
-  if (tryParseNumber(val, numericWeight)) {
-    return numericWeight >= 700 ? CssFontWeight::Bold : CssFontWeight::Normal;
+  float numericWeight = 0;
+  if (iequalsAscii(val, "inherit") || iequalsAscii(val, "unset")) {
+    out = CssFontWeight::Inherit;
+  } else if (iequalsAscii(val, "bold") || iequalsAscii(val, "bolder")) {
+    out = CssFontWeight::Bold;
+  } else if (iequalsAscii(val, "normal") || iequalsAscii(val, "lighter") || iequalsAscii(val, "initial")) {
+    out = CssFontWeight::Normal;
+  } else if (tryParseNumber(val, numericWeight) && numericWeight >= 1 && numericWeight <= 1000) {
+    // With only regular and bold faces, CSS font matching picks bold above 500.
+    out = numericWeight > 500 ? CssFontWeight::Bold : CssFontWeight::Normal;
+  } else {
+    return false;
   }
-  return CssFontWeight::Normal;
+  return true;
 }
 
 CssTextDecoration CssParser::interpretDecoration(std::string_view val) {
@@ -857,6 +846,14 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
 
   out = CssLength{numericValue, unit};
   return true;
+}
+
+bool CssParser::tryInterpretImageSize(const std::string_view val, CssLength& out) {
+  if (iequalsAscii(trimAsciiWhitespace(val), "auto")) {
+    out = CssLength{0.0f, CssUnit::Auto};
+    return true;
+  }
+  return tryInterpretLength(val, out);
 }
 
 bool CssParser::tryInterpretFontSize(std::string_view val, CssLength& out) {
@@ -937,8 +934,7 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     style.fontStyle = interpretFontStyle(value);
     style.defined.fontStyle = 1;
   } else if (iequalsAscii(name, "font-weight")) {
-    style.fontWeight = interpretFontWeight(value);
-    style.defined.fontWeight = 1;
+    if (tryInterpretFontWeight(value, style.fontWeight)) style.defined.fontWeight = 1;
   } else if (iequalsAscii(name, "text-decoration") || iequalsAscii(name, "text-decoration-line")) {
     style.textDecoration = interpretDecoration(value);
     style.defined.textDecoration = 1;
@@ -992,13 +988,13 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     }
   } else if (iequalsAscii(name, "height")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageHeight = len;
       style.defined.imageHeight = 1;
     }
   } else if (iequalsAscii(name, "width")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageWidth = len;
       style.defined.imageWidth = 1;
     }
@@ -1438,7 +1434,8 @@ void CssParser::parseFontFace(const std::string_view declBlock, const std::strin
           const std::string_view family = unquoteCss(value);
           if (!family.empty()) face.family = hashFontFamily(family);
         } else if (iequalsAscii(name, "font-weight")) {
-          face.bold = interpretFontWeight(value) == CssFontWeight::Bold;
+          CssFontWeight weight = CssFontWeight::Normal;
+          face.bold = tryInterpretFontWeight(value, weight) && weight == CssFontWeight::Bold;
         } else if (iequalsAscii(name, "font-style")) {
           face.italic = !iequalsAscii(value, "normal");
         } else if (iequalsAscii(name, "src")) {

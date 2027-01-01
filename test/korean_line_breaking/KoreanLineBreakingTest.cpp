@@ -210,7 +210,9 @@ TEST(ClippingAnchors, NfcHyphenationMarksSurviveCacheRoundTrip) {
       {
         HalFile file;
         ASSERT_TRUE(file.open(path.c_str(), "wb"));
-        ASSERT_TRUE(block->serialize(file));
+        serialization::BufferedFileWriter buffered(file, 512);
+        ASSERT_TRUE(block->serialize(buffered));
+        ASSERT_TRUE(buffered.flush());
       }
       HalFile file;
       ASSERT_TRUE(file.open(path.c_str(), "rb"));

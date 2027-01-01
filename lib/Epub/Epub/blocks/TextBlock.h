@@ -1,7 +1,7 @@
 #pragma once
+#include <BufferedFile.h>
 #include <EpdFontFamily.h>
 #include <GfxRenderer.h>
-#include <HalStorage.h>
 
 #include <memory>
 #include <string>
@@ -62,6 +62,7 @@ class TextBlock final : public Block {
 
   struct LinkSpan {
     char href[FOOTNOTE_HREF_LEN];
+    uint16_t reference;  // the <a> element, to tell apart links with the same href
     int16_t x;
     int16_t width;
     int16_t topLift;
@@ -189,6 +190,6 @@ class TextBlock final : public Block {
 
   void render(const GfxRenderer& renderer, int fontId, int x, int y) const;
   BlockType getType() override { return TEXT_BLOCK; }
-  bool serialize(HalFile& file) const;
+  bool serialize(serialization::BufferedFileWriter& file) const;
   static std::unique_ptr<TextBlock> deserialize(HalFile& file);
 };

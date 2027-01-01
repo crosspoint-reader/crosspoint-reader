@@ -451,11 +451,11 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front().second;
+  const FootnoteEntry& footnote = parser.pendingFootnotes.front().entry;
   EXPECT_STREQ(footnote.href, expectedHref);
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
-  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
+  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, parser.currentReference));
 }
 
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
@@ -934,6 +934,42 @@ TEST_F(ChapterBlockDecorationTest, LeadingBreakDoesNotAddBlankSpace) {
   const auto lines = elementsWithTag(TAG_PageLine);
   ASSERT_EQ(lines.size(), 1u);
   EXPECT_EQ(lines[0]->yPos, 0);
+}
+
+TEST_F(ChapterBlockDecorationTest, HeadingWeightFollowsCss) {
+  open("h2", "font-weight: normal");
+  text("Light ");
+  open("strong", nullptr);
+  text("strong");
+  close("strong");
+  close("h2");
+  open("h2", nullptr);
+  text("Default");
+  close("h2");
+  open("h2", "font-weight: bold");
+  text("Bold ");
+  open("span", "font-weight: normal");
+  text("light");
+  close("span");
+  close("h2");
+  open("h2", "font-weight: 0");
+  text("Invalid");
+  close("h2");
+  open("p", nullptr);
+  text("Body");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 5u);
+  const auto bold = [&](const size_t line, const size_t word) {
+    return (static_cast<const PageLine*>(lines[line])->getBlock()->wordStyle(word) & EpdFontFamily::BOLD) != 0;
+  };
+  EXPECT_FALSE(bold(0, 0));
+  EXPECT_TRUE(bold(0, 1));
+  EXPECT_TRUE(bold(1, 0));
+  EXPECT_TRUE(bold(2, 0));
+  EXPECT_FALSE(bold(2, 1));
+  EXPECT_TRUE(bold(3, 0));
+  EXPECT_FALSE(bold(4, 0));
 }
 
 TEST_F(ChapterBlockDecorationTest, BreakAfterHeadingAddsOneLine) {
@@ -1800,7 +1836,9 @@ TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
-    ASSERT_TRUE(block.serialize(output));
+    serialization::BufferedFileWriter buffered(output, 512);
+    ASSERT_TRUE(block.serialize(buffered));
+    ASSERT_TRUE(buffered.flush());
   }
   HalFile input;
   ASSERT_TRUE(input.open(path.c_str(), "rb"));
@@ -2313,8 +2351,9 @@ TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
     parser.recentLineCount = 2;
     parser.recentLineOffsets[0] = 0;
     parser.recentLineOffsets[1] = 10;
-    parser.currentPage->addFootnote("1", "#note");
-    parser.currentPage->addFootnote("2", "#other");
+    if (repeated) parser.currentPage->addFootnote("3", "#note", 0);
+    parser.currentPage->addFootnote("2", "#other", 0);
+    parser.currentPage->addFootnote("1", "#note", 16);
     parser.currentPage->addLink("#note", 0, 16, 8, 16);
     parser.currentPage->addLink("#other", 8, 0, 8, 16);
     if (repeated) parser.currentPage->addLink("#note", 0, 0, 8, 16);
@@ -2328,6 +2367,154 @@ TEST_F(ChapterWidowOrphanTest, CarriedReferenceKeepsItsFootnote) {
     EXPECT_TRUE(std::any_of(pages[0]->footnotes.begin(), pages[0]->footnotes.end(),
                             [](const auto& note) { return strcmp(note.href, "#other") == 0; }));
     EXPECT_EQ(parser.currentPage->links[0].y, 0);
+  }
+}
+
+// Words divided at a line end used to push a footnote to the page before its reference.
+TEST_F(ChapterWidowOrphanTest, FootnoteIsOnThePageOfItsReference) {
+  parser.hyphenationEnabled = true;
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (int count = 20; count < 80; ++count) {
+    SCOPED_TRACE(count);
+    pages.clear();
+    parser.currentPage.reset();
+    parser.currentPageNextY = 0;
+    open("p", nullptr);
+    for (int i = 0; i < count; ++i) text("abcdef\xC2\xADghilmn ");
+    text("word");
+    ChapterHtmlSlimParser::startElement(&parser, "a", link);
+    text("1");
+    close("a");
+    text(" " + words(30));
+    close("p");
+    paragraph(1);
+    int found = 0;
+    const auto check = [&found](const Page& page) {
+      EXPECT_EQ(page.footnotes.size(), page.links.size());
+      found += static_cast<int>(page.footnotes.size());
+    };
+    for (const auto& page : pages) check(*page);
+    if (parser.currentPage) check(*parser.currentPage);
+    EXPECT_EQ(found, 1);
+  }
+}
+
+// The second line of the first link used to take the entry of the second one.
+TEST_F(ChapterWidowOrphanTest, LinksToTheSameNoteKeepTheirOwnFootnote) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  text(words(12));
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text(words(3));  // on the first two lines
+  close("a");
+  text(" " + words(13 * 6));
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text("2");
+  close("a");
+  text(" " + words(13 * 2));
+  close("p");
+  ASSERT_EQ(pages.size(), 1u);
+  EXPECT_EQ(pages[0]->links.size(), 2u);
+  EXPECT_EQ(parser.currentPage->links.size(), 1u);
+  ASSERT_EQ(pages[0]->footnotes.size(), 1u);
+  EXPECT_STRNE(pages[0]->footnotes[0].number, "2");
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, "2");
+}
+
+// A long link has one entry, on the page where it starts, also when its last lines are carried.
+TEST_F(ChapterWidowOrphanTest, FootnoteStaysWhereItsReferenceStarts) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text(words(13 * 5 + 3));  // six lines: the last one takes the fifth along
+  close("a");
+  close("p");
+  ASSERT_EQ(pages.size(), 1u);
+  EXPECT_EQ(linesOnPage(0), 4u);
+  EXPECT_EQ(parser.currentPage->links.size(), 2u);
+  EXPECT_EQ(pages[0]->footnotes.size(), 1u);
+  EXPECT_TRUE(parser.currentPage->footnotes.empty());
+}
+
+// A break inside the link lays out its first line before </a>; the entry used to wait for the end of the block.
+TEST_F(ChapterWidowOrphanTest, BreakInsideLinkKeepsFootnoteOnItsPage) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (const char* block : {"p", "h2"}) {
+    for (const bool inside : {true, false}) {
+      for (int count = 1; count < 13 * 12; count += 5) {
+        SCOPED_TRACE(std::string(block) + (inside ? " inside " : " outside ") + std::to_string(count));
+        pages.clear();
+        parser.currentPage.reset();
+        parser.currentPageNextY = 0;
+        open(block, nullptr);
+        text("See ");
+        ChapterHtmlSlimParser::startElement(&parser, "a", link);
+        text("1");
+        if (inside) {
+          open("br", nullptr);
+          close("br");
+        }
+        close("a");
+        if (!inside) {
+          open("br", nullptr);
+          close("br");
+        }
+        text(words(count));
+        close(block);
+        paragraph(1);
+        int found = 0;
+        const auto check = [&found](const Page& page) {
+          ASSERT_EQ(page.footnotes.size(), page.links.size());
+          for (const auto& note : page.footnotes) {
+            EXPECT_STREQ(note.number, "1");
+            EXPECT_EQ(note.y, page.links[0].y);
+            found++;
+          }
+        };
+        for (const auto& page : pages) check(*page);
+        if (parser.currentPage) check(*parser.currentPage);
+        EXPECT_EQ(found, 1);
+      }
+    }
+  }
+}
+
+TEST_F(ChapterWidowOrphanTest, FootnoteAddedBeforeItsLinkClosesGetsTheWholeLabel) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  open("p", nullptr);
+  ChapterHtmlSlimParser::startElement(&parser, "a", link);
+  text("1");
+  open("br", nullptr);
+  close("br");
+  text("2");
+  close("a");
+  close("p");
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 1u);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, "12");
+}
+
+// The same with a block inside the link, and with a link that goes on over the page.
+TEST_F(ChapterWidowOrphanTest, BlockInsideLinkKeepsFootnoteOnItsPage) {
+  const XML_Char* link[] = {"href", "#note", nullptr};
+  for (const int count : {1, 13 * 7}) {
+    SCOPED_TRACE(count);
+    pages.clear();
+    parser.currentPage.reset();
+    parser.currentPageNextY = 0;
+    open("p", nullptr);
+    text("See ");
+    ChapterHtmlSlimParser::startElement(&parser, "a", link);
+    open("p", nullptr);
+    text(words(count));
+    close("p");
+    close("a");
+    text(words(13 * 9));
+    close("p");
+    ASSERT_GE(pages.size(), 1u);
+    EXPECT_EQ(pages[0]->footnotes.size(), 1u);
+    for (size_t i = 1; i < pages.size(); ++i) EXPECT_TRUE(pages[i]->footnotes.empty());
+    EXPECT_TRUE(parser.currentPage->footnotes.empty());
   }
 }
 
@@ -2925,7 +3112,9 @@ TEST(TextSpacingLayout, ChineseApostrophesSurviveRubyAndCjkBreaksInLongCachedLin
     {
       HalFile out;
       ASSERT_TRUE(out.open(path.c_str(), "wb"));
-      ASSERT_TRUE(line->serialize(out));
+      serialization::BufferedFileWriter buffered(out, 512);
+      ASSERT_TRUE(line->serialize(buffered));
+      ASSERT_TRUE(buffered.flush());
     }
     HalFile in;
     ASSERT_TRUE(in.open(path.c_str(), "rb"));
@@ -3512,4 +3701,104 @@ TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBloc
   ASSERT_TRUE(recorded.has_value());
   EXPECT_EQ(*recorded, 0u);
   EXPECT_NE(pageWords[0].find(" Lead "), std::string::npos);
+}
+
+namespace {
+
+// Larger than the page write buffer, with every record type that follows the lines.
+void fillLargePage(Page& page, const std::string& prefix) {
+  for (int16_t line = 0; line < 60; ++line) {
+    std::vector<std::string> words;
+    std::vector<int16_t> positions;
+    for (int16_t i = 0; i < 12; ++i) {
+      words.push_back(prefix + std::to_string(line * 12 + i));
+      positions.push_back(i * 40);
+    }
+    const std::vector<EpdFontFamily::Style> styles(words.size(), EpdFontFamily::REGULAR);
+    auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+    page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, line * 12));
+  }
+  page.addFootnote("1", (prefix + "note").c_str());
+  ASSERT_TRUE(page.addLink((prefix + "link").c_str(), 1, 2, 3, 4));
+}
+
+void expectLargePage(const Page& page, const std::string& prefix) {
+  ASSERT_EQ(page.elements.size(), 60u);
+  for (int line = 0; line < 60; ++line) {
+    const auto& block = *static_cast<const PageLine&>(*page.elements[line]).getBlock();
+    ASSERT_EQ(block.wordCount(), 12);
+    for (int i = 0; i < 12; ++i) EXPECT_EQ(block.wordText(i), prefix + std::to_string(line * 12 + i));
+  }
+  ASSERT_EQ(page.footnotes.size(), 1u);
+  EXPECT_EQ(page.footnotes[0].href, prefix + "note");
+  ASSERT_EQ(page.links.size(), 1u);
+  EXPECT_EQ(page.links[0].href, prefix + "link");
+  EXPECT_EQ(page.links[0].height, 4);
+}
+
+}  // namespace
+
+TEST(PageSerialization, ConsecutiveLargePagesKeepTheirFileOffsets) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "pages.bin";
+  size_t secondPage = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page first, second;
+    fillLargePage(first, "first");
+    fillLargePage(second, "second");
+    ASSERT_TRUE(first.serialize(file));
+    // Section stores this position in its page table right after each page.
+    secondPage = file.position();
+    ASSERT_GT(secondPage, 2 * 4096u);
+    ASSERT_TRUE(second.serialize(file));
+  }
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  ASSERT_TRUE(file.seek(secondPage));
+  const auto second = Page::deserialize(file);
+  ASSERT_NE(second, nullptr);
+  expectLargePage(*second, "second");
+  ASSERT_TRUE(file.seek(0));
+  const auto first = Page::deserialize(file);
+  ASSERT_NE(first, nullptr);
+  expectLargePage(*first, "first");
+}
+
+TEST(PageSerialization, ReportsAWriteThatStopsPartway) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "short.bin";
+  Page page;
+  fillLargePage(page, "word");
+  size_t size = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    ASSERT_TRUE(page.serialize(file));
+    size = file.position();
+  }
+  for (const size_t limit : {size_t{0}, size_t{5000}, size - 1}) {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    file.limitWritesTo(limit);
+    EXPECT_FALSE(page.serialize(file)) << limit;
+  }
+}
+
+TEST(PageSerialization, RejectsATruncatedPage) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "truncated.bin";
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page page;
+    page.addFootnote("1", "note");
+    ASSERT_TRUE(page.serialize(file));
+  }
+  std::filesystem::resize_file(path, std::filesystem::file_size(path) - 10);
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  // The link count is missing and the footnote is cut short.
+  EXPECT_EQ(Page::deserialize(file), nullptr);
 }

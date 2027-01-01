@@ -311,13 +311,18 @@ void CrossPointWebServerActivity::startWebServer() {
   // An upload holds loop() inside handleClient(), so input is sampled on each received chunk instead. On a slow
   // link chunks come ~0.5 s apart, so a button found down gets a second sample past the SDK's 5 ms debounce.
   webServer->setUploadCancelCheck([this] {
+    const auto backRequested = [this] {
+      return mappedInput.isPressed(MappedInputManager::Button::Back) ||
+             mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
+    };
     mappedInput.update(true);
-    if (gpio.rawInputActive()) {
+    // Resample only when nothing was requested: the second update clears
+    // one-frame actions (power-button Back, Home).
+    if (!backRequested() && gpio.rawInputActive()) {
       delay(6);
       mappedInput.update(true);
     }
-    leaveRequested = leaveRequested || mappedInput.isPressed(MappedInputManager::Button::Back) ||
-                     mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
+    leaveRequested = leaveRequested || backRequested();
     return leaveRequested;
   });
   webServer->begin(renderer);

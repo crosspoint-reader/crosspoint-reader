@@ -41,7 +41,6 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
-  
   - File transfer web UI
   - EPUB Optimizer
   - Web settings UI/API (edit many device settings from browser)
@@ -79,9 +78,9 @@ https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
 USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
 
 > ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
+>
 > **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
+>
 > Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
 > stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
 > the firmware you flashed doesn't support OTA, **there is no way out**.
@@ -105,31 +104,49 @@ To revert to the official firmware, you can also flash the latest official firmw
 
 ### Command line
 
-1. Install [`esptool`](https://github.com/espressif/esptool):
+> ⚠️ WARNING
+> **BOOX Picco owners must use `0xE0000`.** Flashing at `0x10000` overwrites the stock recovery
+> firmware and boot selection data, which can prevent the Picco from starting.
 
-```bash
-pip install esptool
-```
+1. Install or update [`esptool`](https://github.com/espressif/esptool). These commands use esptool 5.
 
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
+   ```bash
+   pip install --upgrade esptool
+   ```
+
+2. Download the CrossPoint `.bin` file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
 3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+4. Find the device port. On Linux, run `dmesg` after connecting. On macOS, run this command and reconnect the device:
 
-```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
-```
+   ```bash
+   log stream --predicate 'subsystem == "com.apple.iokit"' --info
+   ```
 
-5. Flash an X3 or X4:
+5. Run only the command for your device. Replace `/dev/ttyACM0` with your port and `/path/to/firmware.bin` with the file you downloaded.
 
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+   **BOOX Picco**
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
+   ```bash
+   esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0xE0000 /path/to/firmware.bin
+   ```
 
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+   **Xteink X3 and X4**
+
+   ```bash
+   esptool --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
+
+   **Xteink X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Waveshare ESP32-S3-ePaper-3.97**
+
+   ```bash
+   esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
+
+   **OnePage Reader**
+
+   ```bash
+   esptool --chip esp32c61 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
 
 ### Manual
 

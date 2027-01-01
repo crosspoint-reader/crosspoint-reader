@@ -91,6 +91,19 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 96
+
+Headings follow the book's CSS weight and default to bold. Footnotes stay on
+the page with their reference even when earlier words were hyphenated.
+The reader rebuilds completed and partial sections on first use. The binary
+layout is unchanged.
+
+CSS cache version 24 stores numeric weights above 500 as bold (it was 700 and above) and
+ignores unknown `font-weight` values and numbers outside 1-1000.
+
+CSS cache version 23 stores `auto` for an image's `width` or `height` as length unit 5, so it
+replaces the size set by a less specific rule. Older CSS caches and their sections are rebuilt.
+
 ### Version 95
 
 Chinese books use a proportional right single quote (’) between Latin letters,
@@ -510,15 +523,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 95 only and
-rejects partial Sections marked `0xBB`.
+ImHex pattern for completed Sections. This pattern accepts version 96 only and
+rejects partial Sections marked `0xBA`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 95
+#define EXPECTED_VERSION 96
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -806,7 +819,7 @@ and is rebuilt; that is the entire migration mechanism.
 | Folders | `folderStart` | length-prefixed paths, one per folder |
 | Records | `recordStart` | `bookCount` × 128-byte `ClixRecord` |
 | Permutations | `permStart` | `bookCount` u16 author order, then `bookCount` u16 arrival order |
-| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author (see below) |
+| Name blob | `nameStart` | path hash, filename, canonical author, title, source author and language per book |
 
 The arrival permutation runs oldest first, keyed by the record's FAT
 modification time (when the file landed on the card); `firstSeen` — the
@@ -815,6 +828,10 @@ filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
+Two variants used fold version 6. One hashed the author's words except initials
+for `authorKey`. The other added the book's language to the name blob.
+Fold version 7 combines both changes. The reader rebuilds either version 6
+index and preserves `firstSeen`.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -825,9 +842,9 @@ offset table, and read a screenful in one 4 KB block. `static_assert` enforces i
 
 Each record carries `fold[96]`, the title normalised for search and sorting —
 accents stripped, case dropped, leading articles preserved — and `authorKey[12]`,
-the author's words folded and sorted so that "Victor Hugo" and "Hugo Victor" group as
-one person. `authorKey` is a GROUPING key, not an ordering one: the shelf orders by
-surname, derived separately from the display name.
+an 8-byte sum of the hashes of the author's folded words, skipping initials and
+zero-padded, so that "Victor Hugo" and "Hugo Victor" group as one person. `authorKey`
+is a GROUPING key, not an ordering one: the shelf orders by surname, derived separately from the display name.
 
 The byte before the folded title records metadata extraction status: not
 attempted, extracted, or failed. The final four bytes contain the packed FAT
@@ -849,6 +866,7 @@ Per record, at `nameStart + nameOff`:
 [u8][author]     display author, one spelling chosen per authorKey across the library
 [u8][title]      the book's own title, or length 0 if it never gave one
 [u8][source]     cleaned author spelling before the library-wide spelling vote
+[u8][language]   EPUB language tag, up to 11 bytes, or length 0 when unavailable
 ```
 
 The filename must stay the first textual field and stay the filename: `readPath`
@@ -866,10 +884,9 @@ book identity. Metadata is reused only when the fingerprint, size, nonzero FAT
 timestamp, fold version, metadata mode, and expected extraction status agree.
 EPUBs with a zero timestamp or a previous extraction failure are parsed again.
 
-If every current record reuses metadata, the old and new counts agree, and no
-unreadable entry was seen, the staging files are discarded and the live index is
-left byte-for-byte unchanged. A normal rebuild action is therefore a freshness
-check, not a forced metadata reread.
+The builder keeps the live index when the fold version and metadata setting
+match, the book count is unchanged, every book reuses its metadata and no
+entry was unreadable. It checks the header even when the library is empty.
 
 ### Header flags
 

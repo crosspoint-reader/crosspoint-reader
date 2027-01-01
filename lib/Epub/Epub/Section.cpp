@@ -102,7 +102,8 @@ namespace {
 // v88: Chinese double quotes and newly drawn list numbers can change line breaks.
 // v89: Neural family IDs, advances and ligatures change line breaks.
 // v95: Proportional apostrophes in Latin words can change line breaks in Chinese books.
-constexpr uint8_t SECTION_FILE_VERSION = 95;
+// v96: Headings follow CSS weight. Hyphenation no longer moves a footnote away from its reference.
+constexpr uint8_t SECTION_FILE_VERSION = 96;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

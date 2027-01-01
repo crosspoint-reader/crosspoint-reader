@@ -377,6 +377,35 @@ TEST_F(CssParserTest, CacheHydrationRejectsInvalidStyleEnumBytes) {
   }
 }
 
+TEST_F(CssParserTest, CacheHydrationAcceptsAutoOnlyForImageSize) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, ".a { margin-top: 2em; }\n"), CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+
+  const std::vector<uint8_t> validCache = readCache();
+  ASSERT_GE(validCache.size(), kCacheHeaderBytes + sizeof(uint16_t));
+  uint16_t selectorLength = 0;
+  memcpy(&selectorLength, validCache.data() + kCacheHeaderBytes, sizeof(selectorLength));
+  const size_t styleOffset = kCacheHeaderBytes + sizeof(selectorLength) + selectorLength;
+
+  constexpr size_t kImageHeightField = 9;
+  constexpr size_t kImageWidthField = 10;
+  for (size_t i = 0; i < kStyleLengthFieldCount; ++i) {
+    SCOPED_TRACE(i);
+    std::vector<uint8_t> cache = validCache;
+    const size_t unitOffset =
+        styleOffset + kStyleEnumPrefixBytes + i * kStyleLengthBytes + sizeof(decltype(CssLength::value));
+    ASSERT_LT(unitOffset, cache.size());
+    cache[unitOffset] = static_cast<uint8_t>(CssUnit::Auto);
+    writeCache(cache);
+
+    CssParser reader(cachePath());
+    const bool isImageSize = i == kImageHeightField || i == kImageWidthField;
+    EXPECT_EQ(reader.loadFromCache(),
+              isImageSize ? CssParser::CacheLoadResult::Complete : CssParser::CacheLoadResult::Invalid);
+  }
+}
+
 TEST_F(CssParserTest, ParsesFontSizeUnitsAndKeywords) {
   CssParser parser(cachePath());
   ASSERT_EQ(loadCss(parser,
@@ -423,6 +452,32 @@ TEST_F(CssParserTest, MatchesIdAndCompoundClassSelectors) {
   EXPECT_EQ(parser.resolveStyle("p", "a b").fontStyle, CssFontStyle::Italic);
   EXPECT_FALSE(parser.resolveStyle("div", "a b").hasFontStyle());
   EXPECT_EQ(parser.resolveStyle("div", "star").textAlign, CssTextAlign::Right);
+}
+
+TEST_F(CssParserTest, FontWeightFollowsCssMatchingWithTwoFaces) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    ".w500 { font-weight: 500; }\n"
+                    ".w600 { font-weight: 600; }\n"
+                    ".unset { font-weight: unset; }\n"
+                    ".unknown { font-weight: var(--weight); font-style: italic; }\n"
+                    ".fallback { font-weight: bold; font-weight: var(--weight); }\n"
+                    ".decimal { font-weight: bold; font-weight: 400.0; }\n"
+                    ".max { font-weight: 1000; }\n"
+                    ".zero { font-weight: 0; font-style: italic; }\n"
+                    ".negative { font-weight: bold; font-weight: -1; }\n"
+                    ".too-large { font-weight: normal; font-weight: 1001; }\n"),
+            CssParser::ParseResult::Complete);
+  EXPECT_EQ(parser.resolveStyle("h2", "w500").fontWeight, CssFontWeight::Normal);
+  EXPECT_EQ(parser.resolveStyle("h2", "w600").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(parser.resolveStyle("h2", "unset").fontWeight, CssFontWeight::Inherit);
+  EXPECT_FALSE(parser.resolveStyle("h2", "unknown").hasFontWeight());
+  EXPECT_EQ(parser.resolveStyle("h2", "fallback").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(parser.resolveStyle("h2", "decimal").fontWeight, CssFontWeight::Normal);
+  EXPECT_EQ(parser.resolveStyle("h2", "max").fontWeight, CssFontWeight::Bold);
+  EXPECT_FALSE(parser.resolveStyle("h2", "zero").hasFontWeight());
+  EXPECT_EQ(parser.resolveStyle("h2", "negative").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(parser.resolveStyle("h2", "too-large").fontWeight, CssFontWeight::Normal);
 }
 
 TEST_F(CssParserTest, MatchesDescendantAndChildSelectorsAgainstAncestors) {
@@ -842,4 +897,38 @@ TEST_F(CssParserTest, RejectsFontFacePathsExceedingCacheLimit) {
       EXPECT_EQ(loaded[i].href, faces[i].href);
     }
   }
+}
+
+TEST_F(CssParserTest, AutoSizeReplacesTheSizeOfALessSpecificRule) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "img { width: 100%; height: 50%; }\n"
+                    "span.inline img { height: 1em; width: auto; }\n"
+                    "img.tall { height: AUTO !important; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+
+  const CssAncestor inlineSpan[] = {CssParser::makeAncestor("span", "inline", "")};
+  for (const CssParser* parser : {&writer, &reader}) {
+    const CssStyle plain = parser->resolveStyle("img", "");
+    EXPECT_TRUE(plain.hasImageWidth());
+    EXPECT_TRUE(plain.hasImageHeight());
+
+    const CssStyle inlined = parser->resolveStyle("img", "", "", inlineSpan, 1);
+    EXPECT_FALSE(inlined.hasImageWidth());
+    ASSERT_TRUE(inlined.hasImageHeight());
+    EXPECT_EQ(inlined.imageHeight.unit, CssUnit::Em);
+
+    const CssStyle tall = parser->resolveStyle("img", "tall");
+    EXPECT_TRUE(tall.hasImageWidth());
+    EXPECT_FALSE(tall.hasImageHeight());
+  }
+
+  CssStyle style = writer.resolveStyle("img", "");
+  style.applyOver(CssParser::parseInlineStyle("width: auto"));
+  EXPECT_FALSE(style.hasImageWidth());
+  style.applyOver(CssParser::parseInlineStyle("width: 40%"));
+  EXPECT_TRUE(style.hasImageWidth());
 }
