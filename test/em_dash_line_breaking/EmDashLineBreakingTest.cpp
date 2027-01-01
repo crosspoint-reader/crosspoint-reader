@@ -256,29 +256,56 @@ TEST(PartialLineLayout, FollowingTextCanAbsorbRubyOverhang) {
   }
 }
 
-TEST(DashEdgeHyphenation, WordBeforeClosedDashIsHyphenated) {
-  Hyphenator::setPreferredLanguage("en");
-  // The parser splits "extraordinary—then" after the dash; "go extraordinary—" (132 px) overflows 120, but
-  // "go extraordi-" (100 px) fits. Before the fix the trailing dash blocked hyphenation and "go" stood alone.
-  const auto lines = layout({"go", "extraordinary—then"}, /*hyphenation=*/true, 120);
-  ASSERT_GE(lines.size(), 2u);
-  EXPECT_EQ(wordsOf(lines)[0], (std::vector<std::string>{"go", "extraordi-"}));
+namespace {
+
+// Break offsets of `decorated` must be those of the bare word, shifted by the bytes the decoration adds in front.
+void expectSameBreaksAsBareWord(const std::string& decorated, const std::string& bare, const size_t leadingBytes) {
+  const auto bareBreaks = Hyphenator::breakOffsets(bare, false);
+  const auto breaks = Hyphenator::breakOffsets(decorated, false);
+  ASSERT_FALSE(bareBreaks.empty());
+  ASSERT_EQ(breaks.size(), bareBreaks.size()) << decorated;
+  for (size_t i = 0; i < breaks.size(); ++i) {
+    EXPECT_EQ(breaks[i].byteOffset, bareBreaks[i].byteOffset + leadingBytes) << decorated << " #" << i;
+    EXPECT_EQ(breaks[i].requiresInsertedHyphen, bareBreaks[i].requiresInsertedHyphen) << decorated << " #" << i;
+  }
 }
 
-TEST(DashEdgeHyphenation, WordAfterLeadingDashIsHyphenated) {
+}  // namespace
+
+TEST(DashEdgeHyphenation, EdgeDashesAndJoinersDoNotBlockTheWord) {
   Hyphenator::setPreferredLanguage("en");
-  const auto lines = layout({"go", "—extraordinary"}, /*hyphenation=*/true, 100);
-  ASSERT_GE(lines.size(), 2u);
-  const auto first = wordsOf(lines)[0];
-  ASSERT_EQ(first.size(), 2u);
-  EXPECT_EQ(first[1].rfind("—extra", 0), 0u);
-  EXPECT_EQ(first[1].back(), '-');
+  expectSameBreaksAsBareWord("extraordinary\u2014", "extraordinary", 0);        // closed dash after the word
+  expectSameBreaksAsBareWord("extraordinary\u2013", "extraordinary", 0);        // en dash
+  expectSameBreaksAsBareWord("\u2014extraordinary", "extraordinary", 3);        // leading dash: 3 bytes
+  expectSameBreaksAsBareWord("\u2014extraordinary\u2014", "extraordinary", 3);  // both edges
+  expectSameBreaksAsBareWord("extraordinary\u2060\u2014", "extraordinary", 0);  // Standard Ebooks word joiner
+  expectSameBreaksAsBareWord("extraordinary\uFEFF\u2014", "extraordinary", 0);  // zero width no-break space
+  expectSameBreaksAsBareWord("extraordinary\u2014,", "extraordinary", 0);       // dash then punctuation
+  expectSameBreaksAsBareWord("extraordinary[12]\u2014", "extraordinary", 0);    // footnote before the dash
+  EXPECT_TRUE(Hyphenator::breakOffsets("\u2014\u2060\u2014", false).empty());   // decoration only
+}
+
+TEST(DashEdgeHyphenation, OtherHyphenLikeCharactersAreNotTrimmed) {
+  Hyphenator::setPreferredLanguage("en");
+  // Minus signs, soft and non-breaking hyphens keep their old meaning: the word with them is not a plain word.
+  for (const char* word : {"\u2212extraordinary", "extraordinary\u2011", "\u207Bextraordinary"}) {
+    EXPECT_TRUE(Hyphenator::breakOffsets(word, false).empty()) << word;
+  }
+}
+
+TEST(DashEdgeHyphenation, WordBeforeClosedDashIsHyphenated) {
+  Hyphenator::setPreferredLanguage("en");
+  // The parser splits "extraordinary—then" after the dash; "go extraordinary—" overflows 120, but
+  // "go extraordi-" (100 px) fits. Before the fix the trailing dash blocked hyphenation and "go" stood alone.
+  const auto lines = layout({"go", "extraordinary—then"}, /*hyphenation=*/true, 120);
+  const std::vector<std::vector<std::string>> expected{{"go", "extraordi-"}, {"nary—", "then"}};
+  EXPECT_EQ(wordsOf(lines), expected);
 }
 
 TEST(DashEdgeHyphenation, WordJoinedToDashIsHyphenated) {
   Hyphenator::setPreferredLanguage("en");
-  // Standard Ebooks style: a word joiner keeps the dash on the word's line.
-  const auto lines = layout({"go", "extraordinary\u2060—\u2060then"}, /*hyphenation=*/true, 132);
-  ASSERT_GE(lines.size(), 2u);
-  EXPECT_EQ(wordsOf(lines)[0], (std::vector<std::string>{"go", "extraordi-"}));
+  // Standard Ebooks style: a word joiner glues the dash to the word.
+  const auto lines = layout({"go", "extraordinary\u2060—"}, /*hyphenation=*/true, 120);
+  const std::vector<std::vector<std::string>> expected{{"go", "extraordi-"}, {"nary\u2060—"}};
+  EXPECT_EQ(wordsOf(lines), expected);
 }
