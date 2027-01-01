@@ -40,6 +40,28 @@ uint8_t parseTri(const char* value) {
   return MathNode::Unset;
 }
 
+// Reads a decimal number as thousandths and moves `at` past it. No exponent: MathML lengths have none,
+// and strtod would bring 6 KB of the C library with it.
+bool parseMilli(const char*& at, int32_t& milli) {
+  const char* p = at;
+  while (*p == ' ') ++p;
+  const bool negative = *p == '-';
+  if (*p == '-' || *p == '+') ++p;
+  int32_t whole = 0;
+  int32_t fraction = 0;
+  int32_t place = 100;
+  bool digits = false;
+  for (; *p >= '0' && *p <= '9'; ++p, digits = true) whole = std::min<int32_t>(whole * 10 + (*p - '0'), 100000);
+  if (*p == '.') {
+    for (++p; *p >= '0' && *p <= '9'; ++p, digits = true, place /= 10) fraction += (*p - '0') * place;
+  }
+  if (!digits) return false;
+  milli = whole * 1000 + fraction;
+  if (negative) milli = -milli;
+  at = p;
+  return true;
+}
+
 // A MathML length in 1/1000 em. Named spaces and units other than em are approximated.
 int16_t parseLength(const char* value) {
   struct Named {
@@ -54,26 +76,22 @@ int16_t parseLength(const char* value) {
   for (const auto& named : NAMED) {
     if (strcmp(value, named.name) == 0) return named.milliEm;
   }
-  char* end = nullptr;
-  const double number = strtod(value, &end);
-  if (end == value) return MathNode::NO_LENGTH;
-  double em = number;
-  if (strncmp(end, "em", 2) == 0) {
-    em = number;
-  } else if (strncmp(end, "ex", 2) == 0) {
-    em = number * 0.45;
+  const char* end = value;
+  int32_t milli = 0;
+  if (!parseMilli(end, milli)) return MathNode::NO_LENGTH;
+  int32_t em = milli;
+  if (strncmp(end, "ex", 2) == 0) {
+    em = milli * 45 / 100;
   } else if (strncmp(end, "pt", 2) == 0) {
-    em = number / 10.0;
+    em = milli / 10;
   } else if (strncmp(end, "px", 2) == 0) {
-    em = number / 16.0;
+    em = milli / 16;
   } else if (strncmp(end, "mu", 2) == 0) {
-    em = number / 18.0;
+    em = milli / 18;
   } else if (*end == '%') {
-    em = number / 100.0;
+    em = milli / 100;
   }
-  if (em > 30.0) em = 30.0;
-  if (em < -30.0) em = -30.0;
-  return static_cast<int16_t>(em * 1000.0);
+  return static_cast<int16_t>(std::clamp<int32_t>(em, -30000, 30000));
 }
 
 uint8_t parseVariant(const char* value) {
@@ -266,7 +284,9 @@ void MathTree::startElement(const char* name, const char** atts) {
       const int16_t width = parseLength(value);
       node.width = width == MathNode::NO_LENGTH ? 0 : width;
     } else if (strcmp(key, "linethickness") == 0) {
-      node.noBar = value[0] == '0' && strtod(value, nullptr) == 0.0;
+      const char* at = value;
+      int32_t milli = 0;
+      node.noBar = parseMilli(at, milli) && milli == 0;
     } else if (strcmp(key, "columnalign") == 0) {
       node.align = type == MathNode::Table || type == MathNode::TableRow ? parseAlignList(value) : parseAlign(value);
     } else if (strcmp(key, "notation") == 0) {
