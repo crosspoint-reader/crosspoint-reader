@@ -96,7 +96,7 @@ class MathTree {
   bool complete() const { return !overflowed_ && nodeCount_ > 0; }
   const MathNode& node(const uint16_t index) const { return nodes_[index]; }
   std::string_view text(const MathNode& node) const { return {text_.get() + node.textOffset, node.textLength}; }
-  uint16_t root() const { return 0; }
+  static constexpr uint16_t root() { return 0; }
   size_t size() const { return nodeCount_; }
   size_t textBytes() const { return textBytes_; }
   // The formula's token text in document order, for when it cannot be laid out.

@@ -1484,7 +1484,7 @@ bool MathLayout::layout(const int maxWidth, const int maxHeight, std::vector<std
   itemCapacity_ = static_cast<uint16_t>(capacity);
 
   // The row whose children may be split over lines: below any wrappers of a single row.
-  uint16_t top = tree_.root();
+  uint16_t top = MathTree::root();
   for (;;) {
     const MathNode& node = tree_.node(top);
     if (node.firstChild == MathNode::NONE || node.firstChild != node.lastChild) break;
