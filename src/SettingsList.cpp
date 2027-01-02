@@ -157,6 +157,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
            LABELS<StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15, StrId::STR_PAGES_30,
                   StrId::STR_NEVER>,
            "refreshFrequency", StrId::STR_CAT_DISPLAY),
+    toggle(StrId::STR_CLEAN_REFRESH_SCREEN_CHANGE, &S::cleanRefreshOnScreenChange, "cleanRefreshOnScreenChange",
+           StrId::STR_CAT_DISPLAY),
     choice(StrId::STR_UI_THEME, &S::uiTheme, UI_THEME_IDS, "uiTheme", StrId::STR_CAT_DISPLAY),
     toggle(StrId::STR_SUNLIGHT_FADING_FIX, &S::fadingFix, "fadingFix", StrId::STR_CAT_DISPLAY, BUTTONS_ONLY),
 #if FREEINK_CAP_FRONTLIGHT
