@@ -1003,10 +1003,14 @@ void ChapterHtmlSlimParser::finishMath() {
       }
       linkId = currentFootnoteLinkId;
     }
+    // A sized span that opens the paragraph stops setting the block's font once prose follows it,
+    // so the formula keeps the font it was measured in, as the span's words do.
+    const uint8_t sizeSlot = inlineSize.valid ? currentTextBlock->sizeSlotFor(inlineSize.scale, style.fontFamily) : 0;
     bool first = true;
     for (const std::string& word : words) {
       // The pieces of one formula follow each other without space; a line may end between them.
-      currentTextBlock->addMathWord(word, first ? mathAttachesToPrevious : true, !first, mathVisibleOffset, linkId);
+      currentTextBlock->addMathWord(word, first ? mathAttachesToPrevious : true, !first, mathVisibleOffset, linkId,
+                                    sizeSlot);
       first = false;
     }
     listItemBulletOnly = false;

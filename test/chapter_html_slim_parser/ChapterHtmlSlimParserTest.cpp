@@ -1,6 +1,7 @@
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <Epub/converters/ImageDimsProbe.h>
+#include <Epub/math/MathWord.h>
 #include <Epub/parsers/AnchorTextOffset.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
@@ -1845,6 +1846,29 @@ TEST_F(ChapterInlineSizeTest, TextAfterTheSpanKeepsBodySize) {
   EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
 }
 
+TEST_F(ChapterInlineSizeTest, FormulaInALeadingSizedSpanKeepsTheFontItWasMeasuredIn) {
+  open("p", nullptr);
+  open("span", "font-size: 2em");
+  // The fixture's fonts have no glyph data, so the formula is measured without them.
+  const auto fonts = renderer.fontMap;
+  renderer.fontMap.clear();
+  open("math", nullptr);
+  open("mi", nullptr);
+  text("x");
+  close("mi");
+  close("math");
+  renderer.fontMap = fonts;
+  close("span");
+  text(" and the rest of the paragraph");
+  close("p");
+  // Prose after the span puts the block back in the body font; the formula must not follow it.
+  EXPECT_EQ(firstLineFontId(), 0);
+  const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
+  ASSERT_TRUE(MathWord::is(std::string_view(block.wordText(0), block.wordTextLen(0))));
+  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
+}
+
 TEST_F(ChapterInlineSizeTest, MixedSizesWithinALineSurviveTheCache) {
   open("p", nullptr);
   text("Normal ");
@@ -3484,14 +3508,16 @@ TEST_F(ChapterHtmlSlimParserTest, AnchorsOnAndBeforeAFormulaResolveToTheFormulas
 
   const auto pageWords = parseHtmlToPageWords(parser, filepath, "<html><body>" + body + "</body></html>", 160, 60);
   ASSERT_GE(pageWords.size(), 3u);
-  size_t formulaPages = 0;
-  for (const auto& words : pageWords) formulaPages += words.find("\xEF\xA3\xB0") != std::string::npos;
-  ASSERT_EQ(formulaPages, 2u);  // each formula on a page of its own
-  for (const char* id : {"on-math", "before-math"}) {
-    const auto recorded = findRecordedAnchor(parser, id);
-    ASSERT_TRUE(recorded.has_value()) << id;
-    ASSERT_LT(*recorded, pageWords.size());
-    EXPECT_NE(pageWords[*recorded].find("\xEF\xA3\xB0"), std::string::npos) << id;
+  std::vector<size_t> formulaPages;
+  for (size_t page = 0; page < pageWords.size(); ++page) {
+    if (pageWords[page].find("\xEF\xA3\xB0") != std::string::npos) formulaPages.push_back(page);
+  }
+  ASSERT_EQ(formulaPages.size(), 2u);  // each formula on a page of its own
+  const char* ids[] = {"on-math", "before-math"};
+  for (size_t i = 0; i < 2; ++i) {
+    const auto recorded = findRecordedAnchor(parser, ids[i]);
+    ASSERT_TRUE(recorded.has_value()) << ids[i];
+    EXPECT_EQ(*recorded, formulaPages[i]) << ids[i];  // its own formula's page, not the other's
   }
 }
 

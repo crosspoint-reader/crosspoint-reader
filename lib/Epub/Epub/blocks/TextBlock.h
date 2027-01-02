@@ -143,7 +143,8 @@ class TextBlock final : public Block {
   // fontId when it is (or can be) registered with the renderer, else the section font.
   static int renderFontId(const GfxRenderer& renderer, int fontId, int sectionFontId);
   // Ascent of the line's shared baseline: the tallest font among its words.
-  int lineAscent(const GfxRenderer& renderer, int sectionFontId) const;
+  // withMath false leaves formulas out: the ascent of the line's text alone.
+  int lineAscent(const GfxRenderer& renderer, int sectionFontId, bool withMath = true) const;
   // Offset from the line top at which to draw word i so every word shares the baseline.
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
   // Extra height the line needs beyond its block font for taller words and math.

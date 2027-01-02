@@ -232,12 +232,12 @@ bool TextBlock::mathExtent(int& ascent, int& descent) const {
   return any;
 }
 
-int TextBlock::lineAscent(const GfxRenderer& renderer, const int sectionFontId) const {
+int TextBlock::lineAscent(const GfxRenderer& renderer, const int sectionFontId, const bool withMath) const {
   int ascent = renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
   int mathAscent = 0;
   int mathDescent = 0;
   // A little air keeps tall math off the line above.
-  if (mathExtent(mathAscent, mathDescent)) ascent = std::max(ascent, mathAscent + MATH_LINE_GAP);
+  if (withMath && mathExtent(mathAscent, mathDescent)) ascent = std::max(ascent, mathAscent + MATH_LINE_GAP);
   if (!wordFontData) return ascent;
   for (uint8_t slot = 0; slot < MAX_WORD_FONTS; ++slot) {
     int32_t font = 0;
@@ -282,7 +282,7 @@ int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFon
   const int ascent = lineAscent(renderer, sectionFontId);
   const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
   // A quarter em below the baseline clears most descenders and, except at tight spacing, the next line's letters.
-  return getRubyShift(ascent) + ascent + renderer.getLineHeight(fontId, 0.25f);
+  return getRubyShift(lineAscent(renderer, sectionFontId, false)) + ascent + renderer.getLineHeight(fontId, 0.25f);
 }
 
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
@@ -297,9 +297,13 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Math hangs below the baseline by its own descent; its ascent is part of `ascender`.
+  int mathAscent = 0;
+  int mathDescent = 0;
+  const bool hasMath = mathExtent(mathAscent, mathDescent);
   // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
+  // not once per word. Ruby needs room above the text; a tall formula does not add to it.
+  const int rubyShift = getRubyShift(hasMath ? lineAscent(renderer, sectionFontId, false) : ascender);
 
   // Grayscale strip passes render the whole page once per strip band, and each
   // out-of-band word would still run shaping and measurement before the
@@ -313,10 +317,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // spans the full width: a negative text-indent puts ink left of x, and in
   // portrait the strip bands run along logical X.
   const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
-  // Math hangs below the baseline by its own descent; its ascent is part of `ascender`.
-  int mathAscent = 0;
-  int mathDescent = 0;
-  const bool hasMath = mathExtent(mathAscent, mathDescent);
   if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(),
                                      y + rubyShift + 2 * ascender + mathDescent)) {
     return;
@@ -450,7 +450,8 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     if (hasMath) {
       const std::string_view text(word, wordTextLen(i));
       if (MathWord::is(text)) {
-        MathRenderer::draw(renderer, fontId, text, wordX, y + rubyShift + ascender);
+        // In the font the formula was measured in, which a sized span can make differ from the block's.
+        MathRenderer::draw(renderer, wordFont, text, wordX, y + rubyShift + ascender);
         continue;
       }
     }

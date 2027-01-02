@@ -342,13 +342,19 @@ TEST(MathLayout, BoldItalicGreekUsesItsOwnAlphabet) {
 
 TEST(MathLayout, CellsPastTheLastTableColumnDoNotOverlap) {
   std::string xml = "<mtable><mtr>";
-  for (int i = 0; i < 24; ++i) xml += "<mtd><mn>1</mn></mtd>";
-  xml += "<mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd></mtr></mtable>";
+  for (int i = 0; i < 23; ++i) xml += "<mtd><mn>1</mn></mtd>";
+  // z is in the last column of the grid; a, b and c are past it.
+  xml += "<mtd><mi>z</mi></mtd><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd></mtr></mtable>";
   const Laid laid = layOut(xml, "block", 4000);
   ASSERT_TRUE(laid.ok);
   ASSERT_NE(glyphOf(laid, 'c'), nullptr);
-  EXPECT_GT(glyphOf(laid, 'b')->x, glyphOf(laid, 'a')->x);
-  EXPECT_GT(glyphOf(laid, 'c')->x, glyphOf(laid, 'b')->x);
+  // Each cell starts after the whole of the one before it, not merely to its right.
+  const char order[] = {'z', 'a', 'b', 'c'};
+  for (size_t i = 1; i < sizeof(order); ++i) {
+    const MathWord::Item* before = glyphOf(laid, order[i - 1]);
+    const int advance = EM * before->scale256 / 256 / 2;  // the fixture's glyph width
+    EXPECT_GE(glyphOf(laid, order[i])->x, before->x + advance) << order[i];
+  }
 }
 
 TEST(MathLayout, WithoutAMathFontTheReaderFontStandsIn) {
@@ -553,6 +559,27 @@ TEST(MathDraw, ShapesStayInsideTheirBox) {
       EXPECT_LE(canvas.maxY, 200 + height) << "shape " << int(shape) << " " << width << "x" << height;
     }
   }
+}
+
+TEST(MathDraw, TildeEndsOnItsMidlineWhenTheSpanIsOdd) {
+  struct LastColumn final : MathCanvas {
+    int x = -1;
+    int top = 0;
+    void fillRect(const int rectX, const int rectY, int, int) override {
+      if (rectX > x) top = rectY;
+      if (rectX >= x) {
+        x = rectX;
+        top = std::min(top, rectY);
+      }
+    }
+    void glyph(uint8_t, uint32_t, uint8_t, int, int, int) override {}
+    bool drawsShapes() const override { return true; }
+  } canvas;
+  // Width 9 with a stroke of 2 leaves a span of 7: halves of 3 and 4.
+  MathDraw::drawShape(canvas, MathWord::Tilde, 100, 200, 9, 60, 2);
+  const int reach = 60 - 2;
+  EXPECT_EQ(canvas.x, 100 + 7);
+  EXPECT_GE(canvas.top, 200 + reach / 2 - 1);  // not swung back up past the middle
 }
 
 TEST(MathDraw, FontCacheScanSeesGlyphsOnly) {

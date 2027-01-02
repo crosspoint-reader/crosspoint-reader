@@ -167,7 +167,7 @@ class ParsedText {
   // Adds a laid-out piece of a formula (see MathWord). It is measured, kept whole and
   // drawn as math instead of text.
   void addMathWord(std::string_view word, bool attachToPrevious, bool noSpaceBefore, uint32_t visibleTextOffset,
-                   uint8_t linkId = 0);
+                   uint8_t linkId = 0, uint8_t sizeSlot = 0);
   uint8_t addLinkTarget(const char* href, uint16_t reference);
   bool linkTargetMatches(uint8_t linkId, uint16_t reference) const;
   void setRubyForWordAt(size_t index, const std::string& ruby);

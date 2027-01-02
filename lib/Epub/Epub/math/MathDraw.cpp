@@ -156,8 +156,10 @@ void drawShape(MathCanvas& canvas, const uint8_t shape, const int x, const int y
       strokeAcross(pen, width, height, false, [](const int at, const int span, const int reach) {
         const int half = std::max(1, span / 2);
         const int local = at < half ? at : at - half;
-        // 64-bit: the product passes 2^31 once a tilde is wider than about 4000 pixels.
-        const int bump = static_cast<int>(int64_t{2048} * local * (half - local) / (int64_t{half} * half));  // 0..512
+        // An odd span leaves the second half one pixel longer than the first.
+        const int length = at < half ? half : std::max(1, span - half);
+        // 0..512. 64-bit: the product passes 2^31 once a tilde is wider than about 4000 pixels.
+        const int bump = static_cast<int>(int64_t{2048} * local * (length - local) / (int64_t{length} * length));
         const int offset = reach * bump / 1024;  // 0..reach/2
         return at < half ? reach / 2 - offset : reach / 2 + offset;
       });
