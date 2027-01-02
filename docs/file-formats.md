@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 88
+
+Binary layout unchanged from Version 77. When a token attached to the one before it overflows the line
+(the no-break space and dash of `word&#160;—`), the last word of the attached run is hyphenated instead of the
+whole run moving to the next line. Older sections rebuild.
+
 ### Version 87
 
 Binary layout unchanged from Version 77. Words with a dash or a word joiner at an edge (`word—`, `—word`,

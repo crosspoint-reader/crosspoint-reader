@@ -1289,6 +1289,26 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
   size_t currentIndex = 0;
   bool isFirstLine = !firstLineConsumed;
 
+  // Gap in front of a token that is not the first on its line.
+  const auto gapBefore = [&](const size_t index) {
+    if (continuesVec[index]) {
+      // Attached and breakable-attached boundaries both use kerning when kept on one line.
+      return renderer.getKerning(fontId, lastCodepoint(wordAt(index - 1)), firstCodepoint(wordAt(index)),
+                                 getWordStyleAt(index - 1), blockStyle.characterSpacing);
+    }
+    if (noSpaceBeforeVec[index]) return static_cast<int>(blockStyle.characterSpacing);
+    return scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(index - 1)), firstCodepoint(wordAt(index)),
+                                               getWordStyleAt(index - 1)),
+                      wordSpacingPercent);
+  };
+  const auto attached = [&](const size_t index) {
+    return !TokenBoundary::allowsBreak(continuesVec[index], noSpaceBeforeVec[index]);
+  };
+  const auto isRuby = [&](const size_t index) {
+    return (index < rubyTexts.size() && !rubyTexts[index].empty()) ||
+           (wordStyles[index] & EpdFontFamily::RUBY_CONTINUE) != 0;
+  };
+
   while (currentIndex < wordWidths.size() && lineBreakIndices.size() < maxLines) {
     const size_t lineStart = currentIndex;
     size_t lastFittingBreak = lineStart;
@@ -1300,20 +1320,7 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
     // Consume as many words as possible for current line, splitting when prefixes fit
     while (currentIndex < wordWidths.size()) {
       const bool isFirstWord = currentIndex == lineStart;
-      int spacing = 0;
-      if (!isFirstWord && continuesVec[currentIndex]) {
-        // Attached and breakable-attached boundaries both use kerning when kept on one line.
-        spacing =
-            renderer.getKerning(fontId, lastCodepoint(wordAt(currentIndex - 1)), firstCodepoint(wordAt(currentIndex)),
-                                getWordStyleAt(currentIndex - 1), blockStyle.characterSpacing);
-      } else if (!isFirstWord && noSpaceBeforeVec[currentIndex]) {
-        spacing = blockStyle.characterSpacing;
-      } else if (!isFirstWord) {
-        spacing =
-            scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(currentIndex - 1)),
-                                                firstCodepoint(wordAt(currentIndex)), getWordStyleAt(currentIndex - 1)),
-                       wordSpacingPercent);
-      }
+      const int spacing = isFirstWord ? 0 : gapBefore(currentIndex);
       const int candidateWidth = spacing + wordWidths[currentIndex];
 
       // Word fits on current line
@@ -1340,6 +1347,38 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
         ++currentIndex;
         lastFittingBreak = currentIndex;
         break;
+      }
+
+      // Attached-run recovery: the overflowing token is bound to the one before it (the parser attaches the
+      // no-break space and dash of "word\u00A0\u2014" to the word), so the whole run would move down and leave
+      // this line short. Split the last word of the run whose hyphenated prefix still fits instead; the rest of
+      // the run starts the next line. A run holding ruby moves down whole, as a split would separate a base
+      // from its annotation.
+      if (hyphenationEnabled && !isFirstWord && attached(currentIndex)) {
+        size_t runStart = currentIndex;
+        while (runStart > lineStart && attached(runStart)) --runStart;
+        size_t runEnd = currentIndex + 1;
+        while (runEnd < wordWidths.size() && attached(runEnd)) ++runEnd;
+        bool runHasRuby = false;
+        for (size_t k = runStart; k < runEnd && !runHasRuby; ++k) runHasRuby = isRuby(k);
+
+        bool split = false;
+        int widthThrough = lineWidth;  // line width through token j, recovered backwards without storing it
+        for (size_t j = currentIndex; !runHasRuby && j > runStart;) {
+          --j;
+          const int gap = j == lineStart ? 0 : gapBefore(j);
+          const int widthBefore = widthThrough - wordWidths[j] - gap;
+          const int roomForPrefix = effectivePageWidth - widthBefore - gap;
+          if (roomForPrefix > 0 &&
+              hyphenateWordAtIndex(j, roomForPrefix, renderer, fontId, wordWidths, /*allowFallbackBreaks=*/false)) {
+            currentIndex = j + 1;
+            lastFittingBreak = currentIndex;
+            split = true;
+            break;
+          }
+          widthThrough = widthBefore;
+        }
+        if (split) break;
       }
 
       // Could not split: force at least one word per line to avoid infinite loop
