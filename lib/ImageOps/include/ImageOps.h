@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 
+// On the ESP32-S31 only core 1 has the vector unit. Call these from tasks on core 1:
+// FreeRTOS moves any other task there for good, even one pinned to core 0.
+// Development builds assert this.
 namespace imageops {
 
 // One output byte (0..3) per input gray byte. x/y are absolute logical pixels.

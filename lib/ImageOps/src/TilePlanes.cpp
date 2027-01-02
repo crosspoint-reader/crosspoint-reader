@@ -5,7 +5,9 @@
 
 #include "ImageOps.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
+#include "KernelAccess.h"
+
 namespace {
 
 alignas(16) constexpr uint32_t LEVEL_MASKS[] = {0x000F000F, 0x000F000F, 0x000F000F, 0x000F000F, 0x000000FF, 0x000000FF,
@@ -19,23 +21,24 @@ alignas(16) constexpr uint32_t PACKED_MASKS[] = {0x00330033, 0x00330033, 0x00330
 
 }  // namespace
 
-extern "C" void imageOpsLevelTilePlanesS3(const uint8_t* levels, uint8_t* planes, const uint32_t* masks);
-extern "C" void imageOpsPackedTilePlanesS3(const uint8_t* input, uint8_t* planes, const uint32_t* masks);
+extern "C" void imageOpsLevelTilePlanes(const uint8_t* levels, uint8_t* planes, const uint32_t* masks);
+extern "C" void imageOpsPackedTilePlanes(const uint8_t* input, uint8_t* planes, const uint32_t* masks);
 #endif
 
 namespace imageops {
 
 void levelTile8x8ToPlanes(const uint8_t* levels, uint8_t* planes) {
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   alignas(16) uint8_t input[64];
   alignas(16) uint8_t output[16];
   const uint8_t* source = levels;
-  if ((reinterpret_cast<uintptr_t>(levels) & 15) != 0) {
+  if (!kernelCanAccess(levels)) {
     memcpy(input, levels, sizeof(input));
     source = input;
   }
-  uint8_t* destination = (reinterpret_cast<uintptr_t>(planes) & 15) == 0 ? planes : output;
-  imageOpsLevelTilePlanesS3(source, destination, LEVEL_MASKS);
+  uint8_t* destination = kernelCanAccess(planes) ? planes : output;
+  imageOpsLevelTilePlanes(source, destination, LEVEL_MASKS);
   if (destination != planes) memcpy(planes, output, sizeof(output));
 #else
   for (int column = 0; column < 8; ++column) {
@@ -52,7 +55,8 @@ void levelTile8x8ToPlanes(const uint8_t* levels, uint8_t* planes) {
 }
 
 void packed2BitTile8x8ToPlanes(const uint8_t* const rows[8], uint8_t* planes) {
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
   // Group the first and second packed bytes of eight independent rows.
   alignas(16) uint8_t input[16];
   alignas(16) uint8_t output[16];
@@ -60,8 +64,8 @@ void packed2BitTile8x8ToPlanes(const uint8_t* const rows[8], uint8_t* planes) {
     input[row] = rows[row][0];
     input[8 + row] = rows[row][1];
   }
-  uint8_t* destination = (reinterpret_cast<uintptr_t>(planes) & 15) == 0 ? planes : output;
-  imageOpsPackedTilePlanesS3(input, destination, PACKED_MASKS);
+  uint8_t* destination = kernelCanAccess(planes) ? planes : output;
+  imageOpsPackedTilePlanes(input, destination, PACKED_MASKS);
   if (destination != planes) memcpy(planes, output, sizeof(output));
 #else
   for (int column = 0; column < 8; ++column) {

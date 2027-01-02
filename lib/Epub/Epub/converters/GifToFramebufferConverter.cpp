@@ -59,13 +59,10 @@ __attribute__((noinline)) void preparePackedRows(GifContext& ctx) {
   DirectPixelWriter pixels;
   pixels.init(*ctx.renderer);
   const auto& config = *ctx.config;
-  // Retain the scalar writer's 16-bit addressing and BW-only dithering behavior.
-  const bool fitsLegacyOffsets = pixels.clipRows >= 0 && pixels.displayWidthBytes > 0 &&
-                                 static_cast<uint64_t>(pixels.clipRows) * pixels.displayWidthBytes <= 65536;
-  if (!pixels.fb || pixels.ditherBw || config.preserveAlpha || !fitsLegacyOffsets || pixels.phyXStepX != 0 ||
-      pixels.phyYStepY != 0 || (pixels.phyYStepX != 1 && pixels.phyYStepX != -1) ||
-      (pixels.phyXStepY != 1 && pixels.phyXStepY != -1) || config.x < 0 || config.y < 0 ||
-      config.x >= ctx.screenWidth || config.y >= ctx.screenHeight)
+  // Retain the scalar writer's BW-only dithering behavior.
+  if (!pixels.fb || pixels.ditherBw || config.preserveAlpha || pixels.phyXStepX != 0 || pixels.phyYStepY != 0 ||
+      (pixels.phyYStepX != 1 && pixels.phyYStepX != -1) || (pixels.phyXStepY != 1 && pixels.phyXStepY != -1) ||
+      config.x < 0 || config.y < 0 || config.x >= ctx.screenWidth || config.y >= ctx.screenHeight)
     return;
   const int width = std::min(ctx.dstWidth, ctx.screenWidth - config.x);
   if (width <= 0 || width > 2048) return;

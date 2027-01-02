@@ -10,10 +10,11 @@
 #include <string>
 #include <vector>
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
 namespace Rgb24Model {
 extern size_t pixels, bgrPixels;
-}
+extern const size_t BLOCK_PIXELS;
+}  // namespace Rgb24Model
 #endif
 
 namespace {
@@ -101,7 +102,7 @@ class BitmapBgrRowTest : public ::testing::Test {
     auto* outputGray = gray.get() + grayPrefix;
     auto* outputPacked = packed.get() + outPrefix;
     std::fill_n(raw.get(), rawPrefix + rowBytes + suffix, 0xa5);
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
     const size_t beforeRgb = Rgb24Model::pixels, beforeBgr = Rgb24Model::bgrPixels;
 #endif
     for (int row = 0; row < HEIGHT; ++row) {
@@ -135,8 +136,9 @@ class BitmapBgrRowTest : public ::testing::Test {
       EXPECT_TRUE(std::all_of(raw.get(), input, [](uint8_t v) { return v == 0xa5; }));
       EXPECT_TRUE(std::all_of(input + rowBytes, input + rowBytes + suffix, [](uint8_t v) { return v == 0xa5; }));
     }
-#if USE_SIMD_S3_PIE
-    EXPECT_EQ(Rgb24Model::bgrPixels - beforeBgr, bits == 24 ? 2 * HEIGHT * static_cast<size_t>(width & ~7) : 0);
+#if IMAGE_OPS_USE_SIMD
+    const size_t vectorWidth = width - width % Rgb24Model::BLOCK_PIXELS;
+    EXPECT_EQ(Rgb24Model::bgrPixels - beforeBgr, bits == 24 ? 2 * HEIGHT * vectorWidth : 0);
     EXPECT_EQ(Rgb24Model::pixels, beforeRgb);
 #endif
   }

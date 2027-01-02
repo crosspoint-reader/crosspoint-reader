@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
 namespace IndexedModel {
 extern size_t pixels[3];
 }
@@ -204,11 +204,11 @@ TEST_F(BitmapGrayRowTest, LeavesSequentialDitherStateAlone) {
 TEST_F(BitmapGrayRowTest, ReadsIndexedRowsWithColoredPalettesAndTails) {
   for (int i = 0; i < 4; ++i) {
     const int bits = 1 << i;
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
     const size_t before = i < 3 ? IndexedModel::pixels[i] : 0;
 #endif
     check(bits, 129, false, makePalette(bits, bits == 8));
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
     if (i < 3) EXPECT_GT(IndexedModel::pixels[i], before) << bits << "bpp";
 #endif
   }

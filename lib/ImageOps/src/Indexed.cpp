@@ -5,10 +5,12 @@
 
 #include "ImageOps.h"
 
-#if USE_SIMD_S3_PIE
-extern "C" void imageOpsUnpackIndex1S3(const uint8_t*, uint8_t*, size_t, const uint8_t*);
-extern "C" void imageOpsUnpackIndex2S3(const uint8_t*, uint8_t*, size_t, const uint8_t*);
-extern "C" void imageOpsUnpackIndex4S3(const uint8_t*, uint8_t*, size_t, const uint8_t*);
+#if IMAGE_OPS_USE_SIMD
+#include "KernelAccess.h"
+
+extern "C" void imageOpsUnpackIndex1(const uint8_t*, uint8_t*, size_t, const uint8_t*);
+extern "C" void imageOpsUnpackIndex2(const uint8_t*, uint8_t*, size_t, const uint8_t*);
+extern "C" void imageOpsUnpackIndex4(const uint8_t*, uint8_t*, size_t, const uint8_t*);
 namespace {
 alignas(16) constexpr uint8_t MASK1[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 alignas(16) constexpr uint8_t MASK2[16] = {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
@@ -70,6 +72,9 @@ void unpackScalar(const uint8_t* input, uint8_t* output, size_t count, IndexDept
 
 void unpackIndexSpan(const uint8_t* input, uint8_t* output, size_t count, IndexDepth depth, size_t first) {
   if (count == 0) return;
+#if IMAGE_OPS_USE_SIMD
+  assertVectorCore();
+#endif
   if (depth == IndexDepth::Bits8) {
     memcpy(output, input + first, count);
     return;
@@ -81,28 +86,28 @@ void unpackIndexSpan(const uint8_t* input, uint8_t* output, size_t count, IndexD
     --count;
   }
   input += first / perByte;
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD
   using UnpackBlocks = void (*)(const uint8_t*, uint8_t*, size_t, const uint8_t*);
   const uint8_t* mask = nullptr;
   UnpackBlocks kernel = nullptr;
   switch (depth) {
     case IndexDepth::Bits1:
       mask = MASK1;
-      kernel = imageOpsUnpackIndex1S3;
+      kernel = imageOpsUnpackIndex1;
       break;
     case IndexDepth::Bits2:
       mask = MASK2;
-      kernel = imageOpsUnpackIndex2S3;
+      kernel = imageOpsUnpackIndex2;
       break;
     case IndexDepth::Bits4:
       mask = MASK4;
-      kernel = imageOpsUnpackIndex4S3;
+      kernel = imageOpsUnpackIndex4;
       break;
     case IndexDepth::Bits8:
       return;
   }
   const size_t perBlock = perByte * 16;
-  if (((reinterpret_cast<uintptr_t>(input) | reinterpret_cast<uintptr_t>(output)) & 15) == 0) {
+  if (kernelCanAccess(input) && kernelCanAccess(output)) {
     const size_t blocks = count / perBlock;
     if (blocks != 0) kernel(input, output, blocks, mask);
     input += blocks * 16;

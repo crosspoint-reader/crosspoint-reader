@@ -73,4 +73,26 @@ TEST_F(GifFramebufferTest, CacheWriteFailureKeepsCompletedRowsAndDropsCache) {
   EXPECT_EQ(frame, expectedFrame([&](int x, int y) { return dither(canvasGray(x, y), x, y); }, 4));
   EXPECT_FALSE(FileTest::files.contains(config.cachePath));
 }
+
+TEST_F(GifFramebufferTest, LargeFramePacksRowsBeyond64KiB) {
+  FileTest::files["image.gif"] = makeGif();
+  renderer.physicalWidth = 1216;
+  renderer.physicalHeight = renderer.rows = 684;
+  const auto level = [&](int x, int y) { return dither(canvasGray(x, y), x, y); };
+  GifToFramebufferConverter gif;
+  for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted}) {
+    renderer.orientation = orientation;
+    // Straddle byte 65,536, which falls in physical row 431.
+    config.x = (orientation == GfxRenderer::Portrait ? 683 - 431 : 431) - 12;
+    for (const size_t fail : {0u, 56u}) {
+      SCOPED_TRACE(::testing::Message() << "orientation=" << orientation << " fail=" << fail);
+      AllocationTest::failures = 0;
+      AllocationTest::failBytes = fail;  // Eight packed rows, seven bytes per row.
+      resetFrame();
+      ASSERT_TRUE(gif.decodeToFramebuffer("image.gif", renderer, config));
+      EXPECT_EQ(AllocationTest::failures, fail ? 1u : 0u);
+      EXPECT_EQ(frame, expectedFrame(level));
+    }
+  }
+}
 }  // namespace

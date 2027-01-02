@@ -4,16 +4,16 @@
 
 #include "ImageOpsConfig.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD && CONFIG_IDF_TARGET_ESP32S3
     .text
     .align 4
-    .global imageOpsLevelTilePlanesS3
-    .type imageOpsLevelTilePlanesS3, @function
+    .global imageOpsLevelTilePlanes
+    .type imageOpsLevelTilePlanes, @function
 
 // a2=64 aligned row-major levels, a3=16 aligned plane bytes, a4=six aligned masks.
 // Keep transposed columns in registers; store only eight low and eight high bytes.
 // QR registers and SAR are caller-saved.
-imageOpsLevelTilePlanesS3:
+imageOpsLevelTilePlanes:
     entry a1, 16
     // Read forward, but reverse the row order in registers so row 0 packs
     // into bit 7 without reversing the finished planes.
@@ -93,5 +93,5 @@ imageOpsLevelTilePlanesS3:
     ee.vunzip.8 q0, q1
     ee.vst.128.ip q0, a3, 0
     retw.n
-    .size imageOpsLevelTilePlanesS3, .-imageOpsLevelTilePlanesS3
+    .size imageOpsLevelTilePlanes, .-imageOpsLevelTilePlanes
 #endif

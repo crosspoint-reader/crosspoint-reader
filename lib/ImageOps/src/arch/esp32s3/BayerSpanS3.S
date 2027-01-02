@@ -4,15 +4,15 @@
 
 #include "ImageOpsConfig.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD && CONFIG_IDF_TARGET_ESP32S3
     .text
     .align 4
-    .global imageOpsBayerSpanS3Blocks
-    .type imageOpsBayerSpanS3Blocks, @function
+    .global imageOpsBayerSpanBlocks
+    .type imageOpsBayerSpanBlocks, @function
 
 // a2=input, a3=output, a4=16-pixel blocks, a5=Bayer offsets, a6=constants.
 // All addresses must be 16-byte aligned. QR registers and SAR are caller-saved.
-imageOpsBayerSpanS3Blocks:
+imageOpsBayerSpanBlocks:
     entry a1, 16
     ee.vld.128.ip q1, a5, 0
     ee.vld.128.ip q2, a6, 16
@@ -30,5 +30,5 @@ imageOpsBayerSpanS3Blocks:
         ee.vst.128.ip q0, a3, 16
 .LimageOpsBayerEnd:
     retw.n
-    .size imageOpsBayerSpanS3Blocks, .-imageOpsBayerSpanS3Blocks
+    .size imageOpsBayerSpanBlocks, .-imageOpsBayerSpanBlocks
 #endif

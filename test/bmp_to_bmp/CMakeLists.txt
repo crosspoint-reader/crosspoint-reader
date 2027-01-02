@@ -1,4 +1,4 @@
-foreach(variant IN ITEMS Default C3Enabled S3Model)
+foreach(variant IN ITEMS Default NoPieEnabled PieModelS3 PieModelS31)
   if(variant STREQUAL "Default")
     set(target BmpToBmpTest)
     set(prefix "")
@@ -24,11 +24,16 @@ foreach(variant IN ITEMS Default C3Enabled S3Model)
       ${REPO_ROOT}/lib/BmpToBmpConverter
       ${REPO_ROOT}/lib/GifSupport
       ${REPO_ROOT}/lib/Memory)
-  elseif(variant STREQUAL "C3Enabled")
+  elseif(variant STREQUAL "NoPieEnabled")
     target_compile_definitions(${target} PRIVATE CONFIG_IDF_TARGET_ESP32S3=0
       CROSSPOINT_ACCELERATED_IMAGES=1 BMP_ROW_TEST_FULL)
   else()
-    target_compile_definitions(${target} PRIVATE CONFIG_IDF_TARGET_ESP32S3=1)
+    if(variant STREQUAL "PieModelS3")
+      target_compile_definitions(${target} PRIVATE CONFIG_IDF_TARGET_ESP32S3=1)
+    else()
+      target_compile_definitions(${target} PRIVATE CONFIG_IDF_TARGET_ESP32S31=1)
+      target_include_directories(${target} PRIVATE ${REPO_ROOT}/test/image_ops/esp32s31)
+    endif()
     target_sources(${target} PRIVATE ${REPO_ROOT}/test/image_ops/indexed_model.cpp
       ${REPO_ROOT}/test/image_ops/rgb24_model.cpp)
   endif()

@@ -4,7 +4,7 @@
 
 #include "ImageOpsConfig.h"
 
-#if USE_SIMD_S3_PIE
+#if IMAGE_OPS_USE_SIMD && CONFIG_IDF_TARGET_ESP32S3
     .text
 
 // Three aligned word loads supply four RGB24/BGR24 pixels. Fourth bytes in the
@@ -25,14 +25,14 @@
     .endm
 
     .align 4
-    .global imageOpsRgb24GrayS3Blocks
-    .type imageOpsRgb24GrayS3Blocks, @function
+    .global imageOpsRgb24GrayBlocks
+    .type imageOpsRgb24GrayBlocks, @function
 
 // a2=4-byte-aligned RGB24/BGR24, a3=4-byte-aligned gray, a4=eight-pixel blocks,
 // a5=four aligned coefficient vectors selecting channel order.
 // Reads 24 bytes, writes eight per block.
 // QR/SAR caller-saved.
-imageOpsRgb24GrayS3Blocks:
+imageOpsRgb24GrayBlocks:
     entry a1, 16
     ee.vld.128.ip q4, a5, 16
     ee.vld.128.ip q5, a5, 16
@@ -67,5 +67,5 @@ imageOpsRgb24GrayS3Blocks:
         addi a3, a3, 8
 .LpackedRgbEnd:
     retw.n
-    .size imageOpsRgb24GrayS3Blocks, .-imageOpsRgb24GrayS3Blocks
+    .size imageOpsRgb24GrayBlocks, .-imageOpsRgb24GrayBlocks
 #endif

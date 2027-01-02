@@ -65,10 +65,7 @@ struct JpegContext {
 
 #if CROSSPOINT_ACCELERATED_IMAGES
 bool canBatchPortrait(const JpegContext& ctx, const DirectPixelWriter& pixels) {
-  // Larger targets retain the scalar writer's existing 16-bit byte-offset behavior.
-  const bool fitsLegacyOffsets = pixels.displayWidthBytes > 0 && pixels.clipRows >= 0 &&
-                                 static_cast<uint64_t>(pixels.clipRows) * pixels.displayWidthBytes <= 65536;
-  return ctx.config->useDithering && !ctx.config->preserveAlpha && !pixels.ditherBw && pixels.fb && fitsLegacyOffsets &&
+  return ctx.config->useDithering && !ctx.config->preserveAlpha && !pixels.ditherBw && pixels.fb &&
          pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
          (pixels.phyXStepY == 1 || pixels.phyXStepY == -1) && ctx.config->x >= 0 && ctx.config->y >= 0 &&
          ctx.config->x < ctx.screenWidth && ctx.config->y < ctx.screenHeight && ctx.dstWidth > 0 && ctx.dstHeight > 0;
