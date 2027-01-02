@@ -248,6 +248,10 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     // that swipe is Home, and the center tap is the primary path. Only touch
     // builds have the Home key, because the touch controller reports it.
     toggle(StrId::STR_SWIPE_UP_READER_MENU, &S::menuSwipeUp, "menuSwipeUp", StrId::STR_CAT_CONTROLS, HOME_KEY_ONLY),
+    toggle(StrId::STR_LOOKUP, &S::longPressLookupAction, "longPressLookupAction", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_CLIP, &S::longPressClipAction, "longPressClipAction", StrId::STR_CAT_CONTROLS, TOUCH_ONLY),
+    toggle(StrId::STR_BOOKMARK_OPTION, &S::longPressBookmarkAction, "longPressBookmarkAction", StrId::STR_CAT_CONTROLS,
+           TOUCH_ONLY),
 #endif
     toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &S::frontButtonFollowOrientation, "frontButtonFollowOrientation",
            StrId::STR_CAT_CONTROLS, BUTTONS_ONLY),

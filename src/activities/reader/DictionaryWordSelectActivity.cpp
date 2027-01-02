@@ -152,6 +152,12 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
   scope.endScanAndPrewarm();
   if (page) EpubReaderUtils::renderPage(renderer, *page, fontId, marginLeft, marginTop);
+  // The shade marks a word on the page, so it goes when the page does. One low-memory path
+  // frees the page first; the others drop the shade too, so the popup always looks the same.
+  if (page && highlightWidth > 0 && popupMsg != StrId::STR_DICT_LOW_MEMORY) {
+    renderer.fillRectDither(highlightX, highlightY, highlightWidth, highlightHeight, Color::LightGray,
+                            GfxRenderer::DitherMode::PreserveInk);
+  }
 
   if (popup != Popup::None) {
     GUI.drawPopup(renderer, I18N.get(popupMsg));

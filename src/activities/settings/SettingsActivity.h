@@ -49,6 +49,7 @@ enum class SettingAction {
   ControlsFront,
   ControlsSide,
   ControlsTouch,
+  ControlsHoldOnText,
   About,
 #if FREEINK_DEVICE_EEGO_A4
   CalibrateDisplay,
@@ -127,7 +128,7 @@ struct SettingInfo {
   }
 };
 
-enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
+enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch, HoldOnText };
 
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
