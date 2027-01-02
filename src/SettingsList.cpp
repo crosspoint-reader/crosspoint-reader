@@ -230,8 +230,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
            "sideButtonLayout", StrId::STR_CAT_CONTROLS),
 #if FREEINK_DEVICE_PICCO
     choice(StrId::STR_SLIDE_SWITCH, &S::slideSwitchAction,
-           LABELS<StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE, StrId::STR_TOUCH_READER_CONTROLS>, "slideSwitchAction",
-           StrId::STR_CAT_CONTROLS),
+           LABELS<StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE, StrId::STR_TOUCH_READER_CONTROLS, StrId::STR_DISABLED>,
+           "slideSwitchAction", StrId::STR_CAT_CONTROLS),
 #endif
 #if FREEINK_CAP_TOUCH
     // The reader menu style stays available on button boards (the toolbar
