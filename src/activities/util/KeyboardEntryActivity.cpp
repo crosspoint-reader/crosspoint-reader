@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "HapticFeedback.h"
+#include "KeyTapGap.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -590,6 +591,10 @@ void KeyboardEntryActivity::loop() {
     int hx = 0;
     int hy = 0;
     const bool inContact = mappedInput.isScreenTouchHeld(hx, hy);
+
+    const int gap = keyboardGap(UITheme::getInstance().getMetrics());
+    if (pressedDown) snapTapToKey(interactions.publishedData(), interactions.publishedCount(), gap, tx, ty);
+    if (tapped) snapTapToKey(interactions.publishedData(), interactions.publishedCount(), gap, tapX, tapY);
 
     const fui::TouchHoldRouter::Result result =
         touchRouter.update(interactions, pressedDown, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
