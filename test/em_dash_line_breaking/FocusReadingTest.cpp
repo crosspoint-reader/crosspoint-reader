@@ -53,3 +53,15 @@ TEST(FocusReading, PreservesLetterOrderAndRunPlacement) {
     }
   }
 }
+
+TEST(FocusReading, PreparesSdFontMetricsForTheBoldPrefix) {
+  for (const auto style : {EpdFontFamily::REGULAR, EpdFontFamily::ITALIC}) {
+    GfxRenderer renderer;
+    renderer.sdFont = true;
+    ParsedText text(false, true, BlockStyle(), 0);
+    text.addWord("finds", style);
+    text.layoutAndExtractLines(renderer, 0, 400, [](auto, auto) {});
+    EXPECT_TRUE(renderer.preparedAdvances.contains({0, style, 'f'}));
+    EXPECT_TRUE(renderer.preparedAdvances.contains({0, style | EpdFontFamily::BOLD, 'f'}));
+  }
+}

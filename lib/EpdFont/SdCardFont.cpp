@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstring>
+#include <iterator>
 #include <memory>
 
 #include "ComplexShaper.h"
@@ -1159,8 +1160,8 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   }
 
   // Add ligature output codepoints from all styles being prewarmed.
-  // Skip during metadata-only prewarm (layout measurement): ligatures are
-  // loaded per style in prewarmStyle() during the full render prewarm.
+  // Skip during metadata-only prewarm: it draws nothing, and layout gets its
+  // ligatures from buildAdvanceTablePacked().
   if (!metadataOnly && loadKernLig) {
     for (uint8_t si = 0; si < MAX_STYLES; si++) {
       if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
@@ -1896,6 +1897,30 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
   return totalMissed;
 }
 
+void SdCardFont::fetchLigatureAdvances(const uint8_t styleIdx) {
+  const PerStyle& s = styleData(styleIdx);
+  if (!s.ligaturePairs) return;
+  // An output can be the input of a longer ligature (ff + i), so repeat until
+  // a pass adds nothing. A failed read or a full table also ends the loop.
+  uint32_t sizeBefore;
+  do {
+    sizeBefore = advanceTableSize_[styleIdx];
+    uint32_t outputs[16];
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < s.header.ligaturePairCount && count < std::size(outputs); i++) {
+      const EpdLigaturePair& pair = s.ligaturePairs[i];
+      if (!advanceTableLookup(styleIdx, pair.pair >> 16, nullptr) ||
+          !advanceTableLookup(styleIdx, pair.pair & 0xFFFF, nullptr) ||
+          advanceTableLookup(styleIdx, pair.ligatureCp, nullptr) ||
+          std::find(outputs, outputs + count, pair.ligatureCp) != outputs + count) {
+        continue;
+      }
+      outputs[count++] = pair.ligatureCp;
+    }
+    if (count > 0) fetchAdvancesForCodepoints(outputs, count, 1 << styleIdx);
+  } while (advanceTableSize_[styleIdx] > sizeBefore);
+}
+
 int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_t* segmentLens,
                                         const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
                                         uint8_t styleMask, const char* extraText, const bool includeSmallCaps) {
@@ -1909,6 +1934,12 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
   constexpr uint32_t ADVANCE_GROWTH_HEADROOM = 64;
   for (uint8_t si = 0; si < MAX_STYLES; si++) {
     if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
+    PerStyle& s = styleData(si);
+    if (loadStyleLigatures(s)) {
+      // A prewarm with loadKernLig=false leaves the mini view without them.
+      s.miniData.ligaturePairs = s.ligaturePairs;
+      s.miniData.ligaturePairCount = s.header.ligaturePairCount;
+    }
     const uint32_t size = advanceTableSize_[si];
     if (size < ADVANCE_CACHE_LIMIT && advanceTableCapacity_[si] - size < ADVANCE_GROWTH_HEADROOM) {
       if (!growAdvanceTable(si, std::min(size + ADVANCE_GROWTH_HEADROOM, ADVANCE_CACHE_LIMIT))) {
@@ -1987,6 +2018,7 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
     });
     std::sort(collected.data(), collected.data() + collected.size());
     totalMissed += fetchAdvancesForCodepoints(collected.data(), collected.size(), 1 << si);
+    fetchLigatureAdvances(si);
 
     if (anyLacking) {
       LowestCodepoints lacking(codepoints, static_cast<uint32_t>(limit));

@@ -21,7 +21,7 @@ size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const
   size_t size =
       static_cast<size_t>(wordCount) * (sizeof(SourceRange) + sizeof(uint16_t) + sizeof(int16_t) + sizeof(uint8_t));
   if (hasFocus) {
-    size += static_cast<size_t>(wordCount) * (sizeof(uint16_t) + sizeof(uint8_t));
+    size += static_cast<size_t>(wordCount) * sizeof(uint8_t);
   }
   if (hasDisplay) {
     size += static_cast<size_t>(wordCount) * sizeof(uint16_t) + displayBytes;
@@ -37,10 +37,6 @@ void TextBlock::bindArenaPointers() {
   textOffArr = reinterpret_cast<const uint16_t*>(base);
   xposArr = reinterpret_cast<const int16_t*>(base + wc * 2);
   size_t off = wc * 4;
-  if (focusPresent) {
-    focusSplitXArr = reinterpret_cast<const uint16_t*>(base + off);
-    off += wc * 2;
-  }
   if (displayPresent) {
     off += wc * 2;
   }
@@ -55,8 +51,7 @@ void TextBlock::bindArenaPointers() {
 
 TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<int16_t>& wordXpos,
                      const std::vector<EpdFontFamily::Style>& wordStyles, const std::vector<uint8_t>& focusBoundary,
-                     const std::vector<uint16_t>& focusSplitX, const BlockStyle& blockStyle,
-                     std::vector<std::string> rubyTexts, std::vector<LinkSpan> linkSpans,
+                     const BlockStyle& blockStyle, std::vector<std::string> rubyTexts, std::vector<LinkSpan> linkSpans,
                      const std::vector<SourceRange>& ranges, const uint16_t paragraphStartWord,
                      const std::vector<std::string>& displayWords)
     : blockStyle(blockStyle),
@@ -71,19 +66,17 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     this->rubyTexts = std::vector<std::string>{};
   }
 
-  // Focus annotations are optional: empty vectors mean no word in this block has a split.
-  // When present, they must be sized in lockstep with words[].
+  // Focus boundaries are optional: an empty vector means no word in this block has a split.
+  // When present, it must be sized in lockstep with words[].
   const bool hasFocus = !focusBoundary.empty();
   const bool hasDisplay = !displayWords.empty();
   if ((!ranges.empty() && ranges.size() != words.size()) || words.size() != wordXpos.size() ||
       words.size() != wordStyles.size() || words.size() > 10000 ||
       (paragraphStartWord != UINT16_MAX && paragraphStartWord >= words.size()) ||
-      (hasFocus && (words.size() != focusBoundary.size() || words.size() != focusSplitX.size())) ||
-      (hasDisplay && words.size() != displayWords.size())) {
-    LOG_ERR("TXB", "Construction failed: size mismatch (words=%u, xpos=%u, styles=%u, boundary=%u, splitX=%u)",
+      (hasFocus && words.size() != focusBoundary.size()) || (hasDisplay && words.size() != displayWords.size())) {
+    LOG_ERR("TXB", "Construction failed: size mismatch (words=%u, xpos=%u, styles=%u, boundary=%u)",
             static_cast<uint32_t>(words.size()), static_cast<uint32_t>(wordXpos.size()),
-            static_cast<uint32_t>(wordStyles.size()), static_cast<uint32_t>(focusBoundary.size()),
-            static_cast<uint32_t>(focusSplitX.size()));
+            static_cast<uint32_t>(wordStyles.size()), static_cast<uint32_t>(focusBoundary.size()));
     isValid = false;
     return;
   }
@@ -158,10 +151,8 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     text[off++] = '\0';
   }
   if (focusPresent) {
-    auto* splitX = const_cast<uint16_t*>(focusSplitXArr);
     auto* boundary = const_cast<uint8_t*>(focusBoundaryArr);
     for (uint16_t i = 0; i < numWords; i++) {
-      splitX[i] = focusSplitX[i];
       boundary[i] = focusBoundary[i];
     }
   }
@@ -425,7 +416,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       // Place the logical prefix on the right for RTL words. Each run is reordered by drawText.
       // The bold prefix is bounded to 9 codepoints by the clamp on targetBoldChars in
       // ParsedText::addWord; 9 UTF-8 codepoints occupy at most 9 * 4 = 36 bytes, +1 for null = 37.
-      // The split offset is computed at cache-creation time to avoid font metric lookups at render time.
       static constexpr size_t MAX_FOCUS_PREFIX_BYTES = 9 * 4 + 1;
       char boldBuf[40];
       static_assert(sizeof(boldBuf) >= MAX_FOCUS_PREFIX_BYTES,
@@ -437,10 +427,30 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       boldBuf[boldLen] = '\0';
       // Numeric runs keep LTR order even inside an RTL paragraph. Match layout.
       const bool rtl = BidiUtils::startsWithRtl(word);
-      const int prefixX = drawX + (rtl ? focusSplitXArr[i] : 0);
-      const int suffixX = drawX + (rtl ? 0 : focusSplitXArr[i]);
+      const char* suffix = word + boldLen;
+      const char* prefixLast = boldBuf + boldLen;
+      while (prefixLast > boldBuf && (static_cast<uint8_t>(*--prefixLast) & 0xC0) == 0x80) {
+      }
+      // The left run's style kerns the pair across the split.
+      const auto joinStyle = rtl ? currentStyle : boldStyle;
+      const char* joinText = rtl ? prefixLast : suffix;
+      int splitX = 0;
+      if (scanning) {
+        // That style's kerning is loaded only for letters recorded in it. A ligature such as ffi needs three.
+        const int joinLetters = *joinText == 'f' ? 3 : 1;
+        const auto* joinEnd = reinterpret_cast<const unsigned char*>(joinText);
+        for (int n = 0; n < joinLetters && *joinEnd; ++n) utf8NextCodepoint(&joinEnd);
+        char joinBuf[3 * 4 + 1] = {};
+        memcpy(joinBuf, joinText, reinterpret_cast<const char*>(joinEnd) - joinText);
+        renderer.drawText(wordFont, drawX, wordY, joinBuf, true, joinStyle, baseDir, tracking);
+      } else {
+        splitX = renderer.getTextAdvanceX(wordFont, rtl ? suffix : boldBuf, joinStyle, tracking, baseDir,
+                                          GfxRenderer::TextMeasureMode::Rendered, joinText);
+      }
+      const int prefixX = drawX + (rtl ? splitX : 0);
+      const int suffixX = drawX + (rtl ? 0 : splitX);
       renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
-      renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
+      renderer.drawText(wordFont, suffixX, wordY, suffix, true, currentStyle, baseDir, tracking);
     } else {
       renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking);
     }
