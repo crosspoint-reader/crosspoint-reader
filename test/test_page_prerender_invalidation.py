@@ -49,9 +49,11 @@ struct Reader {
   } pagePrerender;
   int8_t pendingTurnDirection = 0;
   int idlePrewarmOffset = 0;
+  uint32_t cachedNeighborSectionGen = 1;
   std::unique_ptr<Section> section = std::make_unique<Section>();
   int currentSpineIndex = 3, cachedSpineIndex = 0, cachedChapterTotalPageCount = 0, nextPageNumber = 0;
   void rememberCurrentContentOffset() {}
+  void clearNeighborPages() {}
 
   void applyReaderTextSettings() {""" + apply_settings + r"""
   }
