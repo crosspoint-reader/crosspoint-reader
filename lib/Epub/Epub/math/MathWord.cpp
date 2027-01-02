@@ -1,5 +1,7 @@
 #include "MathWord.h"
 
+#if CROSSPOINT_MATHML
+
 namespace MathWord {
 
 namespace {
@@ -174,3 +176,5 @@ bool readExtent(const std::string_view word, Extent& out) {
 }
 
 }  // namespace MathWord
+
+#endif  // CROSSPOINT_MATHML

@@ -1,5 +1,7 @@
 #include "MathFont.h"
 
+#if CROSSPOINT_MATHML
+
 #include <EpdFontFamily.h>
 #include <Epub/math/MathRenderer.h>
 #include <GfxRenderer.h>
@@ -33,8 +35,11 @@ void MathFont::load(GfxRenderer& renderer) {
     renderer.registerSdCardFont(MathRenderer::MATH_FONT_ID, font);
     renderer.insertFont(MathRenderer::MATH_FONT_ID, EpdFontFamily(POINT_SIZE, font->getEpdFont(0)));
     const uint32_t hash = font->contentHash();
-    MathRenderer::setFontKey(hash != 0 ? hash : 1);
+    // 0 means no font and 0xFFFFFFFF a build without MathML (MathRenderer::fontKey).
+    MathRenderer::setFontKey(hash != 0 && hash != 0xFFFFFFFF ? hash : 1);
     LOG_DBG("MATH", "Math font loaded from %s", path);
     return;
   }
 }
+
+#endif  // CROSSPOINT_MATHML

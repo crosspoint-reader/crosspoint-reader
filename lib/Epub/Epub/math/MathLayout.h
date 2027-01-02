@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "MathConfig.h"
 #include "MathTree.h"
 #include "MathWord.h"
 

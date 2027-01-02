@@ -5,6 +5,8 @@
 #include <string_view>
 #include <vector>
 
+#include "MathConfig.h"
+
 // A laid-out piece of a MathML formula travels through paragraph layout and the page
 // cache as one word. Its text is the drawing list below, written in ASCII between two
 // U+F8F0 marks, so the line breaker, the page cache and the word arena handle it like
@@ -68,17 +70,26 @@ struct Extent {
   int16_t descent = 0;  // below the baseline
 };
 
+#if CROSSPOINT_MATHML
 inline bool is(const std::string_view word) {
   return word.size() >= 2 * MARK_LEN + 3 && word.compare(0, MARK_LEN, MARK) == 0 &&
          word.compare(word.size() - MARK_LEN, MARK_LEN, MARK) == 0;
 }
+#else
+// A build without MathML makes no math words, so the text paths that ask compile to nothing.
+constexpr bool is(std::string_view) { return false; }
+#endif
 
 // Appends the word for `items` to `out`. Returns false, leaving `out` as it was, when the
 // word would not fit the 16-bit sizes a line stores.
 bool encode(const Extent& extent, const Item* items, size_t count, std::string& out);
 
 // False when `word` is not a math word.
+#if CROSSPOINT_MATHML
 bool readExtent(std::string_view word, Extent& out);
+#else
+constexpr bool readExtent(std::string_view, const Extent&) { return false; }
+#endif
 
 // Calls visit(item) for each item; stops and returns false on malformed text.
 class Reader {

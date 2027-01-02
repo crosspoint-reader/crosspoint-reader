@@ -1,5 +1,7 @@
 #include "MathDraw.h"
 
+#if CROSSPOINT_MATHML
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -246,3 +248,5 @@ void draw(const std::string_view word, MathCanvas& canvas, const int x, const in
 }
 
 }  // namespace MathDraw
+
+#endif  // CROSSPOINT_MATHML

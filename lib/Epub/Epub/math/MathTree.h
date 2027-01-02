@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "MathConfig.h"
+
 // The elements of one <math> formula, built from the chapter parser's XML callbacks and
 // dropped as soon as the formula is laid out.
 struct MathNode {

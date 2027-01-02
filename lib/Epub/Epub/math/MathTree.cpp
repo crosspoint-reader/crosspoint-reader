@@ -1,5 +1,7 @@
 #include "MathTree.h"
 
+#if CROSSPOINT_MATHML
+
 #include <Memory.h>
 
 #include <algorithm>
@@ -367,3 +369,5 @@ std::string MathTree::plainText() const {
   if (tailStart_ != NO_TAIL) out.append(text_.get() + tailStart_, textBytes_ - tailStart_);
   return out;
 }
+
+#endif  // CROSSPOINT_MATHML

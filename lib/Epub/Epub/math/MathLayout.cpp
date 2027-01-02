@@ -1,5 +1,7 @@
 #include "MathLayout.h"
 
+#if CROSSPOINT_MATHML
+
 #include <Memory.h>
 
 #include <algorithm>
@@ -1630,3 +1632,5 @@ bool MathLayout::layout(const int maxWidth, const int maxHeight, std::vector<std
   }
   return true;
 }
+
+#endif  // CROSSPOINT_MATHML

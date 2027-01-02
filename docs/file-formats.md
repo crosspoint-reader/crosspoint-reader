@@ -97,7 +97,9 @@ The header changes; pages and lines keep the Version 77 layout. MathML is laid o
 unbreakable piece of a formula as one word whose text is a drawing list between two
 U+F8F0 marks (`lib/Epub/Epub/math/MathWord.h`). The header gains a `uint32_t` key of the
 loaded math font after the publisher fonts field (0 without one), so sections rebuild when
-`math.cpfont` is added, removed or replaced. Older sections rebuild.
+`math.cpfont` is added, removed or replaced. A firmware built without MathML
+(`CROSSPOINT_MATHML=0`, the default) writes `0xFFFFFFFF` there and stores no math words, so
+it and a firmware built with MathML rebuild each other's sections. Older sections rebuild.
 
 ### Version 86
 

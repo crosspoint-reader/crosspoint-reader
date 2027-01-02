@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "MathConfig.h"
+
 // Where a math word is drawn. The reader draws on its renderer, tests on a bitmap.
 class MathCanvas {
  public:

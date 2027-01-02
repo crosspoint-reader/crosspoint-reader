@@ -64,11 +64,13 @@ constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
 constexpr const char* IMAGE_TAGS[] = {"img", "image"};
 bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
 
+#if CROSSPOINT_MATHML
 // <math>, with or without a namespace prefix.
 bool isMathElement(const char* name) {
   const char* colon = strrchr(name, ':');
   return strcmp(colon ? colon + 1 : name, "math") == 0;
 }
+#endif
 
 std::string trimAndNormalize(const std::string& str) {
   if (str.empty()) return "";
@@ -904,6 +906,7 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
   }
 }
 
+#if CROSSPOINT_MATHML
 void ChapterHtmlSlimParser::beginMath(const XML_Char** atts) {
   // Math written against the preceding text, as in "(<math>", stays attached to it.
   mathAttachesToPrevious = partWordBufferIndex > 0 || nextWordContinues;
@@ -1042,6 +1045,7 @@ void ChapterHtmlSlimParser::finishMath() {
     nextWordContinues = true;
   }
 }
+#endif  // CROSSPOINT_MATHML
 
 void ChapterHtmlSlimParser::softFlushTextBlock() {
   if (!currentTextBlock) return;
@@ -1747,12 +1751,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     return;
   }
 
+#if CROSSPOINT_MATHML
   // MathML is collected whole and laid out at </math>; its elements are not HTML.
   if (self->mathDepth > 0) {
     self->mathDepth++;
     if (self->mathTree) self->mathTree->startElement(name, atts);
     return;
   }
+#endif
 
   if (strcmp(name, "p") == 0) {
     self->xpathParagraphIndex++;
@@ -1889,12 +1895,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     return;
   }
 
+#if CROSSPOINT_MATHML
   // After the id and the hidden checks above, so a formula can be a link target and a
   // hidden one stays hidden.
   if (isMathElement(name)) {
     self->beginMath(atts);
     return;
   }
+#endif
 
   // Buffer one simple row; oversized rows fall back to full-width flow.
   if (strcmp(name, "table") == 0) {
@@ -2746,10 +2754,12 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     return;
   }
 
+#if CROSSPOINT_MATHML
   if (self->mathDepth > 0) {
     if (self->mathTree) self->mathTree->characters(s, len);
     return;
   }
+#endif
 
   // Collect ruby text instead of normal word processing.
   if (self->collectingRubyText) {
@@ -3015,6 +3025,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   if (self->stopRequested) return;
   self->visibleTextScope.leaveElement(name);
 
+#if CROSSPOINT_MATHML
   if (self->mathDepth > 0) {
     if (--self->mathDepth == 0) {
       self->finishMath();
@@ -3023,6 +3034,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     }
     return;
   }
+#endif
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
   if (strcmp(name, "rt") == 0) {

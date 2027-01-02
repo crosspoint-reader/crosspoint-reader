@@ -34,6 +34,8 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Fnv1a
 )
+# The firmware builds MathML only on request; the tests always cover it.
+target_compile_definitions(crosspoint_test_common INTERFACE CROSSPOINT_MATHML=1)
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
   -Wextra

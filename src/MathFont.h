@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Epub/math/MathConfig.h>
+
 class GfxRenderer;
 
 // The optional math symbol font for MathML (Greek, operators, arrows, script and
@@ -8,6 +10,11 @@ class GfxRenderer;
 namespace MathFont {
 
 // Registers the font with the renderer if the SD card has it. Safe to call again.
+// Does nothing in a build without MathML (CROSSPOINT_MATHML).
+#if CROSSPOINT_MATHML
 void load(GfxRenderer& renderer);
+#else
+inline void load(GfxRenderer&) {}
+#endif
 
 }  // namespace MathFont

@@ -14,10 +14,16 @@ namespace MathRenderer {
 // the SD card (src/MathFont.h); without it formulas use what the reader font has.
 inline constexpr int MATH_FONT_ID = 0x4D415448;
 
+#if CROSSPOINT_MATHML
 // Identifies the loaded math font in the section cache; 0 when there is none.
 uint32_t fontKey();
 // Called when the math font is registered with or removed from the renderer.
 void setFontKey(uint32_t key);
+#else
+// A key no font has: sections made by a build without MathML hold formulas as plain text,
+// and sections made with it hold math words, so neither build may reuse the other's.
+constexpr uint32_t fontKey() { return 0xFFFFFFFF; }
+#endif
 
 class Metrics final : public MathMetrics {
  public:
@@ -31,6 +37,10 @@ class Metrics final : public MathMetrics {
 };
 
 // Draws a math word with its left edge at x and its baseline at baselineY.
+#if CROSSPOINT_MATHML
 void draw(const GfxRenderer& renderer, int readerFontId, std::string_view word, int x, int baselineY);
+#else
+inline void draw(const GfxRenderer&, int, std::string_view, int, int) {}
+#endif
 
 }  // namespace MathRenderer

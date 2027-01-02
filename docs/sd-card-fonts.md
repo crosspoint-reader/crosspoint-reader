@@ -245,7 +245,19 @@ unshaped; **Delete Book Cache** lays the chapter out again.
 
 ## Math Font
 
-EPUBs that carry their formulas as MathML are laid out as formulas: fractions,
+MathML layout is a build option and is **off by default**, so it takes no flash
+in a firmware that does not ask for it. The official releases do not include it:
+to read formulas you need a firmware built with `CROSSPOINT_MATHML=1`, for
+example
+
+    PLATFORMIO_BUILD_FLAGS="-DCROSSPOINT_MATHML=1" pio run -e gh_release
+
+(use `x4pro-gh_release` or the environment of your device; the option costs
+about 27 to 29 KB of flash, depending on the device). Without the option a formula shows as the plain text of
+its MathML, as before, and `math.cpfont` is not read.
+
+With the option, EPUBs that carry their formulas as MathML are laid out as
+formulas: fractions,
 roots, sums, integrals, matrices and so on. Letters, digits and punctuation in a
 formula come from your reading font. Greek letters, operators such as ∑ ∫ ∈ ≤,
 arrows, and script, fraktur and double-struck letters come from a separate math

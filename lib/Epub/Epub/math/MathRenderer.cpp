@@ -1,5 +1,7 @@
 #include "MathRenderer.h"
 
+#if CROSSPOINT_MATHML
+
 #include <EpdFontData.h>
 #include <GfxRenderer.h>
 
@@ -142,3 +144,5 @@ void draw(const GfxRenderer& renderer, const int readerFontId, const std::string
 }
 
 }  // namespace MathRenderer
+
+#endif  // CROSSPOINT_MATHML
