@@ -9,7 +9,10 @@ source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 fill = "const auto fillHighlight =" + source.split("const auto fillHighlight =", 1)[1].split("\n  uint16_t pageWordIndex", 1)[0]
 render = "auto renderGrayscalePass =" + source.split("auto renderGrayscalePass =", 1)[1].split("\n\n  if (pageHasImagesNeedingDecode)", 1)[0]
 pair_condition = "grayPlanes && " + source.split("if (grayPlanes && ", 1)[1].split(") {", 1)[0]
+refresh = source.split("page->hasImagesNeedingDecode();", 1)[1].split("const bool needsTextGrayscale", 1)[0]
+preview = source.split("const auto tBwRender", 1)[0].rsplit("renderStatusBar();", 1)[1]
 harness = r"""
+#define FREEINK_DEVICE_EEGO_A4 1
 #include <cassert>
 #include <memory>
 struct BoardConfig {
@@ -54,6 +57,26 @@ int main() {
     void renderImages(GfxRenderer&, int, int, int) { assert(++order == 2); }
   };
   auto page = std::make_unique<Page>(order);
+  // Only an ordinary text preview can skip the separate page refresh.
+  enum class Overlay { Text, Toolbar };
+  bool displayPage;
+  auto draw = [&](Overlay overlay, bool forcedRefreshPending, int pagesUntilFullRefresh) {
+    displayPage = false;
+""" + refresh + preview + r"""
+    displayPage = true;
+  };
+  draw(Overlay::Text, false, 2);
+  assert(!displayPage);
+  draw(Overlay::Text, false, 1);
+  assert(displayPage);
+  draw(Overlay::Text, true, 2);
+  assert(displayPage);
+  draw(Overlay::Toolbar, false, 2);
+  assert(displayPage);
+  page->images = true;
+  draw(Overlay::Text, false, 2);
+  assert(displayPage);
+  page->images = false;
   bool grayPlanes = true;
   [[maybe_unused]] bool drewClippingHighlights = true;
   auto usePairedPass = [&] { return """ + pair_condition + r"""; };
