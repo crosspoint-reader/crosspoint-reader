@@ -2224,6 +2224,7 @@ void EpubReaderActivity::renderBook() {
     }
     pageLoadRetryCount = 0;
 
+    builtinFonts::setLanguage(epub->getLanguage(), section->prefersTraditionalHan());
     currentPageVisibleOffset = p->visibleTextOffset;
     currentPageFootnotes = std::move(p->footnotes);
     currentPageLinks = std::move(p->links);

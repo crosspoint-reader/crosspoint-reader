@@ -290,6 +290,25 @@ TEST_F(BuiltinFontsTest, HanFollowsTheBookLanguage) {
   EXPECT_EQ(draw(data, 0x76F4), simplified);
 }
 
+TEST_F(BuiltinFontsTest, SectionHintUsesTraditionalDrawingsWithoutChangingQuoteWidths) {
+  const auto* data = builtinFonts::readerFamily(false, 14).getData(Style::REGULAR);
+  const EpdFont font(data);
+  builtinFonts::beginPage();
+  for (const auto cp : {U'骨', U'，', U'。'}) {
+    builtinFonts::setLanguage("zh-TW");
+    const auto traditional = draw(data, cp);
+    builtinFonts::setLanguage("en");
+    const auto width = font.getAdvance(U'’');
+    EXPECT_NE(draw(data, cp), traditional);
+    builtinFonts::setLanguage("en", true);
+    EXPECT_EQ(draw(data, cp), traditional);
+    EXPECT_EQ(font.getAdvance(U'’'), width);
+    builtinFonts::setLanguage("zh", true);
+    EXPECT_EQ(draw(data, cp), traditional);
+    EXPECT_EQ(font.getAdvance(U'’'), font.getAdvance(U'中'));
+  }
+}
+
 TEST_F(BuiltinFontsTest, TitlesOutsideABookFollowTheirLanguage) {
   const auto* data = builtinFonts::uiFamily(false, 12).getData(EpdFontFamily::REGULAR);
   for (const uint32_t cp : {0x76F4u, 0x9AA8u, 0x4EE4u}) {
@@ -315,9 +334,27 @@ TEST_F(BuiltinFontsTest, DrawsTheSignsOfJapanesePrint) {
   for (const uint32_t cp : {0x585Eu, 0x586Bu, 0x982Du, 0x9838u}) EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
 }
 
-TEST_F(BuiltinFontsTest, WrittenCantoneseAndChineseListsHaveDrawings) {
+TEST_F(BuiltinFontsTest, DialogueMarkersDrawBothSides) {
+  for (const auto* data : {builtinFonts::readerFamily(false, 8).getData(Style::REGULAR),
+                           builtinFonts::readerFamily(false, 14).getData(Style::BOLD),
+                           builtinFonts::readerFamily(false, 22).getData(Style::ITALIC)}) {
+    const EpdFont font(data);
+    for (const auto* pair : {U"⌜⌟", U"«»", U"⧚⧛", U"◁▷", U"◸◿", U"∴∵"}) {
+      for (const uint32_t cp : {pair[0], pair[1]}) {
+        EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+        const auto pixels = draw(data, cp);
+        EXPECT_GT(ink(pixels), 0) << std::hex << cp;
+        EXPECT_NE(pixels, draw(data, 0xFFFD)) << std::hex << cp;
+      }
+      EXPECT_NE(draw(data, pair[0]), draw(data, pair[1]));
+    }
+  }
+}
+
+TEST_F(BuiltinFontsTest, CantoneseTaiwaneseAndChineseListsHaveDrawings) {
   constexpr auto sample =
-      U"佢哋喺嘅咗祂啲嘢冇嚟咁啱嗰瞓攞搵喎啫啩噉嘥噃嗱嘜噏冚冧嗮攰掹餸摷揼孭諗靚噚唞搣揾嚿燶咇奀㗎𠵱𨋢㖞𠺘㨃𥄫";
+      U"佢哋喺嘅咗祂啲嘢冇嚟咁啱嗰瞓攞搵喎啫啩噉嘥噃嗱嘜噏冚冧嗮攰掹餸摷揼孭諗靚噚唞搣揾嚿燶咇奀㗎𠵱𨋢㖞𠺘㨃𥄫"
+      U"糬粿粄焿鑊摳誒齁跩尪囧鈺瑋瑄瀅堃喆鋐驊湳";
   for (const char* language : {"yue-HK", "zh-Hant", "zh-CN"}) {
     const builtinFonts::LanguageScope scope(language);
     for (const auto* data : {builtinFonts::readerFamily(false, 14).getData(Style::REGULAR),

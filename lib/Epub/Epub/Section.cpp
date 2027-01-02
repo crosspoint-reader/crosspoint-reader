@@ -1,5 +1,6 @@
 #include "Section.h"
 
+#include <BookPunctuation.h>
 #include <BufferedFile.h>
 #include <ComplexShaper.h>
 #include <FontCacheManager.h>
@@ -108,7 +109,8 @@ namespace {
 // v96: Hebrew pair spacing in the built-in fonts can change line breaks.
 // v97: Full-width single quotes in Chinese books can change line breaks.
 // v98: Proportional apostrophes in Latin words can change line breaks in Chinese books.
-constexpr uint8_t SECTION_FILE_VERSION = 98;
+// v99: Store the section's Han form hint. New dialogue signs have proportional advances.
+constexpr uint8_t SECTION_FILE_VERSION = 99;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -130,7 +132,7 @@ constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) +
                                  sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
                                  sizeof(uint8_t) + sizeof(bool) + sizeof(uint32_t) + sizeof(uint32_t) +
                                  sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(int8_t) +
-                                 sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint8_t);
+                                 sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint8_t) + sizeof(HanFormHint);
 
 // Sync and link targets can be queried before the section is opened and rebuilt.
 bool openSectionIndex(const std::string& path, HalFile& file, bool* partial = nullptr) {
@@ -155,12 +157,18 @@ Section::Section(const std::shared_ptr<Epub>& epub, const int spineIndex, GfxRen
 // (no-op once a build has completed or never started).
 Section::~Section() { suspendBuild(); }
 
+bool Section::prefersTraditionalHan() const { return hanFormHint_ == HanFormHint::Traditional; }
+
 uint32_t Section::onPageComplete(std::unique_ptr<Page> page) {
   if (!file) {
     LOG_ERR("SCT", "File not open for writing page %d", builtPageCount_);
     return 0;
   }
 
+  // A chapter can start with a picture or a short heading. Sample only during pagination.
+  if (bookPunctuation::enabled && builtPageCount_ < 3 && hanFormHint_ == HanFormHint::Unknown) {
+    hanFormHint_ = page->hanFormHint(epub->getLanguage());
+  }
   const uint32_t position = file.position();
   if (!page->serialize(file)) {
     LOG_ERR("SCT", "Failed to serialize page %d", builtPageCount_);
@@ -177,19 +185,15 @@ uint32_t Section::onPageComplete(std::unique_ptr<Page> page) {
   return position;
 }
 
-void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
-  if (!file) {
-    LOG_DBG("SCT", "File not open for writing header");
-    return;
-  }
-  static_assert(HEADER_SIZE == sizeof(SECTION_FILE_VERSION) + sizeof(spec.fontId) + sizeof(spec.lineCompression) +
-                                   sizeof(spec.extraParagraphSpacing) + sizeof(spec.paragraphIndentSpaces) +
-                                   sizeof(spec.paragraphAlignment) + sizeof(spec.viewportWidth) +
-                                   sizeof(spec.viewportHeight) + sizeof(pageCount) + sizeof(spec.hyphenationEnabled) +
-                                   sizeof(spec.embeddedStyle) + sizeof(spec.imageRendering) +
-                                   sizeof(spec.focusReadingEnabled) + sizeof(spec.characterSpacing) +
-                                   sizeof(spec.wordSpacingPercent) + sizeof(spec.publisherFonts) + sizeof(uint32_t) +
-                                   sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
+bool Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
+  static_assert(HEADER_SIZE ==
+                    sizeof(SECTION_FILE_VERSION) + sizeof(spec.fontId) + sizeof(spec.lineCompression) +
+                        sizeof(spec.extraParagraphSpacing) + sizeof(spec.paragraphIndentSpaces) +
+                        sizeof(spec.paragraphAlignment) + sizeof(spec.viewportWidth) + sizeof(spec.viewportHeight) +
+                        sizeof(pageCount) + sizeof(spec.hyphenationEnabled) + sizeof(spec.embeddedStyle) +
+                        sizeof(spec.imageRendering) + sizeof(spec.focusReadingEnabled) + sizeof(spec.characterSpacing) +
+                        sizeof(spec.wordSpacingPercent) + sizeof(spec.publisherFonts) + sizeof(hanFormHint_) +
+                        sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
                 "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
   // SECTION_FILE_VERSION as the last step, committing the file.
@@ -208,16 +212,23 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, spec.characterSpacing);
   serialization::writePod(file, spec.wordSpacingPercent);
   serialization::writePod(file, spec.publisherFonts);
+  if (!serialization::tryWritePod(file, hanFormHint_)) return false;
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for anchor map offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for paragraph LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for li LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for visible-offset LUT (patched later)
+  return file.position() == HEADER_SIZE;
 }
 
 bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
   if (!Storage.openFileForRead("SCT", filePath, file)) {
+    return false;
+  }
+  if (file.size() < HEADER_SIZE) {
+    file.close();
+    clearCache();
     return false;
   }
 
@@ -278,7 +289,12 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     }
   }
 
-  serialization::readPod(file, pageCount);
+  if (!serialization::tryReadPod(file, hanFormHint_) || hanFormHint_ > HanFormHint::Traditional ||
+      !serialization::tryReadPod(file, pageCount)) {
+    file.close();
+    clearCache();
+    return false;
+  }
 
   if (filePartial) {
     // A partial's pageCount is the watermark of a suspended build. Read the watermark
@@ -354,6 +370,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   }
   buildComplete_ = false;
   builtPageCount_ = 0;
+  if (!partial_) hanFormHint_ = HanFormHint::Unknown;
   // Pages from a loaded partial stay readable (from filePath) while this build writes
   // to the tmp .bin, so availability never drops below the partial's watermark.
   pageCount = partial_ ? partialPageCount_ : 0;
@@ -445,7 +462,13 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     return false;
   }
   // Header is written with the incomplete-version sentinel; finalizeBuild() commits it.
-  writeSectionFileHeader(spec);
+  if (!writeSectionFileHeader(spec)) {
+    LOG_ERR("SCT", "Failed to write section header");
+    file.close();
+    Storage.remove(binTmpPath().c_str());
+    if (!htmlCached) Storage.remove(tmpHtmlPath.c_str());
+    return false;
+  }
 
   auto ctx = makeUniqueNoThrow<BuildContext>();
   if (!ctx) {
@@ -778,18 +801,16 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     serialization::writePod(file, totalBytes);
   }
 
-  // Patch header with the built page count and section offsets...
-  file.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(builtPageCount_));
-  serialization::writePod(file, builtPageCount_);
-  serialization::writePod(file, lutOffset);
-  serialization::writePod(file, anchorMapOffset);
-  serialization::writePod(file, paragraphLutOffset);
-  serialization::writePod(file, liLutFileOffset);
-  serialization::writePod(file, visibleLutFileOffset);
-  // ...then commit by overwriting the sentinel version with the real one. Writing the
-  // version last makes it the commit point: a crash before here leaves version 0.
-  file.seek(0);
-  serialization::writePod(file, version);
+  // A short write here would shift all the following offsets. Keep the previous section on failure.
+  const uint32_t offsets[] = {lutOffset, anchorMapOffset, paragraphLutOffset, liLutFileOffset, visibleLutFileOffset};
+  const auto patchAt = HEADER_SIZE - sizeof(offsets) - sizeof(builtPageCount_) - sizeof(hanFormHint_);
+  if (!file.seek(patchAt) || !serialization::tryWritePod(file, hanFormHint_) ||
+      !serialization::tryWritePod(file, builtPageCount_) || !serialization::tryWritePod(file, offsets) ||
+      file.position() != HEADER_SIZE) {
+    return failCommit();
+  }
+  // Stamp the version last so an interrupted build still has version 0.
+  if (!file.seek(0) || !serialization::tryWritePod(file, version)) return failCommit();
   // Explicit close() required: member variable persists beyond function scope
   file.close();
 
@@ -836,7 +857,7 @@ bool Section::finalizeBuild() {
   if (build_->cssParser) build_->cssParser->clear();
   build_.reset();
   if (!committed) {
-    // commitBuildFile removed filePath before the failed swap, so nothing valid remains.
+    // A failed swap can remove the old file. Reopen the cache before trusting it again.
     partial_ = false;
     partialPageCount_ = 0;
     pageCount = 0;

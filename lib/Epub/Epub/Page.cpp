@@ -5,8 +5,11 @@
 #include <Memory.h>
 #include <Serialization.h>
 #include <Utf8.h>
+#include <strings.h>
 
 #include <algorithm>
+#include <bit>
+#include <string_view>
 
 namespace {
 
@@ -25,6 +28,11 @@ void renderFilteredPageElements(const std::vector<std::unique_ptr<PageElement>>&
 }
 
 bool isBorderBox(const PageElement& element) { return element.getTag() == TAG_PageBorderBox; }
+
+bool isKanaOrHangul(uint32_t cp) {
+  return (cp >= 0x3041 && cp <= 0x30FA) || (cp >= 0x31F0 && cp <= 0x31FF) || (cp >= 0xFF66 && cp <= 0xFF9D) ||
+         utf8IsHangul(cp);
+}
 
 void renderBoxBackgrounds(const std::vector<std::unique_ptr<PageElement>>& elements, GfxRenderer& renderer,
                           const int xOffset, const int yOffset) {
@@ -294,6 +302,50 @@ std::unique_ptr<PageBorderBox> PageBorderBox::deserialize(HalFile& file) {
   auto box = makeUniqueNoThrow<PageBorderBox>(width, height, sides, shaded, xPos, yPos);
   if (!box) LOG_ERR("PGE", "Deserialization failed: could not allocate PageBorderBox");
   return box;
+}
+
+HanFormHint Page::hanFormHint(const std::string& language) const {
+  // Some exporters leave English as the default. Keep explicit script and region tags.
+  const char* tag = language.c_str();
+  if (!language.empty() && strcasecmp(tag, "zh") && strcasecmp(tag, "cmn") && strcasecmp(tag, "und") &&
+      strcasecmp(tag, "en") && strncasecmp(tag, "en-", 3) && strncasecmp(tag, "en_", 3)) {
+    return HanFormHint::Default;
+  }
+
+  // A repeated name counts once. Kanji common in Japanese headings count as one clue together.
+  constexpr std::u16string_view traditional = u"這說們來會學國麼與讀灣對聽沒點將經樣從裡讓";
+  constexpr std::u16string_view shared = u"為個還時見開書過話門問";
+  constexpr std::u16string_view simplified = u"这说为们来个还时会见开书学国过么与读话门问湾对听没点将经样从让";
+  static_assert(traditional.size() <= 32 && simplified.size() <= 32);
+  uint32_t trad = 0, simp = 0;
+  bool hasShared = false;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& line = *static_cast<const PageLine&>(*element).getBlock();
+    for (const auto& ruby : line.getRubyTexts()) {
+      auto* cursor = reinterpret_cast<const unsigned char*>(ruby.c_str());
+      while (const auto cp = utf8NextCodepoint(&cursor)) {
+        if (isKanaOrHangul(cp)) return HanFormHint::Default;
+      }
+    }
+    for (uint16_t i = 0; i < line.wordCount(); ++i) {
+      auto* cursor = reinterpret_cast<const unsigned char*>(line.wordText(i));
+      while (const auto cp = utf8NextCodepoint(&cursor)) {
+        if (isKanaOrHangul(cp)) return HanFormHint::Default;
+        if (cp < 0x4E00 || cp > 0x9FFF) continue;
+        const auto han = static_cast<char16_t>(cp);
+        const auto t = traditional.find(han);
+        const auto s = simplified.find(han);
+        if (t != traditional.npos) trad |= 1u << t;
+        if (s != simplified.npos) simp |= 1u << s;
+        if (!hasShared && shared.find(han) != shared.npos) hasShared = true;
+      }
+    }
+  }
+  const int difference = std::popcount(trad) + hasShared - std::popcount(simp);
+  if (difference >= 2) return HanFormHint::Traditional;
+  if (difference <= -2) return HanFormHint::Default;
+  return HanFormHint::Unknown;
 }
 
 // Backgrounds precede every border, including borders inside shaded containers.

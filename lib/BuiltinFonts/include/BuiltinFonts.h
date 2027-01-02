@@ -63,8 +63,8 @@ void reservePage(const EpdFontData* data, const char* text);
 
 // Some Han characters are drawn differently in Chinese and Japanese books, and dashes and ellipses
 // stand at the middle of the line in both. Chinese curly quotes occupy a full cell except for apostrophes in Latin
-// words. Set a BCP 47 tag while a book is open and "" after.
-void setLanguage(std::string_view language);
+// words. A section hint changes only Han drawings, never the measured width of a quote.
+void setLanguage(std::string_view language, bool preferTraditionalHan = false);
 
 // Places the marks of one Hebrew or Arabic letter where the full Noto fonts put them.
 class MarkAnchors {

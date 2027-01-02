@@ -91,6 +91,17 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 99
+
+One byte between the publisher font setting and the page count records the
+section's Han form hint. A value of 0 means undecided, 1 keeps the book's
+default forms and 2 selects Traditional Chinese forms. The reader saves the
+hint with both completed and partial sections. It leaves the EPUB language
+and reading progress unchanged.
+
+The new dialogue symbols can change line breaks. Earlier completed and
+partial sections rebuild automatically.
+
 ### Version 98
 
 Chinese books use a proportional right single quote (’) between Latin letters,
@@ -548,15 +559,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-The ImHex pattern below accepts completed version 98 sections and rejects
-partial sections marked `0xB8`.
+The ImHex pattern below accepts completed version 99 sections and rejects
+partial sections marked `0xB7`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 98
+#define EXPECTED_VERSION 99
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -784,6 +795,7 @@ struct SectionBin {
     s8 characterSpacing;
     u8 wordSpacingPercent;
     u8 publisherFonts; // 0 off, 1 ignore body font, 2 all
+    u8 hanFormHint; // 0 undecided, 1 book default, 2 Traditional Chinese
 
     u16 pageCount;
     u32 pageLutOffset;

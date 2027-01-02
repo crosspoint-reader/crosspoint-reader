@@ -123,6 +123,14 @@ forms stay the same. Menus, monochrome text and Hangul keep their usual
 weight. The built-in fonts adjust Hebrew letter spacing in regular and
 bold text.
 
+For Chinese EPUBs, use `zh-Hant` or `zh-TW` for Traditional forms and
+`zh-Hans` or `zh-CN` for Simplified forms. When the language is missing,
+undetermined, English, or just `zh` or `cmn`, the reader checks up to three
+pages at the start of each EPUB section. A clear preference for Traditional
+characters such as 這, 說 and 為 selects Traditional forms and centered Chinese
+commas and periods in the built-in font. Quote widths still follow the book's
+language tag. Short or mixed passages may give too little evidence.
+
 ## Non-Latin Scripts Fallback in the User Interface
 
 The built-in font covers all 11,172 modern Korean syllables and over 10,300 Han

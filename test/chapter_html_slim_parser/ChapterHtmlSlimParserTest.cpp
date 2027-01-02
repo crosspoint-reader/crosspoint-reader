@@ -830,6 +830,68 @@ class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
   }
 };
 
+TEST_F(ChapterBlockDecorationTest, TraditionalFormsNeedAnAmbiguousBookLanguage) {
+  open("p", nullptr);
+  text("這是");
+  open("b", nullptr);
+  text("一本書。");
+  close("b");
+  close("p");
+  ASSERT_TRUE(parser.currentPage);
+  for (const auto* tag : {"", "en", "en-US", "EN_gb", "und", "zh", "ZH", "cmn"}) {
+    EXPECT_EQ(parser.currentPage->hanFormHint(tag), HanFormHint::Traditional) << tag;
+  }
+  for (const auto* tag : {"zh-Hant", "zh-TW", "zh-Hans", "zh-CN", "zh_SG", "cmn-Hans", "yue", "ja", "ko", "fr"}) {
+    EXPECT_EQ(parser.currentPage->hanFormHint(tag), HanFormHint::Default) << tag;
+  }
+}
+
+TEST_F(ChapterBlockDecorationTest, OneRepeatedFormAndMixedTextDoNotSelectTraditional) {
+  open("p", nullptr);
+  text("這這這。");
+  close("p");
+  ASSERT_TRUE(parser.currentPage);
+  EXPECT_EQ(parser.currentPage->hanFormHint("zh"), HanFormHint::Unknown);
+  open("p", nullptr);
+  text("說，说。");
+  close("p");
+  EXPECT_EQ(parser.currentPage->hanFormHint("zh"), HanFormHint::Unknown);
+  open("p", nullptr);
+  text("这是一本书，为什么？");
+  close("p");
+  EXPECT_EQ(parser.currentPage->hanFormHint("zh"), HanFormHint::Default);
+}
+
+TEST_F(ChapterBlockDecorationTest, KanaKeepsTheDefaultEvenWithTraditionalCharacters) {
+  open("p", nullptr);
+  text("日本語の本。這，說，為。");
+  close("p");
+  ASSERT_TRUE(parser.currentPage);
+  EXPECT_EQ(parser.currentPage->hanFormHint(""), HanFormHint::Default);
+}
+
+TEST_F(ChapterBlockDecorationTest, JapaneseHeadingLeavesTheNextPageToDecide) {
+  open("p", nullptr);
+  text("第一話　開幕");
+  close("p");
+  ASSERT_TRUE(parser.currentPage);
+  EXPECT_EQ(parser.currentPage->hanFormHint("en"), HanFormHint::Unknown);
+}
+
+TEST_F(ChapterBlockDecorationTest, KanaInRubyKeepsTheDefault) {
+  open("p", nullptr);
+  open("ruby", nullptr);
+  text("這");
+  open("rt", nullptr);
+  text("これ");
+  close("rt");
+  close("ruby");
+  text("，說，為。");
+  close("p");
+  ASSERT_TRUE(parser.currentPage);
+  EXPECT_EQ(parser.currentPage->hanFormHint("zh"), HanFormHint::Default);
+}
+
 // 90% of a 25 px font spaces lines 23 px apart, less than the font's 34 px line height.
 class ChapterTightSpacingTest : public ChapterBlockDecorationTest {
  protected:

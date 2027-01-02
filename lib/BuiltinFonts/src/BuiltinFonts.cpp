@@ -662,8 +662,8 @@ void reservePage(const EpdFontData* data, const char* text) {
   }
 }
 
-void setLanguage(const std::string_view language) {
-  hanRegion = noto::han::region(language);
+void setLanguage(const std::string_view language, const bool preferTraditionalHan) {
+  hanRegion = preferTraditionalHan ? noto::HanRegion::Traditional : noto::han::region(language);
 #if FREEINK_NOTO_CJK
   const auto end = language.find_first_of("-_");
   const auto primary = language.substr(0, end);
