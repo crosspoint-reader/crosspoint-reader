@@ -102,7 +102,9 @@ class BookMetadataCache {
   bool cleanupTmpFiles() const;
 
   // Post-processing to update mappings and sizes
-  bool buildBookBin(const std::string& epubPath, const BookMetadata& metadata);
+  // itemSizes holds the spine item sizes of a book that is not a ZIP archive or a plain text file.
+  bool buildBookBin(const std::string& epubPath, const BookMetadata& metadata,
+                    const std::vector<uint32_t>* itemSizes = nullptr);
 
   // Reading phase (read mode)
   bool load();

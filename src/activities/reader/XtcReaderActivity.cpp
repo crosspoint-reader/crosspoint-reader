@@ -9,10 +9,10 @@
 #include <algorithm>
 
 #include "CrossPointSettings.h"
+#include "PageChapterSelectionActivity.h"
 #include "ProgressFile.h"
 #include "ReaderActivity.h"
 #include "ReaderUtils.h"
-#include "XtcReaderChapterSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -34,7 +34,17 @@ bool XtcReaderActivity::loadBook() {
 
 void XtcReaderActivity::openChapterSelection() {
   if (xtc && xtc->hasChapters() && !xtc->getChapters().empty()) {
-    startActivityForResult(std::make_unique<XtcReaderChapterSelectionActivity>(renderer, mappedInput, xtc, currentPage),
+    std::vector<PageChapterSelectionActivity::Chapter> rows;
+    rows.reserve(xtc->getChapters().size());
+    int current = -1;
+    for (const auto& chapter : xtc->getChapters()) {
+      if (current < 0 && currentPage >= chapter.startPage && currentPage <= chapter.endPage) {
+        current = static_cast<int>(rows.size());
+      }
+      rows.push_back({chapter.name.c_str(), chapter.startPage});
+    }
+    startActivityForResult(std::make_unique<PageChapterSelectionActivity>(renderer, mappedInput, xtc, std::move(rows),
+                                                                          std::max(current, 0)),
                            [this](const ActivityResult& result) {
                              if (!result.isCancelled) {
                                currentPage = std::get<PageResult>(result.data).page;

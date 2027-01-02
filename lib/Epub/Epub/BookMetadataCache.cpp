@@ -164,7 +164,8 @@ bool BookMetadataCache::endWrite() {
   return true;
 }
 
-bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMetadata& metadata) {
+bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMetadata& metadata,
+                                     const std::vector<uint32_t>* itemSizes) {
   // Open all three files, writing to meta, reading from spine and toc
   if (!Storage.openFileForWrite("BMC", cachePath + bookBinFile, bookFile)) {
     return false;
@@ -245,7 +246,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     }
   }
 
-  const bool isZip = !FsHelpers::hasTxtExtension(epubPath) && !FsHelpers::hasMarkdownExtension(epubPath);
+  const bool isZip = !itemSizes && !FsHelpers::hasTxtExtension(epubPath) && !FsHelpers::hasMarkdownExtension(epubPath);
   ZipFile zip(epubPath);
   std::optional<std::deque<uint32_t>> spineSizes;
   size_t rawSize = 0;
@@ -286,7 +287,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
       }
       LOG_DBG("BMC", "Batch lookup matched %d/%d spine items", matched, spineCount);
     }
-  } else {
+  } else if (!itemSizes) {
     HalFile rawFile;
     if (Storage.openFileForRead("BMC", epubPath, rawFile)) {
       rawSize = rawFile.size();
@@ -308,7 +309,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     }
     lastSpineTocIndex = spineEntry.tocIndex;
 
-    size_t itemSize = rawSize;
+    size_t itemSize = itemSizes ? (*itemSizes)[i] : rawSize;
     if (isZip) {
       itemSize = spineSizes ? (*spineSizes)[i] : 0;
       if (itemSize == 0) {

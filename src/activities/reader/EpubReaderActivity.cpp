@@ -65,6 +65,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
+#include "util/BookModuleError.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
@@ -277,7 +278,10 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
 
-  const bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
+  bool uncached = !Storage.exists((loadedEpub->getCachePath() + "/book.bin").c_str());
+#if CROSSPOINT_BOOK_MODULES
+  uncached = uncached || loadedEpub->moduleCacheIsOld();
+#endif
   if (uncached) {
     disableFastInitialRefresh();
     GUI.drawPopup(renderer, tr(STR_INDEXING));
@@ -293,6 +297,9 @@ bool EpubReaderActivity::loadBook() {
     // Surfaced by handleLoadFailure() as a dialog; loadedEpub dies with this
     // scope, so carry the reason out in a member.
     loadProtectionError = loadedEpub->getProtectionError();
+#if CROSSPOINT_BOOK_MODULES
+    loadModuleError = loadedEpub->getModuleError();
+#endif
     LOG_ERR("ERS", "Failed to load EPUB%s%s", loadProtectionError.empty() ? "" : ": ", loadProtectionError.c_str());
     return false;
   }
@@ -1745,6 +1752,13 @@ bool EpubReaderActivity::skipPages(int amount) {
 // instead of silently falling back to the previous screen. Exact error
 // strings are set by openProtectedBook (ContentProtection.cpp).
 bool EpubReaderActivity::handleLoadFailure() {
+#if CROSSPOINT_BOOK_MODULES
+  if (loadModuleError != BookModule::Error::None) {
+    showBookModuleError(loadFailurePopup, loadModuleError, [this](int) { finish(); });
+    requestUpdate();
+    return true;
+  }
+#endif
   if (loadProtectionError.empty()) return false;
   const std::string& perr = loadProtectionError;
   StrId msg = StrId::STR_DRM_PROTECTED_FILE;

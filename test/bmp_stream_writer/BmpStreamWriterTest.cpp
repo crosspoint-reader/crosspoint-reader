@@ -160,3 +160,30 @@ TEST(PanelGrayLevels, MeasuredLevelsMoveThresholdsAndCacheNames) {
   const uint8_t even[4] = {0, 85, 170, 255};
   setPanelGrayLevels(even);
 }
+
+TEST(AtkinsonDitherer, RowMatchesSinglePixels) {
+  const uint8_t panels[2][4] = {{0, 85, 170, 255}, {0, 92, 199, 255}};
+  uint32_t random = 1;
+  const auto next = [&random](const uint32_t limit) {
+    random = random * 1103515245u + 12345u;
+    return (random >> 16) % limit;
+  };
+  for (const auto& panel : panels) {
+    setPanelGrayLevels(panel);
+    for (const int width : {1, 2, 3, 97, 680}) {
+      AtkinsonDitherer single(width, true);
+      AtkinsonDitherer whole(width, true);
+      for (int y = 0; y < 40; y++) {
+        std::vector<uint8_t> row(width);
+        for (auto& gray : row) gray = next(3) ? 255 : next(256);  // mostly white, as a page
+        std::vector<uint8_t> expected;
+        for (int x = 0; x < width; x++) expected.push_back(single.processPixel(row[x], x));
+        whole.processPanelRow(row.data(), width);
+        ASSERT_EQ(row, expected) << "width " << width << ", row " << y;
+        single.nextRow();
+        whole.nextRow();
+      }
+    }
+  }
+  setPanelGrayLevels(panels[0]);
+}

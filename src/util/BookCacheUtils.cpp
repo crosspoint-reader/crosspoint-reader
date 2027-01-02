@@ -4,6 +4,7 @@
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <Pdf.h>
 #include <Xtc.h>
 #include <strings.h>
 
@@ -19,6 +20,9 @@ std::string getBookCachePath(const std::string& path) {
   if (FsHelpers::hasXtcExtension(path)) {
     return Xtc(path, "/.crosspoint").getCachePath();
   }
+#if CROSSPOINT_BOOK_MODULES
+  if (FsHelpers::hasPdfExtension(path)) return Pdf::cachePathFor(path);
+#endif
   return "";
 }
 }  // namespace
@@ -31,10 +35,12 @@ bool isBookCacheDirectoryName(const char* name) {
   constexpr char EPUB_PREFIX[] = "epub_";
   constexpr char TXT_PREFIX[] = "txt_";
   constexpr char XTC_PREFIX[] = "xtc_";
+  constexpr char PDF_PREFIX[] = "pdf_";
 
   return strncmp(name, EPUB_PREFIX, std::size(EPUB_PREFIX) - 1) == 0 ||
          strncmp(name, TXT_PREFIX, std::size(TXT_PREFIX) - 1) == 0 ||
-         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0;
+         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0 ||
+         strncmp(name, PDF_PREFIX, std::size(PDF_PREFIX) - 1) == 0;
 }
 
 void clearBookCache(const std::string& path) {

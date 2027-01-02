@@ -23,7 +23,8 @@ std::string BookmarkUtil::getBookmarkPath(const std::string& bookPath) {
   std::replace(bookName.begin(), bookName.end(), '/', '_');
   std::replace(bookName.begin(), bookName.end(), '\\', '_');
   const size_t lastDot = bookName.find_last_of('.');
-  if (lastDot != std::string::npos) {
+  // The EPUB and the PDF of a book often lie side by side, and their positions differ: a PDF keeps its extension.
+  if (lastDot != std::string::npos && strcasecmp(bookName.c_str() + lastDot, ".pdf") != 0) {
     bookName.erase(lastDot);
   }
   bookName += ".json";

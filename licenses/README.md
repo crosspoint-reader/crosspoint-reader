@@ -69,6 +69,8 @@ Their compatibility with the combined GPL firmware remains an open question.
 The source requirements for some platform binary libraries also remain open.
 Keep these questions separate from the notice changes.
 
+The book-format modules are separate files on the SD card. They have their own repository, with their own notices.
+
 ## Release files
 
 Run `python3 scripts/build_release_license.py --env <environment> --output <path>` after the firmware build.

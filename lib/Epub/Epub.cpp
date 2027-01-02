@@ -28,8 +28,8 @@
 #include "Epub/parsers/TocNcxParser.h"
 
 namespace {
-std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
-  return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir, const char* prefix = "/epub_") {
+  return cacheDir + prefix + std::to_string(std::hash<std::string>{}(filepath));
 }
 
 // The TXT/MD converter always runs to the end and reports a short write as an error. After an allowed
@@ -55,7 +55,7 @@ class EarlyStopSink final : public Print {
 }  // namespace
 
 std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
-                                const std::string& identitySourcePath, bool* identityRead) {
+                                const std::string& identitySourcePath, bool* identityRead, const char* prefix) {
   uint64_t fileSize = 0;
   uint32_t modificationTime = 0;
   HalFile source = Storage.open(identitySourcePath.c_str());
@@ -67,7 +67,7 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
   }
   if (identityRead) *identityRead = static_cast<bool>(source);
 
-  return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
+  return pathOnlyCachePath(filepath, cacheDir, prefix) + "_" + std::to_string(fileSize) + "_" +
          std::to_string(modificationTime);
 }
 
@@ -95,6 +95,14 @@ std::string Epub::findCachePath(const std::string& filepath, const std::string& 
 
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
   cachePath = findCachePath(this->filepath, cacheDir);
+  isText = Txt::isTxtOrMd(this->filepath);
+#if CROSSPOINT_BOOK_MODULES
+  // Markdown without its module stays a plain text book.
+  if (BookModule::nameFor(this->filepath) && !isText) {
+    moduleBook = makeUniqueNoThrow<ModuleBook>(this->filepath, cachePath);
+    if (!moduleBook) LOG_ERR("EBP", "OOM: module book");
+  }
+#endif
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
@@ -390,7 +398,12 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     size_t cssIndex = 0;
   };
   std::unique_ptr<CssDedupEntry[]> dedupEntries;
-  if (cssFiles.size() > 1) {
+#if CROSSPOINT_BOOK_MODULES
+  const bool isZip = !moduleBook;
+#else
+  constexpr bool isZip = true;
+#endif
+  if (isZip && cssFiles.size() > 1) {
     dedupEntries = makeUniqueNoThrow<CssDedupEntry[]>(cssFiles.size());
   }
   if (dedupEntries) {
@@ -420,7 +433,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     });
     std::sort(dedupEntries.get(), dedupEntries.get() + cssFiles.size(),
               [](const CssDedupEntry& lhs, const CssDedupEntry& rhs) { return lhs.cssIndex < rhs.cssIndex; });
-  } else if (cssFiles.size() > 1) {
+  } else if (isZip && cssFiles.size() > 1) {
     LOG_ERR("EBP", "Insufficient heap for CSS deduplication; parsing every stylesheet");
   }
 
@@ -490,6 +503,13 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
       LOG_ERR("EBP", "Could not open temp CSS file for reading");
       Storage.remove(tmpCssPath.c_str());
       parseResult = CssParser::ParseResult::Error;
+      continue;
+    }
+    // A module does not tell the size in advance. A later try would only write the file to the card again.
+    if (!isZip && tempCssFile.size() > MAX_CSS_FILE_SIZE) {
+      LOG_ERR("EBP", "CSS file too large (%zu bytes), skipping: %s", tempCssFile.size(), cssPath.c_str());
+      tempCssFile.close();
+      Storage.remove(tmpCssPath.c_str());
       continue;
     }
     const size_t cssDirEnd = cssPath.find_last_of('/');
@@ -563,6 +583,32 @@ bool Epub::openProtection() {
 bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
 
+#if CROSSPOINT_BOOK_MODULES
+  if (moduleBook) {
+    cssParser = makeUniqueNoThrow<CssParser>(cachePath);
+    bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+    if (!cssParser || !bookMetadataCache) {
+      LOG_ERR("EBP", "OOM: metadata cache or CSS parser");
+      return false;
+    }
+    const bool cached = moduleBook->cacheIsCurrent(cssFiles) && bookMetadataCache->load();
+    if (!cached) {
+      if (!buildIfMissing || !moduleBook->buildCache(bookMetadataCache, cssFiles)) return false;
+      cssParser->deleteCache();
+    }
+    const auto cssStatus = cssParser->inspectCache();
+    if (!skipLoadingCss && !cssFiles.empty() && cssStatus != CssParser::CacheStatus::Complete) {
+      const auto result = parseCssFiles(cssStatus);
+      const bool changed = result == CssParser::ParseResult::Complete ||
+                           (result == CssParser::ParseResult::Partial && cssStatus != CssParser::CacheStatus::Partial);
+      if (cached && changed) Storage.removeDir((cachePath + "/sections").c_str());  // laid out with other styles
+    }
+    cssParser->clear();
+    releaseIndexingLists();
+    return true;
+  }
+#endif
+
   if (!openProtection()) return false;
 
   // Initialize spine/TOC cache
@@ -576,7 +622,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 
   // Try to load existing cache first
   if (bookMetadataCache->load()) {
-    if (Txt::isTxtOrMd(filepath)) {
+    if (isText) {
       if (!Txt::validateCache(filepath, cachePath, bookMetadataCache->getCumulativeSize(0))) {
         LOG_DBG("EBP", "TXT/MD cache invalid or outdated: %s", filepath.c_str());
         if (!buildIfMissing) {
@@ -648,7 +694,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
     return false;
   }
 
-  if (Txt::isTxtOrMd(filepath)) {
+  if (isText) {
     return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);
   }
 
@@ -764,7 +810,7 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
   title.clear();
   author.clear();
 
-  if (Txt::isTxtOrMd(filepath)) {
+  if (isText) {
     title = utf8ComposeNfc(FsHelpers::getFileNameWithoutExtension(filepath));
     return true;
   }
@@ -977,6 +1023,22 @@ bool generateBmpFromCover(const Epub& epub, const std::string& href, const char*
 }
 }  // namespace
 
+#if CROSSPOINT_BOOK_MODULES
+bool Epub::moduleCacheIsOld() const {
+  std::string installed;
+  std::vector<std::string> stylesheets;
+  return moduleBook && BookModule::readSignature(BookModule::nameFor(filepath), installed) &&
+         !moduleBook->cacheIsCurrent(stylesheets);
+}
+#endif
+
+bool Epub::coverIsCardFile(const std::string& href) const {
+#if CROSSPOINT_BOOK_MODULES
+  if (moduleBook && href.starts_with('/')) return true;  // a picture found next to the book
+#endif
+  return isText;
+}
+
 bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   // Already generated, return true
   if (coverUpToDate(getCoverBmpPath(cropped, originalThresholds), 0)) {
@@ -994,7 +1056,7 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
     return false;
   }
 
-  if (Txt::isTxtOrMd(filepath)) {
+  if (coverIsCardFile(coverImageHref)) {
     return makeCoverBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped, originalThresholds);
   }
 
@@ -1026,12 +1088,16 @@ bool Epub::generateThumbBmp(int height) const {
 
 bool Epub::generateThumbBmpFromSource(int height) {
   if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
-  if (Txt::isTxtOrMd(filepath)) {
+  if (isText) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;
     setupCacheDir();
     return generateThumbBmpForCover(height, companionCover);
   }
+#if CROSSPOINT_BOOK_MODULES
+  // Only the module knows the cover, and it reports it with the rest of the book's description.
+  if (moduleBook) return load(true, true) && generateThumbBmp(height);
+#endif
   // Parser input and metadata outlive parsing but exceed the small task stack budget.
   auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
   auto zip = makeUniqueNoThrow<ZipFile>(filepath);
@@ -1067,7 +1133,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     return false;
   }
 
-  if (Txt::isTxtOrMd(filepath)) {
+  if (coverIsCardFile(coverImageHref)) {
     return CoverToBmpConverter::coverFileToBmpFile(coverImageHref, getThumbBmpPath(height), height);
   }
 
@@ -1087,6 +1153,10 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     LOG_DBG("EBP", "Failed to read item, empty href");
     return nullptr;
   }
+
+#if CROSSPOINT_BOOK_MODULES
+  if (moduleBook) return nullptr;  // only package documents and fonts are read this way
+#endif
 
   const std::string path = FsHelpers::normalisePath(itemHref);
 
@@ -1138,10 +1208,13 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     return false;
   }
 
-  if (Txt::isTxtOrMd(filepath)) {
+  if (isText) {
     EarlyStopSink sink(out, allowEarlyStop);
     return Txt::streamTxtToHtml(filepath, sink);
   }
+#if CROSSPOINT_BOOK_MODULES
+  if (moduleBook) return moduleBook->readItem(itemHref, out, chunkSize, allowEarlyStop);
+#endif
 
   const std::string path = FsHelpers::normalisePath(itemHref);
 
@@ -1183,7 +1256,7 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
 }
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
-  if (Txt::isTxtOrMd(filepath)) {
+  if (isText) {
     HalFile f;
     if (Storage.openFileForRead("EBP", filepath, f)) {
       if (size) *size = f.size();
@@ -1191,6 +1264,9 @@ bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
     }
     return false;
   }
+#if CROSSPOINT_BOOK_MODULES
+  if (moduleBook) return false;
+#endif
   const std::string path = FsHelpers::normalisePath(itemHref);
   return ZipFile(filepath).getInflatedFileSize(path.c_str(), size);
 }

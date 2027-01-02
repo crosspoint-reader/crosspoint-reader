@@ -6,6 +6,7 @@ add_executable(TxtToHtmlTest
 )
 
 target_include_directories(TxtToHtmlTest PRIVATE
+  ${REPO_ROOT}/lib/BookModule
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/Txt
   ${REPO_ROOT}/lib/Utf8

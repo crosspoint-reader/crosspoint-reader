@@ -11,6 +11,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Pdf.h>
 #include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
@@ -134,6 +135,10 @@ void HomeActivity::resolveGridCoverPaths() {
         continue;
       }
       book.coverBmpPath = xtc->getThumbBmpPath();
+#if CROSSPOINT_BOOK_MODULES
+    } else if (FsHelpers::hasPdfExtension(book.path)) {
+      book.coverBmpPath = Pdf::thumbBmpPathFor(book.path);
+#endif
     }
   }
 }
@@ -191,6 +196,13 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       showLoadingOnce();
       if (xtc->generateThumbBmp(UITheme::coverThumbPixels(height))) return;
     }
+#if CROSSPOINT_BOOK_MODULES
+  } else if (FsHelpers::hasPdfExtension(book.path)) {
+    book.coverBmpPath = Pdf::thumbBmpPathFor(book.path);
+    if (Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str())) return;
+    showLoadingOnce();
+    if (Pdf::makeThumbBmp(book.path, UITheme::coverThumbPixels(height))) return;
+#endif
   }
   gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
@@ -257,6 +269,20 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
             coverRendered = false;
             requestUpdate();
           }
+#if CROSSPOINT_BOOK_MODULES
+        } else if (FsHelpers::hasPdfExtension(book.path)) {
+          if (!showingLoading) {
+            showingLoading = true;
+            popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+          }
+          GUI.fillPopupProgress(renderer, popupRect, 10 + progress * (90 / recentBooks.size()));
+          if (!Pdf::makeThumbBmp(book.path, UITheme::coverThumbPixels(thumbHeight))) {
+            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
+            book.coverBmpPath = "";
+          }
+          coverRendered = false;
+          requestUpdate();
+#endif
         }
       }
     }

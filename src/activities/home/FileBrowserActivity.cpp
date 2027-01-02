@@ -6,6 +6,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Memory.h>
+#include <Pdf.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -36,6 +37,10 @@ std::string getBookCachePath(const std::string& path) {
     return Epub::findCachePath(path, "/.crosspoint");
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
+#if CROSSPOINT_BOOK_MODULES
+  } else if (FsHelpers::hasPdfExtension(path)) {
+    return Pdf::cachePathFor(path);
+#endif
   } else {
     return "";
   }
@@ -133,7 +138,7 @@ void FileBrowserActivity::loadFiles() {
           files.emplace_back(filename);
         }
       } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
-                 FsHelpers::hasImageExtension(filename)) {
+                 FsHelpers::hasPdfExtension(filename) || FsHelpers::hasImageExtension(filename)) {
         files.emplace_back(filename);
       }
     }
@@ -495,10 +500,17 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 
   const std::string oldCachePath = getBookCachePath(oldPath);
   // Key only: an old path-only cache for newPath belongs to a different book.
-  const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
-                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
-                                       : getBookCachePath(newPath);
-  const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
+  std::string newCachePath;
+  if (FsHelpers::hasReflowableBookExtension(newPath)) {
+    newCachePath = Epub::makeCachePath(newPath, "/.crosspoint", oldPath);
+#if CROSSPOINT_BOOK_MODULES
+  } else if (FsHelpers::hasPdfExtension(newPath)) {
+    newCachePath = Pdf::cachePathFor(newPath, oldPath);
+#endif
+  } else {
+    newCachePath = getBookCachePath(newPath);
+  }
+  const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath) || FsHelpers::hasPdfExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
   bool cacheMoved = false;

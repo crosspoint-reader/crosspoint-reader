@@ -62,6 +62,10 @@ size_t acceptedCount(const std::string& body) {
 
 void localDeletionIsRemembered() {
   fake::reset();
+  // An EPUB and a PDF of the same name do not share their bookmarks.
+  assert(BookmarkUtil::getBookmarkPath("/a/Book.epub") == "/.crosspoint/bookmarks/a_Book.json");
+  assert(BookmarkUtil::getBookmarkPath("/a/Book.PDF") == "/.crosspoint/bookmarks/a_Book.PDF.json");
+
   // Never synced: nothing to tell a server.
   assert(BookmarkFile::save(book, {bookmark("/unsynced", false)}));
   assert(BookmarkFile::save(book, {}));

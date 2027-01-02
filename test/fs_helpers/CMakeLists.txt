@@ -6,6 +6,7 @@ add_executable(FsHelpersTest
 
 target_include_directories(FsHelpersTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/lib/BookModule
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/Utf8
 )

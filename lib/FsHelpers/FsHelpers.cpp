@@ -1,5 +1,6 @@
 #include "FsHelpers.h"
 
+#include <BookModuleSupport.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -188,8 +189,23 @@ bool hasTxtExtension(std::string_view fileName) { return checkFileExtension(file
 
 bool hasMarkdownExtension(std::string_view fileName) { return checkFileExtension(fileName, ".md"); }
 
+bool hasModuleBookExtension(std::string_view fileName) {
+#if CROSSPOINT_BOOK_MODULES
+  if (hasPdfExtension(fileName) || hasMarkdownExtension(fileName)) return false;  // these have their own checks
+  for (const auto& format : BOOK_MODULE_FORMATS) {
+    if (checkFileExtension(fileName, format.extension)) return true;
+  }
+#endif
+  return false;
+}
+
+bool hasPdfExtension(std::string_view fileName) {
+  return CROSSPOINT_BOOK_MODULES && checkFileExtension(fileName, ".pdf");
+}
+
 bool hasReflowableBookExtension(std::string_view fileName) {
-  return hasEpubExtension(fileName) || hasTxtExtension(fileName) || hasMarkdownExtension(fileName);
+  return hasEpubExtension(fileName) || hasTxtExtension(fileName) || hasMarkdownExtension(fileName) ||
+         hasModuleBookExtension(fileName);
 }
 
 bool hasCssExtension(std::string_view fileName) { return checkFileExtension(fileName, ".css"); }

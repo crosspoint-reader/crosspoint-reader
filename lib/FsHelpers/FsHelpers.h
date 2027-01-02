@@ -72,6 +72,12 @@ inline bool hasTxtExtension(const String& fileName) {
 // Check for .md extension (case-insensitive)
 bool hasMarkdownExtension(std::string_view fileName);
 
+// Check for the formats that only a module on the SD card can read (docs/book-modules.md).
+// Always false in builds that cannot load modules. PDF is separate because its pages have a fixed layout.
+bool hasModuleBookExtension(std::string_view fileName);
+bool hasPdfExtension(std::string_view fileName);
+
+// Check for any book with text that is laid out on the device
 bool hasReflowableBookExtension(std::string_view fileName);
 
 // Check for .css extension (case-insensitive)

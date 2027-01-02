@@ -20,7 +20,7 @@ struct BookmarkEntry {
   // number above it is immune to re-pagination, so it lands on the right page under any
   // font/margin/orientation. Absent (hasVisibleTextOffset == false) for pre-offset bookmarks.
   bool hasVisibleTextOffset = false;
-  uint32_t visibleTextOffset = 0;
+  uint32_t visibleTextOffset = 0;  // the page number in a PDF
 
   // The sync server already holds this bookmark, so only its removal needs uploading.
   bool synced = false;

@@ -45,6 +45,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
     - [Links and footnotes](#links-and-footnotes)
     - [Dictionary Lookup](#dictionary-lookup)
     - [System Navigation](#system-navigation)
+    - [PDF, Markdown, FB2 and MOBI](#pdf-markdown-fb2-and-mobi-some-devices)
     - [Supported Languages](#supported-languages)
   - [5. Reader Menu](#5-reader-menu)
     - [5.1 Chapter Selection](#51-chapter-selection)
@@ -135,7 +136,7 @@ The Library indexes up to 4,096 supported books on the SD card and shows their t
 - **Title** groups books by the first letter of the title. Up sorts A-Z and down sorts Z-A. Titles beginning with numbers or punctuation appear under `#`; letters from non-English scripts, including Hebrew, have their own groups.
 - **Author** groups books by author. Up sorts A-Z and down sorts Z-A.
 
-`My Clippings.txt` and `crash_report.txt` at the root of the SD card are not listed in the Library. They remain available in the file browser.
+`My Clippings.txt` and `crash_report.txt` at the root of the SD card are not listed in the Library, and neither are files in the root folders `fonts`, `dictionaries`, `modules`, `plugins`, `sleep` and `sleep-overlay`. They remain available in the file browser.
 
 On a button-only device:
 
@@ -339,10 +340,10 @@ Side buttons, and Taps and gestures where supported by the device. See the
   Both entries change the same setting:
 
   - "Off" (default) - No special long-press action.
-  - "Chapter Skip" - In EPUBs, hold Next to open the next chapter or Previous to return to the chapter start. At the chapter start, hold Previous to open the previous chapter.
+  - "Chapter Skip" - In EPUBs, hold Next to open the next chapter or Previous to return to the chapter start. At the chapter start, hold Previous to open the previous chapter. For PDFs, see [PDF, Markdown, FB2 and MOBI](#pdf-markdown-fb2-and-mobi-some-devices).
   - "Orientation Change" - Hold a page-turn button to rotate the reading orientation.
 
-- **Menu long press**: Selects the function bound to holding the menu button (Confirm) while reading an EPUB. **Cycles through the available functions** each time the setting is selected — additional functions may be added in future releases, so this is not a binary on/off toggle. A short press of Confirm always opens the reader menu as normal:
+- **Menu long press**: Selects the function bound to holding the menu button (Confirm) while reading an EPUB. **Cycles through the available functions** each time the setting is selected — additional functions may be added in future releases, so this is not a binary on/off toggle. A short press of Confirm always opens the reader menu as normal. In a PDF, only "Bookmark" works:
   - "Bookmark" (default) - Hold Confirm (~0.4 second) to drop a bookmark at the current page.
   - "CrossPoint Sync" - Hold Confirm (~1 second) to launch KOReader sync directly.
   - "Dictionary" - Hold Confirm (~0.4 second) to start dictionary word selection on the current page (see [docs/dictionary.md](docs/dictionary.md)).
@@ -374,7 +375,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 **Tap Zones** (Settings → Controls → Taps and gestures, touch devices only)
 
-A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Text Settings, Toggle Bookmark, Bookmarks, Refresh Screen, or Exit (leaves the book). Text Settings, Toggle Bookmark, and Bookmarks only work in EPUBs. At least one cell must open the Reader Menu, so you can't lock yourself out.
+A 3×3 grid sits over the reading page, and each cell can do something different when tapped. Tap a cell, then choose an action: None, Previous Page, Next Page, Reader Menu, Text Settings, Toggle Bookmark, Bookmarks, Refresh Screen, or Exit (leaves the book). Text Settings only works in EPUBs. Toggle Bookmark and Bookmarks also work in PDFs. In a PDF, Exit first returns from a link that you followed. At least one cell must open the Reader Menu, so you can't lock yourself out.
 
 By default only the center cell is set, to Reader Menu. Set the other cells to Previous Page or Next Page to turn pages by tapping. The reset button brings back the default layout.
 
@@ -731,6 +732,24 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 * **Return to Browse Files:** Press and hold the **Back** button to close the book and return to the **[Browse Files](#33-browse-files-screen)** screen.
 * **Reader Menu:** Press **Confirm** to open the **[Reader Menu](#5-reader-menu)**, which includes chapter navigation, reading options, and more.
 * **Long-press Confirm (configurable):** Holding **Confirm** runs the function chosen by the **Menu long press** setting in **[Controls Settings](#363-controls)** — including bookmarks, KOReader Sync, dictionary lookup, or clipping selection. A short press always opens the Reader Menu.
+
+### PDF, Markdown, FB2 and MOBI (some devices)
+
+On devices with an ESP32-S3 or ESP32-S31 chip, such as the X4 Pro, CrossPoint can also open these formats. They need a format module on the SD card. Copy the `.cpm` files that belong to your firmware to a folder named `modules` in the root of the card. Install modules only from a source that you trust, because they contain program code. See [docs/book-modules.md](docs/book-modules.md) for the supported devices and features.
+
+Markdown, FB2 and MOBI books open like EPUB books. PDF pages are shown as images: text size and font settings do not change them. Search, clippings, the dictionary and KOReader Sync are not available in a PDF. Press **Confirm** or use the Reader Menu tap zone for the chapters (if the PDF has them), the bookmarks, **Go to %**, the orientation, and **Page View**:
+
+* **Fit Width:** Uses the full width of the screen. A page that is too long is shown in parts.
+* **Fit Page:** Shows the page without its margins.
+* **Two Columns:** Enlarges each half of the page, for papers with two columns.
+* **Whole Page with Margins:** Shows the page as it is.
+
+More ways to move around in a PDF:
+
+* **Zoom:** On a touchscreen that detects two fingers, spread them to enlarge the page and pinch to make it smaller. Swipe left or right to move the page. At the edge of the page, such a swipe turns the page. Swipe up or down, or turn the page, to move through it from top to bottom. The next pages keep the same zoom. Pinch back to the normal size, or choose a **Page View**, to end the zoom. This needs **Touch controls while reading**.
+* **Bookmarks:** Choose **Toggle Bookmark** in the menu to mark a page or to remove the mark. The bookmark actions for tap zones, the Home key and **Menu long press** also work.
+* **Links:** Tap a link to another page, for example in the table of contents. This needs **Touch controls while reading**. **Back** returns to the page with the link. On devices without a **Back** button, choose **Back** in the menu.
+* **Chapters:** When **Page turn long press** is set to **Chapter Skip**, a long press goes to the next chapter, or back to the start of this chapter and then to the previous one. In a PDF without chapters, it moves 10 pages.
 
 ### Supported Languages
 
