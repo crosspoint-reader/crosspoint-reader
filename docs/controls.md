@@ -4,7 +4,9 @@ Open **Settings → Controls** to configure buttons and touch input. The availab
 options depend on the device.
 
 - **Home button gestures** opens the existing gesture assignments.
-- **Power button** contains **Short click** and **Double click**.
+- **Power button** contains **Short click**, **Double click**, and, where the
+  device supports it and **Short click** is set to Sleep, **Always Long Press to
+  Wake**.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
