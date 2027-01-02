@@ -207,7 +207,11 @@ struct CrosspointServices::ShelfOverlap {
 
 CrosspointServices::CrosspointServices(std::string appName, std::string appDir)
     : appName_(std::move(appName)), appDir_(std::move(appDir)), crypto_(new WolfsslCrypto()) {}
-CrosspointServices::~CrosspointServices() = default;
+CrosspointServices::~CrosspointServices() {
+  if (!wifiOurs_) return;
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
 
 // ---- core ----
 uint32_t CrosspointServices::timeNow() {
@@ -726,6 +730,8 @@ int CrosspointServices::poll() {
   return result_;
 }
 
+bool CrosspointServices::wifiStartedBefore() { return wifiStartedBefore_; }
+
 bool CrosspointServices::serviceAsyncWork() {
   if (done_) return true;
   switch (pending_) {
@@ -742,9 +748,10 @@ bool CrosspointServices::serviceAsyncWork() {
         break;
       }
       BoundedOutput response(outCap_ - 4);
-      const int status =
-          HttpDownloader::request(method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
-                                  [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); });
+      const int status = HttpDownloader::request(
+          method, std::string(url), headersAfter(url + strlen(url) + 1), body_, bodySize_,
+          [&](const uint8_t* bytes, size_t len) { return response.append(bytes, len); },
+          [this] { return requestStop(false); });
       if (status == 0) {
         result_ = response.error ? response.error : DSN_ERR_IO;
         break;
@@ -769,12 +776,10 @@ bool CrosspointServices::serviceAsyncWork() {
       // once seen, the cancel stays, for a redirect hop or a resumed attempt.
       bool cancel = false;
       size_t bytes = 0;
-      const auto stop = [this, &cancel] {
-        if (cancel || !hintInput_) return cancel;
-        hintInput_->update(true);
-        if (hintInput_->wasHomeGesture()) return cancel = home_ = true;
-        return cancel = backPending_ = hintInput_->wasReleased(MappedInputManager::Button::Back);
-      };
+      // No call makes folders, and a book goes where its plugin keeps them.
+      const size_t slash = dest_.rfind('/');
+      if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(dest_.substr(0, slash).c_str());
+      const auto stop = [this, &cancel] { return cancel = cancel || requestStop(true); };
       const auto error =
           HttpDownloader::downloadToFile(url, dest_, nullptr, &cancel, "", "", headersAfter(url + strlen(url) + 1),
                                          false, &bytes, dessen::kPending - 1, stop);
@@ -783,6 +788,7 @@ bool CrosspointServices::serviceAsyncWork() {
                 : error == HttpDownloader::UNAUTHORIZED ? DSN_ERR_DENIED
                 : error == HttpDownloader::ABORTED      ? DSN_ERR_CANCELLED
                                                         : DSN_ERR_IO;
+      if (error == HttpDownloader::OK && library::isLibraryBookFile(dest_)) library::markLibraryIndexDirty();
       break;
     }
     case Op::Keygen: {
@@ -805,6 +811,8 @@ bool CrosspointServices::serviceAsyncWork() {
       break;
     }
     case Op::WifiStart: {
+      // Set again by any way this join fails; a background run then waits a while.
+      wifiFailed_ = false;
       if (WiFi.status() == WL_CONNECTED) {
         result_ = 0;
         break;
@@ -815,25 +823,35 @@ bool CrosspointServices::serviceAsyncWork() {
       auto cred = last.empty() ? std::nullopt : WIFI_STORE.findCredential(last);
       if (!cred) cred = WIFI_STORE.getCredentialAt(0);
       if (!cred) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_UNAVAILABLE;
         break;
       }
       WiFi.persistent(false);
+      // Only a radio the app turned on goes off with it: one already on (a
+      // screen behind keeps it, between networks) stays on.
+      const bool radioWasOff = WiFi.getMode() == WIFI_MODE_NULL;
       LOG_INF("DSN", "Wi-Fi start: free=%u max_block=%u", static_cast<unsigned>(ESP.getFreeHeap()),
               static_cast<unsigned>(ESP.getMaxAllocHeap()));
       if (!WiFi.mode(WIFI_STA)) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_IO;
         break;
       }
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
       wifiStart_ = millis();
+      wifiOurs_ = wifiOurs_ || radioWasOff;
+      wifiStartedBefore_ = true;
       pending_ = Op::WifiConnecting;
       return false;
     }
     case Op::WifiConnecting:
       if (WiFi.status() == WL_CONNECTED) {
+        // Modem sleep can stall a request, or the DNS lookup before it, for seconds.
+        WiFi.setSleep(false);
         result_ = 0;
       } else if (millis() - wifiStart_ > 20000) {
+        wifiFailed_ = true;
         result_ = DSN_ERR_IO;
       } else {
         return false;
@@ -845,6 +863,26 @@ bool CrosspointServices::serviceAsyncWork() {
   }
   done_ = true;
   return true;
+}
+
+bool CrosspointServices::requestStop(const bool backStops) {
+  // Nobody waits for it: a finished request runs past the app's time, a stuck one does not.
+  if (unattended_ && static_cast<long>(millis() - deadline_) >= 0) {
+    LOG_ERR("DSN", "Request given up: past the run's time");
+    return true;
+  }
+  if (!hintInput_ || (!backStops && !pressesStop_)) return false;
+  hintInput_->update(true);
+  if (pressesStop_) {
+    // The screen behind gets these once the run ends; the loop does not see them now.
+    for (uint8_t button = HalGPIO::BTN_BACK; button <= HalGPIO::BTN_DOWN; button++) {
+      if (gpio.wasPressed(button)) presses_ |= 1u << button;
+    }
+    touched_ = touched_ || gpio.wasTouchActivity();
+    if (presses_ || touched_) return true;
+  }
+  if (hintInput_->wasHomeGesture()) return home_ = true;
+  return backStops && (backPending_ = hintInput_->wasReleased(MappedInputManager::Button::Back));
 }
 
 void CrosspointServices::deliverText(const char* text) {

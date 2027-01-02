@@ -82,9 +82,20 @@ struct FilePathResult {
   std::string path;
 };
 
-using ResultVariant =
-    std::variant<std::monostate, WifiResult, KeyboardResult, MenuResult, ChapterResult, PercentResult, IntervalResult,
-                 PageResult, ClippingResult, ProgressChangeResult, NetworkModeResult, FootnoteResult, FilePathResult>;
+// How a plugin app that ran behind another screen ended.
+struct BackgroundAppResult {
+  enum class End : uint8_t {
+    Done,         // without showing anything
+    Interrupted,  // a button was pressed: it is replayed to the screen behind (HalGPIO::replay)
+    Shown,        // it had something to ask, and took the screen for it
+  };
+  End end;
+  bool pageCovered = false;  // a screen (the light panel) was drawn over the page behind
+};
+
+using ResultVariant = std::variant<std::monostate, WifiResult, KeyboardResult, MenuResult, ChapterResult, PercentResult,
+                                   IntervalResult, PageResult, ClippingResult, ProgressChangeResult, NetworkModeResult,
+                                   FootnoteResult, FilePathResult, BackgroundAppResult>;
 
 struct ActivityResult {
   bool isCancelled = false;

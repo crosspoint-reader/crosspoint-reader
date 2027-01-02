@@ -53,11 +53,20 @@ class Activity {
   // Returns true when the activity schedules its own forced refresh.
   virtual bool handleForcedRefresh() { return false; }
   virtual bool isHomeActivity() const { return false; }
+  // True for Home and for a plugin app in its place.
+  virtual bool isHomeScreen() const { return isHomeActivity(); }
   // Every screen's frames go out as a 16-level image on panels
   // that take one (see GfxRenderer::beginGrayFrame). Book pages and screens
   // that run their own grayscale passes over a full-screen image opt out.
   virtual bool wantsGrayFrame() const { return !isReaderActivity(); }
   virtual bool handleHomeGesture() { return false; }
+  // True when a book opens as this activity ends; nothing is stacked over it.
+  virtual bool opensBookNext() const { return false; }
+  // Another screen opened over this one, which stays on the stack.
+  virtual void onCovered() {}
+  // A plugin app ran over this screen without showing itself, and may have
+  // changed files (a download): a screen listing them reads them again.
+  virtual void afterBackgroundApp() {}
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 
   // Start a new activity without destroying the current one

@@ -94,8 +94,10 @@ class HttpDownloader {
 
 #if CROSSPOINT_DESSEN_APPS
   // Send one request and stream the response body. Returns 0 on transport failure.
+  // shouldAbort is asked while the client waits or reads; true gives up (returns 0).
   static int request(const char* method, const std::string& url, const std::vector<Header>& headers,
-                     const uint8_t* body, size_t bodySize, const DataCallback& onData);
+                     const uint8_t* body, size_t bodySize, const DataCallback& onData,
+                     const std::function<bool()>& shouldAbort = nullptr);
 #endif
 
   /**

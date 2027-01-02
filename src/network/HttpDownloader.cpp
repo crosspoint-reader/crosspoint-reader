@@ -170,7 +170,8 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData
 
 #if CROSSPOINT_DESSEN_APPS
 int HttpDownloader::request(const char* method, const std::string& url, const std::vector<Header>& headers,
-                            const uint8_t* body, size_t bodySize, const DataCallback& onData) {
+                            const uint8_t* body, size_t bodySize, const DataCallback& onData,
+                            const std::function<bool()>& shouldAbort) {
   WifiPowerSaveGuard psGuard;
   freeink::SecureHttpClient http;
   if (!http.begin(url)) return 0;
@@ -187,7 +188,7 @@ int HttpDownloader::request(const char* method, const std::string& url, const st
   if (std::string_view(method) == "POST" && !hasContentType) {
     http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   }
-  const int status = http.sendRequest(method, body, bodySize, onData);
+  const int status = http.sendRequest(method, body, bodySize, onData, shouldAbort);
   return status > 0 && http.responseComplete() ? status : 0;
 }
 #endif

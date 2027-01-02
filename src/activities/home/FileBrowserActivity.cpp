@@ -708,6 +708,18 @@ void FileBrowserActivity::drawFooter() {
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
+// A background app may have saved a file here: the folder is read again, on the same entry.
+void FileBrowserActivity::afterBackgroundApp() {
+  RenderLock lock(*this);
+  const std::string entry =
+      nav.selected >= 0 && nav.selected < static_cast<int>(files.size()) ? files[nav.selected] : std::string();
+  loadFiles();
+  nav.selected = static_cast<int>(findEntry(entry));
+  nav.follow(listCount());  // a file sorted in above it can push it off the page
+  lock.unlock();
+  requestUpdate();
+}
+
 size_t FileBrowserActivity::findEntry(const std::string& name) const {
   const auto entry = std::find(files.begin(), files.end(), name);
   return entry != files.end() ? static_cast<size_t>(entry - files.begin()) : 0;
