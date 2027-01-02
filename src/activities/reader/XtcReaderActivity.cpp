@@ -142,6 +142,7 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const Stat
 }
 
 void XtcReaderActivity::renderPage() {
+  const ReaderUtils::ReaderRefreshScope readerRefresh;
   const uint16_t pageWidth = xtc->getPageWidth();
   const uint16_t pageHeight = xtc->getPageHeight();
   const uint8_t bitDepth = xtc->getBitDepth();
@@ -178,6 +179,8 @@ void XtcReaderActivity::renderPage() {
   const uint16_t maxSrcY = pageHeight;
 
   if (bitDepth == 2) {
+    // XTC pages are rendered for the panel: draw them in physical pixels.
+    const GfxRenderer::PhysicalScope physical(renderer);
     const size_t planeSize = static_cast<size_t>(pageWidth) * ((static_cast<size_t>(pageHeight) + 7) / 8);
     const uint8_t* plane1 = pageBuffer;
     const uint8_t* plane2 = pageBuffer + planeSize;
@@ -259,6 +262,7 @@ void XtcReaderActivity::renderPage() {
     markPageRendered();
     return;
   } else {
+    const GfxRenderer::PhysicalScope physical(renderer);
     const size_t srcRowBytes = (pageWidth + 7) / 8;
 
     for (uint16_t srcY = 0; srcY < maxSrcY; srcY++) {
@@ -328,8 +332,13 @@ void XtcReaderActivity::onReturnFromEndOfBook() {
   }
 }
 
-void XtcReaderActivity::saveProgress() const {
+void XtcReaderActivity::saveProgress() {
   if (!xtc) return;
+  // Page 0 may only mean that the saved page could not be read. Keep that file until a page is turned.
+  if (!progressKnown && currentPage == 0 && Storage.exists((xtc->getCachePath() + "/progress.bin").c_str())) {
+    LOG_ERR("XTC", "Saved page could not be read; keeping it");
+    return;
+  }
   uint8_t data[4];
   data[0] = currentPage & 0xFF;
   data[1] = (currentPage >> 8) & 0xFF;
@@ -337,7 +346,9 @@ void XtcReaderActivity::saveProgress() const {
   data[3] = (currentPage >> 24) & 0xFF;
   if (!ProgressFile::writeAtomic(xtc->getCachePath(), data, sizeof(data))) {
     LOG_ERR("XTC", "Failed to save progress: page %lu", currentPage);
+    return;
   }
+  progressKnown = true;
 }
 
 void XtcReaderActivity::loadProgress() {
@@ -346,6 +357,7 @@ void XtcReaderActivity::loadProgress() {
   if (Storage.openFileForRead("XTC", xtc->getCachePath() + "/progress.bin", f)) {
     uint8_t data[4];
     if (f.read(data, 4) == 4) {
+      progressKnown = true;
       currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
       if (currentPage >= xtc->getPageCount() && xtc->getPageCount() > 0) {
         currentPage = xtc->getPageCount() - 1;
@@ -365,6 +377,8 @@ ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {
     info.totalPages = pageCount;
     uint32_t clampedPage = (pageCount > 0 && currentPage >= pageCount) ? pageCount - 1 : currentPage;
     info.progressPercent = pageCount > 0 ? xtc->calculateProgress(clampedPage) : 0;
+    // XTC progress already counts the visible page as read.
+    info.endProgressPercent = info.progressPercent;
     info.currentPage = static_cast<int>(clampedPage) + 1;
   } else {
     info.currentPage = currentPage + 1;

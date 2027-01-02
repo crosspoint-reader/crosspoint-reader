@@ -1,5 +1,5 @@
 #pragma once
-#include <HalStorage.h>
+#include <BufferedFile.h>
 
 #include <memory>
 #include <string>
@@ -11,7 +11,6 @@ class ImageBlock final : public Block {
   ImageBlock(const std::string& imagePath, const std::string& srcPath, int16_t width, int16_t height);
   ~ImageBlock() override = default;
 
-  const std::string& getImagePath() const { return imagePath; }
   int16_t getWidth() const { return width; }
   int16_t getHeight() const { return height; }
 
@@ -39,7 +38,7 @@ class ImageBlock final : public Block {
   bool isEmpty() override { return false; }
 
   void render(GfxRenderer& renderer, const int x, const int y);
-  bool serialize(HalFile& file);
+  bool serialize(serialization::BufferedFileWriter& file);
   static std::unique_ptr<ImageBlock> deserialize(HalFile& file);
 
  private:

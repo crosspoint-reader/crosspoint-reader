@@ -72,6 +72,8 @@ class FontDownloadActivity final : public UiListActivity {
     uint32_t scriptMask = 0;
     bool installed = false;
     bool hasUpdate = false;
+    // Loose TTF/OTF file with no family folder: deleteFamily() has nothing to remove.
+    bool loose = false;
   };
 
   static constexpr size_t MAX_SCRIPT_GROUPS = 32;
@@ -105,6 +107,7 @@ class FontDownloadActivity final : public UiListActivity {
   size_t currentFileTotal_ = 0;
   size_t fileProgress_ = 0;
   size_t fileTotal_ = 0;
+  unsigned long lastProgressRepaintMs_ = 0;
   int downloadingFamilyIndex_ = 0;
   std::string errorMessage_;
   bool cancelRequested_ = false;
@@ -123,6 +126,8 @@ class FontDownloadActivity final : public UiListActivity {
 
   int listCount() const override;
   void buildScreen(UiScreen& screen) override;
+  void drawChrome() override;
+  void drawFooter() override;
   void activateIndex(int index) override;
   freeink::ui::ListNav& activeNav() override;
   void onBackButton() override;
@@ -134,11 +139,14 @@ class FontDownloadActivity final : public UiListActivity {
 
   void onWifiSelectionComplete(bool success);
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
   // cppcheck-suppress arithOperationsOnVoidPointer // unique_ptr<char[]>::get() is char*, not void*
   const char* str(StrRef ref) const { return stringArena_ ? stringArena_.get() + ref : ""; }
   // Returns false if the string does not fit the arena reserved for the manifest.
   bool internString(const char* text, StrRef& outRef);
   void clearManifest();
+  bool fontsSuspended_ = false;
+  void suspendFontsForMutation(const char* familyName);
   void downloadFamily(ManifestFamily& family);
   void downloadAll();
   void updateAll();

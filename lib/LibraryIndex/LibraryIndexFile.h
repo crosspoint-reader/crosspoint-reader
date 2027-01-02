@@ -43,9 +43,7 @@ class LibraryIndexFile {
   LibraryIndexFile(const LibraryIndexFile&) = delete;
   LibraryIndexFile& operator=(const LibraryIndexFile&) = delete;
 
-  // Open and validate. On failure `validity()` says why, so a rebuild loop
-  // caused by a format bug is visible in the log rather than looking like a slow
-  // first boot.
+  // Open and validate. Log the reason if validation fails.
   bool open(const char* path);
   // Accept an otherwise valid stale fold so a rebuild can preserve arrival
   // history without exposing stale sort/search keys to the browser.
@@ -54,7 +52,6 @@ class LibraryIndexFile {
   bool isOpen() const { return opened; }
   bool ioFailed() const { return readFailed; }
 
-  ClixValidity validity() const { return lastValidity; }
   const ClixHeader& header() const { return head; }
   uint16_t bookCount() const { return opened ? head.bookCount : 0; }
   bool ranksDegraded() const { return opened && (head.flags & CLIX_FLAG_RANKS_DEGRADED) != 0; }
@@ -84,6 +81,13 @@ class LibraryIndexFile {
   // the spelling harmonisation visible: neither survives a filename that no
   // longer carries "Title - Author".
   bool readAuthor(const ClixRecord& record, std::string& out);
+  // Bytes that are equal for two records exactly when they are one author's: the
+  // author key, which survives another spelling, or the stored author name when
+  // the key is empty. An empty key covers a missing author but also names with
+  // nothing to key on (initials only, symbols only), so comparing raw keys would
+  // merge them all. Empty output is a valid value: the author is unknown. Only
+  // records with an empty key cost a blob read.
+  bool readAuthorIdentity(const ClixRecord& record, std::string& out);
   bool readTitle(const ClixRecord& record, std::string& out);
   // Cleaned author spelling before the library-wide spelling vote. Empty is a
   // valid value, so success is independent of `out.empty()`.
@@ -91,6 +95,13 @@ class LibraryIndexFile {
 
   // Absolute path of the book, rebuilt from its folder record.
   bool readPath(const ClixRecord& record, std::string& out);
+
+  struct FolderLookup {
+    uint16_t id;
+    char path[256];
+  };
+  // Fill folder paths in request order. Unknown IDs give empty paths.
+  bool readFolders(FolderLookup* folders, size_t count);
 
  private:
   bool openImpl(const char* path, bool acceptStaleFold);

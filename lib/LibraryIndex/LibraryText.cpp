@@ -1,8 +1,10 @@
 #include "LibraryText.h"
 
+#include <Fnv1a.h>
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cstring>
 
 namespace library {
 
@@ -122,9 +124,8 @@ constexpr CodepointRange NUMBER_RANGES[] = {
 };
 
 constexpr CodepointRange MARK_RANGES[] = {
-    {0x0483, 0x0489}, {0x0591, 0x05BD}, {0x05BF, 0x05BF}, {0x05C1, 0x05C2}, {0x05C4, 0x05C5},
-    {0x05C7, 0x05C7}, {0x0610, 0x061A}, {0x064B, 0x065F}, {0x0670, 0x0670}, {0x06D6, 0x06DC},
-    {0x06DF, 0x06E4}, {0x06E7, 0x06E8}, {0x06EA, 0x06ED}, {0x08D3, 0x08FF}, {0xFB1E, 0xFB1E},
+    {0x0483, 0x0489}, {0x0610, 0x061A}, {0x0651, 0x065F}, {0x06D6, 0x06DC},
+    {0x06DF, 0x06E4}, {0x06E7, 0x06E8}, {0x06EA, 0x06ED}, {0x08D3, 0x08FF},
 };
 
 bool isUnicodeNumber(const uint32_t cp) {
@@ -132,7 +133,8 @@ bool isUnicodeNumber(const uint32_t cp) {
 }
 
 bool isUnicodeMark(const uint32_t cp) {
-  return utf8IsCombiningMark(cp) || inRanges(cp, MARK_RANGES, sizeof(MARK_RANGES) / sizeof(MARK_RANGES[0]));
+  return isHebrewMark(cp) || isArabicVowelMark(cp) || utf8IsCombiningMark(cp) ||
+         inRanges(cp, MARK_RANGES, sizeof(MARK_RANGES) / sizeof(MARK_RANGES[0]));
 }
 
 bool isUnicodeLetter(const uint32_t cp) {
@@ -142,19 +144,15 @@ bool isUnicodeLetter(const uint32_t cp) {
   return inRanges(cp, LETTER_RANGES, sizeof(LETTER_RANGES) / sizeof(LETTER_RANGES[0]));
 }
 
-// Views into `folded`, not copies: the caller keeps that string alive for as
-// long as the tokens, and a std::string per token costs an allocation each plus
-// 24 bytes of stack apiece -- 288 B for the twelve, over the 256 B this repo
-// asks callers to justify.
-void splitTokens(std::string_view folded, std::string_view* out, size_t maxTokens, size_t& count) {
-  count = 0;
-  size_t i = 0;
-  while (i < folded.size() && count < maxTokens) {
-    while (i < folded.size() && folded[i] == ' ') i++;
-    const size_t start = i;
-    while (i < folded.size() && folded[i] != ' ') i++;
-    if (i > start) out[count++] = folded.substr(start, i - start);
-  }
+// MurmurHash3's 64-bit finalizer. FNV-1a leaves a word's last letter in the low
+// bits, so plain sums can match when two words swap it ("jaa kic", "jac kia").
+uint64_t mixBits(uint64_t h) {
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdULL;
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ULL;
+  h ^= h >> 33;
+  return h;
 }
 
 bool isSingleCodepoint(const std::string_view text) {
@@ -306,37 +304,29 @@ std::string cleanPersonName(const std::string_view author) {
 std::string authorKey(const std::string_view author) {
   // The same cleanup the display name gets: bracketed spans dropped
   // ("George Sand [Sand, George]") and everything after a multi-author
-  // separator cut. cleanPersonName also turns "Austen, Jane" round, which makes
-  // no difference here — the tokens are sorted below, so word order is already
-  // irrelevant to the key.
+  // separator cut.
   const std::string folded = fold(cleanPersonName(author));
 
-  constexpr size_t MAX_TOKENS = 12;
-  std::string_view tokens[MAX_TOKENS];
-  size_t count = 0;
-  splitTokens(folded, tokens, MAX_TOKENS, count);
+  // Adding the word hashes makes word order irrelevant without storing a word list.
+  uint64_t sum = 0;
+  bool hasWord = false;
+  size_t start = 0;
+  while (start < folded.size()) {
+    const size_t end = std::min(folded.find(' ', start), folded.size());
+    const std::string_view word(folded.data() + start, end - start);
+    start = end + 1;
+    // Initials carry no identity and appear inconsistently ("Herbert G Wells" vs
+    // "Herbert Wells"), so they must not change the key.
+    if (word.empty() || isSingleCodepoint(word)) continue;
+    sum += mixBits(fnv1a::hash64(word.data(), word.size()));
+    hasWord = true;
+  }
+  if (!hasWord) return {};
 
-  // Initials carry no identity and appear inconsistently ("Herbert G Wells" vs
-  // "Herbert Wells"), so they must not change the key.
-  size_t kept = 0;
-  for (size_t i = 0; i < count; i++) {
-    if (!isSingleCodepoint(tokens[i])) tokens[kept++] = tokens[i];
-  }
-  std::sort(tokens, tokens + kept);
-
-  std::string key;
-  for (size_t i = 0; i < kept; i++) {
-    if (!key.empty()) key.push_back(' ');
-    key.append(tokens[i]);
-  }
-  // Truncate on bytes, not on a token boundary. Sorting puts a short forename
-  // first, so a whole-token cut would reduce "Wollstonecraft, Mary" to the key
-  // "alex" and merge every Alex in the library; the byte cut keeps
-  // "mary wollsto", which stays a prefix of the full key and discriminates.
-  if (key.size() > AUTHOR_KEY_MAX_BYTES) {
-    key.resize(static_cast<size_t>(utf8SafeTruncateBuffer(key.data(), AUTHOR_KEY_MAX_BYTES)));
-  }
-  while (!key.empty() && key.back() == ' ') key.pop_back();
+  std::string key(AUTHOR_KEY_BYTES, '\0');
+  memcpy(key.data(), &sum, AUTHOR_KEY_BYTES);
+  // A leading 0xFF is the builder's unknown-author sentinel.
+  if (static_cast<uint8_t>(key[0]) == 0xFF) key[0] = static_cast<char>(0xFE);
   return key;
 }
 

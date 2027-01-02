@@ -3,17 +3,21 @@
 #include <ArduinoJson.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
 #include <esp_rom_crc.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 
+#include "CrossPointSettings.h"
+#include "FontManifestReader.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
@@ -131,6 +135,8 @@ void FontDownloadActivity::onWifiSelectionComplete(const bool success) {
 void FontDownloadActivity::clearManifest() {
   // Swap rather than clear: clear() keeps the capacity, and this runs to hand
   // the heap back while the error screen is up. Reverse allocation order.
+  std::vector<fui::ListItem>().swap(rowItems_);
+  std::vector<std::string>().swap(rowLabels_);
   std::vector<int>().swap(filteredIndices_);
   std::vector<ManifestFamily>().swap(families_);
   std::vector<StrRef>().swap(scriptGroupLabels_);
@@ -159,13 +165,14 @@ bool FontDownloadActivity::internString(const char* text, StrRef& outRef) {
 
 bool FontDownloadActivity::fetchAndParseManifest() {
   if (auto* fcm = renderer.getFontCacheManager()) {
+    RenderLock lock(*this);
     fcm->releaseSdFontCaches();
   }
   // Rescan installed families before any TLS or JSON buffers exist. The rescan
   // frees and reallocates every registry entry, which fragments the heap if it
   // runs while the manifest DOM and the catalog arena are live.
   clearManifest();
-  fontInstaller_.refreshRegistry();
+  sdFontSystem.refreshRegistry();
 
   // Download manifest to a temp file on SD card to avoid holding both
   // TLS buffers and the full JSON string in RAM simultaneously.
@@ -198,27 +205,29 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     return false;
   }
 
+  const bool parsed = parseManifest(manifestFile);
+  manifestFile.close();
+  Storage.remove(MANIFEST_TMP);
+  return parsed;
+}
+
+bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
+  FontManifestReader reader(manifestFile);
   JsonDocument doc;
   DeserializationError err;
   {
-    // "styles" is the only key the catalog never reads. Dropping it keeps the
-    // DOM about 1KB smaller while it coexists with the arena allocated below.
     JsonDocument filter;
     filter["version"] = true;
     filter["baseUrl"] = true;
     filter["scriptGroups"][0]["tag"] = true;
     filter["scriptGroups"][0]["label"] = true;
-    filter["families"][0]["name"] = true;
-    filter["families"][0]["description"] = true;
-    filter["families"][0]["scripts"] = true;
-    filter["families"][0]["files"][0]["name"] = true;
-    filter["families"][0]["files"][0]["size"] = true;
-    filter["families"][0]["files"][0]["crc32"] = true;
-    err = deserializeJson(doc, manifestFile, DeserializationOption::Filter(filter));
+    if (filter.overflowed()) {
+      LOG_ERR("FONT", "OOM building manifest header filter");
+      errorMessage_ = tr(STR_MEMORY_ERROR);
+      return false;
+    }
+    err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
   }
-  manifestFile.close();
-  Storage.remove(MANIFEST_TMP);
-
   if (err) {
     LOG_ERR("FONT", "Manifest parse error: %s", err.c_str());
     errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
@@ -236,7 +245,25 @@ bool FontDownloadActivity::fetchAndParseManifest() {
   downloadUrl_.reserve(baseUrl_.size() + 128);
 
   JsonArray groupsArr = doc["scriptGroups"].as<JsonArray>();
-  JsonArray familiesArr = doc["families"].as<JsonArray>();
+  err = reader.locateFamilies();
+  if (err) {
+    LOG_ERR("FONT", "Cannot locate manifest families: %s", err.c_str());
+    errorMessage_ = err == DeserializationError::NoMemory ? tr(STR_MEMORY_ERROR) : tr(STR_INVALID_FONT_MANIFEST);
+    return false;
+  }
+  JsonDocument filter;
+  filter["name"] = true;
+  filter["description"] = true;
+  filter["scripts"] = true;
+  filter["files"][0]["name"] = true;
+  filter["files"][0]["size"] = true;
+  filter["files"][0]["crc32"] = true;
+  if (filter.overflowed()) {
+    LOG_ERR("FONT", "OOM building manifest family filter");
+    errorMessage_ = tr(STR_MEMORY_ERROR);
+    return false;
+  }
+  size_t familyCount = 0;
 
   // Size the arena and the file table in one pass so neither reallocates while
   // the catalog is built: a mid-build growth would both fragment the heap and
@@ -247,7 +274,23 @@ bool FontDownloadActivity::fetchAndParseManifest() {
   for (size_t groupIndex = 0; groupIndex < groupCount; groupIndex++) {
     arenaBytes += std::strlen(groupsArr[groupIndex]["label"] | "") + 1;
   }
-  for (JsonObject fObj : familiesArr) {
+  JsonDocument entry;
+  const auto readFamily = [&] {
+    err = reader.nextFamily(entry, filter);
+    if (err) {
+      LOG_ERR("FONT", "Manifest family parse error: %s", err.c_str());
+      errorMessage_ = err == DeserializationError::NoMemory ? tr(STR_MEMORY_ERROR) : tr(STR_INVALID_FONT_MANIFEST);
+    }
+    return !err && !entry.isNull();
+  };
+  while (readFamily()) {
+    JsonObject fObj = entry.as<JsonObject>();
+    // List actions carry a signed 16-bit row index, including the two bulk actions.
+    if (++familyCount > INT16_MAX - 1) {
+      LOG_ERR("FONT", "Too many manifest families");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
     arenaBytes += std::strlen(fObj["name"] | "") + 1;
     arenaBytes += std::strlen(fObj["description"] | "") + 1;
     for (JsonObject fileObj : fObj["files"].as<JsonArray>()) {
@@ -255,6 +298,7 @@ bool FontDownloadActivity::fetchAndParseManifest() {
       manifestFileCount++;
     }
   }
+  if (err) return false;
   stringArena_ = makeUniqueNoThrow<char[]>(arenaBytes);
   if (!stringArena_) {
     LOG_ERR("FONT", "OOM: %zu byte string arena", arenaBytes);
@@ -271,7 +315,20 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     return false;
   }
 
-  scriptGroupLabels_.reserve(groupCount);
+  // With exceptions disabled, vector::reserve aborts on OOM. Check each block
+  // against the heap left by the preceding reservations.
+  const auto reserveRows = [this](auto& rows, size_t count) {
+    if (count <= rows.capacity()) return true;
+    const size_t bytes = count * sizeof(rows[0]);
+    if (HalMemory::getDefaultHeap().largestBlockBytes < bytes) {
+      LOG_ERR("FONT", "OOM: %zu byte manifest table", bytes);
+      errorMessage_ = tr(STR_MEMORY_ERROR);
+      return false;
+    }
+    rows.reserve(count);
+    return true;
+  };
+  if (!reserveRows(scriptGroupLabels_, groupCount)) return false;
   if (groupsArr.size() > MAX_SCRIPT_GROUPS) {
     LOG_ERR("FONT", "Manifest declares more than %zu script groups; extra groups ignored", MAX_SCRIPT_GROUPS);
   }
@@ -292,10 +349,20 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     scriptGroupLabels_.push_back(labelRef);
   }
 
-  families_.reserve(familiesArr.size());
-  filteredIndices_.reserve(familiesArr.size());
+  if (!reserveRows(families_, familyCount) || !reserveRows(filteredIndices_, familyCount)) return false;
 
-  for (JsonObject fObj : familiesArr) {
+  if (!reader.rewindFamilies()) {
+    LOG_ERR("FONT", "Cannot rewind manifest families");
+    errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+    return false;
+  }
+  while (readFamily()) {
+    JsonObject fObj = entry.as<JsonObject>();
+    if (families_.size() == familyCount) {
+      LOG_ERR("FONT", "Manifest family count changed while reading");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
     ManifestFamily family;
     if (!internString(fObj["name"] | "", family.name) || !internString(fObj["description"] | "", family.description)) {
       errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
@@ -332,15 +399,23 @@ bool FontDownloadActivity::fetchAndParseManifest() {
       file.crc32 = fileObj["crc32"].as<uint32_t>();
 
       family.totalSize += file.size;
+      if (fileEntryCount_ >= manifestFileCount) {
+        LOG_ERR("FONT", "Manifest file count changed while reading");
+        errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+        return false;
+      }
       files_[fileEntryCount_++] = file;
     }
     family.fileCount = fileEntryCount_ - family.fileStart;
 
-    family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
+    const auto* localFamily = fontInstaller_.findFamily(str(family.name));
+    family.installed = localFamily != nullptr;
+    family.loose = localFamily && localFamily->loose && !SdCardFontRegistry::findFamilyRoot(str(family.name));
 
     // Detect updates by comparing manifest file sizes with files on disk.
     // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
-    if (family.installed) {
+    // A TTF/OTF family only shares the name: the catalog's .cpfont files do not update it.
+    if (localFamily && !localFamily->vector) {
       for (uint32_t i = 0; i < family.fileCount; i++) {
         const ManifestFile& file = files_[family.fileStart + i];
         char path[128];
@@ -364,9 +439,10 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     families_.push_back(family);
   }
 
+  if (err) return false;
+
   const size_t rowCapacity = std::max(families_.size() + 2, scriptGroupLabels_.size() + 1);
-  rowLabels_.reserve(rowCapacity);
-  rowItems_.reserve(rowCapacity);
+  if (!reserveRows(rowLabels_, rowCapacity) || !reserveRows(rowItems_, rowCapacity)) return false;
 
   LOG_DBG("FONT", "Manifest loaded: %zu families, %zu script groups", families_.size(), scriptGroupLabels_.size());
   return true;
@@ -523,6 +599,15 @@ bool FontDownloadActivity::computeFileCrc32(const char* path, uint32_t& outCrc) 
   return true;
 }
 
+void FontDownloadActivity::suspendFontsForMutation(const char* familyName) {
+  if (fontsSuspended_ || (strcasecmp(familyName, SETTINGS.uiFontFamilyName) != 0 &&
+                          strcasecmp(familyName, SETTINGS.sdFontFamilyName) != 0))
+    return;
+  RenderLock lock(*this);
+  sdFontSystem.releaseForStorage(renderer);
+  fontsSuspended_ = true;
+}
+
 void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   {
     RenderLock lock(*this);
@@ -539,9 +624,11 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   // hold tens of KB the TLS session needs; release them up front rather than
   // starving the transfer. They repopulate on demand after the download.
   if (auto* fcm = renderer.getFontCacheManager()) {
+    RenderLock lock(*this);
     fcm->releaseSdFontCaches();
     LOG_DBG("FONT", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
+  suspendFontsForMutation(str(family.name));
 
   // Check before touching the family directory so a failed update leaves the
   // installed family unchanged.
@@ -592,7 +679,12 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
             cancelRequested_ = true;
             goHomeRequested_ = true;
           }
-          requestUpdate(true);
+          // Progress arrives on every chunk, and each fast repaint drives the
+          // screen's black pixels again; repaint at most every 5 s.
+          if (millis() - lastProgressRepaintMs_ >= 5000) {
+            lastProgressRepaintMs_ = millis();
+            requestUpdate(true);
+          }
         },
         // Bulk font transfers follow GitHub's release-asset redirect over plain
         // HTTP: the CRC check below (manifest fetched over TLS) covers
@@ -663,7 +755,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     currentFileIndex_++;
   }
 
-  fontInstaller_.refreshRegistry();
+  sdFontSystem.refreshRegistry();
   family.installed = true;
   family.hasUpdate = false;
 
@@ -699,13 +791,18 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
   }
   auto& family = families_[familyIndex];
 
+  suspendFontsForMutation(str(family.name));
   if (fontInstaller_.deleteFamily(str(family.name)) != FontInstaller::Error::OK) {
     RenderLock lock(*this);
     state_ = ERROR;
     errorMessage_ = "Failed to delete font";
+    downloadingFamilyIndex_ = -1;  // Retry reloads the list instead of downloading
   } else {
-    fontInstaller_.refreshRegistry();
-    family.installed = false;
+    sdFontSystem.refreshRegistry();
+    // A loose TTF/OTF file with the same name can remain after the folder is gone.
+    const auto* remaining = fontInstaller_.findFamily(str(family.name));
+    family.installed = remaining != nullptr;
+    family.loose = remaining && remaining->loose;
     family.hasUpdate = false;
     // Unlike the other family_ mutations, this one stays in FAMILY_LIST (no
     // state_ transition to hang the rebuild off), so it must set the flag
@@ -720,7 +817,7 @@ bool FontDownloadActivity::isSelectedFamilyDeletable() const {
   if (isDownloadAllRow(nav.selected) || isUpdateAllRow(nav.selected)) return false;
   if (nav.selected < specialRowCount() || nav.selected >= listItemCount()) return false;
   const auto& family = families_[familyIndexFromList(nav.selected)];
-  return family.installed && !family.hasUpdate;
+  return family.installed && !family.hasUpdate && !family.loose;
 }
 
 void FontDownloadActivity::activateSelected() {
@@ -749,7 +846,7 @@ void FontDownloadActivity::activateSelected() {
       currentFileIndex_ = 0;
       currentFileTotal_ = family.fileCount;
       downloadFamily(family);
-    } else {
+    } else if (!family.loose) {
       promptDeleteSelectedFamily();
       return;
     }
@@ -758,11 +855,7 @@ void FontDownloadActivity::activateSelected() {
 }
 
 void FontDownloadActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   if (state_ == FAMILY_LIST && filteredIndices_.empty()) {
     screen.centeredText(tr(STR_NO_FONTS_AVAILABLE), screen.theme().bodyText);
@@ -774,12 +867,11 @@ void FontDownloadActivity::buildScreen(UiScreen& screen) {
     rowsDirty_ = false;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the status and the row edge
+  props.valueInset = 8;  // air between the status and the row edge
   syncListViewport(screen, props);
   screen.list(props);
 }
@@ -859,8 +951,8 @@ bool FontDownloadActivity::handleCustomInput() {
   if (state_ == COMPLETE) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
@@ -869,40 +961,23 @@ bool FontDownloadActivity::handleCustomInput() {
       requestUpdate();
     }
   } else if (state_ == ERROR) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
         rowsDirty_ = true;  // the failed download reset installed/hasUpdate
       }
       requestUpdate();
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-      if (downloadingFamilyIndex_ >= 0 && downloadingFamilyIndex_ < static_cast<int>(families_.size())) {
-        downloadFamily(families_[downloadingFamilyIndex_]);
-        requestUpdateAndWait();
-        return true;
-      } else {
-        {
-          RenderLock lock(*this);
-          state_ = FAMILY_LIST;
-          rowsDirty_ = true;
-        }
-        requestUpdate();
-      }
     } else {
       int x = 0;
       int y = 0;
-      if (mappedInput.wasScreenTapped(x, y)) {
+      if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
         if (downloadingFamilyIndex_ >= 0 && downloadingFamilyIndex_ < static_cast<int>(families_.size())) {
           downloadFamily(families_[downloadingFamilyIndex_]);
           requestUpdateAndWait();
           return true;
         }
-        {
-          RenderLock lock(*this);
-          state_ = FAMILY_LIST;
-          rowsDirty_ = true;
-        }
+        onWifiSelectionComplete(true);
         requestUpdate();
       }
     }
@@ -925,12 +1000,9 @@ std::string FontDownloadActivity::formatSize(size_t bytes) {
   return buf;
 }
 
-void FontDownloadActivity::render(RenderLock&&) {
+void FontDownloadActivity::drawChrome() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-
-  renderer.clearScreen();
 
   const char* headerSubtitle = nullptr;
   if (state_ == FAMILY_LIST && hasGroupScreen()) {
@@ -941,44 +1013,72 @@ void FontDownloadActivity::render(RenderLock&&) {
   }
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_FONT_BROWSER),
                  headerSubtitle);
+}
 
-  const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-  const auto centerY = (pageHeight - lineHeight) / 2;
-
-  if (state_ == LOADING_MANIFEST) {
-    renderer.drawCenteredText(UI_10_FONT_ID, centerY, tr(STR_LOADING_FONT_LIST));
-  } else if (state_ == GROUP_LIST) {
-    renderUi();
+void FontDownloadActivity::drawFooter() {
+  if (state_ == GROUP_LIST) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_OPEN), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state_ == FAMILY_LIST) {
-    renderUi();
-
     const bool hasVisibleFamilies = !filteredIndices_.empty();
-    const char* confirmLabel = !hasVisibleFamilies            ? ""
-                               : isSelectedFamilyDeletable()  ? tr(STR_DELETE)
-                               : isUpdateAllRow(nav.selected) ? tr(STR_UPDATE)
-                                                              : tr(STR_DOWNLOAD);
+    const int familyIndex = familyIndexFromList(nav.selected);
+    const bool looseRow = familyIndex >= 0 && families_[familyIndex].loose;
+    const char* confirmLabel = !hasVisibleFamilies || looseRow ? ""
+                               : isSelectedFamilyDeletable()   ? tr(STR_DELETE)
+                               : isUpdateAllRow(nav.selected)  ? tr(STR_UPDATE)
+                                                               : tr(STR_DOWNLOAD);
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, hasVisibleFamilies ? tr(STR_DIR_UP) : "",
                                               hasVisibleFamilies ? tr(STR_DIR_DOWN) : "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  } else if (state_ == DOWNLOADING) {
-    const auto& family = families_[downloadingFamilyIndex_];
+  }
+}
 
-    std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + str(family.name) + " (" +
-                             std::to_string(currentFileIndex_ + 1) + "/" + std::to_string(currentFileTotal_) + ")";
-    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, statusText.c_str());
+void FontDownloadActivity::render(RenderLock&& lock) {
+  if (state_ == GROUP_LIST || state_ == FAMILY_LIST) {
+    UiListActivity::render(std::move(lock));
+    return;
+  }
+
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto pageWidth = renderer.getScreenWidth();
+  const auto pageHeight = renderer.getScreenHeight();
+  const auto lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  const auto centerY = (pageHeight - lineHeight) / 2;
+  // Each file starts with a synchronous zero-progress frame containing its name and controls.
+  const bool progressOnly = state_ == DOWNLOADING && fileProgress_ > 0;
+  const int barY = centerY + metrics.verticalSpacing;
+  const int barHeight = metrics.progressBarHeight + BaseTheme::PROGRESS_LABEL_GAP + lineHeight;
+  if (progressOnly) {
+    renderer.fillRect(0, barY, pageWidth, barHeight, false);
+  } else {
+    renderer.clearScreen();
+    drawChrome();
+  }
+
+  if (state_ == LOADING_MANIFEST) {
+    renderer.drawCenteredText(UI_10_FONT_ID, centerY, tr(STR_LOADING_FONT_LIST));
+  } else if (state_ == DOWNLOADING) {
+    if (!progressOnly) {
+      const auto& family = families_[downloadingFamilyIndex_];
+
+      std::string statusText = std::string(tr(STR_DOWNLOADING)) + " " + str(family.name) + " (" +
+                               std::to_string(currentFileIndex_ + 1) + "/" + std::to_string(currentFileTotal_) + ")";
+      renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, statusText.c_str());
+    }
 
     float progress = 0;
     if (fileTotal_ > 0) {
       progress = static_cast<float>(fileProgress_) / static_cast<float>(fileTotal_);
     }
 
-    int barY = centerY + metrics.verticalSpacing;
     GUI.drawProgressBar(
         renderer,
         Rect{metrics.contentSidePadding, barY, pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
         static_cast<int>(progress * 100), 100);
+    if (progressOnly) {
+      renderer.displayWindow(0, barY, pageWidth, barHeight);
+      return;
+    }
 
     const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

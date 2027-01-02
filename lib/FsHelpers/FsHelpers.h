@@ -11,6 +11,12 @@ std::string decodeUriEscapes(const std::string& path);
 
 std::string normalisePath(const std::string& path);
 
+// normalisePath() for a path in a web request: always absolute, "/" for the root.
+inline String normalizeWebPath(const String& path) { return String(("/" + normalisePath(path.c_str())).c_str()); }
+
+// Locale-independent equality: folds ASCII A-Z only; other bytes compare exactly.
+bool equalsIgnoreAsciiCase(std::string_view lhs, std::string_view rhs);
+
 // Numeric-aware, case-insensitive comparison ("2" < "10"). Returns true when str1 orders
 // before str2. Same ordering sortFileList applies within the file/directory groups.
 bool naturalLess(const std::string& str1, const std::string& str2);
@@ -70,14 +76,8 @@ bool hasReflowableBookExtension(std::string_view fileName);
 
 // Check for .css extension (case-insensitive)
 bool hasCssExtension(std::string_view fileName);
-inline bool hasCssExtension(const String& fileName) {
-  return hasCssExtension(std::string_view{fileName.c_str(), fileName.length()});
-}
 std::string extractFolderPath(const std::string& filePath);
 std::string getFileNameWithoutExtension(std::string_view filePath);
-inline std::string getFileNameWithoutExtension(const String& filePath) {
-  return getFileNameWithoutExtension(std::string_view{filePath.c_str(), filePath.length()});
-}
 
 // Rejects an empty component, one containing '/' or '\', or the exact components
 // "." and "..", so a single filename/folder-name argument can never be used to

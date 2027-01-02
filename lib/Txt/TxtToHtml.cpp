@@ -4,11 +4,8 @@
 #include <Logging.h>
 #include <Memory.h>
 
-#include <algorithm>
-#include <cstring>
-
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
-  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 1 -->" : "<!-- TXT_CACHE_VERSION: 1 -->";
+  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
 }
 
 size_t TxtToHtml::escapedHtmlSize(const std::string_view text) {
@@ -69,6 +66,19 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   size_t pendingSpaces = 0;
   int bytesRead = 0;
 
+  // The output is declared UTF-8 and expat stops at the first byte that is not
+  // valid UTF-8 or not an XML character, so a sequence is only copied once it
+  // is complete and valid; anything else becomes U+FFFD. Sequences may span reads.
+  uint8_t seq[4];
+  size_t seqLen = 0;
+  size_t seqNeed = 0;
+  uint32_t cp = 0;
+  auto writeReplacement = [&]() { writeStr("\xEF\xBF\xBD"); };
+  auto abandonSequence = [&]() {
+    if (seqNeed > 0) writeReplacement();
+    seqLen = seqNeed = 0;
+  };
+
   while ((bytesRead = readFn(readerCtx, inBuf.get(), IN_BUF_SIZE)) > 0) {
     int startIdx = 0;
     if (isStart) {
@@ -80,6 +90,25 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
 
     for (int i = startIdx; i < bytesRead; i++) {
       uint8_t b = inBuf[i];
+      if (seqNeed > 0) {
+        if ((b & 0xC0) == 0x80) {
+          seq[seqLen++] = b;
+          cp = (cp << 6) | (b & 0x3F);
+          if (seqLen == seqNeed) {
+            const uint32_t minimum = seqNeed == 2 ? 0x80 : seqNeed == 3 ? 0x800 : 0x10000;
+            const bool valid =
+                cp >= minimum && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && cp != 0xFFFE && cp != 0xFFFF;
+            if (valid) {
+              for (size_t k = 0; k < seqLen; k++) writeByte(seq[k]);
+            } else {
+              writeReplacement();
+            }
+            seqLen = seqNeed = 0;
+          }
+          continue;
+        }
+        abandonSequence();  // then handle `b` on its own
+      }
       if (b == '\r') continue;
 
       if (b == '\n') {
@@ -112,11 +141,19 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
         TxtToHtml::streamEscapedHtml(writeStr, std::string_view(&special, 1));
       } else if (b < 0x20 && b != '\t') {
         writeByte(' ');
-      } else {
+      } else if (b < 0x80) {
         writeByte(b);
+      } else if (b >= 0xC2 && b <= 0xF4) {
+        seq[0] = b;
+        seqLen = 1;
+        seqNeed = b <= 0xDF ? 2 : b <= 0xEF ? 3 : 4;
+        cp = b & (b <= 0xDF ? 0x1F : b <= 0xEF ? 0x0F : 0x07);
+      } else {
+        writeReplacement();
       }
     }
   }
+  abandonSequence();
 
   if (bytesRead < 0) {
     LOG_ERR("TXT", "Read error while streaming TXT/MD: %.*s", static_cast<int>(filename.size()), filename.data());
@@ -130,23 +167,4 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
     return false;
   }
   return true;
-}
-
-bool TxtToHtml::stream(std::string_view filename, std::string_view content, Print& out) {
-  struct ViewReader {
-    std::string_view s;
-    size_t pos = 0;
-  } reader{content, 0};
-
-  return stream(
-      filename, &reader,
-      [](void* ctx, uint8_t* buf, size_t size) -> int {
-        auto* r = static_cast<ViewReader*>(ctx);
-        if (r->pos >= r->s.size()) return 0;
-        const size_t n = std::min(size, r->s.size() - r->pos);
-        memcpy(buf, r->s.data() + r->pos, n);
-        r->pos += n;
-        return static_cast<int>(n);
-      },
-      out);
 }

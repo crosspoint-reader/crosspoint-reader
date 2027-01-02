@@ -7,7 +7,8 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 ### Now running on:
 
 - **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
+- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4, Boox Picco and the Waveshare ESP32-S3-ePaper-3.97 dev board.
+- **ESP32C61-based** OnePage Reader
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
 
@@ -33,12 +34,13 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
+- **Display calibration (EEGO A4)**. Open Settings → Display → Calibrate Display. Keep the reader on while it takes three readings. The screen can fade for about 35 seconds. If calibration fails, the reader keeps the previous setting.
+
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
-  
   - File transfer web UI
   - EPUB Optimizer
   - Web settings UI/API (edit many device settings from browser)
@@ -46,7 +48,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
   - WebDAV handler
   - AP mode (hotspot) and STA mode (join existing Wi-Fi), both with QR helpers
   - Calibre wireless connect flow
-  - OPDS browser with saved servers (up to 8), search, pagination, and direct download
+  - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
   - OTA update checks and installs from GitHub releases
 
 - **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
@@ -76,9 +78,9 @@ https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
 USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
 
 > ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
+>
 > **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
+>
 > Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
 > stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
 > the firmware you flashed doesn't support OTA, **there is no way out**.
@@ -102,31 +104,49 @@ To revert to the official firmware, you can also flash the latest official firmw
 
 ### Command line
 
-1. Install [`esptool`](https://github.com/espressif/esptool):
+> ⚠️ WARNING
+> **BOOX Picco owners must use `0xE0000`.** Flashing at `0x10000` overwrites the stock recovery
+> firmware and boot selection data, which can prevent the Picco from starting.
 
-```bash
-pip install esptool
-```
+1. Install or update [`esptool`](https://github.com/espressif/esptool). These commands use esptool 5.
 
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
+   ```bash
+   pip install --upgrade esptool
+   ```
+
+2. Download the CrossPoint `.bin` file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
 3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+4. Find the device port. On Linux, run `dmesg` after connecting. On macOS, run this command and reconnect the device:
 
-```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
-```
+   ```bash
+   log stream --predicate 'subsystem == "com.apple.iokit"' --info
+   ```
 
-5. Flash an X3 or X4:
+5. Run only the command for your device. Replace `/dev/ttyACM0` with your port and `/path/to/firmware.bin` with the file you downloaded.
 
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+   **BOOX Picco**
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
+   ```bash
+   esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0xE0000 /path/to/firmware.bin
+   ```
 
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+   **Xteink X3 and X4**
+
+   ```bash
+   esptool --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
+
+   **Xteink X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Waveshare ESP32-S3-ePaper-3.97**
+
+   ```bash
+   esptool --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
+
+   **OnePage Reader**
+
+   ```bash
+   esptool --chip esp32c61 --port /dev/ttyACM0 --baud 921600 write-flash 0x10000 /path/to/firmware.bin
+   ```
 
 ### Manual
 
@@ -250,7 +270,7 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 
 ```text
 .crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
+├── epub_<hash>_<size>_<mtime>/ # one directory per book path and source identity
 │   ├── progress.bin     # reading position (chapter, page, etc.)
 │   ├── cover.bmp        # generated cover image
 │   ├── book.bin         # metadata: title, author, spine, TOC
@@ -265,7 +285,9 @@ cache. This cache directory exists at `.crosspoint` on the SD card. The structur
 └── recent.json          # recent books list
 ```
 
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
+CrossPoint 2.0.0 stores bookmarks and clippings outside the book cache, so they stay available after an upgrade. The first time CrossPoint uses a book after upgrading, it moves its older `epub_<hash>` cache to the new size-and-date key and keeps the reading position. Chapter layout is rebuilt once. Replacing a book outside CrossPoint selects a new cache when the file size or modification time changes.
+
+To remove old caches, use **Clear Reading Cache** in reader settings. This clears all saved reading positions, but keeps bookmarks and clippings. Do not delete `/.crosspoint` to clear the cache. That folder also holds bookmarks, clippings, and device settings.
 
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 

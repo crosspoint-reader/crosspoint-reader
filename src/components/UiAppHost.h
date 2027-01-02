@@ -1,4 +1,5 @@
 #pragma once
+#include <BoardConfig.h>
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 
@@ -26,10 +27,28 @@ class UiAppHost {
   // capacity-templated, so per-screen capacities each minted a fresh copy of
   // that code in flash. The wider interaction buffer costs ~300 bytes of RAM
   // per live host, bounded by the activity stack depth.
+#if FREEINK_CAP_TOUCH
+  // 32 leaves room for the Library's tappable author headings on a page of
+  // one-book authors. The Library registers seven action handlers (row, swipe
+  // delete, tab, search, rebuild, back, author heading); a handler past the cap
+  // is dropped silently, so renderUi() logs either overflow.
+  using UiApp = freeink::ui::FreeInkApp<32, 8>;
+#else
   using UiApp = freeink::ui::FreeInkApp<24, 6>;
+#endif
   using UiScreen = UiApp::ScreenType;
 
   explicit UiAppHost(const GfxRenderer& renderer);
+
+  // Touch-only rows; the activity handles physical buttons. Out of line because
+  // the ListProps defaults cost about 500 bytes of flash at each inlined site.
+  static freeink::ui::ListProps makeListProps();
+
+  // For setContentMarginFromScreen(): content starts one verticalSpacing below
+  // the header and ends at the button hints. Full width assumes portrait, with
+  // hints at the bottom; the safe-area form follows the hints when rotated.
+  static freeink::ui::Insets fullWidthContentMargin();
+  static freeink::ui::Insets safeAreaContentMargin(const GfxRenderer& renderer);
 
   // Screen-entry reset: close the routing gate and rebind the shared theme
   // tokens (refreshed for the active UITheme + this target's fonts). Call from

@@ -22,8 +22,8 @@
 //
 // Rows render through fui::list on the UiTabListActivity ring (0 = the sort
 // strip, 1..N = the books), which is what brings touch to rows and tabs. Titles
-// are truncated to one line by the widget — more books on the screen, even if
-// half a name is hidden.
+// wrap to two lines and are ellipsized beyond that; only rows with a long
+// title grow taller.
 //
 // Only the visible window of rows is materialized per render (strings and
 // ListItems for at most one page). The ordinary shelf therefore keeps one page
@@ -67,6 +67,10 @@ class LibraryListActivity final : public UiTabListActivity {
   static constexpr freeink::ui::ActionId ACTION_SEARCH = ACTION_TAB_USER;
   static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_SEARCH + 1;
   static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_REBUILD + 1;
+#if FREEINK_CAP_TOUCH
+  // A tap on an author heading in Author-sorted search results.
+  static constexpr freeink::ui::ActionId ACTION_AUTHOR_HEADING = ACTION_BACK + 1;
+#endif
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
@@ -102,6 +106,13 @@ class LibraryListActivity final : public UiTabListActivity {
   static void searchActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void rebuildActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+#if FREEINK_CAP_TOUCH
+  static void authorHeadingTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  // Author-sorted search results: a heading tap narrows the list to every book
+  // by that author; a tap on the heading there returns to the results.
+  void toggleAuthorOnly(int entry);
+  void leaveAuthorOnly();
+#endif
 
   // Data
   void applyFilter();
@@ -135,6 +146,9 @@ class LibraryListActivity final : public UiTabListActivity {
   // read order; the modification-time list follows with those books skipped.
   // Entries below pinnedCount() are store rows; the rest go through rowFor().
   int pinnedCount() const;
+  // Setting: the Recent tab lists opened books only.
+  bool openedOnly() const;
+  const RecentBook* storeBook(int entry) const;
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();
@@ -160,6 +174,15 @@ class LibraryListActivity final : public UiTabListActivity {
   std::unique_ptr<uint16_t[]> filtered;
   uint16_t filteredCount = 0;
   bool filterFailed = false;
+#if FREEINK_CAP_TOUCH
+  // Author-only view of a search: while set, the filter keeps every book whose
+  // author identity (LibraryIndexFile::readAuthorIdentity) is authorOnlyId
+  // instead of the query's matches. The query stays, so leaving returns to its
+  // results at the position saved in searchNav.
+  bool authorOnly = false;
+  std::string authorOnlyId;
+  freeink::ui::ListNav searchNav;
+#endif
 
   // One start row per group. Grouping is only offered for the sorted <=512-book
   // index, so this fallible allocation is at most 1 KiB and is reused after its
@@ -179,10 +202,11 @@ class LibraryListActivity final : public UiTabListActivity {
   std::vector<std::string> winAuthors;
   std::vector<std::string> winHeaders;
 
-  // Pinned overlay state: per store entry its RecentAsc row (0xFFFF when the
-  // book is not in the index), and the current-direction rows to skip, sorted
+  // Pinned overlay state: visible pins map to store entries and their RecentAsc
+  // rows (0xFFFF when not indexed). Current-direction rows to skip are sorted
   // ascending, so unpinned entries map to sort rows with a <=10-step walk.
   uint16_t pinnedAscRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
+  uint8_t pinnedStoreIndices[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint16_t overlapRows[RecentBooksStore::MAX_RECENT_BOOKS] = {};
   uint8_t pinnedTotal = 0;
   uint8_t overlapCount = 0;

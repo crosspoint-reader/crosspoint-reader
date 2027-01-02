@@ -173,7 +173,7 @@ BuildRelease beforeChapterBuild();
 // Call once, when the page of a build that got Released or StillUp is on screen: the radio
 // stopped for it may start again.
 void afterPaint();
-// The radio holds the heap or is asking for it: the book defers its background work.
+// The radio holds heap a chapter build needs, or is asking for it: the book defers its background work.
 bool holdsHeap();
 
 struct Status {
@@ -184,8 +184,9 @@ struct Status {
   bool scanning;
   bool connected;
   bool connecting;
-  bool idleStopped;     // stopped for idleness, until a key or the user starts it again
-  bool readerDeferred;  // the book's start was refused for memory
+  bool idleStopped;      // stopped for idleness, until a key or the user starts it again
+  bool readerDeferred;   // the book's start was refused for memory
+  bool buildFitsBeside;  // running, and a chapter build fits next to it (RadioPolicy.h, S31 only)
 };
 Status status();
 // Why the radio may not be on at the last tick (Ok: it may), from radioVerdict.
@@ -219,7 +220,6 @@ void scan(uint32_t durationMs);
 // Pairs (or connects) this remote. It becomes the chosen one only once it links (service()); a
 // pairing that fails leaves the choice as it was.
 bool pair(const char* addr, const char* name);
-void disconnect();
 // Forgets the bond, its button table and, if it was the chosen remote, the choice.
 // True when the Config changed (the host saves it).
 bool forget(const char* addr);

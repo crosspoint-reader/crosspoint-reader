@@ -5,6 +5,7 @@
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 
@@ -12,8 +13,12 @@ namespace fui = freeink::ui;
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
@@ -93,6 +98,7 @@ void UsbDriveActivity::loop() {
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
   if (canExitWithInput && (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
                            mappedInput.wasPressed(MappedInputManager::Button::Power) || mappedInput.wasHomeGesture())) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Power)) mappedInput.consumePowerGesture();
     restartToHome();
     return;
   }
@@ -115,7 +121,15 @@ void UsbDriveActivity::render(RenderLock&&) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The connected message replaces the waiting one in the same place, and a fast refresh left the
+  // old anti-aliased text half drawn under it: that one change gets a full refresh.
+  // A half refresh did not finish while the host held the drive.
+  const bool connected = !preparing && !startFailed && state == State::Connected;
+  renderer.displayBuffer(connected ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
+#else
   renderer.displayBuffer();
+#endif
 }
 
 void UsbDriveActivity::driveScreen(UiScreen& screen, void* user) {

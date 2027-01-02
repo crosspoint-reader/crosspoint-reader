@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cstring>
 
 #define FOOTNOTE_NUMBER_LEN 32
@@ -11,6 +12,9 @@
 struct FootnoteEntry {
   char number[FOOTNOTE_NUMBER_LEN];
   char href[FOOTNOTE_HREF_LEN];
+  // Only used during layout, not stored.
+  int16_t y = 0;           // top of the line where the reference starts
+  uint16_t reference = 0;  // the <a> element, to complete an entry added before its link was closed
 
   FootnoteEntry() {
     number[0] = '\0';
