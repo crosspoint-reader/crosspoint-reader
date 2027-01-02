@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <AsciiText.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
@@ -36,12 +35,8 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
-#include <cerrno>
 #include <cstdarg>
-#include <cstdlib>
 #include <cstring>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -54,6 +49,7 @@
 #include "OpdsTokenStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
+#include "SerialConsole.h"
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
@@ -61,15 +57,12 @@
 #include "components/UITheme.h"
 #include "components/icons/hiResIcons.h"
 #include "fontIds.h"
-#include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
-#include "util/Gray16Tuning.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
-#include "util/TaskWatchdog.h"
 #include "util/Timezones.h"
 
 #if CROSSPOINT_VECTOR_FONTS
@@ -89,17 +82,6 @@ FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
-
-// Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
-// the web server directly, bypassing on-device button navigation. Useful for
-// exercising the web server (e.g. reproducing network-related bugs) without
-// physical access to the device.
-static bool debugWifiConnecting = false;
-static unsigned long debugWifiStartedAt = 0;
-// A join that has not finished by then is a bad network or credentials; the
-// hook gives up so the device can return to its normal sleep behavior.
-static constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
-static std::unique_ptr<CrossPointWebServer> debugWebServer;
 
 // Fonts
 EpdFont notosans14RegularFont(&notosans_14_regular);
@@ -1127,32 +1109,6 @@ void setup() {
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
 }
 
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-// `end` must be a terminator or point into a terminated buffer: strtol stops at
-// the first non-digit, so a token ending at whitespace or '\0' is read bounded.
-static bool parseSerialNumber(const char* start, const char* end, long& value) {
-  char* next;
-  errno = 0;
-  value = strtol(start, &next, 10);
-  return next != start && next == end && errno != ERANGE && value >= 0;
-}
-
-// Takes the next whitespace-separated token out of [cursor, end), leaving cursor
-// just after it. The view is empty once only whitespace is left.
-static std::string_view nextSerialToken(const char*& cursor, const char* end) {
-  while (cursor < end && isspace(static_cast<unsigned char>(*cursor))) ++cursor;
-  const char* start = cursor;
-  while (cursor < end && !isspace(static_cast<unsigned char>(*cursor))) ++cursor;
-  return {start, static_cast<size_t>(cursor - start)};
-}
-
-// Parses a whole token as a 0..1 fraction, in decimal or scientific notation.
-// NaN and infinity parse but fail the range test, so they are rejected too.
-static bool parseSerialFraction(const std::string_view token, float& value) {
-  return tryParseNumber(token, value) && value >= 0.0f && value <= 1.0f;
-}
-#endif
-
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
@@ -1174,7 +1130,7 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
-  bool remoteActed = bleturner::tick(scene);
+  const bool remoteActed = bleturner::tick(scene);
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
@@ -1226,148 +1182,16 @@ void loop() {
     lastMemPrint = millis();
   }
 
-  // Handle incoming serial commands,
-  // nb: we use logSerial from logging to avoid deprecation warnings
-  if (logSerial.available() > 0) {
-    String line = logSerial.readStringUntil('\n');
-    if (line.startsWith("CMD:")) {
-      String cmd = line.substring(4);
-      cmd.trim();
-      if (cmd == "SCREENSHOT") {
-        const uint32_t bufferSize = display.getBufferSize();
-        logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
-        uint8_t* buf = display.getFrameBuffer();
-        logSerial.write(buf, bufferSize);
-        logSerial.printf("SCREENSHOT_END\n");
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-      } else if (cmd.startsWith("KEY ")) {
-        // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
-        String key = cmd.substring(4);
-        key.trim();
-        key.toUpperCase();
-        const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
-                                    : key == "BACK"  ? RemoteButton::Back
-                                    : key == "HOME"  ? RemoteButton::Home
-                                    : key == "NEXT"  ? RemoteButton::Next
-                                    : key == "PREV"  ? RemoteButton::Previous
-                                                     : RemoteButton::None;
-        const bool accepted = mappedInputManager.injectRemoteClick(button);
-        remoteActed |= accepted;
-        logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
-      } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
-        // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
-        long percent;
-        if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
-            percent <= 100) {
-          if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
-          Frontlight.setOn(percent > 0);
-          logSerial.print("LIGHT_OK\n");
-        } else {
-          logSerial.print("LIGHT_ERR\n");
-        }
-      } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
-        // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
-        // top left, held ms milliseconds (default: lifted on the next loop pass).
-        float fx = -1.0f;
-        float fy = -1.0f;
-        long holdMs = 0;
-        const char* cursor = cmd.c_str() + 3;
-        const char* const end = cmd.c_str() + cmd.length();
-        const std::string_view xToken = nextSerialToken(cursor, end);
-        const std::string_view yToken = nextSerialToken(cursor, end);
-        const std::string_view holdToken = nextSerialToken(cursor, end);
-        const std::string_view extraToken = nextSerialToken(cursor, end);
-        if (extraToken.empty() && parseSerialFraction(xToken, fx) && parseSerialFraction(yToken, fy) &&
-            (holdToken.empty() || parseSerialNumber(holdToken.data(), holdToken.data() + holdToken.size(), holdMs))) {
-          // Inverse of GfxRenderer::tapToLogical's orientation mapping.
-          float nx = fx;
-          float ny = fy;
-          switch (renderer.getOrientation()) {
-            case GfxRenderer::Portrait:
-              nx = fy;
-              ny = 1.0f - fx;
-              break;
-            case GfxRenderer::PortraitInverted:
-              nx = 1.0f - fy;
-              ny = fx;
-              break;
-            case GfxRenderer::LandscapeClockwise:
-              nx = 1.0f - fx;
-              ny = 1.0f - fy;
-              break;
-            default:
-              break;
-          }
-          logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
-        } else {
-          logSerial.print("TAP_ERR\n");
-        }
-      } else if (cmd.startsWith("WIFI:")) {
-        const String rest = cmd.substring(5);
-        const int sep = rest.indexOf(':');
-        if (sep < 0) {
-          LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
-        } else {
-          const String ssid = rest.substring(0, sep);
-          const String password = rest.substring(sep + 1);
-          LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
-          powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
-          WiFi.mode(WIFI_STA);
-          WiFi.begin(ssid.c_str(), password.c_str());
-          debugWifiConnecting = true;
-          debugWifiStartedAt = millis();
-        }
-#endif
-      }
-#if CROSSPOINT_GRAY16_TUNING
-      else {
-        handleGray16Command(cmd);
-      }
-#endif
-    }
-  }
-
-  // Debug hook: poll WiFi connection state and start the web server once
-  // joined, then pump handleClient() every loop tick.
-  if (debugWifiConnecting) {
-    if (WiFi.status() == WL_CONNECTED) {
-      debugWifiConnecting = false;
-      LOG_INF("DEBUGHOOK", "WiFi connected, IP=%s", WiFi.localIP().toString().c_str());
-      debugWebServer.reset(new CrossPointWebServer());
-      debugWebServer->begin(renderer);
-      LOG_INF("DEBUGHOOK", "Web server running: %d", debugWebServer->isRunning());
-    } else if (millis() - debugWifiStartedAt > kWifiDebugConnectTimeoutMs) {
-      // Invalid credentials must not hold the device awake indefinitely.
-      debugWifiConnecting = false;
-      WiFi.mode(WIFI_OFF);
-      LOG_ERR("DEBUGHOOK", "WiFi connect timed out after %lu ms", kWifiDebugConnectTimeoutMs);
-    } else {
-      static unsigned long lastWifiLog = 0;
-      if (millis() - lastWifiLog > 2000) {
-        lastWifiLog = millis();
-        LOG_DBG("DEBUGHOOK", "WiFi status: %d", WiFi.status());
-      }
-    }
-  }
-  if (debugWebServer && debugWebServer->isRunning()) {
-    // Mirror CrossPointWebServerActivity::loop()'s watchdog-safe burst
-    // handling so this debug hook doesn't trip the watchdog on its own.
-    resetTaskWatchdogIfSubscribed();
-    for (int i = 0; i < 500 && debugWebServer->isRunning(); i++) {
-      debugWebServer->handleClient();
-      if ((i & 0x1F) == 0x1F) resetTaskWatchdogIfSubscribed();
-      if ((i & 0x3F) == 0x3F) yield();
-    }
-  }
+  const bool consoleActed = pollSerialConsole(renderer, mappedInputManager);
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed || mappedInputManager.hasRemoteClick();
+                         halTiltSensor.hadActivity() || remoteActed || consoleActed ||
+                         mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
-      (debugWebServer && debugWebServer->isRunning())) {
+  if (userInput || activityManager.preventAutoSleep() || serialConsoleKeepsAwake()) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
