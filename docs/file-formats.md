@@ -91,7 +91,7 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 87
+### Version 88
 
 The header changes; pages and lines keep the Version 77 layout. MathML is laid out: a line stores each
 unbreakable piece of a formula as one word whose text is a drawing list between two
@@ -100,6 +100,11 @@ loaded math font after the publisher fonts field (0 without one), so sections re
 `math.cpfont` is added, removed or replaced. A firmware built without MathML
 (`CROSSPOINT_MATHML=0`, the default) writes `0xFFFFFFFF` there and stores no math words, so
 it and a firmware built with MathML rebuild each other's sections. Older sections rebuild.
+
+### Version 87
+
+Binary layout unchanged from Version 77. Words with a dash or a word joiner at an edge (`word—`, `—word`,
+`word&#x2060;—`) are hyphenated; before, the edge character blocked the pattern lookup. Older sections rebuild.
 
 ### Version 86
 

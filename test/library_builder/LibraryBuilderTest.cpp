@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -620,6 +621,43 @@ TEST_F(LibraryBuilderTest, AuthorsSharingASurnamePrefixStayGrouped) {
   EXPECT_EQ(runs[1], "Christopher Ruocchio");
   EXPECT_TRUE((runs[2] == "Brandon Sanderson" && runs[3] == "Brian Sanderson") ||
               (runs[2] == "Brian Sanderson" && runs[3] == "Brandon Sanderson"));
+}
+
+TEST_F(LibraryBuilderTest, AuthorIdentitySeparatesAuthorsWithEmptyKeys) {
+  const char* books[][2] = {{"/p1.epub", "Q. X. Z."},      {"/p2.epub", "Q. X. Z."},      {"/p3.epub", "J. K."},
+                            {"/p4.epub", "Herbert Wells"}, {"/p5.epub", "Wells Herbert"}, {"/p6.epub", ""}};
+  for (const auto& book : books) {
+    fake::add(book[0]);
+    bookMetadata[book[0]].author = book[1];
+    bookMetadata[book[0]].title = "Title";
+  }
+  initial();
+
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  std::map<std::string, std::string> identity;
+  std::map<std::string, size_t> keyLength;
+  for (uint16_t ordinal = 0; ordinal < index.bookCount(); ordinal++) {
+    ClixRecord record{};
+    std::string path;
+    ASSERT_TRUE(index.readRecord(ordinal, record));
+    ASSERT_TRUE(index.readPath(record, path));
+    ASSERT_TRUE(index.readAuthorIdentity(record, identity[path])) << path;
+    keyLength[path] = record.authorKeyLen;
+  }
+  for (const auto& book : books) ASSERT_EQ(identity.count(book[0]), 1u) << book[0];
+  // The names the raw key cannot tell apart.
+  ASSERT_EQ(keyLength["/p1.epub"], 0u);
+  ASSERT_EQ(keyLength["/p3.epub"], 0u);
+  ASSERT_EQ(keyLength["/p6.epub"], 0u);
+  EXPECT_EQ(identity["/p1.epub"], identity["/p2.epub"]);
+  EXPECT_NE(identity["/p1.epub"], identity["/p3.epub"]);
+  EXPECT_NE(identity["/p1.epub"], identity["/p6.epub"]);
+  EXPECT_NE(identity["/p3.epub"], identity["/p6.epub"]);
+  EXPECT_TRUE(identity["/p6.epub"].empty());
+  // A key still joins two spellings of one author.
+  EXPECT_GT(keyLength["/p4.epub"], 0u);
+  EXPECT_EQ(identity["/p4.epub"], identity["/p5.epub"]);
 }
 
 TEST_F(LibraryBuilderTest, AuthorsDifferingAfterTheTwelfthWordKeepTheirNames) {

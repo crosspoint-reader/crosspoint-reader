@@ -100,9 +100,10 @@ namespace {
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
 // v85: Footnotes are stored on the page their reference is drawn on, also after hyphenated words.
 // v86: Headings follow the font weight of the book's CSS.
-// v87: MathML is laid out; a line stores each piece of a formula as a math word (Epub/math/MathWord.h).
+// v87: Words with a dash or word joiner at an edge ("word\u2014", "\u2014word", "word\u2060\u2014") are hyphenated.
+// v88: MathML is laid out; a line stores each piece of a formula as a math word (Epub/math/MathWord.h).
 //      The header gains the math font's key, so sections rebuild when that font is added or changed.
-constexpr uint8_t SECTION_FILE_VERSION = 87;
+constexpr uint8_t SECTION_FILE_VERSION = 88;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
