@@ -244,20 +244,30 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
 
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;
-    const auto* end = intervals + count;
-
-    // upper_bound: range lookup. Finds the first interval with first > cp, so the
-    // interval just before it is the last one with first <= cp. That's the only
-    // candidate that could contain cp. Then we verify cp <= candidate.last.
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
-
-    if (it != intervals) {
-      const auto& interval = *(it - 1);
-      if (cp <= interval.last) {
-        const uint32_t i = interval.offset + (cp - interval.first);
+    // Fast path: intervals[0] holds Basic Latin / ASCII in virtually every font.
+    if (cp <= intervals[0].last) {
+      if (cp >= intervals[0].first) {
+        const uint32_t i = intervals[0].offset + (cp - intervals[0].first);
         if (index) *index = i;
         return &data->glyphAt(i, scratch);
+      }
+    } else if (count > 1) {
+      const auto* end = intervals + count;
+
+      // upper_bound: range lookup. Finds the first interval with first > cp, so the
+      // interval just before it is the last one with first <= cp. That's the only
+      // candidate that could contain cp. Then we verify cp <= candidate.last.
+      const auto it = std::upper_bound(intervals + 1, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) {
+        return value < interval.first;
+      });
+
+      if (it != intervals + 1) {
+        const auto& interval = *(it - 1);
+        if (cp <= interval.last) {
+          const uint32_t i = interval.offset + (cp - interval.first);
+          if (index) *index = i;
+          return &data->glyphAt(i, scratch);
+        }
       }
     }
   }
@@ -284,10 +294,15 @@ bool EpdFont::hasCodepoint(const uint32_t cp) const {
   const int count = data->intervalCount;
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;
-    const auto* end = intervals + count;
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
-    if (it != intervals && cp <= (it - 1)->last) return true;
+    if (cp <= intervals[0].last) {
+      if (cp >= intervals[0].first) return true;
+    } else if (count > 1) {
+      const auto* end = intervals + count;
+      const auto it = std::upper_bound(intervals + 1, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) {
+        return value < interval.first;
+      });
+      if (it != intervals + 1 && cp <= (it - 1)->last) return true;
+    }
   }
 
   // Interval table miss. SD card fonts only keep the current page's glyphs in
