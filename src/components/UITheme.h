@@ -28,6 +28,8 @@ class UITheme {
   // their content bounds from so every screen clears the bezel identically.
   // Zero-inset on rectangular panels, so no visible change there.
   static Rect getContentArea(const GfxRenderer& renderer);
+  // Hand the user's screen shift to the renderer, which applies it to every viewable inset.
+  static void applyScreenShift(GfxRenderer& renderer);
   Rect getScreenSafeArea(const GfxRenderer& renderer, bool hasFrontButtonHints = false,
                          bool hasSideButtonHints = false);
   // Header rect for GUI.drawHeader() on a screen laid out in getScreenSafeArea():

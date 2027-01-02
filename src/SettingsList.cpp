@@ -377,6 +377,11 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     toggle(StrId::STR_BATTERY, &S::statusBarBattery, "statusBarBattery", StrId::STR_CUSTOMISE_STATUS_BAR),
     choice(StrId::STR_XTC_STATUS_BAR, &S::xtcStatusBarMode, XTC_STATUS_BAR_IDS, "xtcStatusBarMode",
            StrId::STR_CUSTOMISE_STATUS_BAR),
+    // Set while looking at the screen, so not offered on the web page.
+    value(StrId::STR_SCREEN_ALIGN, &S::screenShiftX, {0, 2 * S::SCREEN_SHIFT_MAX, 1}, "screenShiftX",
+          StrId::STR_CUSTOMISE_STATUS_BAR, WEB_HIDDEN),
+    value(StrId::STR_SCREEN_ALIGN, &S::screenShiftY, {0, 2 * S::SCREEN_SHIFT_MAX, 1}, "screenShiftY",
+          StrId::STR_CUSTOMISE_STATUS_BAR, WEB_HIDDEN),
     // Clock entries (persistence + web settings; the device UI is
     // ClockSettingsActivity under System settings).
     choice(StrId::STR_CLOCK, &S::statusBarClock, STATUS_BAR_CLOCK_IDS, "statusBarClock",

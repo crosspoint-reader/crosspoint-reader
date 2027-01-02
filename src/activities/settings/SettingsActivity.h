@@ -20,6 +20,7 @@ enum class SettingAction {
   None,
   RemapFrontButtons,
   CustomiseStatusBar,
+  ScreenAlign,
   ClockSettings,
   KOReaderSync,
   OPDSBrowser,

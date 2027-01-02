@@ -31,6 +31,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "ScreenAlignActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
@@ -213,6 +214,12 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
   }
 #endif
+
+  // A panel without insets has no room to shift.
+  const auto& insets = BoardConfig::ACTIVE.viewableInsets;
+  if (insets.top + insets.right + insets.bottom + insets.left > 0) {
+    addAction(SettingsSection::Display, StrId::STR_SCREEN_ALIGN, SettingAction::ScreenAlign);
+  }
 
   // Clock configuration only exists where the RTC probe found hardware.
   if (halClock.isAvailable()) {
@@ -439,6 +446,9 @@ void SettingsActivity::toggleSelectedSetting() {
 #endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::ScreenAlign:
+        startActivityForResult(std::make_unique<ScreenAlignActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::CustomiseStatusBar:
         startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);

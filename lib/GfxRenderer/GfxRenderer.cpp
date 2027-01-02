@@ -3378,42 +3378,49 @@ void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
   }
 }
 
-void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
-  if (uiScaleActive_) {
-    const PhysicalScope off(*this);
-    getOrientedViewableTRBL(outTop, outRight, outBottom, outLeft);
-    for (int* v : {outTop, outRight, outBottom, outLeft}) {
-      if (v) *v = lp(*v);
-    }
-    return;
-  }
-  // Board truth: the bezel insets live in the active profile (panel-native
-  // portrait frame); this only rotates them into the current orientation.
+void GfxRenderer::setViewableShift(const int right, const int down) {
   const BoardConfig::ViewableInsets& vi = BoardConfig::ACTIVE.viewableInsets;
+  viewableShiftX = static_cast<int8_t>(std::clamp<int>(right, -vi.left, vi.right));
+  viewableShiftY = static_cast<int8_t>(std::clamp<int>(down, -vi.top, vi.bottom));
+}
+
+void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
+  // Board truth: the bezel insets live in the active profile (panel-native
+  // portrait frame); this only shifts them for this unit and rotates them into
+  // the current orientation.
+  const BoardConfig::ViewableInsets& vi = BoardConfig::ACTIVE.viewableInsets;
+  // Each pair keeps its unshifted sum: rounding the shifted sides one by one could resize the content under UI scale.
+  const auto units = [&](const int v) { return uiScaleActive_ ? lp(v) : v; };
+  const int width = units(vi.left) + units(vi.right);
+  const int height = units(vi.top) + units(vi.bottom);
+  const int left = std::min(units(vi.left + viewableShiftX), width);
+  const int top = std::min(units(vi.top + viewableShiftY), height);
+  const int right = width - left;
+  const int bottom = height - top;
   switch (orientation) {
     case Portrait:
-      *outTop = vi.top;
-      *outRight = vi.right;
-      *outBottom = vi.bottom;
-      *outLeft = vi.left;
+      *outTop = top;
+      *outRight = right;
+      *outBottom = bottom;
+      *outLeft = left;
       break;
     case LandscapeClockwise:
-      *outTop = vi.left;
-      *outRight = vi.top;
-      *outBottom = vi.right;
-      *outLeft = vi.bottom;
+      *outTop = left;
+      *outRight = top;
+      *outBottom = right;
+      *outLeft = bottom;
       break;
     case PortraitInverted:
-      *outTop = vi.bottom;
-      *outRight = vi.left;
-      *outBottom = vi.top;
-      *outLeft = vi.right;
+      *outTop = bottom;
+      *outRight = left;
+      *outBottom = top;
+      *outLeft = right;
       break;
     case LandscapeCounterClockwise:
-      *outTop = vi.right;
-      *outRight = vi.bottom;
-      *outBottom = vi.left;
-      *outLeft = vi.top;
+      *outTop = right;
+      *outRight = bottom;
+      *outBottom = left;
+      *outLeft = top;
       break;
   }
 }
