@@ -13,6 +13,9 @@ options depend on the device.
   Press is Confirm and the other two are Ignore.
 - **Taps and gestures** contains **Touch controls while reading**, the swipe options, and **Tap Zones**.
 
+On touch devices without a Home key, swipe up from the bottom 7% of the
+screen to go Home. Start higher up to scroll instead.
+
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
 gestures** lets a vertical slide along the left screen edge set the brightness
 and, where the light has a warmth control, along the right edge set the warmth.
