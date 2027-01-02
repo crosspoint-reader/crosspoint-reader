@@ -7,6 +7,7 @@
 namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
+inline bool failNextRename = false;
 }  // namespace HalFileTest
 
 constexpr int O_WRITE = 1;
@@ -97,7 +98,13 @@ class HalStorage {
     return true;
   }
   bool remove(const std::string& path) { return std::remove(resolvePath(path).c_str()) == 0; }
-  bool rename(const char* from, const char* to) { return std::rename(from, to) == 0; }
+  bool rename(const char* from, const char* to) {
+    if (HalFileTest::failNextRename) {
+      HalFileTest::failNextRename = false;
+      return false;
+    }
+    return std::rename(from, to) == 0;
+  }
 };
 
 #define Storage HalStorage::getInstance()

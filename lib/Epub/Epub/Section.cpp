@@ -137,6 +137,8 @@ Section::Section(const std::shared_ptr<Epub>& epub, const int spineIndex, GfxRen
 // (no-op once a build has completed or never started).
 Section::~Section() { suspendBuild(); }
 
+uint8_t Section::fileVersion() { return SECTION_FILE_VERSION; }
+
 uint32_t Section::onPageComplete(std::unique_ptr<Page> page) {
   if (!file) {
     LOG_ERR("SCT", "File not open for writing page %d", builtPageCount_);
@@ -886,7 +888,7 @@ void Section::abandonBuild() {
   builtPageCount_ = 0;
 }
 
-std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
+std::unique_ptr<Page> Section::loadPageDuringBuild(const int page, const bool contentOnly) {
   if (!build_ || page < 0 || page >= static_cast<int>(build_->lut.size()) || !file) {
     return nullptr;
   }
@@ -898,7 +900,7 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
   // the write cursor so the next onPageComplete keeps appending where it left off.
   const uint32_t writePos = file.position();
   file.seek(pos);
-  auto p = Page::deserialize(file);
+  auto p = contentOnly ? Page::deserializeContent(file) : Page::deserialize(file);
   file.seek(writePos);
   if (p) {
     p->visibleTextOffset = build_->lut[page].visibleTextOffset;
@@ -909,7 +911,7 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
 // Read a page from the committed file at filePath (finalized section or partial from a
 // previous session). Uses a local handle so it is safe while a build holds the member
 // `file` open on the tmp .bin.
-std::unique_ptr<Page> Section::loadPageAt(const int page) const {
+std::unique_ptr<Page> Section::loadPageAt(const int page, const bool contentOnly) const {
   HalFile f;
   if (!Storage.openFileForRead("SCT", filePath, f)) {
     return nullptr;
@@ -936,7 +938,7 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   }
 
   f.seek(pagePos);
-  auto p = Page::deserialize(f);
+  auto p = contentOnly ? Page::deserializeContent(f) : Page::deserialize(f);
   if (p) {
     p->visibleTextOffset = visibleTextOffset;
   }
@@ -944,12 +946,12 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   // No f.close() needed -- DESTRUCTOR_CLOSES_FILE=1 handles it at scope exit
 }
 
-std::unique_ptr<Page> Section::loadPage(const int page) {
+std::unique_ptr<Page> Section::loadPage(const int page, const bool contentOnly) {
   if (page < 0) {
     return nullptr;
   }
   if (build_ && page < static_cast<int>(build_->lut.size())) {
-    return loadPageDuringBuild(page);
+    return loadPageDuringBuild(page, contentOnly);
   }
   // Not (yet) in the active build: serve from the file on disk -- a finalized section,
   // or a partial from a previous session whose pages the rebuild hasn't reached again.
@@ -957,7 +959,7 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   if (page >= onDisk) {
     return nullptr;
   }
-  return loadPageAt(page);
+  return loadPageAt(page, contentOnly);
 }
 
 std::string Section::getTextFromSectionFile() {

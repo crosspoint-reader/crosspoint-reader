@@ -364,8 +364,10 @@ constexpr SettingDef SETTINGS_TABLE[] = {
               [](uint8_t v) { KOREADER_STORE.setSyncOnSleep(v != 0); }},
              "koSyncOnSleep"),
     // --- Status Bar Settings (web-only, uses StatusBarSettingsActivity) ---
-    toggle(StrId::STR_CHAPTER_PAGE_COUNT, &S::statusBarChapterPageCount, "statusBarChapterPageCount",
-           StrId::STR_CUSTOMISE_STATUS_BAR),
+    choice(StrId::STR_CHAPTER_PAGE_COUNT, &S::statusBarChapterPageCount, STATUS_BAR_PAGE_NUMBERS_IDS,
+           "statusBarChapterPageCount", StrId::STR_CUSTOMISE_STATUS_BAR),
+    choice(StrId::STR_BOOK_PAGE_COUNT, &S::statusBarBookPageCount, STATUS_BAR_PAGE_NUMBERS_IDS,
+           "statusBarBookPageCount", StrId::STR_CUSTOMISE_STATUS_BAR),
     toggle(StrId::STR_BOOK_PROGRESS_PERCENTAGE, &S::statusBarBookProgressPercentage, "statusBarBookProgressPercentage",
            StrId::STR_CUSTOMISE_STATUS_BAR),
     choice(StrId::STR_PROGRESS_BAR, &S::statusBarProgressBar, PROGRESS_BAR_IDS, "statusBarProgressBar",

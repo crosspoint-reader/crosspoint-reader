@@ -174,6 +174,8 @@ class Page {
   void renderWithImagePlaceholders(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& sectionFile) const;
   static std::unique_ptr<Page> deserialize(HalFile& file);
+  // Reads only what drawing needs, without the footnotes and links that serialize() writes last.
+  static std::unique_ptr<Page> deserializeContent(HalFile& file);
 
   // Check if page contains any images (used to force full refresh)
   bool hasImages() const {
@@ -187,4 +189,7 @@ class Page {
              static_cast<const PageImage&>(*element).getImageBlock().needsDecode();
     });
   }
+
+ private:
+  bool readFootnotesAndLinks(HalFile& file);
 };

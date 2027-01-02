@@ -239,15 +239,6 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Quick Resume on Auto-Sleep**: Whether to enable the "Quick Resume" sleep screen when the device goes to sleep due to inactivity (Display > Time to Auto-Sleep). This is useful for quickly resuming reading without waiting for the device to fully wake up and load the book. This overwrites the Sleep Screen Cover Mode when enabled.
 
-- **Status Bar**: Configure the status bar displayed while reading:
-  
-  - "None" - No status bar
-  - "No Progress" - Show status bar without reading progress
-  - "Full w/ Percentage" - Show status bar with book progress (as percentage)
-  - "Full w/ Book Bar" - Show status bar with book progress (as bar)
-  - "Book Bar Only" - Show book progress (as bar)
-  - "Full w/ Chapter Bar" - Show status bar with chapter progress (as bar)
-
 - **Hide Battery %**: Configure where to suppress the battery percentage display in the status bar; the battery icon will still be shown:
   
   - "Never" (default) - Always show battery percentage
@@ -320,6 +311,20 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 - **Focus Reading**: Bolds the first part of each word to create visual fixation points, similar to Bionic Reading. This can help improve reading speed and focus; options are "ON" or "OFF" (default).
 
 - **Reading Guidelines**: Draws a thin horizontal line under each line of body text in EPUB, TXT and Markdown books. Headings and blank lines get no line. With a line spacing of 0%, the line can touch tall letters below it. In Japanese books, it can also touch the small reading marks (ruby) of the next line at +10% and +20% spacing. Options are "ON" or "OFF" (default).
+
+- **Customise Status Bar**: Choose what the status bar shows while reading:
+
+  - **Chapter Page Count** - Page number within the current chapter: "Hide", "Left" or "Right" (default)
+  - **Book Page Count** - Page number within the whole book: "Hide" (default), "Left" or "Right"
+  - **Book Progress Percentage** - How much of the book you have read: "ON" (default) or "OFF"
+  - **Progress Bar** - Progress through the "Book" or "Chapter", or "Hide" (default)
+  - **Progress Bar Thickness** - "Thin", "Medium" (default) or "Thick"
+  - **Title** - Title of the "Book" or "Chapter" (default), or "Hide"
+  - **Battery** - "ON" (default) or "OFF"
+  - **XTC Status Bar** - Where to show the status bar in XTC books: "Hide" (default), "Bottom" or "Top"
+  - **Clock** (where available) - "Hide" (default), "Left" or "Right"
+
+  In EPUB books, page numbers marked with "~" are estimates, for the chapter as well as the whole book. The reader counts the pages in the background while you read, and shows exact numbers on a later page turn once it has finished. Changing the font or layout starts a new count.
 
 #### 3.6.3 Controls
 

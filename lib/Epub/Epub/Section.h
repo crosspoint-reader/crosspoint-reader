@@ -76,10 +76,10 @@ class Section {
   // partial/finalized file stays readable while a rebuild is in progress.
   std::string binTmpPath() const { return filePath + ".part"; }
   std::string htmlCachePath() const;
-  std::unique_ptr<Page> loadPageAt(int page) const;
+  std::unique_ptr<Page> loadPageAt(int page, bool contentOnly) const;
   // Read a page already laid out by the in-progress build (page < build LUT size), from
   // the partially-written tmp .bin without disturbing the build's write cursor.
-  std::unique_ptr<Page> loadPageDuringBuild(int page);
+  std::unique_ptr<Page> loadPageDuringBuild(int page, bool contentOnly);
   bool openAnchorMap(HalFile& anchorFile, uint16_t& count) const;
 
  public:
@@ -90,6 +90,8 @@ class Section {
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
   explicit Section(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
   ~Section();
+  // Section file format version. A new version can lay out the same settings differently.
+  static uint8_t fileVersion();
   bool loadSectionFile(const ReaderRenderSpec& spec);
   bool clearCache() const;
   bool createSectionFile(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
@@ -124,7 +126,8 @@ class Section {
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
-  std::unique_ptr<Page> loadPage(int page);
+  // contentOnly leaves out footnotes and links (up to 13 KB), for a caller that only draws the page.
+  std::unique_ptr<Page> loadPage(int page, bool contentOnly = false);
 
   std::string getTextFromSectionFile();
 

@@ -353,6 +353,7 @@ bool Page::serialize(HalFile& sectionFile) const {
     }
   }
 
+  // Everything that drawing needs comes before this point: see deserializeContent().
   // Serialize footnotes (clamp to MAX_FOOTNOTES_PER_PAGE to match addFootnote/deserialize limits)
   const uint16_t fnCount = std::min<uint16_t>(footnotes.size(), MAX_FOOTNOTES_PER_PAGE);
   serialization::writePod(file, fnCount);
@@ -380,7 +381,7 @@ bool Page::serialize(HalFile& sectionFile) const {
   return true;
 }
 
-std::unique_ptr<Page> Page::deserialize(HalFile& file) {
+std::unique_ptr<Page> Page::deserializeContent(HalFile& file) {
   auto page = makeUniqueNoThrow<Page>();
   if (!page) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate Page");
@@ -440,20 +441,30 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
     }
   }
 
+  return page;
+}
+
+std::unique_ptr<Page> Page::deserialize(HalFile& file) {
+  auto page = deserializeContent(file);
+  if (!page || !page->readFootnotesAndLinks(file)) return nullptr;
+  return page;
+}
+
+bool Page::readFootnotesAndLinks(HalFile& file) {
   // Deserialize footnotes
   uint16_t fnCount;
   serialization::readPod(file, fnCount);
   if (fnCount > MAX_FOOTNOTES_PER_PAGE) {
     LOG_ERR("PGE", "Invalid footnote count %u", fnCount);
-    return nullptr;
+    return false;
   }
-  page->footnotes.resize(fnCount);
+  footnotes.resize(fnCount);
   for (uint16_t i = 0; i < fnCount; i++) {
-    auto& entry = page->footnotes[i];
+    auto& entry = footnotes[i];
     if (file.read(entry.number, sizeof(entry.number)) != sizeof(entry.number) ||
         file.read(entry.href, sizeof(entry.href)) != sizeof(entry.href)) {
       LOG_ERR("PGE", "Failed to read footnote %u", i);
-      return nullptr;
+      return false;
     }
     entry.number[sizeof(entry.number) - 1] = '\0';
     entry.href[sizeof(entry.href) - 1] = '\0';
@@ -463,14 +474,14 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
   serialization::readPod(file, linkCount);
   if (linkCount > MAX_LINKS_PER_PAGE) {
     LOG_ERR("PGE", "Invalid link count %u", linkCount);
-    return nullptr;
+    return false;
   }
-  page->links.resize(linkCount);
+  links.resize(linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
-    auto& link = page->links[i];
+    auto& link = links[i];
     if (file.read(link.href, sizeof(link.href)) != sizeof(link.href)) {
       LOG_ERR("PGE", "Failed to read link %u", i);
-      return nullptr;
+      return false;
     }
     link.href[sizeof(link.href) - 1] = '\0';
     serialization::readPod(file, link.x);
@@ -479,9 +490,9 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
     serialization::readPod(file, link.height);
     if (link.href[0] == '\0' || link.width <= 0 || link.height <= 0) {
       LOG_ERR("PGE", "Invalid link geometry %u", i);
-      return nullptr;
+      return false;
     }
   }
 
-  return page;
+  return true;
 }

@@ -349,7 +349,13 @@ bool deliver(const bleturner::Action action) {
   return false;
 }
 
-bool yieldForRadio() { return true; }        // the reader keeps no parser alive between pages
+// The reader frees a background layout parser before the stack takes the heap.
+bool yieldForRadio() {
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return false;
+  activityManager.releaseBackgroundWork();
+  return true;
+}
 bool fileTransferActive() { return false; }  // file transfer is a screen of its own: the radio is off there
 void restartIntoBook() { silentRestartToReader(); }
 
@@ -1488,8 +1494,8 @@ void loop() {
   activityManager.loop();
   const unsigned long activityDuration = millis() - activityStartTime;
   // Time blocked in the activity (e.g. a synchronous download) is not idle
-  // time, so it is not counted toward auto-sleep.
-  lastActivityTime += activityDuration;
+  // time, so it is not counted toward auto-sleep. Optional background work is.
+  if (!activityManager.lastLoopWasIdle()) lastActivityTime += activityDuration;
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {

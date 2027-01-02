@@ -54,6 +54,14 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PROGRESS_BAR_THICK = 2,
     STATUS_BAR_PROGRESS_BAR_THICKNESS_COUNT
   };
+  // Saved values 0 and 1 match the former on/off chapter page count toggle,
+  // which drew the count on the right.
+  enum STATUS_BAR_PAGE_NUMBERS {
+    PAGE_NUMBERS_HIDE = 0,
+    PAGE_NUMBERS_RIGHT = 1,
+    PAGE_NUMBERS_LEFT = 2,
+    STATUS_BAR_PAGE_NUMBERS_COUNT
+  };
   enum STATUS_BAR_TITLE { BOOK_TITLE = 0, CHAPTER_TITLE = 1, HIDE_TITLE = 2, STATUS_BAR_TITLE_COUNT };
   enum XTC_STATUS_BAR_MODE {
     XTC_STATUS_BAR_HIDE = 0,
@@ -247,7 +255,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Sleep screen cover filter
   uint8_t sleepScreenCoverFilter = NO_FILTER;
   // Status bar settings
-  uint8_t statusBarChapterPageCount = 1;
+  uint8_t statusBarChapterPageCount = PAGE_NUMBERS_RIGHT;  // STATUS_BAR_PAGE_NUMBERS
+  uint8_t statusBarBookPageCount = PAGE_NUMBERS_HIDE;      // STATUS_BAR_PAGE_NUMBERS
   uint8_t statusBarBookProgressPercentage = 1;
   uint8_t statusBarProgressBar = HIDE_PROGRESS;
   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;
@@ -494,7 +503,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // refresh. Locking here would instead put a mutex on the render path and
   // stall it behind the SD write inside saveToFile(). Don't add one back.
   struct StatusBarSpec {
-    bool showChapterPageCount = false;
+    uint8_t chapterPagesMode = PAGE_NUMBERS_HIDE;  // STATUS_BAR_PAGE_NUMBERS
+    uint8_t bookPagesMode = PAGE_NUMBERS_HIDE;     // pages counted over the whole book
     bool showBookProgressPercent = false;
     uint8_t titleMode = HIDE_TITLE;  // STATUS_BAR_TITLE
     bool showBattery = false;
@@ -508,10 +518,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     bool showsProgressBar() const { return progressBarMode != HIDE_PROGRESS; }
     bool showsTitle() const { return titleMode != HIDE_TITLE; }
     bool showsClock() const { return clockMode != STATUS_BAR_CLOCK_HIDE; }
+    bool showsChapterPages() const { return chapterPagesMode != PAGE_NUMBERS_HIDE; }
+    bool showsBookPages() const { return bookPagesMode != PAGE_NUMBERS_HIDE; }
     // Visibility of the text lane. Clock hardware presence is the caller's
     // concern: pass halClock.isAvailable(), or true for layout reservation.
     bool textLaneVisible(bool clockAvailable) const {
-      return showChapterPageCount || showBookProgressPercent || showsTitle() || showBattery ||
+      return showsChapterPages() || showsBookPages() || showBookProgressPercent || showsTitle() || showBattery ||
              (showsClock() && clockAvailable);
     }
   };

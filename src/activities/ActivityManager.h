@@ -112,7 +112,10 @@ class ActivityManager {
   // Note: if popActivity() on last activity on the stack, we will goHome()
   void popActivity();
 
+  // Requires the render lock. See Activity::releaseBackgroundWork().
+  void releaseBackgroundWork();
   bool preventAutoSleep() const;
+  bool lastLoopWasIdle() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
