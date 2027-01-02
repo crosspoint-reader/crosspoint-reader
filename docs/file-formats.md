@@ -91,6 +91,11 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 87
+
+Binary layout unchanged from Version 77. Words with a dash or a word joiner at an edge (`word—`, `—word`,
+`word&#x2060;—`) are hyphenated; before, the edge character blocked the pattern lookup. Older sections rebuild.
+
 ### Version 86
 
 Binary layout unchanged from Version 77. Headings follow the
