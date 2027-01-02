@@ -72,6 +72,11 @@ jobs:
             --output dist/fonts.json \
             --descriptions-from lib/EpdFont/scripts/sd-fonts.yaml
 
+      # After the manifest, which lists reading-font families only: the math font is a
+      # single file that users copy to the fonts folder by hand (docs/sd-card-fonts.md).
+      - name: Build math font
+        run: lib/EpdFont/scripts/convert-math-font.sh "$PWD/dist/math.cpfont"
+
       - name: Publish versioned release to fonts repo
         env:
           GH_TOKEN: ${{ secrets.FONTS_REPO_TOKEN }}

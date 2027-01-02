@@ -243,6 +243,55 @@ shaped words are stored with the chapter's cached layout. If the device runs
 short of memory while a chapter is laid out, some of its words may stay
 unshaped; **Delete Book Cache** lays the chapter out again.
 
+## Math Font
+
+MathML layout is a build option and is **off by default**, so it takes no flash
+in a firmware that does not ask for it. The official releases do not include it:
+to read formulas you need a firmware built with `CROSSPOINT_MATHML=1`, for
+example
+
+    PLATFORMIO_BUILD_FLAGS="-DCROSSPOINT_MATHML=1" pio run -e gh_release
+
+(use `x4pro-gh_release` or the environment of your device; the option costs
+about 27 to 29 KB of flash, depending on the device). Without the option a formula shows as the plain text of
+its MathML, as before, and `math.cpfont` is not read.
+
+With the option, EPUBs that carry their formulas as MathML are laid out as
+formulas: fractions,
+roots, sums, integrals, matrices and so on. Letters, digits and punctuation in a
+formula come from your reading font. Greek letters, operators such as ∑ ∫ ∈ ≤,
+arrows, and script, fraktur and double-struck letters come from a separate math
+font that is **not** part of the firmware. Without it a formula keeps its layout,
+but each symbol your reading font lacks shows as a replacement box.
+
+To install it:
+
+1. Download `math.cpfont` from the latest release of the
+   [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts/releases),
+   or build it yourself (see below).
+2. Copy it to the SD card as `/fonts/math.cpfont` or `/.fonts/math.cpfont`. It
+   goes directly in the fonts folder, not in a family subfolder. You can use a
+   card reader, or **File Transfer** and its file browser.
+3. Restart the reader. The font is looked for once at startup.
+
+Chapters you opened before installing the font lay out again by themselves the
+next time you open them. The same happens when you
+remove or replace the file.
+
+The math font is not a reading font, so it does not appear in
+**Settings > Reader > Font Family**. It is one file for every reading font and
+size: formulas scale it to the text around them.
+
+`math.cpfont` is made from STIX Two Math (SIL Open Font License 1.1; see
+[licenses/fonts.txt](../licenses/fonts.txt)). To build it from the copy in this
+repository:
+
+    pip install -r lib/EpdFont/scripts/requirements.txt
+    lib/EpdFont/scripts/convert-math-font.sh math.cpfont
+
+Another math font works too, as long as the file is named `math.cpfont` and is
+converted at 18 pt with the same Unicode ranges: edit the font path in the script.
+
 ## Available Pre-Built Fonts
 
 The current list of pre-built fonts is maintained in the

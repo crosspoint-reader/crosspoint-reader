@@ -1,6 +1,7 @@
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <Epub/converters/ImageDimsProbe.h>
+#include <Epub/math/MathWord.h>
 #include <Epub/parsers/AnchorTextOffset.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
@@ -516,6 +517,42 @@ TEST_F(ChapterHtmlSlimParserTest, SpanWithHiddenAttributeShouldBeSkipped) {
   ASSERT_EQ(parser.currentTextBlock->size(), 2);
   ASSERT_EQ(parser.currentTextBlock->wordAt(0), "Before");
   ASSERT_EQ(parser.currentTextBlock->wordAt(1), "After");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, MathWithHiddenAttributeIsSkippedAndVisibleMathIsKept) {
+  const XML_Char* hidden[] = {"hidden", "hidden", nullptr};
+  const auto addFormula = [this](const XML_Char** attributes) {
+    ChapterHtmlSlimParser::startElement(&parser, "math", attributes);
+    ChapterHtmlSlimParser::startElement(&parser, "mi", nullptr);
+    ChapterHtmlSlimParser::characterData(&parser, "x", 1);
+    ChapterHtmlSlimParser::endElement(&parser, "mi");
+    ChapterHtmlSlimParser::endElement(&parser, "math");
+  };
+
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "Before ", 7);
+  addFormula(hidden);
+  ChapterHtmlSlimParser::characterData(&parser, " After ", 7);
+  ASSERT_EQ(parser.currentTextBlock->size(), 2);
+  ASSERT_EQ(parser.currentTextBlock->wordAt(0), "Before");
+  ASSERT_EQ(parser.currentTextBlock->wordAt(1), "After");
+
+  addFormula(nullptr);
+  ASSERT_EQ(parser.currentTextBlock->size(), 3);
+  EXPECT_FALSE(clippingText::hasVisibleText(std::string(parser.currentTextBlock->wordAt(2)).c_str()));
+}
+
+TEST(ClippingTextMath, OnlyAWholeMathWordIsNotText) {
+  EXPECT_FALSE(
+      clippingText::hasVisibleText("\xEF\xA3\xB0"
+                                   "1 2 3"
+                                   "\xEF\xA3\xB0"));
+  // A private-use character that merely opens a word is drawn as text, so it can be selected.
+  EXPECT_TRUE(
+      clippingText::hasVisibleText("\xEF\xA3\xB0"
+                                   "word"));
+  EXPECT_TRUE(clippingText::hasVisibleText("word"));
 }
 
 TEST_F(ChapterHtmlSlimParserTest, DivWithHiddenAttributeContentShouldBeSkipped) {
@@ -1805,6 +1842,58 @@ TEST_F(ChapterInlineSizeTest, TextAfterTheSpanKeepsBodySize) {
   EXPECT_EQ(firstLineFontId(), 0);
   // The lead words keep their own size inline.
   const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
+  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
+}
+
+TEST_F(ChapterInlineSizeTest, FormulaInALeadingSizedSpanKeepsTheFontItWasMeasuredIn) {
+  open("p", nullptr);
+  open("span", "font-size: 2em");
+  // The fixture's fonts have no glyph data, so the formula is measured without them.
+  const auto fonts = renderer.fontMap;
+  renderer.fontMap.clear();
+  open("math", nullptr);
+  open("mi", nullptr);
+  text("x");
+  close("mi");
+  close("math");
+  renderer.fontMap = fonts;
+  close("span");
+  text(" and the rest of the paragraph");
+  close("p");
+  // Prose after the span puts the block back in the body font; the formula must not follow it.
+  EXPECT_EQ(firstLineFontId(), 0);
+  const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
+  ASSERT_TRUE(MathWord::is(std::string_view(block.wordText(0), block.wordTextLen(0))));
+  EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
+  EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
+  // And it is drawn in that font, not in the block's.
+  renderer.scaledCodepointFonts.clear();
+  block.render(renderer, NOTOSANS_14_FONT_ID, 0, 0);
+  ASSERT_EQ(renderer.scaledCodepointFonts.size(), 1u);
+  EXPECT_EQ(renderer.scaledCodepointFonts[0], NOTOSANS_18_FONT_ID);
+}
+
+TEST_F(ChapterInlineSizeTest, FormulaAfterAClosedLeadingSpanIsBodySize) {
+  open("p", nullptr);
+  open("span", "font-size: 2em");
+  text("Lead");
+  close("span");
+  // The fixture's fonts have no glyph data, so the formula is measured without them.
+  const auto fonts = renderer.fontMap;
+  renderer.fontMap.clear();
+  open("math", nullptr);
+  open("mi", nullptr);
+  text("x");
+  close("mi");
+  close("math");
+  renderer.fontMap = fonts;
+  close("p");
+  // The formula is outside the span: it and the block are body size, the lead word keeps its own.
+  EXPECT_EQ(firstLineFontId(), 0);
+  const auto& block = *static_cast<const PageLine*>(elementsWithTag(TAG_PageLine)[0])->getBlock();
+  ASSERT_EQ(block.wordCount(), 2);
+  ASSERT_TRUE(MathWord::is(std::string_view(block.wordText(1), block.wordTextLen(1))));
   EXPECT_EQ(block.wordFontId(0, NOTOSANS_14_FONT_ID), NOTOSANS_18_FONT_ID);
   EXPECT_EQ(block.wordFontId(1, NOTOSANS_14_FONT_ID), NOTOSANS_14_FONT_ID);
 }
@@ -3428,6 +3517,36 @@ TEST_F(ChapterHtmlSlimParserTest, InlineFootnoteAnchorsInMultiPageParagraphResol
     ASSERT_TRUE(recorded.has_value());
     ASSERT_LT(*recorded, pageWords.size());
     EXPECT_NE(pageWords[*recorded].find(" [" + std::to_string(n) + "] "), std::string::npos);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AnchorsOnAndBeforeAFormulaResolveToTheFormulasPage) {
+  const std::string formula = "<mi>x</mi><mo>=</mo><mn>1</mn></math>";
+  std::string body;
+  for (int block = 0; block < 2; ++block) {
+    body += "<p>";
+    for (int i = 0; i < 40; ++i) body += "word" + std::to_string(i) + " ";
+    body += "</p>";
+    // The id on the formula itself, then on the paragraph that holds nothing but a formula.
+    body +=
+        block == 0 ? "<p><math id=\"on-math\">" + formula + "</p>" : "<p id=\"before-math\"><math>" + formula + "</p>";
+  }
+  body += "<p>";
+  for (int i = 0; i < 40; ++i) body += "tail" + std::to_string(i) + " ";
+  body += "</p>";
+
+  const auto pageWords = parseHtmlToPageWords(parser, filepath, "<html><body>" + body + "</body></html>", 160, 60);
+  ASSERT_GE(pageWords.size(), 3u);
+  std::vector<size_t> formulaPages;
+  for (size_t page = 0; page < pageWords.size(); ++page) {
+    if (pageWords[page].find("\xEF\xA3\xB0") != std::string::npos) formulaPages.push_back(page);
+  }
+  ASSERT_EQ(formulaPages.size(), 2u);  // each formula on a page of its own
+  const char* ids[] = {"on-math", "before-math"};
+  for (size_t i = 0; i < 2; ++i) {
+    const auto recorded = findRecordedAnchor(parser, ids[i]);
+    ASSERT_TRUE(recorded.has_value()) << ids[i];
+    EXPECT_EQ(*recorded, formulaPages[i]) << ids[i];  // its own formula's page, not the other's
   }
 }
 

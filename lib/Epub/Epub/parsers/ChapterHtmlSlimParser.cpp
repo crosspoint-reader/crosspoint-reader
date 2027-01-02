@@ -24,6 +24,8 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
 #include "Epub/hyphenation/HyphenationCommon.h"
+#include "Epub/math/MathLayout.h"
+#include "Epub/math/MathRenderer.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
 constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
@@ -61,6 +63,14 @@ constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
 constexpr const char* IMAGE_TAGS[] = {"img", "image"};
 bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
+
+#if CROSSPOINT_MATHML
+// <math>, with or without a namespace prefix.
+bool isMathElement(const char* name) {
+  const char* colon = strrchr(name, ':');
+  return strcmp(colon ? colon + 1 : name, "math") == 0;
+}
+#endif
 
 std::string trimAndNormalize(const std::string& str) {
   if (str.empty()) return "";
@@ -509,6 +519,7 @@ int ChapterHtmlSlimParser::lastLineGlyphBottom() const {
   const TextBlock& line = *static_cast<const PageLine&>(last).getBlock();
   const int lineFontId = line.blockFontId(fontId);
   return last.yPos + renderer.getLineHeight(lineFontId) + line.extraAscent(renderer, fontId) +
+         line.extraDescent(renderer, fontId, renderer.getLineHeight(lineFontId, lineCompression)) +
          line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
 }
 
@@ -892,6 +903,160 @@ void ChapterHtmlSlimParser::setCurrentPageVisibleOffset(const uint32_t offset) {
       pendingAnchorIds.pop_front();
       pendingAnchorOffsets.pop_front();
     }
+  }
+}
+
+#if CROSSPOINT_MATHML
+void ChapterHtmlSlimParser::beginMath(const XML_Char** atts) {
+  // Math written against the preceding text, as in "(<math>", stays attached to it.
+  mathAttachesToPrevious = partWordBufferIndex > 0 || nextWordContinues;
+  if (partWordBufferIndex > 0) flushPartWordBuffer();
+  mathVisibleOffset = visibleTextOffset;
+  // An id waiting for its first visible character points at the formula, not at the text after it.
+  if (visibleTextScope.counts()) stampPendingAnchorOffsets(mathVisibleOffset);
+  if (!mathTree) mathTree = makeUniqueNoThrow<MathTree>();
+  mathDepth = 1;
+  if (mathTree) {
+    mathTree->begin(atts);
+  } else {
+    LOG_ERR("EHP", "OOM: math tree");
+    layoutOom = true;  // the formula would be lost without a trace; fail the build instead
+  }
+}
+
+void ChapterHtmlSlimParser::finishMath() {
+  mathDepth = 0;
+  if (!mathTree) return;
+  MathTree& tree = *mathTree;
+  // A grid cell is too narrow to promise a formula room; its row falls back to stacked cells.
+  if (insideTableCell && !tableRowStacked) fallbackTableRowToStacked();
+  if (!currentTextBlock) {
+    const BlockStyle flowStyle = blockStyleStack.empty() ? BlockStyle() : blockStyleStack.back().withoutBottom();
+    currentTextBlock =
+        makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, flowStyle, paragraphIndentSpaces);
+    if (!currentTextBlock) {
+      LOG_ERR("EHP", "OOM: text block for math");
+      layoutOom = true;
+      tree.clear();
+      return;
+    }
+    wordsExtractedInBlock = 0;
+    capitalizePending = true;
+  }
+
+  // Display math stands on centred lines of its own inside the paragraph that holds it.
+  const bool display = tree.displayBlock();
+  const BlockStyle resumeStyle = currentTextBlock->getBlockStyle();
+  const auto gap = static_cast<int16_t>(renderer.getLineHeight(fontId, 0.4f));
+  if (display) {
+    BlockStyle mathStyle = resumeStyle.withoutBottom();
+    mathStyle.alignment = CssTextAlign::Center;
+    mathStyle.textIndent = 0;
+    mathStyle.textIndentDefined = true;
+    if (currentTextBlock->isEmpty()) {
+      mathStyle.marginTop = std::max(mathStyle.marginTop, gap);
+      currentTextBlock->setBlockStyle(mathStyle);
+    } else {
+      mathStyle = mathStyle.withoutTop();
+      mathStyle.marginTop = gap;
+      startNewTextBlock(mathStyle, false);
+    }
+    if (!currentTextBlock) {
+      tree.clear();
+      return;
+    }
+    currentTextBlock->suppressFirstLineIndent();
+    mathAttachesToPrevious = false;
+  }
+
+  // A formula after a closed leading span ends the span's hold on the block's size, as text there does.
+  if (inlineSize.valid && !inlineSize.open) inlineSize.valid = false;
+  BlockStyle& style = currentTextBlock->getBlockStyle();
+  // As for a paragraph's first word (flushPartWordBuffer): it picks the block's family. The
+  // formula is then measured in the font layoutCurrentBlock() will give the block.
+  if (currentTextBlock->isEmpty() || listItemBulletOnly) style.fontFamily = effectiveFontFamily;
+  const int inset = style.totalHorizontalInset();
+  const int width = inset < viewportWidth ? viewportWidth - inset : viewportWidth;
+  int mathFontId = fontIdFor(inlineSize.valid ? inlineSize.scale : style.fontScale, style.fontFamily);
+  if (!renderer.ensureFontLoaded(mathFontId)) mathFontId = fontId;
+  std::vector<std::string> words;
+  bool laidOut = false;
+  if (tree.complete()) {
+    if (renderer.isSdCardFont(mathFontId)) {
+      // SD-card fonts measure only what they were told to expect.
+      std::string sample = tree.plainText();
+      sample += " +x()[]{}|,ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      renderer.ensureSdCardFontReady(mathFontId, sample.c_str(), 0x0F);
+    }
+    const MathRenderer::Metrics metrics(renderer, mathFontId);
+    MathLayout layout(tree, metrics);
+    laidOut = layout.layout(width, viewportHeight * 9 / 10, words);
+  }
+  if (laidOut) {
+    // Inside a footnote link the formula is part of the link and of its label.
+    uint8_t linkId = 0;
+    if (insideFootnoteLink) {
+      const std::string label = tree.plainText();
+      for (size_t i = 0; i < label.size() && currentFootnoteLinkTextLen < sizeof(currentFootnote.number) - 1; ++i) {
+        if (!isWhitespace(label[i]) && label[i] != '[' && label[i] != ']') {
+          currentFootnote.number[currentFootnoteLinkTextLen++] = label[i];
+        }
+      }
+      currentFootnote.number[currentFootnoteLinkTextLen] = '\0';
+      if (!currentTextBlock->linkTargetMatches(currentFootnoteLinkId, currentReference)) {
+        currentFootnoteLinkId = currentTextBlock->addLinkTarget(currentFootnote.href, currentReference);
+      }
+      linkId = currentFootnoteLinkId;
+    }
+    // A sized span that opens the paragraph stops setting the block's font once prose follows it,
+    // so the formula keeps the font it was measured in, as the span's words do.
+    const uint8_t sizeSlot = inlineSize.valid ? currentTextBlock->sizeSlotFor(inlineSize.scale, style.fontFamily) : 0;
+    bool first = true;
+    for (const std::string& word : words) {
+      // The pieces of one formula follow each other without space; a line may end between them.
+      currentTextBlock->addMathWord(word, first ? mathAttachesToPrevious : true, !first, mathVisibleOffset, linkId,
+                                    sizeSlot);
+      first = false;
+    }
+    listItemBulletOnly = false;
+    tree.clear();
+  } else {
+    // Too large or out of memory: show the formula's symbols as plain text.
+    const std::string plain = tree.plainText();
+    tree.clear();
+    if (!plain.empty()) {
+      nextWordContinues = mathAttachesToPrevious;
+      syntheticCharacterData = true;
+      characterData(this, plain.c_str(), static_cast<int>(plain.size()));
+      syntheticCharacterData = false;
+      if (partWordBufferIndex > 0) flushPartWordBuffer();
+    }
+  }
+
+  if (display) {
+    BlockStyle after = resumeStyle.withoutTop();
+    after.marginTop = gap;
+    startNewTextBlock(after, false);
+    if (currentTextBlock) currentTextBlock->suppressFirstLineIndent();
+  } else {
+    // A paragraph of formulas alone must not grow without bound either.
+    softFlushTextBlock();
+    // Text written against the formula, as in "</math>,", stays attached to it.
+    nextWordContinues = true;
+  }
+}
+#endif  // CROSSPOINT_MATHML
+
+void ChapterHtmlSlimParser::softFlushTextBlock() {
+  if (!currentTextBlock) return;
+  // Keep token growth bounded: CSS-heavy spans can fragment text into many tiny
+  // words, so flush earlier when embedded CSS is active. We still keep the
+  // "exclude last line" behavior to preserve paragraph flow across chunks.
+  const size_t blockWordCount = currentTextBlock->size();
+  const size_t softFlushThreshold = embeddedStyle ? TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS : TEXT_BLOCK_SOFT_FLUSH_WORDS;
+  if (blockWordCount > softFlushThreshold && !inRuby) {
+    LOG_DBG("EHP", "Text block soft flush (%u words)", static_cast<unsigned>(blockWordCount));
+    makePages(/*includeLastLine=*/false);
   }
 }
 
@@ -1491,6 +1656,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
         const int lineFontId = line.blockFontId(fontId);
         const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
         const int height = spacedHeight + line.extraAscent(renderer, fontId) +
+                           line.extraDescent(renderer, fontId, spacedHeight) +
                            line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
         rowLineHeight = std::max<int16_t>(rowLineHeight, static_cast<int16_t>(height));
         const int contentHeight = height + std::max(0, renderer.getLineHeight(lineFontId) - spacedHeight);
@@ -1584,6 +1750,15 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->depth += 1;
     return;
   }
+
+#if CROSSPOINT_MATHML
+  // MathML is collected whole and laid out at </math>; its elements are not HTML.
+  if (self->mathDepth > 0) {
+    self->mathDepth++;
+    if (self->mathTree) self->mathTree->startElement(name, atts);
+    return;
+  }
+#endif
 
   if (strcmp(name, "p") == 0) {
     self->xpathParagraphIndex++;
@@ -1719,6 +1894,15 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->depth += 1;
     return;
   }
+
+#if CROSSPOINT_MATHML
+  // After the id and the hidden checks above, so a formula can be a link target and a
+  // hidden one stays hidden.
+  if (isMathElement(name)) {
+    self->beginMath(atts);
+    return;
+  }
+#endif
 
   // Buffer one simple row; oversized rows fall back to full-width flow.
   if (strcmp(name, "table") == 0) {
@@ -2570,6 +2754,13 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     return;
   }
 
+#if CROSSPOINT_MATHML
+  if (self->mathDepth > 0) {
+    if (self->mathTree) self->mathTree->characters(s, len);
+    return;
+  }
+#endif
+
   // Collect ruby text instead of normal word processing.
   if (self->collectingRubyText) {
     self->rubyTextBuffer.append(s, len);
@@ -2821,20 +3012,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
   }
 
   // Block creation failed (OOM): nothing to soft-flush.
-  if (!self->currentTextBlock) {
-    return;
-  }
-
-  // Keep token growth bounded: CSS-heavy spans can fragment text into many tiny
-  // words, so flush earlier when embedded CSS is active. We still keep the
-  // "exclude last line" behavior to preserve paragraph flow across chunks.
-  const size_t blockWordCount = self->currentTextBlock->size();
-  const size_t softFlushThreshold =
-      self->embeddedStyle ? TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS : TEXT_BLOCK_SOFT_FLUSH_WORDS;
-  if (blockWordCount > softFlushThreshold && !self->inRuby) {
-    LOG_DBG("EHP", "Text block soft flush (%u words)", static_cast<unsigned>(blockWordCount));
-    self->makePages(/*includeLastLine=*/false);
-  }
+  self->softFlushTextBlock();
 }
 
 void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const XML_Char* s, const int len) {
@@ -2846,6 +3024,17 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (self->stopRequested) return;
   self->visibleTextScope.leaveElement(name);
+
+#if CROSSPOINT_MATHML
+  if (self->mathDepth > 0) {
+    if (--self->mathDepth == 0) {
+      self->finishMath();
+    } else if (self->mathTree) {
+      self->mathTree->endElement();
+    }
+    return;
+  }
+#endif
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
   if (strcmp(name, "rt") == 0) {
@@ -3454,8 +3643,9 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   const int lineFontId = line->blockFontId(fontId);
   const int rubyShift = line->getRubyShift(renderer.getFontAscenderSize(lineFontId));
   const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
-  // Taller inline words push the shared baseline down.
-  const int baseLineHeight = spacedHeight + line->extraAscent(renderer, fontId);
+  // Taller inline words and math push the shared baseline down; math can also hang below the line.
+  const int baseLineHeight =
+      spacedHeight + line->extraAscent(renderer, fontId) + line->extraDescent(renderer, fontId, spacedHeight);
   const int lineHeight = baseLineHeight + rubyShift;
   // Spacing can be shorter than the font's own line height; fit and frame the full glyphs.
   const int contentHeight = lineHeight + std::max(0, renderer.getLineHeight(lineFontId) - spacedHeight);

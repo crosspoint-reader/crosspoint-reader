@@ -675,6 +675,8 @@ If the reader shows **Damaged font file**, a `.cpfont` file on the SD card is br
 
 See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation details and SD card folder structure.
 
+**Math formulas.** A firmware built with the MathML option (`CROSSPOINT_MATHML=1`, off by default and not in the official releases) lays out books with MathML formulas as formulas. Their Greek letters, operators (∑ ∫ ∈ ≤), arrows and script or double-struck letters need a separate math font, which is not built into the firmware: download `math.cpfont` from the [crosspoint-fonts releases](https://github.com/crosspoint-reader/crosspoint-fonts/releases), copy it to the SD card as `/fonts/math.cpfont`, and restart the reader. Without it, symbols your reading font lacks show as replacement boxes. See [Math Font](docs/sd-card-fonts.md#math-font).
+
 ---
 
 ## 4. Reading Mode

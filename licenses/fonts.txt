@@ -26,6 +26,19 @@ http://scripts.sil.org/OFL
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
+STIX Two Math
+Source: https://raw.githubusercontent.com/stipub/stixfonts/master/OFL.txt
+========================================================================
+
+Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts), with Reserved Font Name "TM Math". STIX Fonts(TM) is a trademark of The Institute of Electrical and Electronics Engineers, Inc.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
 Literata
 Source: https://raw.githubusercontent.com/googlefonts/literata/main/OFL.txt
 ========================================================================

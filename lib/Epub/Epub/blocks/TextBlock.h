@@ -143,11 +143,17 @@ class TextBlock final : public Block {
   // fontId when it is (or can be) registered with the renderer, else the section font.
   static int renderFontId(const GfxRenderer& renderer, int fontId, int sectionFontId);
   // Ascent of the line's shared baseline: the tallest font among its words.
-  int lineAscent(const GfxRenderer& renderer, int sectionFontId) const;
+  // withMath false leaves formulas out: the ascent of the line's text alone.
+  int lineAscent(const GfxRenderer& renderer, int sectionFontId, bool withMath = true) const;
   // Offset from the line top at which to draw word i so every word shares the baseline.
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
-  // Extra height the line needs beyond its block font for taller words.
+  // Extra height the line needs beyond its block font for taller words and math.
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
+  // Extra height the line needs below its font's descent for math, given the height the
+  // line advances by at the current line spacing.
+  int extraDescent(const GfxRenderer& renderer, int sectionFontId, int spacedHeight) const;
+  // Tallest ascent and descent among the line's math words; false when it has none.
+  bool mathExtent(int& ascent, int& descent) const;
   // Offset from the line top to its reading guideline, or 0 for headings and blank lines.
   int guidelineOffset(const GfxRenderer& renderer, int sectionFontId) const;
   bool isEmpty() override { return numWords == 0; }

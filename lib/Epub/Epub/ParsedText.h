@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "WordStore.h"
@@ -163,6 +164,10 @@ class ParsedText {
 
   void addWord(std::string word, EpdFontFamily::Style fontStyle, bool underline = false, bool attachToPrevious = false,
                uint32_t visibleTextOffset = 0, uint8_t linkId = 0, uint8_t sizeSlot = 0, bool noSpaceBefore = false);
+  // Adds a laid-out piece of a formula (see MathWord). It is measured, kept whole and
+  // drawn as math instead of text.
+  void addMathWord(std::string_view word, bool attachToPrevious, bool noSpaceBefore, uint32_t visibleTextOffset,
+                   uint8_t linkId = 0, uint8_t sizeSlot = 0);
   uint8_t addLinkTarget(const char* href, uint16_t reference);
   bool linkTargetMatches(uint8_t linkId, uint16_t reference) const;
   void setRubyForWordAt(size_t index, const std::string& ruby);

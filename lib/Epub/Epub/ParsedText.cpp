@@ -21,6 +21,7 @@
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
+#include "math/MathWord.h"
 
 constexpr int MAX_COST = std::numeric_limits<int>::max();
 
@@ -173,6 +174,8 @@ constexpr int scaleSpace(const int advance, const uint8_t wordSpacingPercent) {
 uint16_t measureWordWidth(const GfxRenderer& renderer, const int fontId, const std::string_view word,
                           const EpdFontFamily::Style style, const int8_t characterSpacing,
                           const uint8_t wordSpacingPercent, const bool appendHyphen = false) {
+  // A piece of a formula carries the width it was laid out to.
+  if (MathWord::Extent extent; MathWord::readExtent(word, extent)) return extent.width;
   if (word.size() == 1 && word[0] == ' ' && !appendHyphen) {
     return scaleSpace(renderer.getSpaceWidth(fontId, style), wordSpacingPercent);
   }
@@ -439,6 +442,23 @@ bool ParsedText::storeWord(const std::string_view text, WordStore::StoredWord& o
   }
   droppedWords = true;
   return false;
+}
+
+void ParsedText::addMathWord(const std::string_view word, const bool attachToPrevious, const bool noSpaceBefore,
+                             const uint32_t visibleTextOffset, const uint8_t linkId, const uint8_t sizeSlot) {
+  // Not through addWord: the drawing list is not text to compose, scan or split.
+  WordStore::StoredWord stored;
+  if (word.empty() || !storeWord(word, stored)) return;
+  const bool attach = attachToPrevious && !words.empty();
+  words.push_back(stored);
+  wordStyles.push_back(EpdFontFamily::REGULAR);
+  wordContinues.push_back(attach);
+  wordNoSpaceBefore.push_back(noSpaceBefore);
+  wordFocusBoundary.push_back(0);
+  wordLinkIds.push_back(linkId);
+  wordSizeSlots.push_back(sizeSlot);
+  pushVisibleOffset(visibleTextOffset);
+  if (!rubyTexts.empty()) rubyTexts.push_back("");
 }
 
 void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle, const bool underline,
@@ -1371,7 +1391,7 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
                                       const int fontId, std::vector<uint16_t>& wordWidths,
                                       const bool allowFallbackBreaks) {
   // Guard against invalid indices or zero available width before attempting to split.
-  if (availableWidth <= 0 || wordIndex >= words.size()) {
+  if (availableWidth <= 0 || wordIndex >= words.size() || MathWord::is(wordAt(wordIndex))) {
     return false;
   }
 

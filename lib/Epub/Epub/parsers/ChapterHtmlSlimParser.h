@@ -19,6 +19,10 @@
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
 #include "Epub/css/CssStyle.h"
+#include "Epub/math/MathConfig.h"
+#if CROSSPOINT_MATHML
+#include "Epub/math/MathTree.h"
+#endif
 
 class Page;
 class GfxRenderer;
@@ -45,6 +49,18 @@ class ChapterHtmlSlimParser {
   int partWordBufferIndex = 0;
   bool nextWordContinues = false;  // true when next flushed word attaches to previous (inline element boundary)
   std::unique_ptr<ParsedText> currentTextBlock = nullptr;
+#if CROSSPOINT_MATHML
+  // MathML: a <math> element is collected into a tree, laid out at its end tag and added
+  // to the paragraph as math words (see Epub/math/MathWord.h).
+  std::unique_ptr<MathTree> mathTree;
+  uint16_t mathDepth = 0;  // open elements from <math> down; 0 outside math
+  bool mathAttachesToPrevious = false;
+  uint32_t mathVisibleOffset = 0;
+  void beginMath(const XML_Char** atts);
+  void finishMath();
+#endif
+  // Lays out all but the last line of a paragraph that has grown long.
+  void softFlushTextBlock();
   // Ruby text state
   bool inRuby = false;
   int rubyStartWordIndex = -1;

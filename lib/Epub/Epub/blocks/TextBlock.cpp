@@ -14,6 +14,8 @@
 
 #include "../../../../src/fontIds.h"
 #include "../CjkBreaks.h"
+#include "../math/MathRenderer.h"
+#include "../math/MathWord.h"
 
 size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const uint16_t textBytes,
                             const bool hasDisplay, const uint16_t displayBytes) {
@@ -210,8 +212,32 @@ int TextBlock::wordFontId(const uint16_t i, const int sectionFontId) const {
   return font;
 }
 
-int TextBlock::lineAscent(const GfxRenderer& renderer, const int sectionFontId) const {
+namespace {
+// Pixels between a formula taller than its line and the neighbouring line.
+constexpr int MATH_LINE_GAP = 3;
+}  // namespace
+
+bool TextBlock::mathExtent(int& ascent, int& descent) const {
+  bool any = false;
+  ascent = 0;
+  descent = 0;
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const std::string_view word{wordText(i), wordTextLen(i)};
+    MathWord::Extent extent;
+    if (!MathWord::is(word) || !MathWord::readExtent(word, extent)) continue;
+    any = true;
+    ascent = std::max<int>(ascent, extent.ascent);
+    descent = std::max<int>(descent, extent.descent);
+  }
+  return any;
+}
+
+int TextBlock::lineAscent(const GfxRenderer& renderer, const int sectionFontId, const bool withMath) const {
   int ascent = renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
+  int mathAscent = 0;
+  int mathDescent = 0;
+  // A little air keeps tall math off the line above.
+  if (withMath && mathExtent(mathAscent, mathDescent)) ascent = std::max(ascent, mathAscent + MATH_LINE_GAP);
   if (!wordFontData) return ascent;
   for (uint8_t slot = 0; slot < MAX_WORD_FONTS; ++slot) {
     int32_t font = 0;
@@ -222,15 +248,23 @@ int TextBlock::lineAscent(const GfxRenderer& renderer, const int sectionFontId) 
 }
 
 int TextBlock::wordYOffset(const GfxRenderer& renderer, const int sectionFontId, const uint16_t i) const {
-  if (!wordFontData) return 0;
   return lineAscent(renderer, sectionFontId) -
          renderer.getFontAscenderSize(renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId));
 }
 
 int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId) const {
-  if (!wordFontData) return 0;
   return lineAscent(renderer, sectionFontId) -
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
+}
+
+int TextBlock::extraDescent(const GfxRenderer& renderer, const int sectionFontId, const int spacedHeight) const {
+  int mathAscent = 0;
+  int mathDescent = 0;
+  if (!mathExtent(mathAscent, mathDescent)) return 0;
+  const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
+  // The line advances by its spaced height, which tight line spacing makes less than the font's own.
+  const int room = spacedHeight - renderer.getFontAscenderSize(fontId);
+  return std::max(0, mathDescent + MATH_LINE_GAP - room);
 }
 
 int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFontId) const {
@@ -248,7 +282,7 @@ int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int sectionFon
   const int ascent = lineAscent(renderer, sectionFontId);
   const int fontId = renderFontId(renderer, blockFontId(sectionFontId), sectionFontId);
   // A quarter em below the baseline clears most descenders and, except at tight spacing, the next line's letters.
-  return getRubyShift(ascent) + ascent + renderer.getLineHeight(fontId, 0.25f);
+  return getRubyShift(lineAscent(renderer, sectionFontId, false)) + ascent + renderer.getLineHeight(fontId, 0.25f);
 }
 
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
@@ -263,9 +297,13 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   const bool scanning = renderer.isFontCacheScanning();
   // Words in other sizes share the baseline set by the line's tallest font.
   const int ascender = lineAscent(renderer, sectionFontId);
+  // Math hangs below the baseline by its own descent; its ascent is part of `ascender`.
+  int mathAscent = 0;
+  int mathDescent = 0;
+  const bool hasMath = mathExtent(mathAscent, mathDescent);
   // Loop-invariant: hoisted out of the word loop so rubyTexts is scanned once,
-  // not once per word.
-  const int rubyShift = getRubyShift(ascender);
+  // not once per word. Ruby needs room above the text; a tall formula does not add to it.
+  const int rubyShift = getRubyShift(hasMath ? lineAscent(renderer, sectionFontId, false) : ascender);
 
   // Grayscale strip passes render the whole page once per strip band, and each
   // out-of-band word would still run shaping and measurement before the
@@ -279,7 +317,8 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // spans the full width: a negative text-indent puts ink left of x, and in
   // portrait the strip bands run along logical X.
   const int topOverhang = rubyShift + ascender + combiningMark::MIN_GAP_PX;
-  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(),
+                                     y + rubyShift + 2 * ascender + mathDescent)) {
     return;
   }
 
@@ -406,7 +445,16 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
     const auto baseDir =
         static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
     const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
-    const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
+    const int wordAscender =
+        wordFont == fontId && !wordFontData && !hasMath ? ascender : renderer.getFontAscenderSize(wordFont);
+    if (hasMath) {
+      const std::string_view text(word, wordTextLen(i));
+      if (MathWord::is(text)) {
+        // In the font the formula was measured in, which a sized span can make differ from the block's.
+        MathRenderer::draw(renderer, wordFont, text, wordX, y + rubyShift + ascender);
+        continue;
+      }
+    }
 
     // SUP/SUB shift the baseline passed to drawText; the glyph is also scaled 50% inside
     // drawText, so these offsets are chosen relative to the full-size ascender:

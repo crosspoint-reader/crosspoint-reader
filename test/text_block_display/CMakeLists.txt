@@ -1,6 +1,13 @@
 add_executable(TextBlockDisplayTest
   TextBlockDisplayTest.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/math/MathDraw.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/math/MathLayout.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/math/MathRenderer.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/math/MathTree.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/math/MathWord.cpp
   ${REPO_ROOT}/lib/Epub/Epub/blocks/TextBlock.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
   ${REPO_ROOT}/lib/Epub/Epub/CjkBreaks.cpp
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp
   ${REPO_ROOT}/lib/MiniBidi/BidiUtils.cpp
