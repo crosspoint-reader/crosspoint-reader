@@ -12,7 +12,7 @@
 //   folders       F variable-length records; the id of a folder IS its ordinal
 //   records       N x exactly 128 bytes, in folded-title order
 //   permutations  authorOrder[N] then arrivalOrder[N], both u16
-//   names         path hash, filename, display author, title, and source author blobs
+//   names         path hash, filename, display author, title, source author and language blobs
 //
 // The fixed 128-byte record stride is the load-bearing choice: record k lives at
 // recordStart + 128k, so paging is O(1) in every sort order with no offset
@@ -32,10 +32,10 @@ inline constexpr char CLIX_MAGIC[4] = {'C', 'L', 'X', '1'};
 // validation and is rebuilt. No previous development format is accepted.
 inline constexpr uint8_t CLIX_FORMAT_VERSION = 2;
 
-// Bump when the fold or a permutation's sort key changes.
+// Bump when the fold or a permutation's sort key changes, or when books have to be read again.
 // Forces fold and ranks to be rebuilt while firstSeen values are preserved, so
 // arrival history survives.
-inline constexpr uint8_t CLIX_FOLD_VERSION = 6;
+inline constexpr uint8_t CLIX_FOLD_VERSION = 7;
 
 inline constexpr uint32_t CLIX_ALIGN = 512;
 inline constexpr size_t CLIX_FOLD_BYTES = 96;

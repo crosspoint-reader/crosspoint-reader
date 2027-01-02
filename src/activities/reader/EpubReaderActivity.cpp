@@ -1,6 +1,7 @@
 #include "EpubReaderActivity.h"
 
 #include <BlePageTurner.h>
+#include <BuiltinFonts.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
@@ -13,6 +14,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <InkRank.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
@@ -244,6 +246,7 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
 }  // namespace
 
 EpubReaderActivity::~EpubReaderActivity() {
+  builtinFonts::setLanguage({});
   ImageBlock::setExtractor(nullptr, nullptr);
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -298,6 +301,7 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
   epub = std::move(loadedEpub);
+  builtinFonts::setLanguage(epub->getLanguage());
   vocabularyMetadata.reset();
 #if CROSSPOINT_VECTOR_FONTS
   bookFontSystem.open(epub, renderer);
@@ -526,7 +530,10 @@ void EpubReaderActivity::idlePrewarmTick() {
   // Single-page SD (.cpfont) reader fonts use a 400ms post-render debounce to protect
   // the SD card and avoid bus contention during rapid page turns (especially backward).
   // Multi-page TTF vector fonts on PSRAM prewarm immediately (0ms).
-  const unsigned long debounceMs = (maxLookahead > 1) ? 0UL : 400UL;
+  // Without them, drawing the next page starts sooner: it stops when a button is pressed.
+  const unsigned long debounceMs = (maxLookahead > 1)                                  ? 0UL
+                                   : renderer.isSdCardFont(SETTINGS.getReaderFontId()) ? 400UL
+                                                                                       : 150UL;
   if (debounceMs > 0 && millis() - lastRenderCompleteMs <= debounceMs) {
     return;
   }
@@ -550,6 +557,12 @@ void EpubReaderActivity::idlePrewarmTick() {
   }
 
   HalPowerManager::Lock powerLock;
+  if (!PRERENDER_BUILT && packPage(targetPage, RENDER_MIN_FREE_HEAP + 12 * 1024, 5000)) {
+    ++idlePrewarmOffset;
+    return;
+  }
+  // A button press may have stopped packPage(): handle it before preparing more.
+  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
   if (const auto p = section->loadPage(targetPage)) {
     const auto t0 = millis();
     auto scope = fcm->createPrewarmScope(true);
@@ -724,7 +737,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
                                                                           : StrId::STR_CLIPPING_FAILED;
     showClippingMessage = true;
     clippingMessageTime = millis();
-    if (PRERENDER_BUILT) {
+    {
       RenderLock lock;
       pagePrerender.valid = false;  // a prerendered page may lack the new highlight
     }
@@ -779,7 +792,7 @@ void EpubReaderActivity::openClippings() {
     return;
   }
   startActivityForResult(std::move(list), [this](const ActivityResult& result) {
-    if (PRERENDER_BUILT) {
+    {
       RenderLock lock;
       pagePrerender.valid = false;  // a clipping may have been deleted from the list
     }
@@ -869,7 +882,8 @@ void EpubReaderActivity::loop() {
     if (finished && !recentsEntryRemoved) {
       recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
     } else if (!finished && recentsEntryRemoved) {
-      RECENT_BOOKS.addBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), epub->getThumbBmpPath());
+      RECENT_BOOKS.addBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), epub->getThumbBmpPath(),
+                           epub->getLanguage());
       recentsEntryRemoved = false;
     }
   }
@@ -2210,6 +2224,7 @@ void EpubReaderActivity::renderBook() {
     }
     pageLoadRetryCount = 0;
 
+    builtinFonts::setLanguage(epub->getLanguage(), section->prefersTraditionalHan());
     currentPageVisibleOffset = p->visibleTextOffset;
     currentPageFootnotes = std::move(p->footnotes);
     currentPageLinks = std::move(p->links);
@@ -2253,7 +2268,7 @@ void EpubReaderActivity::renderBook() {
     GUI.drawPopup(renderer, tr(STR_DICT_NO_DICT_SET));
   }
 
-  // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
+  // Glyphs of a damaged font file draw as blanks; say why, once per loaded font.
   if (SdCardFont::takeCorruptGlyphNotice()) {
     showFontDamagedMessage = true;
     fontDamagedMessageTime = millis();
@@ -2392,16 +2407,28 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // font, margins, layout or orientation reloads the chapter, which drops it too.
   const int turnDirection = std::exchange(pendingTurnDirection, 0);
   if (turnDirection == 0) pagePrerender.valid = false;
+  auto* fcm = renderer.getFontCacheManager();
+  const bool needsTextGrayscale = SETTINGS.textAntiAliasing && renderer.grayscaleCapabilities().supported();
+  const bool packedHit = !PRERENDER_BUILT && pagePrerender.valid && pagePrerender.packed && section &&
+                         pagePrerender.packedGrayText == needsTextGrayscale &&
+                         pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
+                         fcm->nextPage().length() == renderer.getBufferSize() && renderer.hasFrameBuffer() &&
+                         fontId == pageFontId && orientedMarginLeft == pageMarginLeft &&
+                         orientedMarginTop == pageMarginTop && !page->hasImages();
+  if (!packedHit) fcm->nextPage().clear();
+  pageFontId = fontId;
+  pageMarginLeft = orientedMarginLeft;
+  pageMarginTop = orientedMarginTop;
   const bool prerenderHit =
-      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+      PRERENDER_BUILT && pagePrerender.valid && section && needsTextGrayscale &&
       pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
 
-  auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
+  if (needsTextGrayscale) builtinFonts::prepareGrayPage(packedHit);
   // A prerendered page already has its glyphs drawn; only the status bar is new.
-  if (!prerenderHit) page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+  if (!prerenderHit && !packedHit) page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
   // fallback font joins the page's single batch prewarm instead of triggering
   // its own SD pass after the scope ends.
@@ -2431,7 +2458,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
-  const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
   const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
   const bool absoluteImageGrayscale =
       pageHasImages && !gpio.deviceIsX3() &&
@@ -2449,6 +2475,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool combinedGrayscaleBase = tiledGrayscale && (!pageHasImages || BoardConfig::isEegoA4()) &&
                                      grayscale.base == HalDisplay::GrayscaleBase::Combined;
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
+  const bool packText = tiledGrayscale && !pageHasImages && !SETTINGS.screenInverted && !absoluteImageGrayscale &&
+                        !combinedGrayscaleBase && needsTextGrayscale;
   auto renderGrayscalePass = [&]() {
     // A4 gray planes replace the full page, including its clipping highlights.
     if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
@@ -2470,8 +2498,11 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   // On a prerender hit the highlights are already in the cached buffers. Should the
   // gray pass below still have to redraw the page, it takes the separate plane passes.
-  [[maybe_unused]] bool drewClippingHighlights = prerenderHit;
-  if (prerenderHit) {
+  [[maybe_unused]] bool drewClippingHighlights = prerenderHit || packedHit;
+  if (packedHit) {
+    fcm->nextPage().unpack(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes());
+    fcm->nextPage().clear();
+  } else if (prerenderHit) {
     memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
   } else {
     drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
@@ -2480,11 +2511,31 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   const auto tBwRender = millis();
 
+  // The black plane may already be visible when a gray buffer allocation fails.
+  const auto showMonochrome = [&](bool baseVisible) {
+    pageShownWithGrays = false;
+#if FREEINK_NOTO_CJK
+    if (builtinFonts::finishGrayPage(false) || ((packedHit || prerenderHit) && pagePrerender.boldHan)) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      renderer.setDitherImagesInBw(true);
+      renderer.clearScreen();
+      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+      EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
+      renderStatusBar();
+      baseVisible = false;
+    }
+#endif
+    if (!baseVisible) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+    }
+  };
+
   if (absoluteImageGrayscale) {
     const auto baseMode = cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
     if (!renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute, baseMode)) {
       LOG_ERR("ERS", "Could not start absolute image page; displaying B/W");
-      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+      showMonochrome(false);
       return;
     }
     LOG_DBG("ERS", "Image page: absolute grayscale waveform");
@@ -2518,6 +2569,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto tDisplay = millis();
 
   if (tiledGrayscale) {
+    if (packedHit) {
+      // The refresh is running, so preparing the glyphs for the gray pass costs no time now.
+      auto late = fcm->createPrewarmScope(true);
+      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
+      late.endScanAndPrewarm();
+    }
     constexpr int STRIP_ROWS = 80;
     const int gh = renderer.getDisplayHeight();
     const int gwBytes = renderer.getDisplayWidthBytes();
@@ -2550,9 +2607,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+    // Packed grays of a text page take little, and all of its letters are drawn already.
+    constexpr size_t PACKED_PLANE_HEADROOM = 30000;
+    const auto planeBufFits = [](const size_t bytes, const size_t headroom) {
+      return ESP.getFreeHeap() >= bytes + headroom && ESP.getMaxAllocHeap() >= bytes + PLANE_BUF_MAX_ALLOC_RESERVE;
     };
     uint8_t* lsbPlaneBuf = nullptr;
     uint8_t* msbPlaneBuf = nullptr;
@@ -2562,9 +2620,38 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       msbPlaneBuf = grayPlanes.get() + planeBytes;
     }
 #endif
-    auto internalLsb =
-        (!lsbPlaneBuf && overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    auto internalMsb = (internalLsb && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    // Without room for both gray planes, pack a text page's grays and unpack them in bands later.
+    constexpr int packedRows = 46;  // Two planes of half this height, or the packing directory
+    const size_t bandBytes = static_cast<size_t>(gwBytes) * packedRows;
+    const uint8_t* base = renderer.getFrameBuffer();
+    const size_t inkCount = packText && !lsbPlaneBuf ? inkplane::countInk(base, planeBytes) : 0;
+    const size_t inkBytes = inkplane::packedBytes(inkCount);
+    bool compact = inkBytes > 0 && inkBytes + bandBytes < planeBytes;
+    const size_t internalBytes = compact ? inkBytes + bandBytes : planeBytes;
+    auto internalLsb = !lsbPlaneBuf && (compact || overlapRefresh) &&
+                               planeBufFits(internalBytes, compact ? PACKED_PLANE_HEADROOM : PLANE_BUF_HEADROOM)
+                           ? makeUniqueNoThrow<uint8_t[]>(internalBytes)
+                           : nullptr;
+    auto internalMsb = !compact && internalLsb && planeBufFits(planeBytes, PLANE_BUF_HEADROOM)
+                           ? makeUniqueNoThrow<uint8_t[]>(planeBytes)
+                           : nullptr;
+    if (compact && internalLsb) {
+      inkplane::Rank rank{base, internalLsb.get(), internalLsb.get() + bandBytes, planeBytes, inkBytes};
+      if (rank.init(bandBytes, inkCount)) {
+        renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+        renderer.beginRankTarget(rank);
+        renderGrayscalePass();
+        renderer.endStripTarget();
+        renderer.setRenderMode(GfxRenderer::BW);
+      }
+      if (!rank.valid) {
+        internalLsb.reset();
+        compact = false;
+        if (overlapRefresh && planeBufFits(planeBytes, PLANE_BUF_HEADROOM))
+          internalLsb = makeUniqueNoThrow<uint8_t[]>(planeBytes);
+      }
+    }
+    compact = compact && internalLsb;
     if (internalLsb) {
       lsbPlaneBuf = internalLsb.get();
       msbPlaneBuf = internalMsb.get();
@@ -2588,7 +2675,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
           renderer.endStripTarget();
         }
       }
-    } else if (lsbPlaneBuf) {
+    } else if (lsbPlaneBuf && !compact) {
 #ifdef BOARD_HAS_PSRAM
       // Images and EEGO A4 clipping highlights need separate plane passes.
       if (grayPlanes && !page->hasImages() && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
@@ -2607,15 +2694,44 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     if (lsbPlaneBuf) {
       const auto tGrayRender = millis();
 
+      // The panel is busy for a while yet. Use the time to draw the page that comes next.
+      if (!PRERENDER_BUILT && overlapRefresh && (compact || msbPlaneBuf) && section && !section->isBuilding()) {
+        const int step = turnDirection < 0 ? -1 : 1;
+        const int target = section->currentPage + step;
+        constexpr unsigned long REFRESH_MS = 500, BAND_MS = 60;
+        const unsigned long spent = tGrayRender - tDisplay;
+        if (target >= 0 && target < static_cast<int>(section->pageCount) && spent + BAND_MS < REFRESH_MS) {
+          scope.finish();  // The next page takes ownership of the glyph cache.
+          if (packPage(target, RENDER_MIN_FREE_HEAP + 4 * 1024, REFRESH_MS - BAND_MS - spent)) {
+            idlePrewarmSpine = currentSpineIndex;
+            idlePrewarmPage = section->currentPage;
+            idlePrewarmBackward = step < 0;
+            idlePrewarmOffset = 1;
+          }
+        }
+        renderer.setRenderMode(GfxRenderer::BW);
+      }
       renderer.waitRefreshComplete();
       const auto tWait = millis();
 
-      renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, 0, gh);
-      if (msbPlaneBuf) {
-        renderer.writeGrayscalePlaneStrip(false, msbPlaneBuf, 0, gh);
+      if (compact) {
+        constexpr int rows = packedRows / 2;
+        uint8_t* const upper = lsbPlaneBuf + static_cast<size_t>(gwBytes) * rows;
+        inkplane::ShadeReader shades{lsbPlaneBuf + bandBytes, inkBytes};
+        for (int y = 0; y < gh; y += rows) {
+          const int count = std::min(rows, gh - y);
+          shades.unpack(base + y * gwBytes, lsbPlaneBuf, upper, static_cast<size_t>(count) * gwBytes);
+          renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, y, count);
+          renderer.writeGrayscalePlaneStrip(false, upper, y, count);
+        }
       } else {
-        renderPlaneToBuffer(false, lsbPlaneBuf);
-        renderer.writeGrayscalePlaneStrip(false, lsbPlaneBuf, 0, gh);
+        renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, 0, gh);
+        if (msbPlaneBuf) {
+          renderer.writeGrayscalePlaneStrip(false, msbPlaneBuf, 0, gh);
+        } else {
+          renderPlaneToBuffer(false, lsbPlaneBuf);
+          renderer.writeGrayscalePlaneStrip(false, lsbPlaneBuf, 0, gh);
+        }
       }
       const auto tGrayWrite = millis();
 
@@ -2630,6 +2746,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         // B/W buffer are free for the neighbouring page while the waveform runs.
         renderer.setRenderMode(GfxRenderer::BW);
         page.reset();
+        scope.finish();
         renderer.displayGrayBuffer(
             [](void* ctx) {
               const auto* c = static_cast<HookContext*>(ctx);
@@ -2649,9 +2766,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
               "Page render (tiled async%s): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
               "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums (planes buffered: %d, "
               "next ready: %d)",
-              planesHoldPage ? ", prerendered" : "", tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender,
-              tGrayRender - tDisplay, tWait - tGrayRender, tGrayWrite - tWait, tGrayDisplay - tGrayWrite,
-              tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1, pagePrerender.valid ? 1 : 0);
+              planesHoldPage ? ", prerendered"
+              : packedHit    ? ", packed"
+                             : "",
+              tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tGrayRender - tDisplay, tWait - tGrayRender,
+              tGrayWrite - tWait, tGrayDisplay - tGrayWrite, tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1,
+              pagePrerender.valid ? 1 : 0);
     } else {
       auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
       renderer.waitRefreshComplete();
@@ -2666,11 +2786,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
           // page reaches the panel even without its grays.
           renderer.cleanupGrayscaleWithFrameBuffer();
         }
-        if (absoluteImageGrayscale) {
-          // The absolute base may not have shown the page; cancel it and show B/W.
-          renderer.setRenderMode(GfxRenderer::BW);
-          ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-        }
+        showMonochrome(!absoluteImageGrayscale);
       } else {
         renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
         for (int y = 0; y < gh; y += STRIP_ROWS) {
@@ -2713,10 +2829,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     if (needsAnyGrayscale) {
       if (!renderer.storeBwBuffer()) {
         LOG_ERR("ERS", "Failed to store BW buffer for grayscale render; skipping grayscale this page");
-        if (absoluteImageGrayscale) {
-          renderer.setRenderMode(GfxRenderer::BW);
-          ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-        }
+        showMonochrome(!absoluteImageGrayscale);
         return;
       }
       const auto tBwStore = millis();
@@ -2762,6 +2875,60 @@ bool EpubReaderActivity::ensurePrerenderBuffer(const size_t planeBytes) {
   return static_cast<bool>(pre.bw);
 }
 
+bool EpubReaderActivity::packPage(const int target, const size_t reserve, const unsigned long limitMs) {
+  constexpr int ROWS = 48;
+  // 48 rows are a whole number of groups if a row has a multiple of 4 bytes.
+  auto* fcm = renderer.getFontCacheManager();
+  auto& plane = fcm->nextPage();
+  plane.clear();
+  pagePrerender.valid = false;
+  if (!section || pageFontId != SETTINGS.getReaderFontId()) return false;
+  const int height = renderer.getDisplayHeight();
+  const size_t rowBytes = renderer.getDisplayWidthBytes();
+  if (rowBytes % 4 || rowBytes * height % PackedPlane::GROUP) return false;
+  const auto t0 = millis();
+  const auto p = section->loadPage(target);
+  if (!p || p->hasImages()) return false;
+  // Leaves room for what a button press may start.
+  const auto mayGrow = [reserve](const size_t bytes) {
+    return ESP.getFreeHeap() >= bytes + reserve && ESP.getMaxAllocHeap() >= bytes + BACKGROUND_BUILD_MIN_MAX_ALLOC;
+  };
+  auto stop = [&] {
+    return buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 || millis() - t0 > limitMs;
+  };
+  // This first replaces the letters of the shown page if there is no room for both.
+  auto scope = fcm->createPrewarmScope();
+  const bool grayText = SETTINGS.textAntiAliasing && renderer.grayscaleCapabilities().supported();
+  if (grayText) builtinFonts::prepareGrayPage(false);
+  p->render(renderer, pageFontId, pageMarginLeft, pageMarginTop);
+  if (!scope.endScanAndPrewarm()) return false;
+  if (stop()) return false;
+  const auto band = mayGrow(rowBytes * ROWS) ? makeUniqueNoThrow<uint8_t[]>(rowBytes * ROWS) : nullptr;
+  if (!band) return false;
+  renderer.setRenderMode(GfxRenderer::BW);
+  for (int y = 0; y < height; y += ROWS) {
+    if (stop()) {
+      plane.clear();
+      return false;
+    }
+    const int rows = std::min(ROWS, height - y);
+    renderer.beginStripTarget(band.get(), y, rows);
+    renderer.clearScreen(0xFF);
+    drawClippingHighlights(*p, pageFontId, pageMarginTop, pageMarginLeft, target);
+    EpubReaderUtils::renderPage(renderer, *p, pageFontId, pageMarginLeft, pageMarginTop);
+    renderer.endStripTarget();
+    if (!plane.add(band.get(), rowBytes * rows, rowBytes, mayGrow)) return false;
+  }
+  pagePrerender.page = target;
+  pagePrerender.pageCount = section->pageCount;
+  pagePrerender.packed = true;
+  pagePrerender.packedGrayText = grayText;
+  pagePrerender.boldHan = grayText && builtinFonts::finishGrayPage(true);
+  pagePrerender.valid = true;
+  LOG_DBG("ERS", "Packed page %d into %u bytes in %lums", target, static_cast<unsigned>(plane.memory()), millis() - t0);
+  return true;
+}
+
 // Runs while the page-turn waveform drives the panel (see HalDisplay::displayGrayBuffer()),
 // so it draws only into PSRAM buffers and never touches the display. lsb and msb are the
 // reader's gray planes, which hold the result until the next render.
@@ -2788,6 +2955,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   // The scope lives until the planes are drawn: ending it drops the warmed
   // glyph cache, as it does in renderContents().
   auto scope = fcm->createPrewarmScope();
+  builtinFonts::prepareGrayPage(false);  // Only prerenderNext with text grays reaches this path.
   p->render(renderer, fontId, marginLeft, marginTop);
   // Glyphs that could not be cached may be missing from the planes.
   if (!scope.endScanAndPrewarm()) return;
@@ -2811,6 +2979,7 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 
   pre.page = target;
   pre.pageCount = section->pageCount;
+  pre.boldHan = builtinFonts::finishGrayPage(false);
   pre.valid = true;
   // The adjacent page's glyphs are now cached, so the idle prewarm starts one
   // page further on in the same direction.
@@ -3019,11 +3188,10 @@ std::string EpubReaderActivity::textRowName(int row) const {
 }
 
 std::string EpubReaderActivity::textRowValue(int row) const {
-  static constexpr StrId kFamily[] = {StrId::STR_NOTO_SANS};
   switch (row) {
     case 0:
       if (SETTINGS.sdFontFamilyName[0] != '\0') return SETTINGS.sdFontFamilyName;
-      return I18N.get(kFamily[SETTINGS.fontFamily % CrossPointSettings::FONT_FAMILY_COUNT]);
+      return CrossPointSettings::builtinFontName(SETTINGS.fontFamily);
     case 1:
       return std::to_string(SETTINGS.fontPointSize) + " pt";
     case 2:

@@ -29,5 +29,6 @@ Toggling the setting invalidates affected EPUB section caches for the current la
 
 ## Notes
 
-- Focus Reading only applies to text that is not bold. Already-bold text (such as bold headings and emphasis) is left unchanged.
+- Focus Reading skips text that is already bold. It can apply to headings when the book sets a lighter weight.
+- Focus Reading also skips words in Arabic script (including Persian and Urdu), Indic scripts, Thai, Lao and Thaana.
 - The setting is per-device, not per-book — it applies to all books while enabled.

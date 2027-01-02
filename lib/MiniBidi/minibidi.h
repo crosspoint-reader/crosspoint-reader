@@ -134,6 +134,7 @@ ucschar mirror(ucschar ch);
  *   minibidi.c for details.
  */
 int do_shape(bidi_char* line, bidi_char* to, int count);
+int do_shape_for_font(bidi_char* line, bidi_char* to, int count, bool supplement);
 
 /*
  * do_bidi(autodir, paragraphLevel, line, count)

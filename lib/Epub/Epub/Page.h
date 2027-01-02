@@ -13,6 +13,9 @@
 #include "blocks/ImageBlock.h"
 #include "blocks/TextBlock.h"
 
+// Stored in the section header.
+enum class HanFormHint : uint8_t { Unknown = 0, Default = 1, Traditional = 2 };
+
 enum PageElementTag : uint8_t {
   TAG_PageLine = 1,
   TAG_PageImage = 2,
@@ -167,6 +170,7 @@ class Page {
     return true;
   }
 
+  HanFormHint hanFormHint(const std::string& language) const;
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   // Draws a thin line under each line of body text, across the width of its block.
   void renderGuidelines(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset, int bodyWidth) const;

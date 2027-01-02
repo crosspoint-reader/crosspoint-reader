@@ -356,6 +356,36 @@ TEST_F(LibraryBuilderTest, XtcTitleAndAuthorComeFromTheFile) {
   EXPECT_TRUE(sawXtch);
 }
 
+TEST_F(LibraryBuilderTest, KeepsTheLanguageOfABook) {
+  fake::add("/Books/ja.epub");
+  bookMetadata["/Books/ja.epub"] = {"Title", "Author", true, "ja"};
+  const auto language = [] {
+    LibraryIndexFile index;
+    EXPECT_TRUE(index.open(INDEX));
+    std::string found = "none";
+    for (uint16_t ordinal = 0; ordinal < index.header().bookCount; ordinal++) {
+      ClixRecord record{};
+      std::string path, tag;
+      EXPECT_TRUE(index.readRecord(ordinal, record) && index.readPath(record, path));
+      EXPECT_TRUE(index.readLanguage(record, tag));
+      if (path == "/Books/ja.epub")
+        found = tag;
+      else
+        EXPECT_EQ(tag, "");
+    }
+    return found;
+  };
+  initial();
+  EXPECT_EQ(language(), "ja");
+
+  // Also when the book is not read again.
+  fake::parses = 0;
+  fake::add("/Books/new.epub");
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::parses, 1u);
+  EXPECT_EQ(language(), "ja");
+}
+
 TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex) {
   initial();
   const auto old = fake::files[INDEX]->bytes;
@@ -368,6 +398,50 @@ TEST_F(LibraryBuilderTest, UnchangedRebuildReusesMetadataAndDoesNotReplaceIndex)
   EXPECT_EQ(stats.metadataReused, 2);
   EXPECT_FALSE(stats.indexReplaced);
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
+}
+
+TEST_F(LibraryBuilderTest, RebuildsVersionSixIndexWithoutLanguageFields) {
+  fake::files.erase("/b.epub");
+  initial();
+
+  // Version 6 on develop ends after the source author, before the language length.
+  auto& bytes = fake::files[INDEX]->bytes;
+  ClixHeader header{};
+  ASSERT_GT(bytes.size(), sizeof(header));
+  std::memcpy(&header, bytes.data(), sizeof(header));
+  ASSERT_EQ(bytes.back(), 0);
+  bytes.pop_back();
+  header.foldVersion = 6;
+  --header.nameLen;
+  --header.selfSize;
+  std::memcpy(bytes.data(), &header, sizeof(header));
+
+  bookMetadata["/a.epub"].language = "zh-Hant";
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(stats.added, 0);
+  EXPECT_EQ(stats.parsed, 1);
+  EXPECT_TRUE(stats.indexReplaced);
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  ClixRecord record{};
+  ASSERT_TRUE(index.readRecord(0, record));
+  std::string tag;
+  ASSERT_TRUE(index.readLanguage(record, tag));
+  EXPECT_EQ(tag, "zh-Hant");
+}
+
+TEST_F(LibraryBuilderTest, EmptyIndexRebuildsOnceWhenMetadataModeChanges) {
+  fake::reset();
+  initial();
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_TRUE(stats.indexReplaced);
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+  EXPECT_EQ(index.header().metadataEnabled, 0);
+  index.close();
+
+  ASSERT_TRUE(buildLibraryIndex("/", stats, false));
+  EXPECT_FALSE(stats.indexReplaced);
 }
 
 TEST_F(LibraryBuilderTest, StaleFoldVersionReplacesAnEmptyIndex) {

@@ -30,8 +30,8 @@ class EpdFontFamily {
   static constexpr uint8_t TEXT_DECORATION_MASK = static_cast<uint8_t>(UNDERLINE | STRIKETHROUGH);
 
   // pointSize becomes pixels at FONT_RASTER_DPI.
-  explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
-                         const EpdFont* italic = nullptr, const EpdFont* boldItalic = nullptr)
+  constexpr explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
+                                   const EpdFont* italic = nullptr, const EpdFont* boldItalic = nullptr)
       : regular(regular),
         bold(bold),
         italic(italic),
@@ -41,10 +41,14 @@ class EpdFontFamily {
   float getSizeInPixels() const { return sizeInPixels; }
   void getTextDimensions(const char* string, int* w, int* h, Style style = REGULAR) const;
   const EpdFontData* getData(Style style = REGULAR) const;
+  // The font that draws `cp`, which can be the fallback. Null when neither has it.
+  const EpdFontData* getDataFor(uint32_t cp, Style style) const;
   std::optional<EpdGlyph> getGlyph(uint32_t cp, Style style = REGULAR) const;
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
                                   GlyphBitmapSource* source = nullptr) const;
+  // Advance alone, or -1 without a glyph. See EpdFont::getAdvance().
+  int32_t getAdvance(uint32_t cp, Style style = REGULAR) const;
   void setGlyphFallback(const EpdFontFamily* fallback, const bool omitMissing = true) {
     glyphFallback = fallback;
     omitMissingGlyphs = omitMissing;

@@ -27,3 +27,5 @@ process pl
 process pt
 process sv
 process fi
+
+python scripts/share_hyphenation.py

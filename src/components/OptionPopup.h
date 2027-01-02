@@ -1,9 +1,11 @@
 #pragma once
+#include <BuiltinFonts.h>
 #include <I18n.h>
 
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +57,10 @@ class OptionPopup {
     show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
     headline = headlineStr ? headlineStr : "";
   }
+
+  // Call after show() when the subject line is a book title: its language decides the letter shapes.
+  // Only while no book is open.
+  void setHeadlineLanguage(const std::string& language) { headlineLanguage = language; }
 
   // Message dialog: a wrapped body under the (optional) title and subject line,
   // like the Wi-Fi forget-network prompt. Pass an empty title for a
@@ -170,6 +176,8 @@ class OptionPopup {
 
   void render(const GfxRenderer& renderer) const {
     if (!active) return;
+    std::optional<builtinFonts::LanguageScope> language;
+    if (!headlineLanguage.empty()) language.emplace(headlineLanguage);
     namespace fui = freeink::ui;
 
     // Per-render target: a GfxRendererTarget is a renderer reference plus
@@ -340,6 +348,7 @@ class OptionPopup {
     followSelection = true;
     onSelectCallback = std::move(onSelect);
     message.clear();
+    headlineLanguage.clear();
     uiReady = false;
     active = count > 0;
   }
@@ -347,6 +356,7 @@ class OptionPopup {
   bool active = false;
   std::string title;
   std::string headline;
+  std::string headlineLanguage;
   std::string message;
   std::vector<std::string> ownedStrings;
   std::atomic<int> selectedIndex{0};

@@ -4,6 +4,7 @@
 
 struct EpdFontData {
   const void* groups = nullptr;
+  bool metricsHandler = false;
 };
 
 class EpdFontFamily {

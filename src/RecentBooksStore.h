@@ -10,6 +10,7 @@ struct RecentBook {
   std::string title;
   std::string author;
   std::string coverBmpPath;
+  std::string language;  // For the shapes of Han characters in the title
 };
 
 class RecentBooksStore : public PersistableStore<RecentBooksStore> {
@@ -18,6 +19,7 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
 
  private:
   std::vector<RecentBook> recentBooks;
+  bool languagesMissing = false;
 
   RecentBooksStore() = default;
   ~RecentBooksStore() = default;
@@ -31,10 +33,15 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
 
   // Add a book to the recent list (moves to front if already exists)
   void addBook(const std::string& path, const std::string& title, const std::string& author,
-               const std::string& coverBmpPath);
+               const std::string& coverBmpPath, const std::string& language);
 
   void updateBook(const std::string& path, const std::string& title, const std::string& author,
                   const std::string& coverBmpPath);
+
+  // True when the list was saved by firmware that did not keep languages. setLanguages() takes one
+  // for each of getBooks(). They stay missing until all could be read.
+  bool needsLanguages() const { return languagesMissing; }
+  void setLanguages(std::vector<std::string> languages, bool allRead);
 
   // Remove the entry whose path matches (used when a book is removed from recents or finished/read).
   // Returns true if an entry was found and removed (no-op + false otherwise).

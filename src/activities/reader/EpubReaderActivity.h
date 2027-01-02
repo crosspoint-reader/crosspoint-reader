@@ -75,8 +75,11 @@ class EpubReaderActivity final : public ReaderActivity {
     HalMemory::PsramBuffer bw;
     size_t planeBytes = 0;
     bool valid = false;
+    bool boldHan = false;
     int page = -1;
-    uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+    bool packed = false;          // In FontCacheManager::nextPage(), on boards without room for the whole page
+    bool packedGrayText = false;  // Bold Han also changes the black plane.
+    uint16_t pageCount = 0;       // highlights saved without text offsets match on the chapter's page count
   };
   PagePrerender pagePrerender;
   // Boards with a panel driver that can leave the waveform time free; false
@@ -87,6 +90,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // chapter, so only a turn inside the chapter can use the prerendered page.
   int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
+  // Draws a page and packs it into FontCacheManager::nextPage(). False if it was not packed, for example
+  // because memory was low, a button was pressed or `limitMs` passed. Does not keep the glyphs of SD fonts.
+  bool packPage(int target, size_t reserve, unsigned long limitMs);
+  int pageFontId = 0, pageMarginLeft = 0, pageMarginTop = 0;  // Of the last render
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
@@ -325,6 +332,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void beginLoanTimeSync();
   std::string getBookTitle() const override { return epub ? epub->getTitle() : ""; }
   std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
+  std::string getBookLanguage() const override { return epub ? epub->getLanguage() : ""; }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
   // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).

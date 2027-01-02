@@ -64,9 +64,6 @@ const EpdFontData kTestFontData = {
   .ascender          = 12,
   .descender         = 0,
   .is2Bit            = false,
-  .groups            = nullptr,
-  .groupCount        = 0,
-  .glyphToGroup      = nullptr,
   .kernLeftClasses   = kKernLeft,
   .kernRightClasses  = kKernRight,
   .kernMatrix        = kKernMatrix,
@@ -597,11 +594,12 @@ TEST(UiFontFallback, SwitchesToBuiltinsWhenGlyphLoadFails) {
   EXPECT_EQ(family.getGlyphMetrics('?', solid), nullptr);
 }
 
-TEST(CompactGlyphs, NativeBitmapAndSyntheticSolidHaveDistinctSources) {
-  const EpdBuiltinGlyph glyphs[] = {{1, 1, 16, 0, 1, 0}, {9, 3, 147, -2, 7, 531}};
+TEST(ComputedGlyphs, NativeAndSyntheticSolidsHaveDistinctSources) {
   const EpdUnicodeInterval intervals[] = {{'M', 'M', 0}, {0x25A0, 0x25A0, 1}};
   EpdFontData data{};
-  data.builtinGlyphs = glyphs;
+  data.metricsHandler = [](void*, const uint32_t cp, const unsigned index, EpdGlyph& out) {
+    if (cp == 0x25A0 && index == 1) out = {9, 3, 147, -2, 7, 7, 531};
+  };
   data.intervals = intervals;
   data.intervalCount = 2;
   data.is2Bit = true;

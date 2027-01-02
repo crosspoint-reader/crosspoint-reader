@@ -16,14 +16,19 @@ int detectParagraphLevel(const char* utf8, int fallbackLevel = 0, int maxStrongC
 // True for RTL-script non-spacing marks (Hebrew niqqud/cantillation, Arabic
 // harakat and Quranic annotation): zero-width for measurement, transparent for
 // Arabic joining, and rendered as overlays on the preceding base glyph when
-// the active font carries their glyphs (SD fonts; built-in fonts don't).
+// the active font carries their glyphs.
 // Latin combining marks (U+0300-U+036F) intentionally return false — they are
 // handled by the utf8IsCombiningMark() rendering path.
 bool isTransparentMark(uint32_t cp);
 
+// U+034F, never drawn or measured, though fonts have a box for it. Written for the built-in fonts after a lam-alef,
+// before the marks of its alef.
+inline constexpr uint32_t ALEF_MARKS_FOLLOW = 0x034F;
+
 // paragraphLevel: -1 = auto-detect, 0 = LTR, 1 = RTL
+// builtinFont: also write ALEF_MARKS_FOLLOW and the joined forms that only the built-in fonts have
 // On failure (including workspace OOM), returns false and leaves out unchanged.
-bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel = -1);
+bool applyBidiVisual(const char* utf8, std::string& out, int paragraphLevel = -1, bool builtinFont = false);
 
 // Returns false with empty visualOrder when no order is produced, including OOM.
 bool computeVisualWordOrder(const std::vector<std::string>& words, bool paragraphIsRtl,

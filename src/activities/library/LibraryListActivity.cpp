@@ -1,6 +1,7 @@
 #include "LibraryListActivity.h"
 
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -286,19 +287,21 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 
   std::string path;
   std::string title;
+  std::string language;
   const bool isStoreRow = entry < pinnedCount();
   if (isStoreRow) {
     const RecentBook* book = storeBook(entry);
     if (!book) return;
     path = book->path;
     title = book->title;
+    language = book->language;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
     library::ClixRecord record{};
     std::string author;
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPath(record, path) ||
-        !rowTextFor(entry, title, author)) {
+        !rowTextFor(entry, title, author, nullptr, &language)) {
       LOG_ERR("LIB", "cannot resolve Recent row %d", entry);
       return;
     }
@@ -308,7 +311,7 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
   const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
   optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
-                   [this, path, title, isStoreRow](const int choice) {
+                   [this, path, title, language, isStoreRow](const int choice) {
                      swallowHeldReleases();
                      switch (choice) {
                        case 0:
@@ -316,14 +319,14 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                          break;
                        case 1:
                          if (isStoreRow) {
-                           promptRemoveRecentBook(path, title);
+                           promptRemoveRecentBook(path, title, language);
                          } else {
-                           promptDeleteBookByPath(path, title);
+                           promptDeleteBookByPath(path, title, language);
                          }
                          break;
                        case 2:
                          if (isStoreRow)
-                           promptDeleteBookByPath(path, title);
+                           promptDeleteBookByPath(path, title, language);
                          else
                            promptRebuildIndex();
                          break;
@@ -334,6 +337,7 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                          break;
                      }
                    });
+  optionPopup.setHeadlineLanguage(language);
   requestUpdate();
 }
 
@@ -342,7 +346,7 @@ void LibraryListActivity::swipeDelete(const int entry) {
   activeNav().selected = entry + 1;
   if (isRecentSort(sortOrder) && entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
-    if (book) promptDeleteBookByPath(book->path, book->title);
+    if (book) promptDeleteBookByPath(book->path, book->title, book->language);
   } else {
     promptDeleteBook(entry);
   }
@@ -376,11 +380,12 @@ void LibraryListActivity::resetAfterRebuild() {
   nav.followOnBuild = true;
 }
 
-void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const std::string& title) {
+void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const std::string& title,
+                                                 const std::string& language) {
   const bool reopenIndex = index.isOpen();
   index.close();
-  auto confirmation =
-      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_REMOVE_FROM_RECENTS), title);
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_REMOVE_FROM_RECENTS), title,
+                                                              "", "", language);
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: recent removal confirmation");
     if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
@@ -418,15 +423,17 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
   }
   std::string title;
   std::string author;
-  rowTextFor(entry, title, author);
-  promptDeleteBookByPath(path, title);
+  std::string language;
+  rowTextFor(entry, title, author, nullptr, &language);
+  promptDeleteBookByPath(path, title, language);
 }
 
-void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
+void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title,
+                                                 const std::string& language) {
   // The dialog and the delete both want the card; reopen when we resume.
   index.close();
-  auto confirmation =
-      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title);
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title,
+                                                              "", "", language);
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: delete confirmation");
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
@@ -815,9 +822,11 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     std::string* language) {
   title.clear();
   author.clear();
+  if (language) language->clear();
   if (fileName) fileName->clear();
   if (entry < pinnedCount()) {
     const RecentBook* book = storeBook(entry);
@@ -825,6 +834,7 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     title = book->title;
     author = book->author;
     if (fileName) *fileName = book->path;
+    if (language) *language = book->language;
     return true;
   }
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -838,6 +848,7 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // The stored title when the book gave one, the filename otherwise.
     if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
     if (fileName) index.readName(record, *fileName);
+    if (language) index.readLanguage(record, *language);
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -964,6 +975,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1) + 1;
   if (winTitles.size() < cap) winTitles.resize(cap);
   if (winAuthors.size() < cap) winAuthors.resize(cap);
+  if (winLanguages.size() < cap) winLanguages.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
@@ -978,17 +990,19 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   for (int entry = windowStart; entry < count && rows < static_cast<int>(cap); entry++) {
     std::string& title = winTitles[static_cast<size_t>(rows)];
     std::string& author = winAuthors[static_cast<size_t>(rows)];
+    std::string& language = winLanguages[static_cast<size_t>(rows)];
+    language.clear();
     fui::ListItem item;
     if (groupsCollapsed) {
       const int bookEntry = groupStarts[entry];
       if (authorGrouped) {
-        rowTextFor(bookEntry, title, author);
+        rowTextFor(bookEntry, title, author, nullptr, &language);
         formatAuthorHeading(author, title);
       } else {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      if (!rowTextFor(entry, title, author, &rowFile, &language)) continue;
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
@@ -1017,13 +1031,21 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     rows++;
   }
 
-  props.items = winItems.data();
-  props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
-  props.itemsWindowCount = static_cast<uint16_t>(winItems.size());
+  winFirst = windowStart;
+  // Called before a row is measured or drawn, so each title gets the letter shapes of its own language.
+  props.rowProvider = [](void* context, const uint16_t row, fui::ListItem& item) {
+    const auto& self = *static_cast<LibraryListActivity*>(context);
+    const size_t at = static_cast<size_t>(row - self.winFirst);
+    const bool loaded = row >= self.winFirst && at < self.winItems.size();
+    if (loaded) item = self.winItems[at];
+    builtinFonts::setLanguage(loaded ? self.winLanguages[at] : std::string_view{});
+  };
+  props.rowProviderCtx = this;
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif
   screen.list(props);
+  builtinFonts::setLanguage({});
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   const int next = nav.drawnRows;
   const auto body = screen.body();

@@ -1,6 +1,7 @@
 #include "BaseTheme.h"
 
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
@@ -634,6 +635,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   if (hasContinueReading) {
     const std::string& lastBookTitle = recentBooks[0].title;
     const std::string& lastBookAuthor = recentBooks[0].author;
+    const builtinFonts::LanguageScope language(recentBooks[0].language);
 
     // Invert text colors based on selection state:
     // - With cover: selected = white text on black box, unselected = black text on white box

@@ -10,6 +10,7 @@
 #include "ReaderRenderSpec.h"
 
 class Page;
+enum class HanFormHint : uint8_t;
 class GfxRenderer;
 class ChapterHtmlSlimParser;
 class CssParser;
@@ -21,7 +22,7 @@ class Section {
   std::string filePath;
   HalFile file;
 
-  void writeSectionFileHeader(const ReaderRenderSpec& spec);
+  bool writeSectionFileHeader(const ReaderRenderSpec& spec);
   uint32_t onPageComplete(std::unique_ptr<Page> page);
 
   // Page-offset table entry, kept in RAM while an incremental build is running so
@@ -58,6 +59,7 @@ class Section {
   };
   std::unique_ptr<BuildContext> build_;
   bool buildComplete_ = false;
+  HanFormHint hanFormHint_{};
   // Pages laid out by the active build (== build_->lut.size()). Distinct from pageCount,
   // which is the pages *available to read* and also counts a loaded partial file's pages.
   uint16_t builtPageCount_ = 0;
@@ -118,9 +120,10 @@ class Section {
   // its pages instantly and only rebuild in the background. Called by the destructor, so
   // any teardown path (exit, sleep, navigation) keeps the work already done. Keeps a
   // pre-existing partial when it covers more pages than this build reached.
-  void suspendBuild();
+  void suspendBuild(bool keepPages = true);
   // True when a partial file was loaded: pageCount is a watermark, not the chapter total.
   bool isPartial() const { return partial_; }
+  bool prefersTraditionalHan() const;
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).

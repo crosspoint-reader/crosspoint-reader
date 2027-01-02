@@ -7,7 +7,7 @@ class EpdFont {
 
  public:
   const EpdFontData* data;
-  explicit EpdFont(const EpdFontData* data) : data(data) {}
+  constexpr explicit EpdFont(const EpdFontData* data) : data(data) {}
   ~EpdFont() = default;
   void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
                          bool omitMissing = true) const;
@@ -22,6 +22,10 @@ class EpdFont {
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
   /// Synthetic solids return GlyphBitmapSource::SOLID through index.
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
+
+  /// Queries the advance without loading an outline when available.
+  /// Falls back to getGlyphMetrics() and returns -1 without a glyph.
+  int32_t getAdvance(uint32_t cp) const;
 
   /// Returns true if this font covers `cp`: either via its in-RAM interval
   /// table or, for SD card fonts, via the coverageHandler that consults the

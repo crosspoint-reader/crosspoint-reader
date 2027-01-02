@@ -1,6 +1,6 @@
 #include "FontCacheManager.h"
 
-#include <FontDecompressor.h>
+#include <BuiltinFonts.h>
 #include <Logging.h>
 #include <SdCardFont.h>
 #include <ShapingTokens.h>
@@ -15,10 +15,12 @@ FontCacheManager::FontCacheManager(const std::map<int, EpdFontFamily>& fontMap,
                                    const std::map<int, TtfEpdFont*>& ttfFonts)
     : fontMap_(fontMap), sdCardFonts_(sdCardFonts), ttfFonts_(ttfFonts) {}
 
-void FontCacheManager::setFontDecompressor(FontDecompressor* d) { fontDecompressor_ = d; }
-
 void FontCacheManager::clearCache() {
-  if (fontDecompressor_) fontDecompressor_->clearCache();
+  builtinFonts::endPage();
+  clearOtherCaches();
+}
+
+void FontCacheManager::clearOtherCaches() {
   for (auto& [id, font] : sdCardFonts_) {
     font->clearCache();
   }
@@ -31,7 +33,9 @@ void FontCacheManager::clearCache() {
 
 void FontCacheManager::releaseSdFontCaches() {
   if (releaseCb_) releaseCb_(releaseCtx_);
-  if (fontDecompressor_) fontDecompressor_->clearCache();
+  builtinFonts::endPage();
+  builtinFonts::releaseLetters();
+  nextPage_.clear();
   for (auto& [id, font] : sdCardFonts_) {
     font->releaseResidentCaches();
   }
@@ -72,19 +76,13 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     return true;
   }
 
-  // Standard compressed font prewarm path: loop over all requested styles
-  if (!fontDecompressor_ || fontMap_.count(fontId) == 0) return true;
-
-  for (uint8_t i = 0; i < 4; i++) {
-    if (!(styleMask & (1 << i))) continue;
-    auto style = static_cast<EpdFontFamily::Style>(i);
-    const EpdFontData* data = fontMap_.at(fontId).getData(style);
-    if (!data || !data->groups) continue;
-    int missed = fontDecompressor_->prewarmCache(data, utf8Text);
-    if (missed > 0) {
-      LOG_DBG("FCM", "prewarmCache: %d glyph(s) not cached for style %d", missed, i);
-    }
-  }
+  // Built-in fonts draw on demand. Only the page cache needs preparing.
+  const auto builtin = fontMap_.find(fontId);
+  if (builtin == fontMap_.end()) return true;
+  const auto* data = builtin->second.getData(EpdFontFamily::REGULAR);
+  if (!builtinFonts::isBuiltin(data)) return true;
+  builtinFonts::beginPage();
+  if (!accumulate && styleMask == 1) builtinFonts::reservePage(data, utf8Text);
   return true;
 }
 
@@ -97,7 +95,7 @@ int FontCacheManager::getIdleLookaheadPages(const int fontId) const {
 #endif
 }
 
-bool FontCacheManager::isScanning() const { return scanMode_ == ScanMode::Scanning; }
+bool FontCacheManager::isScanning() const { return scratch_.scanning(); }
 
 uint8_t FontCacheManager::resolveScanStyle(int fontId, EpdFontFamily::Style style) const {
   const uint8_t baseStyle = static_cast<uint8_t>(style) & 0x03;
@@ -115,8 +113,9 @@ uint8_t FontCacheManager::resolveScanStyle(int fontId, EpdFontFamily::Style styl
   return baseStyle;
 }
 
-void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::Style style) {
-  if (!text || *text == '\0') return;
+void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::Style style,
+                                  bookPunctuation::Edges edges) {
+  if (!isScanning() || !text || *text == '\0') return;
 
   uint8_t fontSlot = scanFontCount_;
   for (uint8_t i = 0; i < scanFontCount_; i++) {
@@ -132,10 +131,14 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
   const uint8_t resolvedStyle = resolveScanStyle(fontId, style);
   const uint8_t group = fontSlot * 4 + resolvedStyle;
-  const unsigned char* cursor = reinterpret_cast<const unsigned char*>(text);
-  while (*cursor) {
-    uint32_t codepoint = utf8NextCodepoint(&cursor);
-    if (codepoint == 0) break;
+  // Resolve before deduplication destroys the surrounding letters.
+  const EpdFontData* data = nullptr;
+  if (bookPunctuation::style == bookPunctuation::Style::Chinese) {
+    const auto it = fontMap_.find(fontId);
+    if (it != fontMap_.end()) data = it->second.getData(style);
+  }
+  bookPunctuation::Decoder decoder(data, edges);
+  while (uint32_t codepoint = decoder.next(text)) {
     if (shaping::isPositionToken(codepoint)) continue;  // modifies the next glyph; has no glyph of its own
     // Small caps draw lowercase letters with their uppercase glyphs.
     if (style & EpdFontFamily::SMALL_CAPS) codepoint = utf8SmallCapsUpper(codepoint);
@@ -144,7 +147,7 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
                             (static_cast<uint32_t>(resolvedStyle) << SCAN_STYLE_SHIFT) | codepoint;
     bool found = false;
     for (uint16_t i = 0; i < scanCodepointCount_; i++) {
-      if (scanCodepoints_[i] == packed) {
+      if (scratch_.codes()[i] == packed) {
         found = true;
         break;
       }
@@ -160,7 +163,7 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
       continue;
     }
 
-    scanCodepoints_[scanCodepointCount_++] = packed;
+    scratch_.codes()[scanCodepointCount_++] = packed;
     scanGroupCounts_[group]++;
   }
 }
@@ -169,8 +172,11 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
 FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, const bool accumulate)
     : manager_(&manager), accumulate_(accumulate) {
-  manager_->scanMode_ = ScanMode::Scanning;
-  if (!accumulate_) manager_->clearCache();
+  manager_->scratch_.beginScan();
+  if (!accumulate_) {
+    builtinFonts::enterPage();
+    manager_->clearOtherCaches();
+  }
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
   manager_->scanOverflowWarned_ = false;
@@ -178,10 +184,10 @@ FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, const bo
 }
 
 bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
-  manager_->scanMode_ = ScanMode::None;
-  if (manager_->scanCodepointCount_ == 0) return true;
+  if (!active_ || !manager_->scratch_.scanning()) return true;
+  manager_->scratch_.beginPrewarm();
 
-  std::sort(manager_->scanCodepoints_, manager_->scanCodepoints_ + manager_->scanCodepointCount_);
+  std::sort(manager_->scratch_.codes(), manager_->scratch_.codes() + manager_->scanCodepointCount_);
 
   uint16_t groupStarts[SCAN_GROUP_COUNT] = {};
   for (uint8_t group = 1; group < SCAN_GROUP_COUNT; group++) {
@@ -197,10 +203,10 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
     if (groupCount == 0) continue;
 
     const uint16_t groupStart = groupStarts[group];
-    char* const utf8Text = reinterpret_cast<char*>(manager_->scanCodepoints_ + groupStart);
+    char* const utf8Text = reinterpret_cast<char*>(manager_->scratch_.codes() + groupStart);
     char* output = utf8Text;
     for (uint16_t i = 0; i < groupCount; i++) {
-      const uint32_t codepoint = manager_->scanCodepoints_[groupStart + i] & SCAN_CODEPOINT_MASK;
+      const uint32_t codepoint = manager_->scratch_.codes()[groupStart + i] & SCAN_CODEPOINT_MASK;
       output = utf8AppendCodepoint(output, codepoint);
     }
     *output = '\0';
@@ -215,13 +221,19 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
   memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
+  manager_->scratch_.finish();
   return ok;
 }
 
-FontCacheManager::PrewarmScope::~PrewarmScope() {
-  if (active_) {
-    endScanAndPrewarm();  // no-op if already called
-    if (!accumulate_) manager_->clearCache();
+FontCacheManager::PrewarmScope::~PrewarmScope() { finish(); }
+
+void FontCacheManager::PrewarmScope::finish() {
+  if (!active_) return;
+  endScanAndPrewarm();
+  active_ = false;
+  if (!accumulate_) {
+    builtinFonts::leavePage();
+    manager_->clearOtherCaches();
   }
 }
 

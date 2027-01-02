@@ -41,6 +41,7 @@ constexpr size_t NAME_BUF_SIZE = 512;
 // the display name. Fixed stride keeps the second pass a seek rather than a scan.
 constexpr size_t STAGE_NAME_BYTES = 255;
 constexpr size_t STAGE_AUTHOR_BYTES = 128;
+constexpr size_t STAGE_LANGUAGE_BYTES = 11;  // As in zh-Hant-TW
 // A folder path is stored behind one length byte in the folder section.
 constexpr size_t FOLDER_PATH_BYTES = 255;
 struct StagedEntry {
@@ -58,6 +59,8 @@ struct StagedEntry {
   // title on the other.
   uint8_t titleLen;
   char title[STAGE_NAME_BYTES];
+  uint8_t languageLen;
+  char language[STAGE_LANGUAGE_BYTES];
 };
 constexpr size_t STAGE_STRIDE = sizeof(StagedEntry);
 
@@ -323,6 +326,7 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   // and a name pulled out of one by pattern is a guess wearing a fact's clothes.
   std::string title = stemOf(name);
   std::string author;
+  std::string language;
   bool titleFromBook = false;
   bool authorFromBook = false;
 
@@ -346,7 +350,7 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   }
 
   if (reuseMetadata) {
-    if (!st.previous->readSourceAuthor(priorRecord, author)) {
+    if (!st.previous->readSourceAuthor(priorRecord, author) || !st.previous->readLanguage(priorRecord, language)) {
       st.failed = true;
       return false;
     }
@@ -383,7 +387,7 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
       }
     } else {
       Epub epub(fullPath, CACHE_DIR);
-      loaded = epub.loadMetadata(bookTitle, author);
+      loaded = epub.loadMetadata(bookTitle, author, language);
     }
     if (loaded) {
       entry.record.metadataStatus = CLIX_METADATA_EXTRACTED;
@@ -450,6 +454,9 @@ int findPrior(WalkState& st, const uint64_t pathHash) {
   const std::string displayAuthor = cleanPersonName(author);
   entry.authorLen = static_cast<uint8_t>(std::min(displayAuthor.size(), STAGE_AUTHOR_BYTES));
   memcpy(entry.author, displayAuthor.data(), entry.authorLen);
+
+  entry.languageLen = static_cast<uint8_t>(std::min(language.size(), STAGE_LANGUAGE_BYTES));
+  memcpy(entry.language, language.data(), entry.languageLen);
 
   st.stageOut->write(&entry, STAGE_STRIDE);
   st.books++;
@@ -579,7 +586,7 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
 // truth.
 uint32_t blobBytesFor(const StagedEntry& entry, const StagedEntry& canonical) {
   return sizeof(entry.pathHash) + entry.record.nameLen + 1u + canonical.authorLen + 1u + entry.titleLen + 1u +
-         entry.authorLen;
+         entry.authorLen + 1u + entry.languageLen;
 }
 
 bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order, const uint16_t* resolvedFirstSeen,
@@ -1040,6 +1047,8 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     if (entry.titleLen > 0) put(entry.title, entry.titleLen);
     put(&entry.authorLen, 1);
     if (entry.authorLen > 0) put(entry.author, entry.authorLen);
+    put(&entry.languageLen, 1);
+    if (entry.languageLen > 0) put(entry.language, entry.languageLen);
     blobWritten += blobBytesFor(entry, *chosen);
   }
   header.nameLen = blobWritten;
@@ -1243,8 +1252,10 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION && st.books == priorCount &&
-      st.reused == priorCount && stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
+  // An empty library has no records to check the version and metadata setting against.
+  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION &&
+      previous.header().metadataEnabled == readMetadata && st.books == priorCount && st.reused == priorCount &&
+      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());

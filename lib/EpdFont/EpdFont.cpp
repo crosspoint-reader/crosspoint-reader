@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "BookPunctuation.h"
 #include "ShapingTokens.h"
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
@@ -25,10 +26,13 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
+  bookPunctuation::Decoder decoder(data);
+  while ((cp = decoder.next(string))) {
     if (shaped.consume(cp)) continue;
+    // Fonts have a box for the combining grapheme joiner, but drawText never draws it.
+    if (cp == 0x034F) continue;
     const bool isShaped = shaping::isGlyphToken(cp);
-    const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
+    const bool isCombining = !isShaped && (utf8IsCombiningMark(cp) || isHebrewMark(cp));
 
     if (!isCombining && !isShaped && (!fallback || hasCodepoint(cp))) {
       cp = applyLigatures(cp, string);
@@ -129,12 +133,13 @@ static uint8_t lookupKernClass(const EpdKernClassEntry* entries, const uint16_t 
   return 0;
 }
 
-int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const {
+int8_t EpdFont::getKerning(uint32_t leftCp, uint32_t rightCp) const {
   if (utf8IsCjkBreakable(leftCp) || utf8IsCjkBreakable(rightCp)) {
     return 0;
   }
   if (data->kernHandler) {
-    return data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
+    const auto adjustment = data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
+    if (adjustment) return *adjustment;
   }
   if (!data->kernMatrix && !data->kernRowOffsets) {
     return 0;
@@ -142,6 +147,8 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
   if (!data->kernLeftClasses && !data->kernLeftCodepoints) {
     return 0;
   }
+  leftCp = bookPunctuation::source(leftCp);
+  rightCp = bookPunctuation::source(rightCp);
   // Built-in fonts carry the split arrays, SD-card fonts the packed ones; never both.
   const bool split = data->kernLeftCodepoints != nullptr;
   const uint8_t lc =
@@ -163,7 +170,10 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     const auto target = static_cast<uint8_t>(rc - 1);
     const uint8_t* cols = data->kernSparseCols;
     for (uint16_t i = begin; i < end; i++) {
-      if (cols[i] == target) return data->kernSparseValues[i];
+      if (cols[i] == target) {
+        const int8_t value = data->kernSparseValues[i];
+        return data->kernMatrix ? data->kernMatrix[static_cast<uint8_t>(value)] : value;
+      }
       if (cols[i] > target) break;  // sorted ascending, so past the target means absent
     }
     return 0;
@@ -238,7 +248,20 @@ const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallb
   return fallback->hasCodepoint(REPLACEMENT_GLYPH) ? fallback : this;
 }
 
-const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+// First interval that starts after cp. Shaped text is mostly glyph tokens, which in the built-in
+// fonts are the third interval from the end.
+static const EpdUnicodeInterval* findInterval(const EpdFontData* data, const EpdUnicodeInterval* intervals,
+                                              const EpdUnicodeInterval* end, const uint32_t cp) {
+  if (cp >= 0xF0000u && data->metricsHandler && end - intervals >= 3 && cp >= end[-3].first && cp <= end[-3].last) {
+    return end - 2;
+  }
+  return std::upper_bound(intervals, end, cp,
+                          [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+}
+
+const EpdGlyph* EpdFont::getGlyph(const uint32_t requested, EpdGlyph& scratch, uint32_t* index) const {
+  // Look up the same drawing but keep the word context for the metrics handler.
+  const uint32_t cp = bookPunctuation::source(requested);
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
 
@@ -249,15 +272,14 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
     // upper_bound: range lookup. Finds the first interval with first > cp, so the
     // interval just before it is the last one with first <= cp. That's the only
     // candidate that could contain cp. Then we verify cp <= candidate.last.
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+    const auto it = findInterval(data, intervals, end, cp);
 
     if (it != intervals) {
       const auto& interval = *(it - 1);
       if (cp <= interval.last) {
         const uint32_t i = interval.offset + (cp - interval.first);
         if (index) *index = i;
-        return &data->glyphAt(i, scratch);
+        return &data->glyphAt(requested, i, scratch);
       }
     }
   }
@@ -280,14 +302,16 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
   return nullptr;
 }
 
-bool EpdFont::hasCodepoint(const uint32_t cp) const {
+bool EpdFont::hasCodepoint(const uint32_t requested) const {
+  const uint32_t cp = bookPunctuation::source(requested);
   const int count = data->intervalCount;
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;
     const auto* end = intervals + count;
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
-    if (it != intervals && cp <= (it - 1)->last) return true;
+    const auto it = findInterval(data, intervals, end, cp);
+    if (it != intervals && cp <= (it - 1)->last) {
+      return !data->drawnHandler || data->drawnHandler((it - 1)->offset + cp - (it - 1)->first);
+    }
   }
 
   // Interval table miss. SD card fonts only keep the current page's glyphs in
@@ -322,4 +346,14 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, u
              0,
              0};
   return &scratch;
+}
+
+int32_t EpdFont::getAdvance(const uint32_t cp) const {
+  if (data->advanceHandler) {
+    const uint16_t advance = data->advanceHandler(data->glyphMissCtx, cp);
+    if (advance != 0xFFFF) return advance;
+  }
+  EpdGlyph scratch;
+  const EpdGlyph* glyph = getGlyphMetrics(cp, scratch);
+  return glyph ? glyph->advanceX : -1;
 }

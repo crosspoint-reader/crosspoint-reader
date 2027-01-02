@@ -241,8 +241,9 @@ static const struct {
     {0x06EE, 0x06EF, SR}, /* dal/reh with inverted V */
     {0x06FA, 0x06FC, SD}, /* sheen/dad/ghain with dot below */
     {0x06FF, 0x06FF, SD}, /* heh with inverted V */
-    {0x200C, 0x200C, SU}, /* ZWNJ — joining type U per ArabicShaping.txt */
-    {0x200D, 0x200D, SC}, /* ZWJ  — joining type C per ArabicShaping.txt */
+    {0x0759, 0x0759, SR}, {0x0762, 0x0762, SD},
+    {0x0768, 0x0768, SD}, {0x200C, 0x200C, SU}, /* ZWNJ — joining type U per ArabicShaping.txt */
+    {0x200D, 0x200D, SC},                       /* ZWJ  — joining type C per ArabicShaping.txt */
 };
 
 /* ── CrossPoint extension: presentation forms outside U+0621–U+064A ─────
@@ -298,6 +299,10 @@ static const struct {
     {0x06D0, 0xFBE4, 4}, /* e (Pashto ې) */
     {0x06D2, 0xFBAE, 2}, /* yeh barree (Urdu ے) */
     {0x06D3, 0xFBB0, 2}, /* yeh barree with hamza above (ۓ) */
+    /* FreeInk-only slots. These letters have no Unicode presentation forms. */
+    {0x0759, 0xF2200, 2},
+    {0x0762, 0xF2202, 4},
+    {0x0768, 0xF2206, 4},
 };
 
 /* Contextual form offsets from the isolated form — identical ordering in
@@ -306,7 +311,8 @@ static const struct {
 enum { SHAPE_ISOLATED = 0, SHAPE_FINAL = 1, SHAPE_INITIAL = 2, SHAPE_MEDIAL = 3 };
 
 /* STYPE equivalent (mintty macro → function to add the extended table) */
-static uchar stype(ucschar c) {
+static uchar stype(ucschar c, bool supplement) {
+  if (!supplement && c >= 0x0750 && c <= 0x077F) return SU;
   if (c >= SHAPE_FIRST && c <= SHAPE_LAST) return shapetypes[c - SHAPE_FIRST].type;
 
   int i = -1, j = lengthof(xjointypes);
@@ -368,14 +374,16 @@ static int prev_non_nsm(const bidi_char* line, int i) {
  * to:   output buffer for the shaped data
  * count: number of characters in line
  */
-int do_shape(bidi_char* line, bidi_char* to, int count) {
+int do_shape(bidi_char* line, bidi_char* to, int count) { return do_shape_for_font(line, to, count, false); }
+
+int do_shape_for_font(bidi_char* line, bidi_char* to, int count, bool supplement) {
   for (int i = 0; i < count; i++) {
     to[i] = line[i];
-    int tempShape = stype(line[i].wc);
+    int tempShape = stype(line[i].wc, supplement);
     switch (tempShape) {
       case SR: {                                     /* Right-Joining, i.e. has Isolated, Final */
         const int nx = next_non_nsm(line, i, count); /* deviation 1: was i + 1 */
-        tempShape = (nx < count) ? stype(line[nx].wc) : SU;
+        tempShape = (nx < count) ? stype(line[nx].wc, supplement) : SU;
         if (tempShape == SL || tempShape == SD || tempShape == SC)
           to[i].wc = shape_form(line[i].wc, SHAPE_FINAL);
         else
@@ -387,7 +395,7 @@ int do_shape(bidi_char* line, bidi_char* to, int count) {
         const int pv = prev_non_nsm(line, i);        /* deviation 1: was i - 1 */
 
         /* Make Ligatures */
-        tempShape = (nx < count) ? stype(line[nx].wc) : SU;
+        tempShape = (nx < count) ? stype(line[nx].wc, supplement) : SU;
         if (line[i].wc == 0x644) { /* Lam: the Alef variant is at pv (visually left) */
           int ligFlag = 0;
           switch (pv >= 0 ? line[pv].wc : 0) {
@@ -416,11 +424,14 @@ int do_shape(bidi_char* line, bidi_char* to, int count) {
 
         /* Arabic joining formatters: adapt forms (mintty) */
         const uchar joiners = line[i].joiners & 0xF;
-        const uchar prevjoiners = line[i].joiners >> 4;
+        /* Supplement forms use the actual joiner on either side. A preceding
+           ZWJ must not force the final form when the next letter also joins. */
+        const bool useNeighbours = line[i].wc >= 0x0750 && line[i].wc <= 0x077F;
+        const uchar prevjoiners = useNeighbours ? 0 : line[i].joiners >> 4;
         if (prevjoiners == ZWNJ) {
           /* backward join blocked; initial only if the visually-right
              (logically next) neighbour joins, else isolated */
-          tempShape = (pv >= 0) ? stype(line[pv].wc) : SU;
+          tempShape = (pv >= 0) ? stype(line[pv].wc, supplement) : SU;
           if (tempShape == SR || tempShape == SD || tempShape == SC)
             to[i].wc = shape_form(line[i].wc, SHAPE_INITIAL);
           else
@@ -440,7 +451,7 @@ int do_shape(bidi_char* line, bidi_char* to, int count) {
         } else if (tempShape == SL || tempShape == SD || tempShape == SC) {
           /* visually-right neighbour joins → final, or medial if the
              visually-left neighbour joins too */
-          tempShape = (pv >= 0) ? stype(line[pv].wc) : SU;
+          tempShape = (pv >= 0) ? stype(line[pv].wc, supplement) : SU;
           if (tempShape == SR || tempShape == SD || tempShape == SC)
             to[i].wc = shape_form(line[i].wc, SHAPE_MEDIAL);
           else
@@ -448,7 +459,7 @@ int do_shape(bidi_char* line, bidi_char* to, int count) {
         } else {
           /* visually-right neighbour doesn't join → isolated, or initial
              if the visually-left neighbour joins */
-          tempShape = (pv >= 0) ? stype(line[pv].wc) : SU;
+          tempShape = (pv >= 0) ? stype(line[pv].wc, supplement) : SU;
           if (tempShape == SR || tempShape == SD || tempShape == SC)
             to[i].wc = shape_form(line[i].wc, SHAPE_INITIAL);
           else

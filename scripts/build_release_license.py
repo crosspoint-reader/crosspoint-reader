@@ -118,6 +118,8 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
     ):
         text += section(f"FreeInk SDK/{filename}", (sdk / filename).read_text())
+    for path in sorted((sdk / "libs/font/FreeInkNoto/licenses").glob("*.txt")):
+        text += section(f"Built-in fonts/{path.name}", path.read_text(encoding="utf-8"))
     text += section(
         "FreeType credit",
         "This software is based in part on the work of the FreeType Team.",

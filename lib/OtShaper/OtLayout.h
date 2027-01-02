@@ -23,6 +23,8 @@ struct LookupSettings {
   // Per subtable, the glyphs it can start at: DIGEST_BYTES-byte records.
   // nullptr: subtables are not filtered.
   const uint8_t* subtableDigests = nullptr;
+  // When set, subtableDigests holds one-byte indices of records in this pool instead.
+  const uint8_t* digestPool = nullptr;
   uint32_t mask = 0;
   bool autoZwnj = true;
   bool autoZwj = true;

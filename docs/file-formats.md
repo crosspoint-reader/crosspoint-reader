@@ -91,6 +91,76 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 99
+
+One byte between the publisher font setting and the page count records the
+section's Han form hint. A value of 0 means undecided, 1 keeps the book's
+default forms and 2 selects Traditional Chinese forms. The reader saves the
+hint with both completed and partial sections. It leaves the EPUB language
+and reading progress unchanged.
+
+The new dialogue symbols can change line breaks. Earlier completed and
+partial sections rebuild automatically.
+
+### Version 98
+
+Chinese books use a proportional right single quote (’) between Latin letters,
+as in It’s or McDonald’s. Quotation marks still take a full cell. This can
+change line breaks, so the reader rebuilds completed and partial sections.
+The reader preserves the source text and saved progress.
+
+The decision follows the logical text across style changes, ruby annotations
+and CJK breaks with no intervening space. The existing `hasWordFonts` table
+can appear solely to record it. In each slot the low two bits (`0x03`)
+select the font. Bits `0x04` and `0x08` select a proportional U+2019 at the
+start and end of the word, respectively. A token containing only this mark
+can carry both bits. Bit `0x80` still marks small caps. The slot stays one byte.
+
+### Version 97
+
+In Chinese books, the built-in fonts give ‘ and ’ the same full cell as “ and ”.
+This can change line breaks, so the reader rebuilds complete and partial sections.
+The binary layout is unchanged.
+
+### Version 96
+
+Kerning between Hebrew letters can change line breaks. The reader rebuilds complete
+and partial sections. The binary layout is unchanged.
+
+### Version 95
+
+Focus Reading no longer separates a letter from its marks, and words in Arabic script stay regular. The
+reader rebuilds complete and partial sections. The binary layout is unchanged.
+
+### Version 94
+
+The Hebrew marks U+05A2, U+05BA, U+05C5, and U+05C7 no longer take up width. The reader
+rebuilds complete and partial sections. The binary layout is unchanged.
+
+### Version 93
+
+Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
+numbers and additional Cantonese characters also have drawings. The reader rebuilds complete
+and partial sections to account for changed widths. Sync and link lookups ignore indexes
+from older versions while a section awaits rebuilding. The binary layout is unchanged.
+
+### Version 92
+
+The binary layout is unchanged. The reader now measures capital letters from outlines at every
+size. This can change the width reserved for a drop cap. The reader rebuilds completed and
+partial sections so the lines beside the letter wrap at the correct position.
+
+### Version 91
+
+Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more
+characters have a drawing. Both change text widths, so completed and partial layouts are rebuilt.
+
+### Version 90
+
+Binary layout unchanged. Built-in fonts are drawn from outlines: new font ids, more sizes for
+headings and small caps, and new widths for kerning and for scripts the old fonts lacked.
+The ids also depend on which fonts are built in, so firmware with other fonts lays books out again.
+
 ### Version 87
 
 Binary layout unchanged from Version 77. Words with a dash or a word joiner at an edge (`word—`, `—word`,
@@ -489,15 +559,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
-rejects partial Sections marked `0xC7`.
+The ImHex pattern below accepts completed version 99 sections and rejects
+partial sections marked `0xB7`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 99
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -596,7 +666,7 @@ struct TextBlock {
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
         s32 wordFonts[3];
-        u8 wordFontSlot[wordCount] [[comment("0 = block font, n = wordFonts[n - 1]; bit 0x80 = small caps")]];
+        u8 wordFontSlot[wordCount] [[comment("0x03 selects block (0) or wordFonts[n - 1]. 0x04/0x08: proportional leading/trailing U+2019. 0x80: small caps")]];
     }
 };
 
@@ -725,6 +795,7 @@ struct SectionBin {
     s8 characterSpacing;
     u8 wordSpacingPercent;
     u8 publisherFonts; // 0 off, 1 ignore body font, 2 all
+    u8 hanFormHint; // 0 undecided, 1 book default, 2 Traditional Chinese
 
     u16 pageCount;
     u32 pageLutOffset;
@@ -785,7 +856,7 @@ and is rebuilt; that is the entire migration mechanism.
 | Folders | `folderStart` | length-prefixed paths, one per folder |
 | Records | `recordStart` | `bookCount` × 128-byte `ClixRecord` |
 | Permutations | `permStart` | `bookCount` u16 author order, then `bookCount` u16 arrival order |
-| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author (see below) |
+| Name blob | `nameStart` | path hash, filename, canonical author, title, source author and language per book |
 
 The arrival permutation runs oldest first, keyed by the record's FAT
 modification time (when the file landed on the card); `firstSeen` — the
@@ -794,7 +865,10 @@ filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
-Fold version 6 stores `authorKey` as a hash of all the name's words except initials.
+Two variants used fold version 6. One hashed the author's words except initials
+for `authorKey`. The other added the book's language to the name blob.
+Fold version 7 combines both changes. The reader rebuilds either version 6
+index and preserves `firstSeen`.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -829,6 +903,7 @@ Per record, at `nameStart + nameOff`:
 [u8][author]     display author, one spelling chosen per authorKey across the library
 [u8][title]      the book's own title, or length 0 if it never gave one
 [u8][source]     cleaned author spelling before the library-wide spelling vote
+[u8][language]   EPUB language tag, up to 11 bytes, or length 0 when unavailable
 ```
 
 The filename must stay the first textual field and stay the filename: `readPath`
@@ -846,10 +921,9 @@ book identity. Metadata is reused only when the fingerprint, size, nonzero FAT
 timestamp, fold version, metadata mode, and expected extraction status agree.
 EPUBs with a zero timestamp or a previous extraction failure are parsed again.
 
-If every current record reuses metadata, the old and new counts agree, and no
-unreadable entry was seen, the staging files are discarded and the live index is
-left byte-for-byte unchanged. A normal rebuild action is therefore a freshness
-check, not a forced metadata reread.
+The builder keeps the live index when the fold version and metadata setting
+match, the book count is unchanged, every book reuses its metadata and no
+entry was unreadable. It checks the header even when the library is empty.
 
 ### Header flags
 

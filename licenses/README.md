@@ -45,7 +45,8 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | ESP-IDF | Apache-2.0 and separate terms for some components. |
 | GCC runtime libraries | Their source grants include the GCC Runtime Library Exception. |
 | Copied utilities, browser code, and Unicode data | `borrowed-code.txt`. |
-| Built-in fonts and SD card fonts | `fonts.txt`. |
+| SD card fonts | `fonts.txt`. |
+| Built-in fonts | SIL OFL 1.1. Notices in `freeink-sdk/libs/font/FreeInkNoto/licenses`. |
 | Hyphenation data | `hyphenation.txt`. |
 | Lucide and Feather icons | `freeink-sdk/libs/assets/Icons/lucide/LICENSE`. |
 

@@ -33,6 +33,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Fnv1a
+  ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkNoto/include
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -47,7 +48,7 @@ add_subdirectory(streaming_json_parser)
 add_subdirectory(release_json_parser)
 add_subdirectory(differential_rounding)
 add_subdirectory(scaled_glyph)
-add_subdirectory(font_decompressor)
+add_subdirectory(builtin_fonts)
 add_subdirectory(hyphenation_eval)
 add_subdirectory(utf8_compose)
 add_subdirectory(indic_text)
@@ -73,6 +74,7 @@ add_subdirectory(token_boundary)
 add_subdirectory(koreader_xpath_resolver)
 add_subdirectory(progress_comparison)
 add_subdirectory(font_cache_manager)
+add_subdirectory(ttf_font)
 add_subdirectory(css_parser)
 add_subdirectory(chapter_html_slim_parser)
 add_subdirectory(korean_line_breaking)
@@ -104,6 +106,7 @@ add_subdirectory(png_to_bmp)
 add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
+add_subdirectory(packed_plane)
 add_subdirectory(sd_font_registry)
 add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
@@ -130,6 +133,7 @@ add_test(NAME translation_spacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME RemoteButtonInputIntegration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_remote_button_input.py)
 add_test(NAME SideButtonOrientation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_side_button_orientation.py)
+add_test(NAME i18n_packing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_i18n_packing.py)
 add_test(NAME confirmation_translations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_confirmation_translations.py)
 add_test(NAME BleLearning COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ble_learning.py)
 add_subdirectory(ble_link_note_title)

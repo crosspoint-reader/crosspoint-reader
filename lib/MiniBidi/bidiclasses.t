@@ -75,15 +75,14 @@
 
 /* ── Hebrew vowel points / cantillation (NSM) ───────────────────────── */
 /* Do NOT remove: niqqud must be NSM or pointed Hebrew breaks after reorder */
-{0x0591, 0x05A1, NSM},
-{0x05A3, 0x05B9, NSM},
-{0x05BB, 0x05BD, NSM},
+{0x0591, 0x05BD, NSM},
 {0x05BE, 0x05BE, R},    /* maqaf (Hebrew hyphen) */
 {0x05BF, 0x05BF, NSM},
 {0x05C0, 0x05C0, R},    /* paseq */
 {0x05C1, 0x05C2, NSM},
 {0x05C3, 0x05C3, R},    /* sof pasuq */
-{0x05C4, 0x05C4, NSM},
+{0x05C4, 0x05C5, NSM},
+{0x05C7, 0x05C7, NSM},  /* qamats qatan */
 
 /* ── Hebrew letters ─────────────────────────────────────────────────── */
 {0x05D0, 0x05EA, R},    /* alef … tav */
@@ -118,6 +117,10 @@
 {0x06EE, 0x06EF, AL},   /* dal/reh with inverted V */
 {0x06F0, 0x06F9, EN},   /* extended Arabic-Indic digits ۰-۹ (Farsi/Urdu) — EN per UCD */
 {0x06FA, 0x06FF, AL},
+{0x0750, 0x077F, AL},   /* Arabic Supplement */
+{0x0780, 0x07A5, AL},
+{0x07A6, 0x07B0, NSM},
+{0x07B1, 0x07B1, AL},
 
 /* ── Latin Extended Additional (L) ─────────────────────────────────── */
 /* Covers accented chars for Vietnamese, Welsh, Romanian, etc.
