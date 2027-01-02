@@ -7,6 +7,7 @@
 #include <Memory.h>
 #include <WiFi.h>
 
+#include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -25,8 +26,22 @@ void CatalogActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestart();
+    if (bookAfterExit.empty()) {
+      silentRestart();
+      return;
+    }
+    // Routes the reboot (main.cpp); an unsaved path would open the previous book.
+    APP_STATE.openEpubPath = bookAfterExit;
+    if (APP_STATE.saveToFile())
+      silentRestartToReader();
+    else
+      silentRestart();
   }
+}
+
+void CatalogActivity::openBook(const std::string& path) {
+  bookAfterExit = path;
+  onSelectBook(path);
 }
 
 bool CatalogActivity::wifiConnected() {
