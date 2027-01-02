@@ -323,3 +323,103 @@ TEST(DashEdgeHyphenation, FallbackBreaksIgnoreEdgeDashesToo) {
     for (size_t i = 0; i < breaks.size(); ++i) EXPECT_EQ(breaks[i].byteOffset, bare[i].byteOffset + shift) << decorated;
   }
 }
+
+namespace {
+
+struct Token {
+  const char* text;
+  bool attachToPrevious;
+};
+
+// Lays out tokens the way ChapterHtmlSlimParser emits "word\u00A0—": the no-break space becomes its own " " token
+// and both it and the dash attach to the word before them.
+std::vector<std::vector<std::string>> layoutTokens(const std::vector<Token>& tokens, const uint16_t width,
+                                                   const size_t rubyStart = 0, const size_t rubyCount = 0) {
+  GfxRenderer renderer;
+  BlockStyle style;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(/*hyphenation=*/true, false, style, 0);
+  for (const auto& token : tokens) text.addWord(token.text, EpdFontFamily::REGULAR, false, token.attachToPrevious);
+  if (rubyCount > 0) text.setRubyGroupAt(rubyStart, rubyCount, "ruby");
+  std::vector<std::vector<std::string>> lines;
+  text.layoutAndExtractLines(renderer, 0, width, [&](std::unique_ptr<TextBlock> block, auto) {
+    auto& line = lines.emplace_back();
+    for (uint16_t i = 0; i < block->wordCount(); ++i) line.emplace_back(block->wordText(i));
+  });
+  return lines;
+}
+
+}  // namespace
+
+TEST(NoBreakGroupHyphenation, SplitsTheWordBeforeAnAttachedDashInsteadOfMovingTheGroupDown) {
+  Hyphenator::setPreferredLanguage("en");
+  // "go" (16) + space (4) + "extraordinary" (104) = 124 fits in 130; the attached no-break space and dash do not.
+  // Before the fix the whole group "extraordinary\u00A0—" moved to the next line, leaving "go" alone on this one.
+  const auto lines =
+      layoutTokens({{"go", false}, {"extraordinary", false}, {" ", true}, {"—", true}, {"then", false}}, 130);
+  const std::vector<std::vector<std::string>> expected{{"go", "extraordi-"}, {"nary", " ", "—", "then"}};
+  EXPECT_EQ(lines, expected);
+}
+
+TEST(NoBreakGroupHyphenation, GroupThatFitsIsLeftAlone) {
+  Hyphenator::setPreferredLanguage("en");
+  const auto lines = layoutTokens({{"go", false}, {"extraordinary", false}, {" ", true}, {"—", true}}, 200);
+  const std::vector<std::vector<std::string>> expected{{"go", "extraordinary", " ", "—"}};
+  EXPECT_EQ(lines, expected);
+}
+
+TEST(NoBreakGroupHyphenation, UnsplittableGroupStillMovesDownWhole) {
+  Hyphenator::setPreferredLanguage("en");
+  // The group is "xyz\u00A0—" and "xyz" has no legal break, so the group moves down; "extraordinary" before it is
+  // a separate word that ends the line intact even though a prefix of it would fit.
+  const auto lines =
+      layoutTokens({{"go", false}, {"extraordinary", false}, {"xyz", false}, {" ", true}, {"—", true}}, 160);
+  const std::vector<std::vector<std::string>> expected{{"go", "extraordinary"}, {"xyz", " ", "—"}};
+  EXPECT_EQ(lines, expected);
+}
+
+TEST(NoBreakGroupHyphenation, LastSplittableWordOfTheGroupIsSplit) {
+  Hyphenator::setPreferredLanguage("en");
+  // In 240 px the dash of "extraordinary\u00A0understanding\u00A0—" overflows; "understanding" is split, not the
+  // first word of the group.
+  const auto lines = layoutTokens(
+      {{"go", false}, {"extraordinary", false}, {" ", true}, {"understanding", true}, {" ", true}, {"—", true}}, 240);
+  ASSERT_EQ(lines.size(), 2u);
+  ASSERT_EQ(lines[0].size(), 4u);
+  EXPECT_EQ(lines[0][1], "extraordinary");
+  EXPECT_EQ(lines[0][3].rfind("under", 0), 0u);
+  EXPECT_EQ(lines[0][3].back(), '-');
+  EXPECT_EQ(lines[0][3].substr(0, lines[0][3].size() - 1) + lines[1][0], "understanding");
+  EXPECT_EQ(std::vector<std::string>(lines[1].begin() + 1, lines[1].end()), (std::vector<std::string>{" ", "—"}));
+}
+
+TEST(NoBreakGroupHyphenation, RubyGroupMovesDownWhole) {
+  Hyphenator::setPreferredLanguage("en");
+  // Same widths as the split case, but "extraordinary" and its dash form a ruby group: splitting the base would
+  // leave the annotation on the prefix, so the group moves to the next line intact.
+  const auto lines = layoutTokens({{"go", false}, {"extraordinary", false}, {"—", true}}, 130, 1, 2);
+  const std::vector<std::vector<std::string>> expected{{"go"}, {"extraordinary", "—"}};
+  EXPECT_EQ(lines, expected);
+}
+
+TEST(NoBreakGroupHyphenation, RunWithRubyAnywhereMovesDownWhole) {
+  Hyphenator::setPreferredLanguage("en");
+  // Ruby on the first word of the run, the overflowing dash later: no word of the run is split.
+  const auto lines = layoutTokens(
+      {{"go", false}, {"kan", false}, {" ", true}, {"extraordinary", true}, {" ", true}, {"—", true}}, 160, 1, 1);
+  ASSERT_GE(lines.size(), 2u);
+  EXPECT_EQ(lines[0], (std::vector<std::string>{"go"}));
+  EXPECT_EQ(lines[1], (std::vector<std::string>{"kan", " ", "extraordinary", " ", "—"}));
+}
+
+TEST(NoBreakGroupHyphenation, RubyAfterTheOverflowStillKeepsTheRunWhole) {
+  Hyphenator::setPreferredLanguage("en");
+  // "extraordinary\u00A0xx\u00A0kan", ruby on "kan": "xx" overflows 180, the ruby sits after it in the same run,
+  // so the run moves down whole instead of splitting "extraordinary".
+  const auto lines = layoutTokens(
+      {{"gogogogo", false}, {"extraordinary", false}, {" ", true}, {"xx", true}, {" ", true}, {"kan", true}}, 180, 5,
+      1);
+  const std::vector<std::vector<std::string>> expected{{"gogogogo"}, {"extraordinary", " ", "xx", " ", "kan"}};
+  EXPECT_EQ(lines, expected);
+}
