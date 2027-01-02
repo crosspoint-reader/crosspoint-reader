@@ -263,7 +263,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
 
-- **UI Font** sets the font for menus and library titles. All builds offer FreeInk Sans (default) and supported installed fonts. The optional `fonts_serif` and `fonts_full` builds also offer FreeInk Serif. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+- **UI Font** sets the font for menus and library titles. Choose FreeInk Sans (default) or a supported installed font. You can keep a different font for books. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   
@@ -275,7 +275,6 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 - In **Text Settings → Font**, choose the font for books.
   
   - "FreeInk Sans" (default) - based on Google's Noto Sans
-  - **FreeInk Serif** is available in `fonts_serif` and `fonts_full`. Both include Latin letters, accents, digits and punctuation in regular, bold, italic and bold italic. The `fonts_full` build includes a wider Serif character set. Characters outside the Serif set use FreeInk Sans.
   - Installed SD card families
 
 - **Reader Font Size** lets you choose any whole point size from 8 to 22 pt for built-in fonts. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
@@ -657,13 +656,12 @@ Transparent overlay files are intentionally separate from normal sleep images. R
 
 ### 3.8 Custom Fonts (SD Card)
 
-The standard and `fonts_slim` builds include only FreeInk Sans. The optional
-`fonts_serif` and `fonts_full` builds add FreeInk Serif. Noto Serif and OpenDyslexic are
-separate, optional SD card fonts. On upgrade, an existing Noto Serif selection
+FreeInk Sans is the only built-in font. Noto Serif and OpenDyslexic are
+optional SD card fonts. On upgrade, an existing Noto Serif selection
 uses the `NotoSerif` family if installed and FreeInk Sans otherwise. Select a font in
 **Settings → Reader → Text Settings → Font**.
 
-Custom fonts on the SD card can add styles and characters missing from your build, including Indic scripts and rare Chinese and Japanese characters. If your device has external RAM, you can copy `.ttf`, `.otf`, and `.ttc` files directly. Otherwise, use `.cpfont` files made from those fonts.
+Custom fonts on the SD card can add styles and characters missing from the built-in font, including Indic scripts and rare Chinese and Japanese characters. If your device has external RAM, you can copy `.ttf`, `.otf`, and `.ttc` files directly. Otherwise, use `.cpfont` files made from those fonts.
 
 There are three ways to install fonts:
 
@@ -736,19 +734,19 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and w
 
 ### Supported Languages
 
-All builds include these scripts and languages for books and menus.
+The built-in font covers these scripts and languages in books and menus.
 
 * **Latin Script (Basic, Supplement, Extended-A/B):** Covers English, German, French, Spanish, Portuguese, Italian, Dutch, Swedish, Norwegian, Danish, Finnish, Polish, Czech, Hungarian, Romanian, Slovak, Slovenian, Turkish, Catalan, and others.
 * **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
 * **Greek and Vietnamese.**
 * **Arabic, Hebrew, Thai, Lao, Ethiopic, and Thaana.**
 
-The standard, `fonts_serif` and `fonts_full` builds also include Chinese, Japanese and Korean. With text antialiasing on, bold book text thickens hiragana, katakana and most Han characters together. Menus, monochrome text and Hangul keep their usual weight. On `fonts_slim`, install an [SD card font](docs/sd-card-fonts.md) for these languages.
+It also covers Chinese, Japanese and Korean. With text antialiasing on, bold book text thickens hiragana, katakana and most Han characters together. Menus, monochrome text and Hangul keep their usual weight.
 
 * **Korean** includes all 11,172 modern syllables.
 * **Chinese and Japanese** use regional forms for Simplified Chinese, Traditional Chinese and Japanese. The built-in font covers over 10,300 Han characters, including common written Cantonese such as 嘅, 佢, 咗 and 喺. It also draws kana, Bopomofo and list numbers such as ⑴ and ㈠. In EPUBs tagged `zh`, `cmn` or `yue`, the built-in font gives single and double curly quotation marks a full character cell. In ‘It’s’, the apostrophe between the Latin letters stays narrow.
 
-**Indic scripts** are built into `fonts_full`. On other builds, install a [custom SD card font](#38-custom-fonts-sd-card) for the script you read. CrossPoint shapes conjuncts, reph and vowel signs for Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala.
+**Indic scripts** are not in the built-in font. Install a [custom SD card font](#38-custom-fonts-sd-card) for the script you read. CrossPoint shapes conjuncts, reph and vowel signs for Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala.
 
 ---
 

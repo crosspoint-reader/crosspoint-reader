@@ -117,12 +117,6 @@ Every board uses **FreeInk Sans** for menus and books by default. You can
 choose a different font for each. The reader draws built-in letters at the
 requested size and reuses the results in RAM. Built-in fonts need no card files.
 
-Two optional builds add **FreeInk Serif**. The `fonts_serif` build includes
-Latin letters and accents, digits, common punctuation and ligatures in
-regular, bold, italic and bold italic. The `fonts_full` build adds a wider
-Serif character set and Indic scripts. Characters outside the Serif set use
-Sans, including Chinese, Japanese and Korean.
-
 On pages with antialiased text, bold and bold italic thicken built-in
 hiragana, katakana and most Han ideographs. Character widths and regional
 forms stay the same. Menus, monochrome text and Hangul keep their usual
@@ -131,16 +125,14 @@ bold text.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
-The standard, `fonts_serif` and `fonts_full` builds cover all 11,172 modern
-Korean syllables and over 10,300 Han characters, including common written
-Cantonese. They also cover kana, Bopomofo, Korean jamo and punctuation.
-The `fonts_slim` build omits Chinese, Japanese and Korean. Only `fonts_full`
-includes Indic scripts.
+The built-in font covers all 11,172 modern Korean syllables and over 10,300 Han
+characters, including common written Cantonese. It also covers kana, Bopomofo,
+Korean jamo and punctuation. It does not include Indic scripts.
 
 Characters missing from the built-in font can appear as a box or `�` in
 titles and file names even when an SD card font draws them in the book text.
 
-When **UI Font** is set to a built-in family, CrossPoint can reuse the font you
+When **UI Font** is set to the built-in font, CrossPoint can reuse the font you
 selected for reading. If a title contains a character the built-in font
 cannot draw, CrossPoint can use your SD card font for the whole title.
 Chinese, Japanese and Korean titles also use the SD card font when it has every
@@ -192,16 +184,15 @@ With a built-in **UI Font**:
 - Pure-Latin UI strings keep the crisp built-in font. Strings use the SD font if
   they contain a character that only the SD font has, or if they contain Chinese,
   Japanese or Korean and the SD font has every character.
-- Fallback applies to the whole title. For example, on a build without
-  Devanagari, a matching SD font draws all of `हिन्दी Vol.1`, including
-  the Latin letters and digits.
-- If you select a built-in reading font, the UI has no SD font to fall back to.
-  Characters missing from your build can appear as a box or `�`.
+- Fallback applies to the whole title. For example, an SD font with
+  Devanagari draws all of `हिन्दी Vol.1`, including the Latin letters and digits.
+- If you read with the built-in font, the UI has no SD font to fall back to.
+  Characters missing from the built-in font can appear as a box or `�`.
 
 ## Indic scripts
 
-The `fonts_full` build includes the ten scripts below. On other builds, select
-an SD card font that covers the script you read.
+The built-in font does not include the ten scripts below. Select an SD card font
+that covers the script you read.
 
 Indic scripts need shaping: vowel signs move around their consonants,
 consonant clusters join into conjuncts (क्ष, ক্ষ, ஸ்ரீ), ra + virama becomes

@@ -30,9 +30,9 @@ function(add_builtin_fonts NAME PARTIAL)
 endfunction()
 add_builtin_fonts(crosspoint_builtin_fonts 1)  # as in env:default
 target_compile_definitions(crosspoint_builtin_fonts PUBLIC FREEINK_NOTO_COMPACT=1)
-add_builtin_fonts(crosspoint_builtin_fonts_serif 1)  # as in env:fonts_serif
+add_builtin_fonts(crosspoint_builtin_fonts_serif 1)  # SDK option: Latin Serif
 target_compile_definitions(crosspoint_builtin_fonts_serif PUBLIC FREEINK_NOTO_COMPACT=1 FREEINK_NOTO_LATIN_SERIF=1)
-add_builtin_fonts(crosspoint_builtin_fonts_full 0)  # as in env:fonts_full
+add_builtin_fonts(crosspoint_builtin_fonts_full 0)  # SDK option: every font
 
 add_executable(BuiltinFontsTest BuiltinFontsTest.cpp)
 target_link_libraries(BuiltinFontsTest PRIVATE crosspoint_builtin_fonts crosspoint_test_common GTest::gtest_main)
