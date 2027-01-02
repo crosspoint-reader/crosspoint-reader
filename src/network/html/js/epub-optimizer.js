@@ -221,6 +221,222 @@ function safeSerialize(doc, originalContent) {
   return result;
 }
 
+const HTML_VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+]);
+const HTML_RAW_TEXT_ELEMENTS = new Set([
+  'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'
+]);
+const HTML_RCDATA_ELEMENTS = new Set(['title', 'textarea']);
+const XHTML_START_TAG_RE = /<([A-Za-z][A-Za-z0-9:._-]*)(?=[\s/>]|$)/y;
+const XHTML_END_TAG_RE = /<\/([A-Za-z][A-Za-z0-9:._-]*)[\t\n\f\r ]*>/y;
+
+/**
+ * Prepare XHTML source for HTML5 parsing without silent data loss:
+ * - Strip leading XML declaration (restored later by safeSerialize).
+ * - Convert CDATA sections to escaped text (or unwrap safely inside HTML raw-text tags).
+ * - Expand XML self-closing non-void elements (<title/> -> <title></title>) so
+ *   HTML5 does not ignore the slash and swallow subsequent chapter content.
+ * - Return null when a construct cannot be preserved losslessly (unclosed comments,
+ *   CDATA, PIs, DOCTYPE/internal DTD subsets, raw-text/RCDATA tags, or <plaintext>).
+ */
+function prepareXhtmlForHtmlParser(xhtml) {
+  const src = xhtml.replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, '');
+  const out = [];
+  let i = 0;
+  let foreignDepth = 0;
+
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) {
+      out.push(src.slice(i));
+      break;
+    }
+    if (lt > i) out.push(src.slice(i, lt));
+
+    if (src.startsWith('<!--', lt)) {
+      const close = src.indexOf('-->', lt + 4);
+      if (close < 0) return null;
+      out.push(src.slice(lt, close + 3));
+      i = close + 3;
+      continue;
+    }
+
+    if (src.startsWith('<![CDATA[', lt)) {
+      const close = src.indexOf(']]>', lt + 9);
+      if (close < 0) return null;
+      out.push(xmlEscape(src.slice(lt + 9, close)));
+      i = close + 3;
+      continue;
+    }
+
+    if (src.startsWith('<?', lt)) {
+      const close = src.indexOf('?>', lt + 2);
+      if (close < 0) return null;
+      out.push(src.slice(lt, close + 2));
+      i = close + 2;
+      continue;
+    }
+
+    if (src[lt + 1] === '!') {
+      if (!/^<!doctype(?=[\s>]|$)/i.test(src.slice(lt, lt + 10))) return null;
+      let j = lt + 9;
+      let quote = '';
+      while (j < src.length) {
+        const ch = src[j];
+        if (quote) {
+          if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '[') {
+          return null;
+        } else if (ch === '>') {
+          break;
+        }
+        j++;
+      }
+      if (j >= src.length) return null;
+      out.push(src.slice(lt, j + 1));
+      i = j + 1;
+      continue;
+    }
+
+    if (src[lt + 1] === '/') {
+      XHTML_END_TAG_RE.lastIndex = lt;
+      const closeMatch = XHTML_END_TAG_RE.exec(src);
+      if (closeMatch) {
+        const lowerClose = closeMatch[1].toLowerCase();
+        if (foreignDepth > 0 && (lowerClose === 'svg' || lowerClose === 'math')) {
+          foreignDepth--;
+        }
+        out.push(closeMatch[0]);
+        i = lt + closeMatch[0].length;
+        continue;
+      }
+      out.push('<');
+      i = lt + 1;
+      continue;
+    }
+
+    XHTML_START_TAG_RE.lastIndex = lt;
+    const nameMatch = XHTML_START_TAG_RE.exec(src);
+    if (!nameMatch) {
+      out.push('<');
+      i = lt + 1;
+      continue;
+    }
+
+    const tagName = nameMatch[1];
+    const lowerName = tagName.toLowerCase();
+    let j = lt + 1 + tagName.length;
+    let quote = '';
+    let afterEq = false;
+    let inUnquotedVal = false;
+    while (j < src.length) {
+      const ch = src[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '>') {
+        break;
+      } else if (ch === '"' || ch === "'") {
+        if (afterEq) {
+          quote = ch;
+          afterEq = false;
+        } else if (!inUnquotedVal) {
+          quote = ch;
+        }
+      } else if (ch === '=') {
+        if (!inUnquotedVal) afterEq = true;
+      } else if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f') {
+        inUnquotedVal = false;
+      } else if (afterEq) {
+        afterEq = false;
+        inUnquotedVal = true;
+      }
+      j++;
+    }
+    if (j >= src.length) return null;
+
+    const isSelfClosing = src[j - 1] === '/' && !inUnquotedVal;
+    if (isSelfClosing) {
+      if (HTML_VOID_ELEMENTS.has(lowerName)) {
+        out.push(src.slice(lt, j + 1));
+      } else {
+        out.push(src.slice(lt, j - 1).trimEnd() + '></' + tagName + '>');
+      }
+      i = j + 1;
+      continue;
+    }
+
+    out.push(src.slice(lt, j + 1));
+    i = j + 1;
+
+    if (lowerName === 'svg' || lowerName === 'math') {
+      foreignDepth++;
+      continue;
+    }
+    if (foreignDepth > 0) continue;
+    if (lowerName === 'plaintext') return null;
+
+    const isRawText = HTML_RAW_TEXT_ELEMENTS.has(lowerName);
+    const isRcdata = HTML_RCDATA_ELEMENTS.has(lowerName);
+    if (isRawText || isRcdata) {
+      const closeRe = new RegExp('</' + lowerName + '(?=[\\t\\n\\f\\r />])', 'gi');
+      let bodyStart = i;
+      let closed = false;
+      while (bodyStart < src.length) {
+        const cdataAt = src.indexOf('<![CDATA[', bodyStart);
+        closeRe.lastIndex = bodyStart;
+        const closeMatch = closeRe.exec(src);
+        const closeAt = closeMatch ? closeMatch.index : -1;
+
+        if (cdataAt >= 0 && (closeAt < 0 || cdataAt < closeAt)) {
+          const cdataEnd = src.indexOf(']]>', cdataAt + 9);
+          if (cdataEnd < 0) return null;
+          out.push(src.slice(bodyStart, cdataAt));
+          const payload = src.slice(cdataAt + 9, cdataEnd);
+          if (isRawText) {
+            closeRe.lastIndex = 0;
+            if (closeRe.test(payload)) return null;
+            out.push(payload);
+          } else {
+            out.push(xmlEscape(payload));
+          }
+          bodyStart = cdataEnd + 3;
+          continue;
+        }
+
+        if (closeAt < 0) return null;
+        const closeGt = src.indexOf('>', closeAt + 2 + lowerName.length);
+        if (closeGt < 0) return null;
+        out.push(src.slice(bodyStart, closeGt + 1));
+        i = closeGt + 1;
+        closed = true;
+        break;
+      }
+      if (!closed) return null;
+    }
+  }
+
+  return out.join('');
+}
+
+/**
+ * Repair malformed XHTML (e.g. unclosed tags, bare & or void elements) by
+ * reparsing through the browser's HTML5 parser and serializing back to XML.
+ * Returns { doc, text } only if the result passes strict XHTML parsing.
+ */
+function repairMalformedXhtml(xhtml, originalContent, parser) {
+  const htmlInput = prepareXhtmlForHtmlParser(xhtml);
+  if (htmlInput === null) return null;
+  const htmlDoc = parser.parseFromString(htmlInput, 'text/html');
+  const repaired = safeSerialize(htmlDoc, originalContent);
+  const xmlDoc = parser.parseFromString(repaired, 'application/xhtml+xml');
+  if (xmlDoc.querySelector('parsererror')) return null;
+  return { doc: xmlDoc, text: repaired };
+}
+
 /**
  * Extract main identifier from OPF for NCX sync. DOMParser with regex fallback.
  */
@@ -1449,8 +1665,18 @@ async function convertEpubFile(file, progressCallback) {
     // Use DOMParser for all img modifications: remove width/height and handle split images
     try {
       const parser = new DOMParser();
-      const doc = parser.parseFromString(t, 'application/xhtml+xml');
-      const parseError = doc.querySelector('parsererror');
+      let doc = parser.parseFromString(t, 'application/xhtml+xml');
+      let parseError = doc.querySelector('parsererror');
+
+      if (parseError) {
+        const repaired = repairMalformedXhtml(t, content, parser);
+        if (repaired) {
+          doc = repaired.doc;
+          t = repaired.text;
+          parseError = null;
+          logFix('Malformed XHTML', escapeHtml(xhtmlPath.split('/').pop()));
+        }
+      }
 
       if (!parseError) {
         let modified = false;
