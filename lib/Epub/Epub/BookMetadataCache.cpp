@@ -6,6 +6,7 @@
 #include <Utf8.h>
 #include <ZipFile.h>
 
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -36,6 +37,7 @@ uint32_t writeSpineEntryTo(F& file, const BookMetadataCache::SpineEntry& entry) 
   return pos;
 }
 
+// forEachTocLevel() also walks this layout; keep the two in step.
 template <typename F>
 uint32_t writeTocEntryTo(F& file, const BookMetadataCache::TocEntry& entry) {
   const uint32_t pos = file.position();
@@ -629,6 +631,54 @@ BookMetadataCache::TocEntry BookMetadataCache::getTocEntry(const int index) {
   serialization::readPod(bookFile, tocEntryPos);
   bookFile.seek(tocEntryPos);
   return readTocEntry(bookFile);
+}
+
+bool BookMetadataCache::forEachTocLevel(void (*visit)(void* ctx, int index, uint8_t level), void* ctx) const {
+  if (!loaded || tocCount == 0) return false;
+  // Own handle: getTocEntry() moves bookFile.
+  HalFile file;
+  uint32_t pos = 0;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file) ||
+      !file.seek(lutOffset + sizeof(uint32_t) * spineCount) ||
+      file.read(&pos, sizeof(pos)) != static_cast<int>(sizeof(pos)) || !file.seek(pos)) {
+    return false;
+  }
+
+  // TOC entries are contiguous: read them in one buffered pass, with no per-entry seeks.
+  uint8_t buf[256];
+  size_t have = 0;
+  size_t at = 0;
+  // Copies n bytes to out, or skips them when out is null.
+  const auto take = [&](uint8_t* out, size_t n) {
+    while (n > 0) {
+      if (at == have) {
+        const int got = file.read(buf, sizeof(buf));
+        if (got <= 0) return false;
+        have = static_cast<size_t>(got);
+        at = 0;
+      }
+      const size_t step = std::min(n, have - at);
+      if (out) {
+        memcpy(out, buf + at, step);
+        out += step;
+      }
+      at += step;
+      n -= step;
+    }
+    return true;
+  };
+
+  // TOC entry: title, href, anchor (length-prefixed), level, spine index.
+  for (int i = 0; i < tocCount; i++) {
+    for (int s = 0; s < 3; s++) {
+      uint32_t len = 0;
+      if (!take(reinterpret_cast<uint8_t*>(&len), sizeof(len)) || !take(nullptr, len)) return false;
+    }
+    uint8_t level = 0;
+    if (!take(&level, sizeof(level)) || !take(nullptr, sizeof(int16_t))) return false;
+    visit(ctx, i, level);
+  }
+  return true;
 }
 
 BookMetadataCache::SpineEntry BookMetadataCache::readSpineEntry(HalFile& file) const {
