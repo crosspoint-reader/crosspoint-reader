@@ -761,6 +761,7 @@ Available options include:
 - **Reading Orientation** – Cycle through screen orientations without leaving the reader.
 - **Auto Turn (Pages Per Minute)** – Cycle through automatic page turn speed options for hands-free reading.
 - **Go to %** – Jump to a specific position in the book by percentage.
+- **Mark as Finished** – After you confirm, go to the End of book screen, as if you turned past the last page. The book is saved as finished (100%) and reopens on its last page. If **Clear Read Books from Recent List** or **Move Finished Books to Read Folder** is on, it applies as usual (the move happens when you close the book). To return to the last page, press **Back** if the screen lists other books; otherwise, turn back one page.
 - **Take screenshot** – Save a screenshot of the current page to the `screenshots/` folder.
 - **Show page as QR** – Display a QR code encoding the current reading position.
 - **Go Home** – Close the book and return to the Home screen.

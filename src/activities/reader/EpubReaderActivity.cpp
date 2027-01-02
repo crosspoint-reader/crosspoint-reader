@@ -60,6 +60,7 @@
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
@@ -363,6 +364,7 @@ ChapterPosition EpubReaderActivity::chapterPosition() const {
 }
 
 int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
+  if (isAtEndOfBook()) return 100;
   if (!epub || epub->getBookSize() == 0 || !position.hasTotal()) return 0;
   // The page index can run past the chapter's estimated total while it is still
   // building, so the fraction is clamped before the cast.
@@ -1459,6 +1461,46 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           });
       break;
     }
+    case EpubReaderMenuActivity::MenuAction::MARK_FINISHED: {
+      auto confirmation =
+          makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_MARK_FINISHED), epub->getTitle());
+      if (!confirmation) {
+        LOG_ERR("ERS", "OOM: mark finished confirmation");
+        requestUpdate();
+        break;
+      }
+      startActivityForResult(std::move(confirmation), [this](const ActivityResult& result) {
+        if (result.isCancelled) {
+          openReaderMenu();
+          return;
+        }
+        {
+          RenderLock lock;
+          // Saved first: finished-book settings and plugins must not act on a finish that is not stored.
+          if (!saveProgress(epub->getSpineItemsCount(), 0, 0)) {
+            pendingSyncSaveError = true;
+            // A failed write can remove the old file, so the redraw must save this page again.
+            lastSavedSpineIndex = -1;
+            requestUpdate();
+            return;
+          }
+          clearDeferredReposition();
+          // A jump left by a failed chapter build would override the last page on the way back.
+          pendingPercentJump = false;
+          pendingOffsetJump.reset();
+          pendingAnchor.clear();
+          pendingPageJump.reset();
+          automaticPageTurnActive = false;
+          currentSpineIndex = epub->getSpineItemsCount();
+          // Frees a chapter build still in progress.
+          section.reset();
+          // As in pageTurnLocked(): hand over before the firmware menu is drawn.
+          if (pluginevents::anyEndOfBookReplacer()) handleEndOfBookReached();
+        }
+        requestUpdate();
+      });
+      break;
+    }
     case EpubReaderMenuActivity::MenuAction::DICTIONARY: {
       openDictionaryWordSelect();
       break;
@@ -1830,11 +1872,17 @@ bool EpubReaderActivity::remoteShortcut(const bool readerMenu) {
 
 bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineIndex >= epub->getSpineItemsCount(); }
 
+bool EpubReaderActivity::isPositionAtBookEnd() const {
+  return isAtEndOfBook() || (bookFinished && pendingPageJump.has_value());
+}
+
 void EpubReaderActivity::onReturnFromEndOfBook() {
   if (epub && epub->getSpineItemsCount() > 0) {
-    currentSpineIndex = epub->getSpineItemsCount() - 1;
+    // No RenderLock: pageTurnLocked() can call this with the lock held.
+    // A kept section is already on the last page; the jump would then hit the next chapter loaded.
+    if (!section) pendingPageJump = std::numeric_limits<uint16_t>::max();
     nextPageNumber = 0;
-    pendingPageJump = std::numeric_limits<uint16_t>::max();
+    currentSpineIndex = epub->getSpineItemsCount() - 1;
   }
 }
 
@@ -1891,6 +1939,8 @@ void EpubReaderActivity::renderBook() {
     renderer.clearScreen();
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    // Both popups use the same place; the build error comes back on the next redraw.
+    if (std::exchange(pendingSyncSaveError, false)) message = tr(STR_SAVE_PROGRESS_FAILED);
     GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
     automaticPageTurnActive = false;
   };
@@ -2980,7 +3030,8 @@ constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
 bool EpubReaderActivity::usesToolbarMenu() const {
   // Both board classes drive the same chrome: touch through the FreeInkUI tap
   // targets, buttons through the focused-tool pill and the panel cursor.
-  return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR;
+  // The End of book screen has no page for it to paint over, so the list menu opens there.
+  return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR && !isAtEndOfBook();
 }
 
 std::string EpubReaderActivity::currentChapterTitle() const {
@@ -3845,7 +3896,7 @@ void EpubReaderActivity::prepareForSleep() {
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.
   CrossPointPosition position = getCurrentPosition();
-  if (isAtEndOfBook() && epub->getSpineItemsCount() > 0) {
+  if (isPositionAtBookEnd() && epub->getSpineItemsCount() > 0) {
     // The finished screen sits one past the last chapter, which has no size or XPath.
     // Hand over the end of the last chapter instead.
     position = {epub->getSpineItemsCount() - 1, 1, 2};
@@ -3968,7 +4019,7 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
       info.endProgressPercent = lastPage ? 100 : std::clamp(endPct, 0, 99);
     }
   }
-  if (isAtEndOfBook()) info.endProgressPercent = 100;
+  if (isPositionAtBookEnd()) info.progressPercent = info.endProgressPercent = 100;
   return info;
 }
 
