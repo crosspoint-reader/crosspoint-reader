@@ -16,12 +16,7 @@ class SyncRequest;
 // The file is never trimmed, so the full history can be uploaded to a new account.
 namespace readingSessionLog {
 
-// The clock session starts are stamped from: the clock chip, which the status bar also shows, on
-// readers that have one and while it holds a plausible date, else the trusted clock. 0 while
-// neither is set. fromChip, when given, says whether the chip supplied the time.
-int64_t clockNow(bool* fromChip = nullptr);
-
-// startFromChip: startTime came from the clock chip (clockNow() set fromChip), so the line is marked clk.
+// startFromChip: startTime came from the clock chip, so the line is marked clk.
 bool append(const std::string& document, const std::string& bookPath, const std::string& title, int64_t startTime,
             bool startFromChip, uint32_t seconds, uint16_t startProgressBp, uint16_t endProgressBp);
 

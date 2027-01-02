@@ -1,7 +1,6 @@
 #include "ReadingSessionLog.h"
 
 #include <ArduinoJson.h>
-#include <HalClock.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <KOReaderSyncClient.h>
@@ -18,6 +17,7 @@
 #include <ctime>
 
 #include "SyncRequest.h"
+#include "util/WallClock.h"
 
 namespace {
 constexpr char LOG_PATH[] = "/.crosspoint/reading_sessions.jsonl";
@@ -35,9 +35,6 @@ constexpr int64_t MIN_START = 946684800;  // 2000-01-01
 constexpr uint32_t MIN_SECONDS = 10;
 constexpr uint32_t MAX_SECONDS = 7 * 86400;
 constexpr int64_t MAX_FUTURE_SECONDS = 300;
-// Chip readings outside 2025-2100 were never set, or are a fault.
-constexpr int64_t MIN_CHIP_EPOCH = 1735689600;
-constexpr int64_t MAX_CHIP_EPOCH = 4102444800;
 
 int utcOffsetMinutes(const time_t at) {
   struct tm local;
@@ -88,23 +85,7 @@ bool saveOffset(const std::string& account, const size_t offset) {
   return PersistableStoreBase::writeDocToFile(STATE_PATH, state);
 }
 
-// The clock chip's UTC epoch while it holds a plausible date.
-bool chipEpoch(int64_t& out) {
-  time_t chip = 0;
-  if (!halClock.utcNow(chip) || chip < MIN_CHIP_EPOCH || chip >= MAX_CHIP_EPOCH) return false;
-  out = static_cast<int64_t>(chip);
-  return true;
-}
 }  // namespace
-
-int64_t readingSessionLog::clockNow(bool* fromChip) {
-  // Sessions follow the status bar clock where there is one. The trusted clock never steps back,
-  // so once it ran ahead it kept stamping sessions ahead after the chip and SNTP were right (#4641).
-  int64_t chip = 0;
-  const bool useChip = chipEpoch(chip);
-  if (fromChip) *fromChip = useChip;
-  return useChip ? chip : trustedtime::trustedNow();
-}
 
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
                                const int64_t startTime, const bool startFromChip, const uint32_t seconds,
@@ -176,7 +157,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
   // The later of both clocks, so neither a session stamped while the trusted clock ran ahead nor one
   // stamped from a chip ahead of a lagging trusted clock is taken for a future one and skipped.
   bool chipReadable = false;
-  const int64_t clock = clockNow(&chipReadable);
+  const int64_t clock = wallClock::now(&chipReadable);
   const int64_t now = std::max(trustedtime::trustedNow(), clock);
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/stats/sessions";
   bool ok = true;
@@ -247,7 +228,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
       int64_t deviceTime = 0;
       if (!chipBatch) {
         deviceTime = trustedtime::trustedNow();
-      } else if (!chipEpoch(deviceTime)) {
+      } else if (!wallClock::chipEpoch(deviceTime)) {
         deviceTime = 0;
       }
       length += deviceTime > 0 ? snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "],\"device_time\":%lld}",

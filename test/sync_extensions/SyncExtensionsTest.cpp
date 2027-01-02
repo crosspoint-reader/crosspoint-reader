@@ -18,6 +18,7 @@
 #include "sync/SyncRequest.h"
 #include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
+#include "util/WallClock.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
@@ -307,13 +308,14 @@ void sessionsUploadOnce() {
   assert(!deserializeJson(unset, uploads[0]) && !unset["device_time"].is<int64_t>());
 
   // Without a clock chip, sessions follow the trusted clock.
-  assert(readingSessionLog::clockNow() == fake::now);
+  bool fromChip = true;
+  assert(wallClock::now(&fromChip) == fake::now && !fromChip);
   // A chip holding a plausible date wins, as on the status bar; one that was never set does not.
   fake::chipNow = 1000;
-  assert(readingSessionLog::clockNow() == fake::now);
+  assert(wallClock::now(&fromChip) == fake::now && !fromChip);
   const int64_t chip = fake::now - 7200;  // trusted clock two hours ahead of the chip
   fake::chipNow = chip;
-  assert(readingSessionLog::clockNow() == chip);
+  assert(wallClock::now(&fromChip) == chip && fromChip);
   // A session stamped while the trusted clock ran ahead still uploads, with the chip as device_time.
   assert(readingSessionLog::append(document, book, "Chip clock", fake::now - 600, true, 45, 0, 0));
   uploads.clear();
