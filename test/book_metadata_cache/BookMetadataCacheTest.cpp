@@ -62,7 +62,8 @@ uint32_t chapterBytes(const int i) {
 }
 
 // Writes book.bin through the cache's own writer; returns every chapter's cumulative size.
-std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount) {
+std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount,
+                                const BookMetadataCache::BookMetadata& metadata = {}) {
   zipEntrySizes.clear();
   std::vector<uint32_t> cumulative;
   for (int i = 0; i < spineCount; i++) {
@@ -75,7 +76,7 @@ std::vector<uint32_t> buildBook(const std::string& dir, const int spineCount) {
   EXPECT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
   for (int i = 0; i < spineCount; i++) cache.createTocEntry("Chapter " + std::to_string(i), chapterHref(i), "", 1);
   EXPECT_TRUE(cache.endTocPass() && cache.endWrite());
-  EXPECT_TRUE(cache.buildBookBin("book.epub", {}));
+  EXPECT_TRUE(cache.buildBookBin("book.epub", metadata));
   EXPECT_TRUE(cache.cleanupTmpFiles());
   return cumulative;
 }
@@ -213,4 +214,145 @@ TEST(BookMetadataCacheToc, EntriesPointAtTheirSpineItemWithAndWithoutTheIndex) {
     }
     EXPECT_EQ(cache.getTocEntry(spineCount).spineIndex, -1) << spineCount << " chapters";
   }
+}
+
+// An optimized EPUB carries the original file's KOReader ID; sync reads it by cache path.
+TEST(BookMetadataCacheOriginalId, StoredIdIsReadByCachePath) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  EXPECT_EQ(BookMetadataCache::readOriginalDocumentId(dir), "0123456789abcdef0123456789abcdef");
+}
+
+TEST(BookMetadataCacheOriginalId, EmptyWhenNoIdWasStored) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  buildBook(dir, 3);
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+TEST(BookMetadataCacheOriginalId, EmptyWhenThereIsNoCache) {
+  const ScopedTempDir tempDir;
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(tempDir.path().string()).empty());
+}
+
+// A cache whose ID length is one too long reaches into the lookup table; it must give no ID.
+TEST(BookMetadataCacheOriginalId, IdThatCrossesTheMetadataBoundaryIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  // The four bytes before the ID hold its length (32). Make it 33.
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  ASSERT_EQ(bytes[idAt - 4], 32);
+  bytes[idAt - 4] = 33;
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+// One damaged ID byte keeps the length and the table boundary right; the lookup must still give no ID.
+TEST(BookMetadataCacheOriginalId, IdWithANonHexByteIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  bytes[idAt + 5] = 'q';
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+// The parser stores lower case; the server holds lower-case IDs, so an upper-case digit means a damaged cache.
+TEST(BookMetadataCacheOriginalId, IdWithAnUpperCaseDigitIsRejected) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(dir, 3, metadata);
+
+  const std::string path = dir + "/book.bin";
+  std::string bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  const size_t idAt = bytes.find(metadata.originalDocumentId);
+  ASSERT_NE(idAt, std::string::npos);
+  ASSERT_EQ(bytes[idAt + 10], 'a');
+  bytes[idAt + 10] = 'A';
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(dir).empty());
+}
+
+// A failed cache move leaves the book's cache in the old folder; the lookup follows the reader there.
+TEST(BookMetadataCacheOriginalId, ReadsTheLegacyFolderWhenTheKeyedFolderIsMissing) {
+  const ScopedTempDir tempDir;
+  const std::string legacy = tempDir.path().string();
+  const std::string keyed = legacy + "_keyed";
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(legacy, 3, metadata);
+
+  EXPECT_EQ(BookMetadataCache::readOriginalDocumentId(keyed, legacy), "0123456789abcdef0123456789abcdef");
+}
+
+// The keyed folder wins when it exists, as it does for the reader, even if it holds no ID.
+TEST(BookMetadataCacheOriginalId, KeyedFolderWinsOverTheLegacyFolder) {
+  const ScopedTempDir keyedDir;
+  const ScopedTempDir legacyDir;
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  buildBook(keyedDir.path().string(), 3);
+  buildBook(legacyDir.path().string(), 3, metadata);
+
+  EXPECT_TRUE(BookMetadataCache::readOriginalDocumentId(keyedDir.path().string(), legacyDir.path().string()).empty());
+}
+
+// The new header string must not break the size reader that skips the header strings.
+TEST(BookMetadataCacheOriginalId, ProgressSizesStillReadWithAnIdStored) {
+  const ScopedTempDir tempDir;
+  const std::string dir = tempDir.path().string();
+  BookMetadataCache::BookMetadata metadata;
+  metadata.originalDocumentId = "0123456789abcdef0123456789abcdef";
+  const auto cumulative = buildBook(dir, 5, metadata);
+
+  uint32_t before = 0, through = 0, total = 0, first = 0;
+  ASSERT_TRUE(BookMetadataCache::readProgressSizes(dir, 2, before, through, total, first));
+  EXPECT_EQ(through, cumulative[2]);
+  EXPECT_EQ(total, cumulative.back());
 }

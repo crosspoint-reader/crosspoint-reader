@@ -18,6 +18,7 @@ class BookMetadataCache {
     std::string language;
     std::string coverItemHref;
     std::string textReferenceHref;
+    std::string originalDocumentId;  // KOReader ID of the file before EPUB optimization; empty if none
   };
 
   struct SpineEntry {
@@ -110,6 +111,9 @@ class BookMetadataCache {
   // spineCount, when given, receives the book's spine count.
   static bool readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before, uint32_t& through,
                                 uint32_t& total, uint32_t& first, uint16_t* spineCount = nullptr);
+  // Stored original document ID, or empty if the cache is missing, stale, malformed or has none.
+  // legacyPath is read instead when the folder at cachePath does not exist.
+  static std::string readOriginalDocumentId(const std::string& cachePath, const std::string& legacyPath = {});
   SpineEntry getSpineEntry(int index);
   TocEntry getTocEntry(int index);
   // Cumulative byte size up to and including the given spine item (0 if out of range

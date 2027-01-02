@@ -17,6 +17,9 @@ struct SavedProgressPosition;
 // reading sessions.
 namespace syncEngine {
 
+// The binary document id: the original file's id stored in an optimized EPUB, else a hash of the file.
+std::string binaryDocumentId(const std::string& bookPath);
+
 // The document id for the configured match method; empty when the book cannot be read.
 std::string documentId(const std::string& bookPath);
 
