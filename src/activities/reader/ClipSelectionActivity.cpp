@@ -14,6 +14,7 @@
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
+#include "EpubImageDitherScope.h"
 #include "EpubReaderUtils.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityResult.h"
@@ -855,9 +856,16 @@ void ClipSelectionActivity::render(RenderLock&&) {
   renderer.setClipRect(safe.x, safe.y, safe.width, safe.height);
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  pageAt(currentPageOffset).render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
+  const auto& page = pageAt(currentPageOffset);
+  page.render(renderer, fontId, marginLeft + offsetX, marginTop + offset);
   scope.endScanAndPrewarm();
-  EpubReaderUtils::renderPage(renderer, pageAt(currentPageOffset), fontId, marginLeft + offsetX, marginTop + offset);
+  if (mode != Mode::DefinitionLookup && SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW &&
+      page.hasImages()) {
+    const EpubImageDitherScope imageDither(renderer, true);
+    EpubReaderUtils::renderPage(renderer, page, fontId, marginLeft + offsetX, marginTop + offset);
+  } else {
+    EpubReaderUtils::renderPage(renderer, page, fontId, marginLeft + offsetX, marginTop + offset);
+  }
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 

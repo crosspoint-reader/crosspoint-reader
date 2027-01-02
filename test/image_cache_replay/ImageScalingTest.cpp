@@ -1,3 +1,4 @@
+#include <OrderedDither.h>
 #include <zlib.h>
 
 #include <array>
@@ -122,7 +123,8 @@ class ImageScalingTest : public ImageTest {
             top + (config.maxHeight > visibleHeight ? ((y + 1) * visibleHeight - 1) / config.maxHeight
                                                     : (y * visibleHeight + config.maxHeight - 1) / config.maxHeight);
         const auto pixel = rgbPixel(sx, sy);
-        return dither((77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]) / 256, x, y);
+        const uint8_t gray = (77 * pixel[0] + 150 * pixel[1] + 29 * pixel[2]) / 256;
+        return dither(config.ditherGrayMap ? config.ditherGrayMap->values[gray] : gray, x, y);
       };
       EXPECT_EQ(scalarFrame, expectedFrame(level));
       EXPECT_EQ(scalarCache, expectedCache([&](int x, int y) {
@@ -199,6 +201,15 @@ TEST_F(ImageScalingTest, BilinearJpegClampsAtDecodedBlockStart) {
   ASSERT_NO_FATAL_FAILURE(compare(true));
   EXPECT_EQ(frame, expectedFrame([&](int x, int y) { return dither(104, x, y); }));
   expectCache(expectedCache([&](int x, int y) { return x < renderer.getScreenWidth() ? dither(104, x, y) : 0; }));
+}
+
+TEST_F(ImageScalingTest, CalibratedPngAndJpegMatchDisabledConverters) {
+  constexpr uint8_t levels[] = {0, 92, 199, 255};
+  imageops::OrderedGrayMap map;
+  ASSERT_TRUE(imageops::buildOrderedGrayMap(map, levels));
+  config.ditherGrayMap = &map;
+  matrix(false);
+  matrix(true);
 }
 
 TEST_F(ImageScalingTest, ScaledPortraitScratchOomMatchesDisabledConverters) {
