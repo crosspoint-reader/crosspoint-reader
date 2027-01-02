@@ -31,10 +31,19 @@ extract_words = method("bool ClipSelectionActivity::extractWords", "int ClipSele
 gap_draw = method("void ClipSelectionActivity::ditherGapBetween", "bool ClipSelectionActivity::renderIncremental")
 incremental_draw = method("bool ClipSelectionActivity::renderIncremental", "void ClipSelectionActivity::drawSelection")
 selection_draw = method("void ClipSelectionActivity::drawSelection", "void ClipSelectionActivity::render(")
+top_clock = method("constexpr int kTopClockGap", "// Word i's font", reader_source)
 word_font = method("int clippingWordFont", "Rect clippingWordRect", reader_source)
 word_rect = method("Rect clippingWordRect", "int clampPercent", reader_source)
 saved_hit = method("int EpubReaderActivity::clippingAtPoint", "bool EpubReaderActivity::drawClippingHighlights", reader_source)
 saved_draw = method("bool EpubReaderActivity::drawClippingHighlights", "void EpubReaderActivity::renderStatusBar", reader_source)
+
+# The Top clock lane depends only on the setting, so pages don't move when the clock has no time.
+assert "halClock" not in top_clock
+# The page and every overlay that maps the page must use the same shifted origin.
+for name in ("renderBook()", "startClipSelection(", "openFootnoteSelect(", "clippingAtPoint("):
+    start = reader_source.index("EpubReaderActivity::" + name)
+    body = reader_source[start:reader_source.index("\n}\n", start)]
+    assert "screenMargin + topClockLane(renderer)" in body, name
 
 # Compile production extraction, export, and redraws with bounded UI/rendering stubs.
 harness = r"""
@@ -269,8 +278,15 @@ using GfxRenderer = Renderer;
 using TextBlock = Block;
 struct BoardConfig { static bool isEegoA4() { return false; } };
 unsigned long millis() { return 0; }
+constexpr int SMALL_FONT_ID = 0;
 struct Settings {
   int screenMargin = 0;
+  bool clockTop = false;
+  struct StatusBarSpec {
+    bool top;
+    bool clockAtTop() const { return top; }
+  };
+  StatusBarSpec statusBarSpec() const { return {clockTop}; }
   int getReaderFontId() const { return 0; }
   ReaderRenderSpec readerRenderSpec(int width, int height) const {
     ReaderRenderSpec spec;
@@ -340,7 +356,7 @@ struct EpubReaderActivity {
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int, int = -1) const;
 };
-""" + word_font + word_rect + saved_hit + saved_draw + r"""
+""" + top_clock + word_font + word_rect + saved_hit + saved_draw + r"""
 int loadLine(ClipSelectionActivity& activity, const std::vector<std::string>& logical,
              bool rtl, int first = 0, uint32_t offset = 0, uint16_t row = 0) {
   std::vector<uint16_t> visual;
@@ -582,6 +598,10 @@ int main() {
     assert(activity.renderer.fills[0].width == width);
     assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == 0);
     assert(reader.clippingAtPoint(*activity.pages[0], width, 8) == -1);
+    SETTINGS.clockTop = true;  // Top clock moves the text down one small line plus its gap.
+    assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == -1);
+    assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8 + 16 + 4) == 0);
+    SETTINGS.clockTop = false;
     // A clipping stored by page: an explicit page index replaces the current page.
     const Clipping byOffset = savedClippings.clipping;
     savedClippings.clipping.startOffset = savedClippings.clipping.endOffset = UINT32_MAX;
