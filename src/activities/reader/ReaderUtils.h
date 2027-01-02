@@ -63,7 +63,8 @@ inline FrontPageTurnButtons getFrontPageTurnButtons(const MappedInputManager& in
 struct PageTurnResult {
   bool prev;
   bool next;
-  bool fromTilt;
+  // A tilt or a Power click is never a long press; the held time can belong to another input.
+  bool noHold;
 };
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
@@ -77,12 +78,13 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   };
   const bool prev = tiltPrev || (pageButtonTriggered(MappedInputManager::Button::PageBack) ||
                                  pageButtonTriggered(frontButtons.previous));
-  const bool powerTurn =
-      SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN && input.wasPowerSingleClick();
   const bool next = input.homeButtonAction() == HomeButtonAction::NextPage || tiltNext ||
-                    pageButtonTriggered(MappedInputManager::Button::PageForward) || powerTurn ||
+                    pageButtonTriggered(MappedInputManager::Button::PageForward) ||
                     pageButtonTriggered(frontButtons.next);
-  return {prev, next, tiltPrev || tiltNext};
+  // Any other page turn in this frame wins, so a click cannot turn a page button's hold into a short press.
+  const bool powerTurn = !prev && !next && SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN &&
+                         input.wasPowerSingleClick();
+  return {prev, next || powerTurn, tiltPrev || tiltNext || powerTurn};
 }
 
 // Action of the tapped grid cell, or None when nothing was tapped. Touch off

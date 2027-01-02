@@ -165,8 +165,14 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
-    if (!isPressed(static_cast<Button>(value))) longPressFiredButtons &= ~(1u << value);
+    const auto button = static_cast<Button>(value);
+    if (isPressed(button)) continue;
+    longPressFiredButtons &= ~(1u << value);
+    // A frame without an activity loop, as in a screenshot, leaves a suppressed release behind.
+    if (!mapButton(button, &HalGPIO::wasReleased)) suppressedReleaseButtons &= ~(1u << value);
   }
+  // A button that joins a consumed hold shares its held time, so a tap would count as a long press.
+  if (pageHoldConsumed) latchHeldPageButtons();
 }
 
 bool MappedInputManager::isNavDirectionSwapped() const {
@@ -543,6 +549,46 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
     HalHaptics::longPress(SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE, SETTINGS.hapticIntensity);
   }
   return true;
+}
+
+// Back, Confirm and Power keep their role in every orientation.
+static constexpr uint16_t FIXED_ROLES = (1u << static_cast<uint8_t>(MappedInputManager::Button::Back)) |
+                                        (1u << static_cast<uint8_t>(MappedInputManager::Button::Confirm)) |
+                                        (1u << static_cast<uint8_t>(MappedInputManager::Button::Power));
+
+void MappedInputManager::consumeHeldButtons() const {
+  // Page button latches name buttons by their role before the change.
+  longPressFiredButtons &= FIXED_ROLES;
+  suppressedReleaseButtons &= FIXED_ROLES;
+  latchHeldPageButtons();
+}
+
+void MappedInputManager::latchHeldPageButtons() const {
+  pageHoldConsumed = false;
+  for (uint8_t value = 0; value <= static_cast<uint8_t>(Button::ScreenDown); ++value) {
+    const uint16_t bit = 1u << value;
+    if ((FIXED_ROLES & bit) != 0 || !isPressed(static_cast<Button>(value))) continue;
+    pageHoldConsumed = true;
+    longPressFiredButtons |= bit;
+    // Only the physical roles: a role that follows the orientation or covers two
+    // buttons could match another button's release later.
+    if (value <= static_cast<uint8_t>(Button::Down)) suppressedReleaseButtons |= bit;
+  }
+}
+
+bool MappedInputManager::isHeldPageButtonSwapped() const {
+  // A long press can first be seen on the release, when the button is already up.
+  const auto active = [this](const Button button) {
+    return isPressed(button) || mapButton(button, &HalGPIO::wasReleased);
+  };
+  if (active(Button::Left) || active(Button::Right)) return isNavDirectionSwapped();
+  if (active(Button::Up) || active(Button::Down)) {
+    // With both side buttons on one role there is nothing to swap.
+    const auto layout = SETTINGS.sideButtonLayout;
+    return (layout == CrossPointSettings::PREV_NEXT || layout == CrossPointSettings::NEXT_PREV) &&
+           areSidePageButtonsSwapped();
+  }
+  return false;
 }
 
 void MappedInputManager::suppressNextRelease(const Button button) const {
