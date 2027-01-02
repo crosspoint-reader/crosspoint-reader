@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "Epub/BookMetadataCache.h"
+#include "OriginalDocumentIdMetadata.h"
 
 namespace {
 constexpr char MEDIA_TYPE_NCX[] = "application/x-dtbncx+xml";
@@ -290,6 +291,8 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
         self->metaId = boundedMetadataValue(atts[i + 1]);
       }
     }
+
+    extractOriginalDocumentIdMetadata(atts, self->originalDocumentId);
 
     const std::string lowerName = lowerAscii(metaName);
     if (lowerName == "cover") self->coverItemId = content;

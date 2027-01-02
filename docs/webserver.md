@@ -105,6 +105,14 @@ Uploads do not replace a file that has the same name: the upload fails with
 replaced, moved, renamed, or deleted through the web server, the matching book
 cache is cleared so stale metadata is not reused.
 
+Before optimizing an EPUB, the browser calculates its KOReader partial-MD5
+document ID from the untouched input. The optimized EPUB stores that value in
+its OPF metadata as
+`<meta name="crosspoint:original-koreader-document-id" content="..."/>`.
+An EPUB that already holds a valid ID keeps it. When binary document matching
+is enabled, sync sends the stored ID and falls back to hashing the file when
+none is stored. Filename matching is unchanged.
+
 ### Settings
 
 The Settings page exposes many firmware settings in the browser. It also has

@@ -210,14 +210,6 @@
       cursor: pointer;
       outline: none;
     }
-    .convert-warning {
-      font-size: 0.85em;
-      padding: 8px 12px;
-      margin-top: 8px;
-      margin-bottom: 12px;
-      line-height: 1.4;
-      text-align: center;
-    }
     .convert-settings {
       font-size: 0.8em;
       color: var(--label-color);
@@ -633,8 +625,7 @@
       gap: 6px;
     }
     /* Failed uploads banner */
-    .failed-uploads-banner,
-    .convert-warning {
+    .failed-uploads-banner {
       background-color: var(--warning-bg);
       border: 1px solid var(--warning-color);
       border-radius: 4px;
@@ -937,6 +928,7 @@
           </div>
 
           <div id="convertInfo" style="display:none; margin-bottom: 10px; font-size: 0.9em;">
+            The original book ID is saved in the optimized file for hash-based sync.
           </div>
 
           <div class="advanced-setting-row">
@@ -1102,11 +1094,6 @@
         <div class="image-grid" id="imageGrid"></div>
       </div>
       </div><!-- end picker-columns -->
-      <!-- Sync compatibility warning - outside picker-columns -->
-      <div class="convert-warning" id="convertWarning" style="display:none;" role="alert" aria-live="polite">
-        ⚠️ Converting will modify files and can break hash‑based sync. ⚠️<br>
-        Please back up or disable sync before proceeding.
-      </div>
       <!-- Optimize & Upload button - shown when picker is visible, replaces Upload -->
       <div class="modal-actions">
         <button class="delete-btn-cancel" onclick="handleCancelUploadModal()">Cancel</button>
@@ -1579,7 +1566,6 @@
     const convertOptions = document.getElementById('convertOptions');
     if (convertOptions) convertOptions.style.display = 'none';
     document.getElementById('convertInfo').style.display = 'none';
-    document.getElementById('convertWarning').style.display = 'none';
     // Clear image picker cache and reset layout
     epubImagesCache = [];
     imageStates = {};
@@ -1612,7 +1598,6 @@
   function toggleConvertOptions() {
     const checked = document.getElementById('convertBeforeUpload').checked;
     const uploadBtn = document.getElementById('uploadBtn');
-    document.getElementById('convertWarning').style.display = checked ? 'block' : 'none';
     document.getElementById('convertInfo').style.display = checked ? 'block' : 'none';
     // Update button text and style
     if (checked) {
@@ -2653,7 +2638,6 @@
       uploadBtn.textContent = 'Upload';
       uploadBtn.classList.remove('optimize');
       document.getElementById('convertInfo').style.display = 'none';
-      document.getElementById('convertWarning').style.display = 'none';
       if (files.length === 0) clearImagePicker();
     }
 
