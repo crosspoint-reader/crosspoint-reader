@@ -98,9 +98,10 @@ namespace {
 // v84: Record non-TOC anchors on their exact rendered page (including multi-page paragraphs and carry-over).
 // v85: Footnotes are stored on the page their reference is drawn on, also after hyphenated words.
 // v86: Headings follow the font weight of the book's CSS.
-// v87: Text in .cpfont fonts is measured with ligatures.
-// v88: Lines no longer store where a Focus Reading word changes weight; drawing measures it.
-constexpr uint8_t SECTION_FILE_VERSION = 88;
+// v87: Words with a dash or word joiner at an edge ("word\u2014", "\u2014word", "word\u2060\u2014") are hyphenated.
+// v88: Text in .cpfont fonts is measured with ligatures.
+// v89: Lines no longer store where a Focus Reading word changes weight; drawing measures it.
+constexpr uint8_t SECTION_FILE_VERSION = 89;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

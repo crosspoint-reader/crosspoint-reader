@@ -91,15 +91,20 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 88
+### Version 89
 
 TextBlocks no longer store `wordFocusSuffixX`. The reader measures where a Focus Reading word
 changes from bold to regular when it draws the page, with the font's kerning. Older sections rebuild.
 
-### Version 87
+### Version 88
 
 Binary layout unchanged from Version 77. Text in `.cpfont` fonts is measured with the
 ligatures it is drawn with, so word positions and line breaks can change. Older sections rebuild.
+
+### Version 87
+
+Binary layout unchanged from Version 77. Words with a dash or a word joiner at an edge (`word—`, `—word`,
+`word&#x2060;—`) are hyphenated; before, the edge character blocked the pattern lookup. Older sections rebuild.
 
 ### Version 86
 
@@ -494,15 +499,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 88 only and
-rejects partial Sections marked `0xC2`.
+ImHex pattern for completed Sections. This pattern accepts version 89 only and
+rejects partial Sections marked `0xC1`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 88
+#define EXPECTED_VERSION 89
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

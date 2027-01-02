@@ -112,15 +112,43 @@ bool isExplicitHyphen(const uint32_t cp) {
 
 bool isSoftHyphen(const uint32_t cp) { return cp == 0x00AD; }
 
+namespace {
+
+// Dashes and invisible joiners that sit at a word's edge in running text: the parser splits a closed dash after
+// it ("extraordinary—then" -> "extraordinary—", "then"), and Standard Ebooks glue dashes to words with a word
+// joiner ("word\u2060—"). They are not part of the word, but left in place they fail the letter test and the word
+// is never hyphenated. Deliberately narrower than isExplicitHyphen: no minus signs, soft or non-breaking hyphens.
+bool isEdgeDashOrJoiner(const uint32_t cp) {
+  switch (cp) {
+    case 0x2012:  // figure dash
+    case 0x2013:  // en dash
+    case 0x2014:  // em dash
+    case 0x2015:  // horizontal bar
+    case 0x2E3A:  // two-em dash
+    case 0x2E3B:  // three-em dash
+    case 0x2060:  // word joiner
+    case 0xFEFF:  // zero width no-break space
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isTrimmableEdge(const uint32_t cp) { return isPunctuation(cp) || isEdgeDashOrJoiner(cp); }
+
+}  // namespace
+
+// Trims what surrounds a word before any break search (explicit, apostrophe, language patterns and fallback):
+// punctuation, edge dashes and joiners, and a trailing footnote reference such as "[12]".
 void trimSurroundingPunctuationAndFootnote(std::vector<CodepointInfo>& cps) {
   if (cps.empty()) {
     return;
   }
 
-  // Remove trailing footnote references like [12], even if punctuation trails after the closing bracket.
+  // Remove trailing footnote references like [12], even if punctuation or a dash trails after the closing bracket.
   if (cps.size() >= 3) {
     int end = static_cast<int>(cps.size()) - 1;
-    while (end >= 0 && isPunctuation(cps[end].value)) {
+    while (end >= 0 && isTrimmableEdge(cps[end].value)) {
       --end;
     }
     int pos = end;
@@ -134,10 +162,11 @@ void trimSurroundingPunctuationAndFootnote(std::vector<CodepointInfo>& cps) {
     }
   }
 
-  while (!cps.empty() && isPunctuation(cps.front().value)) {
-    cps.erase(cps.begin());
-  }
-  while (!cps.empty() && isPunctuation(cps.back().value)) {
+  // One erase for the whole leading run (a long run of joiners must not shift the vector once per codepoint).
+  size_t first = 0;
+  while (first < cps.size() && isTrimmableEdge(cps[first].value)) ++first;
+  cps.erase(cps.begin(), cps.begin() + static_cast<std::ptrdiff_t>(first));
+  while (!cps.empty() && isTrimmableEdge(cps.back().value)) {
     cps.pop_back();
   }
 }
