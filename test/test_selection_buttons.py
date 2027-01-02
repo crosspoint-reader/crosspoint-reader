@@ -22,6 +22,7 @@ harness = r"""
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#define CROSSPOINT_DESSEN_APPS 1
 uint32_t clockMs = 0;
 uint32_t millis() { return clockMs; }
 int overflows = 0;
@@ -35,6 +36,8 @@ struct RenderLock {
 struct MappedInputManager {
   enum class Button { ScreenLeft, ScreenRight, ScreenUp, ScreenDown, Confirm, Back, NavPrevious, NavNext };
   uint8_t pressed = 0, released = 0, held = 0;
+  bool wasLongPressed(Button b, unsigned long) const { return longConfirm && b == Button::Confirm; }
+  bool longConfirm = false;
   bool wasPressed(Button b) const { return pressed & (1 << static_cast<int>(b)); }
   bool wasReleased(Button b) const { return released & (1 << static_cast<int>(b)); }
   bool isPressed(Button b) const { return held & (1 << static_cast<int>(b)); }
@@ -43,6 +46,10 @@ struct MappedInputManager {
 struct ClipSelectionActivity {
   MappedInputManager mappedInput;
   int selected = 5, confirmed = -1;
+  int rangeStart = -1, menuAt = -1;
+  bool pluginActions = true;
+  struct { bool isActive() const { return false; } } actionPopup;
+  void showPluginActions() { menuAt = selected; }
   bool handleButtons(uint8_t buttons) {
     if (buttons & Input::INPUT_CONFIRM) { confirmed = selected; return true; }
     selected += bool(buttons & Input::INPUT_RIGHT) - bool(buttons & Input::INPUT_LEFT);
@@ -97,6 +104,16 @@ int main() {
   RenderLock::busy = false;
   poll(600, 0, 0);
   assert(activity.selected == 23 && activity.pendingButtonCount == 0);
+  // A display refresh can span both a navigation press and the hold threshold.
+  RenderLock::busy = true;
+  activity.rangeStart = activity.selected;
+  poll(1000, Input::INPUT_RIGHT, 0);
+  activity.mappedInput = {};
+  activity.mappedInput.longConfirm = true;
+  activity.loopButtons();
+  RenderLock::busy = false;
+  poll(1900, 0, 0);
+  assert(activity.menuAt == 24 && activity.confirmed == 7);
 }
 """
 # Exercise the empty selector's production popup path, including dismissal without a callback.

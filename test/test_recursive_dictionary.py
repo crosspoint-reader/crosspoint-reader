@@ -231,7 +231,7 @@ struct DictionaryDefinitionActivity {
   bool messageVisible = false;
   bool finished = false;
   bool selectionOpened = false;
-  ClipSelectionActivity::Selection pendingLookupSelection;
+  ClipSelectionActivity::Selection pendingSelection;
   ClipSelectionActivity::Selection lookupReturnSelection;
   ActivityResult result;
   std::unique_ptr<ClipSelectionActivity> child;
@@ -478,9 +478,9 @@ int main() {
         bookReader.onLookupResult(lookupParent.result);
         assert(bookReader.selectionOpened == (!touch && !cancelled));
         // The restored range is handed to the reopened selection only when it opens.
-        assert(bookReader.pendingLookupSelection.valid == bookReader.selectionOpened);
+        assert(bookReader.pendingSelection.valid == bookReader.selectionOpened);
         if (bookReader.selectionOpened) {
-          assert(bookReader.pendingLookupSelection.firstWord == 3 && bookReader.pendingLookupSelection.lastWord == 5);
+          assert(bookReader.pendingSelection.firstWord == 3 && bookReader.pendingSelection.lastWord == 5);
         }
       }
     }

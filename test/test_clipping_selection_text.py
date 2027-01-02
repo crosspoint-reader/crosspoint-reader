@@ -28,6 +28,7 @@ def method(name, next_name, text=source):
     return text[start:text.index(next_name, signature)].rstrip()
 
 extract_words = method("bool ClipSelectionActivity::extractWords", "int ClipSelectionActivity::closestInRow")
+toolbar = method("const char* ClipSelectionActivity::pluginLabel", "int ClipSelectionActivity::actionAt")
 gap_draw = method("void ClipSelectionActivity::ditherGapBetween", "bool ClipSelectionActivity::renderIncremental")
 incremental_draw = method("bool ClipSelectionActivity::renderIncremental", "void ClipSelectionActivity::drawSelection")
 selection_draw = method("void ClipSelectionActivity::drawSelection", "void ClipSelectionActivity::render(")
@@ -255,9 +256,9 @@ struct Theme {
   Rect getScreenSafeArea(const Renderer&, bool, bool) const { return {0,0,1000,1000}; }
   int hints = 0;
   int confirmLabel = -1;
-  void drawButtonHints(Renderer&, int, int confirm, int, int) { ++hints; confirmLabel = confirm; }
+  void drawButtonHints(const Renderer&, int, int confirm, int, int) { ++hints; confirmLabel = confirm; }
   void drawSelectionHandle(const Renderer&, Rect, bool) const {}
-  void drawSelectionActions(const Renderer&, Rect, int = 3, int = 0) const {}
+  void drawSelectionActions(const Renderer&, Rect, int = 3, int = 0, const char* = nullptr) const {}
 } GUI;
 using UITheme = Theme;
 struct Input {
@@ -315,6 +316,9 @@ struct ClipSelectionActivity {
   int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0;
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
   bool touchDragSelecting = false;
+  int toolbarCount() const;
+  const char* pluginLabel() const;
+  void drawHints() const;
   bool isLookup() const { return mode != Mode::Clip; }
   struct Popup { bool isActive() const { return false; } } actionPopup;
   int lastRenderedPageOffset = 0, lastRenderedSelected = 0, lastRenderedRangeStart = -1;
@@ -330,7 +334,7 @@ struct ClipSelectionActivity {
   Rect handleRect(int, bool) const { return {}; }
   Rect actionRect() const { return {}; }
 };
-""" + build_text + extract_words + gap_draw + incremental_draw + selection_draw + r"""
+""" + build_text + extract_words + toolbar + gap_draw + incremental_draw + selection_draw + r"""
 struct EpubReaderActivity {
   Renderer& renderer;
   explicit EpubReaderActivity(Renderer& renderer) : renderer(renderer) {}

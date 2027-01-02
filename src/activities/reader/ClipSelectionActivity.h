@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "activities/plugins/SelectionActions.h"
 #include "components/OptionPopup.h"
 #include "components/themes/BaseTheme.h"
 #include "util/WordSelectionInput.h"
@@ -39,6 +40,9 @@ class ClipSelectionActivity final : public Activity {
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
 
+#if CROSSPOINT_DESSEN_APPS
+  void setPluginActions(SelectionActions* actions) { pluginActions = actions; }
+#endif
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -69,6 +73,13 @@ class ClipSelectionActivity final : public Activity {
   bool isLookup() const { return mode != Mode::Clip; }
   int firstAction() const { return lookupAvailable ? 0 : 1; }
   int actionCount() const { return mode == Mode::DefinitionLookup ? 1 : 3 - firstAction(); }
+#if CROSSPOINT_DESSEN_APPS
+  SelectionActions* pluginActions = nullptr;
+  bool directAction = false;
+  void showPluginActions();
+#endif
+  int toolbarCount() const;
+  const char* pluginLabel() const;
   int actionAt(int x, int y) const;
   int closestInRow(uint16_t row, int centerX) const;
   int wordAt(int x, int y) const;
@@ -79,7 +90,7 @@ class ClipSelectionActivity final : public Activity {
   void moveVertical(int direction);
   void selectIndex(int index);
   void moveToPage(int pageOffset);
-  void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip);
+  void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip, int pluginIndex = -1);
   void loopButtons();
   bool handleButtons(uint8_t buttons);
   Rect handleRect(int index, bool start) const;
@@ -90,6 +101,7 @@ class ClipSelectionActivity final : public Activity {
   int textXOffset() const;
   void cancel();
   bool buildSelectedText(int first, int last, std::string& text) const;
+  void drawHints() const;
   void drawSelection() const;
   bool renderIncremental();
   void ditherGapBetween(const WordBox& a, const WordBox& b, int offsetX, int offset) const;

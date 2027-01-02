@@ -265,8 +265,11 @@ class EpubReaderActivity final : public ReaderActivity {
   void activateMoreRow(int row);
   void openFootnoteSelect(bool reopenMenuOnCancel);
   void openDictionaryWordSelect();
-  // Selection to restore when returning from a dictionary lookup.
-  ClipSelectionActivity::Selection pendingLookupSelection;
+#if CROSSPOINT_DESSEN_APPS
+  std::unique_ptr<SelectionActions> selectionActions;
+#endif
+  // Restore the cursor after lookup or the full range after a failed app launch.
+  ClipSelectionActivity::Selection pendingSelection;
   ClipSelectionActivity::Selection lookupReturnSelection;
   void startClipSelection(int initialX = -1, int initialY = -1,
                           ClipSelectionActivity::Mode mode = ClipSelectionActivity::Mode::Clip);

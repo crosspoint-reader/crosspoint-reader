@@ -59,6 +59,7 @@
 #include "SettingLabels.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/plugins/DessenAppActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
@@ -566,7 +567,7 @@ void EpubReaderActivity::idlePrewarmTick() {
 
 void EpubReaderActivity::openDictionaryWordSelect() {
   if (SETTINGS.dictionaryName[0] == '\0') {
-    pendingLookupSelection = {};
+    pendingSelection = {};
     showDictionaryMessage = true;
     dictionaryMessageTime = millis();
     requestUpdate();
@@ -577,8 +578,8 @@ void EpubReaderActivity::openDictionaryWordSelect() {
 
 void EpubReaderActivity::startClipSelection(const int initialX, const int initialY,
                                             const ClipSelectionActivity::Mode mode) {
-  const auto restoreSelection = pendingLookupSelection;
-  pendingLookupSelection = {};
+  const auto restoreSelection = pendingSelection;
+  pendingSelection = {};
   if (!section || !epub || section->currentPage < 0 || section->currentPage >= section->pageCount) return;
 
   const int pageNumber = section->currentPage;
@@ -639,14 +640,57 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     requestUpdate();
     return;
   }
+#if CROSSPOINT_DESSEN_APPS
+  if (mode == ClipSelectionActivity::Mode::Clip && SETTINGS.pluginsEnabled &&
+      FsHelpers::hasEpubExtension(epub->getPath())) {
+    selectionActions = makeUniqueNoThrow<SelectionActions>(epub->getPath());
+    if (!selectionActions)
+      LOG_ERR("CLIP", "OOM: selection actions (%u bytes)", static_cast<unsigned>(sizeof(SelectionActions)));
+    activity->setPluginActions(selectionActions.get());
+  }
+#endif
   startActivityForResult(std::move(activity), [this, spineIndex, pageNumber, pageCount, layoutSignature,
                                                bookTitle = std::move(bookTitle), author = std::move(author),
                                                chapterTitle = std::move(chapterTitle)](const ActivityResult& result) {
+#if CROSSPOINT_DESSEN_APPS
+    auto actions = std::move(selectionActions);
+#endif
     if (result.isCancelled) {
       requestUpdate();
       return;
     }
     const auto& clipping = std::get<ClippingResult>(result.data);
+#if CROSSPOINT_DESSEN_APPS
+    if (clipping.action == ClippingResult::Action::Plugin) {
+      ClipSelectionActivity::Selection retry{clipping.startPageOffset, clipping.endPageOffset, clipping.startWordIndex,
+                                             clipping.endWordIndex, true};
+      if (clipping.cursorAtStart) {
+        std::swap(retry.firstPage, retry.lastPage);
+        std::swap(retry.firstWord, retry.lastWord);
+      }
+      auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(actions->appPath));
+      if (!app) {
+        LOG_ERR("CLIP", "OOM: app activity (%u bytes)", static_cast<unsigned>(sizeof(DessenAppActivity)));
+        actions.reset();
+        pendingSelection = retry;
+        startClipSelection();
+        return;
+      }
+      auto& launch = actions->launch;
+      launch->book = epub->getPath();
+      launch->spine = spineIndex;
+      launch->start = clipping.startOffset;
+      launch->end = clipping.endOffset;
+      app->setSelection(std::move(launch));
+      startActivityForResult(std::move(app), [this, retry](const ActivityResult& appResult) {
+        if (appResult.isCancelled) {
+          pendingSelection = retry;
+          startClipSelection();
+        }
+      });
+      return;
+    }
+#endif
     const uint16_t startPage = static_cast<uint16_t>(pageNumber + clipping.startPageOffset);
     const uint16_t endPage = static_cast<uint16_t>(pageNumber + clipping.endPageOffset);
     if (section && currentSpineIndex == spineIndex && endPage < section->pageCount) {
@@ -702,7 +746,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       lookupReturnSelection = lookupReturnSelectionFor(clipping);
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) {
         if (!result.isCancelled && !mappedInput.hasTouch()) {
-          pendingLookupSelection = lookupReturnSelection;
+          pendingSelection = lookupReturnSelection;
           openDictionaryWordSelect();
         }
       });

@@ -90,6 +90,28 @@ void ClipSelectionActivity::onEnter() {
     cancel();
     return;
   }
+#if CROSSPOINT_DESSEN_APPS
+  // Reserve the words for built-in actions before looking for optional apps.
+  if (pluginActions) {
+    pluginActions->discover();
+    if (!pluginActions->count) pluginActions = nullptr;
+  }
+  if (pluginActions && mappedInput.hasTouch() && pluginActions->count == 1) {
+    const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+    const int spacing = UITheme::getInstance().getMetrics().menuSpacing;
+    const int width = (safe.width - spacing) / (actionCount() + 1) - spacing;
+    const auto& label = pluginActions->items[0]->label;
+    // Keep a plugin named after a toolbar control behind the Plugins picker.
+    directAction = label != tr(STR_TOOL_MORE) && label != tr(STR_CLIP) && label != tr(STR_BOOKMARK_OPTION) &&
+                   label != tr(STR_LOOKUP) && label.front() != ' ' && label.back() != ' ' &&
+                   renderer.getTextWidth(uiScaleSpec().smallFontId, label.c_str()) <= width - 2 * spacing;
+  }
+  // In Clip mode only a failed app launch restores a range. Dictionary returns use Lookup.
+  if (mode == Mode::Clip && initialSelection.valid) {
+    static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
+    actionPopup.show(StrId::STR_APP_OPEN_FAILED, OPTIONS, 1, 0, [](int) {});
+  }
+#endif
   uint16_t firstPageRows = 0;
   for (size_t i = 0; i < wordCount; ++i) {
     const WordBox& word = words[i];
@@ -99,16 +121,19 @@ void ClipSelectionActivity::onEnter() {
   const int middle = closestInRow(firstPageRows / 2, renderer.getScreenWidth() / 2);
   if (middle >= 0) selected = middle;
   if (initialSelection.valid) {
+    int cursor = -1;
     for (size_t i = 0; i < wordCount; ++i) {
       const auto& word = words[i];
-      // The definition viewer shows the whole range; otherwise (restoring after a lookup) only place the cursor and
-      // leave rangeStart unset so the user can freely pick a new word.
-      if (mode == Mode::DefinitionLookup && word.pageOffset == initialSelection.firstPage &&
+      // Returning from a lookup restores only the cursor.
+      if (mode != Mode::Lookup && word.pageOffset == initialSelection.firstPage &&
           word.pageWordIndex == initialSelection.firstWord)
         rangeStart = static_cast<int>(i);
       if (word.pageOffset == initialSelection.lastPage && word.pageWordIndex == initialSelection.lastWord)
-        selected = static_cast<int>(i);
+        cursor = static_cast<int>(i);
     }
+    if (cursor >= 0) selected = cursor;
+    // A failed page reload must never substitute a different passage on retry.
+    if (mode == Mode::Clip && (cursor < 0 || rangeStart < 0)) rangeStart = -1;
   }
   currentPageOffset = words[selected].pageOffset;
   if (initialX >= 0) {
@@ -403,7 +428,7 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
   return true;
 }
 
-void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action) {
+void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action, const int pluginIndex) {
   if (rangeStart < 0) {
     rangeStart = selected;
     requestUpdate();
@@ -420,6 +445,7 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
   const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
   if (lowMemory || !buildSelectedText(first, last, result.text)) {
     static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
+    lastRenderedSelected = -1;  // Erase any larger picker behind the error.
     actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
     requestUpdate();
     return;
@@ -440,9 +466,40 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     result.startOffset = std::min(result.startOffset, words[i].startOffset);
     result.endOffset = std::max(result.endOffset, words[i].endOffset);
   }
+#if CROSSPOINT_DESSEN_APPS
+  if (action == ClippingResult::Action::Plugin) {
+    if (!pluginActions || pluginIndex < 0 || pluginIndex >= pluginActions->count) return;
+    auto context = makeUniqueNoThrow<SelectionContext>();
+    if (!context) {
+      LOG_ERR("CLIP", "OOM: launch context (%u bytes)", static_cast<unsigned>(sizeof(SelectionContext)));
+      static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
+      lastRenderedSelected = -1;
+      actionPopup.show(StrId::STR_MEMORY_ERROR, OPTIONS, 1, 0, [](int) {});
+      requestUpdate();
+      return;
+    }
+    auto& choice = *pluginActions->items[pluginIndex];
+    context->text = std::move(result.text);
+    context->action = std::move(choice.id);
+    pluginActions->appPath = std::move(choice.path);
+    pluginActions->launch = std::move(context);
+  }
+#endif
   setResult(std::move(result));
   finish();
 }
+
+#if CROSSPOINT_DESSEN_APPS
+void ClipSelectionActivity::showPluginActions() {
+  const char* labels[SelectionActions::MAX_ACTIONS];
+  for (int i = 0; i < pluginActions->count; ++i) labels[i] = pluginActions->items[i]->label.c_str();
+  // Actions with the same prefix may differ only in the last word.
+  actionPopup.show(
+      tr(STR_PLUGINS), labels, pluginActions->count, 0,
+      [this](int index) { confirmSelection(ClippingResult::Action::Plugin, index); }, 6);
+  requestUpdate();
+}
+#endif
 
 void ClipSelectionActivity::cancel() {
   ActivityResult result;
@@ -458,9 +515,16 @@ bool ClipSelectionActivity::handleHomeGesture() {
 
 void ClipSelectionActivity::loopButtons() {
   const uint8_t buttons = selectionInput.pollButtons(mappedInput, millis());
-  if (buttons) {
+#if CROSSPOINT_DESSEN_APPS
+  // Button frames always contain an edge. Queue a hold as zero behind any pending movement.
+  const bool openPlugins = pluginActions && rangeStart >= 0 && !actionPopup.isActive() &&
+                           mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 700);
+#else
+  constexpr bool openPlugins = false;
+#endif
+  if (buttons || openPlugins) {
     if (pendingButtonCount < pendingButtons.size()) {
-      pendingButtons[pendingButtonCount++] = buttons;
+      pendingButtons[pendingButtonCount++] = openPlugins ? 0 : buttons;
     } else {
       LOG_ERR("CLIP", "Selection button queue full");
     }
@@ -470,7 +534,14 @@ void ClipSelectionActivity::loopButtons() {
   if (!lock.ownsLock()) return;
   size_t processed = 0;
   while (processed < pendingButtonCount) {
-    if (handleButtons(pendingButtons[processed++])) break;
+    const auto frame = pendingButtons[processed++];
+#if CROSSPOINT_DESSEN_APPS
+    if (!frame) {
+      if (rangeStart >= 0 && !actionPopup.isActive()) showPluginActions();
+      break;
+    }
+#endif
+    if (handleButtons(frame)) break;
   }
   std::move(pendingButtons.begin() + processed, pendingButtons.begin() + pendingButtonCount, pendingButtons.begin());
   pendingButtonCount -= processed;
@@ -498,6 +569,15 @@ void ClipSelectionActivity::loop() {
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
     if (rangeStart >= 0) {
       const int action = actionAt(touchX, touchY);
+#if CROSSPOINT_DESSEN_APPS
+      if (pluginActions && action == actionCount()) {
+        if (directAction)
+          confirmSelection(ClippingResult::Action::Plugin, 0);
+        else
+          showPluginActions();
+        return;
+      }
+#endif
       if (action >= 0) {
         confirmSelection(SELECTION_ACTIONS[firstAction() + action]);
         return;
@@ -679,9 +759,18 @@ int ClipSelectionActivity::selectionBottom() const {
   return bottom;
 }
 
+const char* ClipSelectionActivity::pluginLabel() const {
+#if CROSSPOINT_DESSEN_APPS
+  if (pluginActions) return directAction ? pluginActions->items[0]->label.c_str() : tr(STR_TOOL_MORE);
+#endif
+  return nullptr;
+}
+
+int ClipSelectionActivity::toolbarCount() const { return actionCount() + (pluginLabel() ? 1 : 0); }
+
 int ClipSelectionActivity::actionAt(const int x, const int y) const {
   return selectionGeometry::actionAt(actionRect(), UITheme::getInstance().getMetrics().menuSpacing, x, y,
-                                     actionCount());
+                                     toolbarCount());
 }
 
 Rect ClipSelectionActivity::actionRect() const {
@@ -698,9 +787,10 @@ Rect ClipSelectionActivity::actionRect() const {
   const int font = uiScaleSpec().smallFontId;
   const int labelWidth =
       std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),
-                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});
+                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION)),
+                pluginLabel() ? renderer.getTextWidth(font, pluginLabel()) : 0});
   const int padding = metrics.menuSpacing;
-  const int count = actionCount();
+  const int count = toolbarCount();
   const int width = std::min(safe.width, count * (labelWidth + padding * 2) + padding * (count + 1));
   const int lines = labelWidth > (width - padding * (count + 1)) / count ? 2 : 1;
   const int height = std::max(36, renderer.getLineHeight(font) * lines + padding * 2);
@@ -739,6 +829,20 @@ void ClipSelectionActivity::ditherGapBetween(const WordBox& a, const WordBox& b,
     renderer.fillRectDither(leftRight + offsetX, a.y + offset, rightLeft - leftRight, a.height, Color::LightGray,
                             GfxRenderer::DitherMode::PreserveInk);
   }
+}
+
+void ClipSelectionActivity::drawHints() const {
+  auto confirm = tr(STR_DONE);
+  if (rangeStart < 0)
+    confirm = tr(STR_SELECT);
+  else if (isLookup())
+    confirm = tr(STR_LOOKUP);
+#if CROSSPOINT_DESSEN_APPS
+  else if (pluginActions)
+    confirm = tr(STR_DONE_HOLD_MORE);
+#endif
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
 bool ClipSelectionActivity::renderIncremental() {
@@ -801,10 +905,7 @@ bool ClipSelectionActivity::renderIncremental() {
     drawSelection();
     renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
   }
-  const auto labels = mappedInput.mapLabels(
-      tr(STR_BACK), rangeStart < 0 ? tr(STR_SELECT) : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)), tr(STR_DIR_LEFT),
-      tr(STR_DIR_RIGHT));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  drawHints();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   lastRenderedSelected = selected;
   lastRenderedRangeStart = rangeStart;
@@ -830,7 +931,8 @@ void ClipSelectionActivity::drawSelection() const {
       GUI.drawSelectionHandle(renderer, handleRect(first, true), !words[first].isRtl);
     if (words[last].pageOffset == currentPageOffset)
       GUI.drawSelectionHandle(renderer, handleRect(last, false), words[last].isRtl);
-    if (!touchDragSelecting) GUI.drawSelectionActions(renderer, actionRect(), actionCount(), firstAction());
+    if (!touchDragSelecting)
+      GUI.drawSelectionActions(renderer, actionRect(), toolbarCount(), firstAction(), pluginLabel());
   } else {
     const WordBox& cursor = words[selected];
     renderer.drawRect(cursor.x + offsetX, cursor.y + offset, cursor.width, cursor.height, true);
@@ -838,7 +940,8 @@ void ClipSelectionActivity::drawSelection() const {
 }
 
 void ClipSelectionActivity::render(RenderLock&&) {
-  if (actionPopup.processRender(renderer, mappedInput)) {
+  // A launch failure opens a new selector over the old picker. Rebuild its background first.
+  if ((lastRenderedSelected >= 0 || !wordCount) && actionPopup.processRender(renderer, mappedInput)) {
     lastRenderedPageOffset = -1;
     return;
   }
@@ -861,10 +964,8 @@ void ClipSelectionActivity::render(RenderLock&&) {
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 
-  const auto labels = mappedInput.mapLabels(
-      tr(STR_BACK), rangeStart < 0 ? tr(STR_SELECT) : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)), tr(STR_DIR_LEFT),
-      tr(STR_DIR_RIGHT));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (actionPopup.processRender(renderer, mappedInput)) return;
+  drawHints();
   renderer.displayBuffer();
 
   lastRenderedPageOffset = currentPageOffset;
