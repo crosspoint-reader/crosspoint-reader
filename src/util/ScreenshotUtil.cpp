@@ -2,12 +2,14 @@
 
 #include <Arduino.h>
 #include <BitmapHelpers.h>
+#include <BoardConfig.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -92,8 +94,14 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
     renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
     int width = renderer.getScreenWidth() - marginLeft - marginRight - 1;
     int height = renderer.getScreenHeight() - marginTop - marginBottom - 1;
-    // Add extra margin to the border to make it more visible
+#if FREEINK_DEVICE_EEGO_A4
+    // Use the larger bezel radius on every corner so the outline clears it in any orientation.
+    const auto& board = BoardConfig::ACTIVE;
+    const int radius = std::max(board.cornerRadius, board.bottomCornerRadius);
+    renderer.drawRoundedRect(marginLeft + 1, marginTop + 1, width - 2, height - 2, 2, radius, true);
+#else
     renderer.drawRect(marginLeft + 1, marginTop + 1, width - 2, height - 2, 2, true);
+#endif
     renderer.displayBuffer();
     delay(1000);
     renderer.restoreBwBuffer();
