@@ -8,6 +8,7 @@ add_executable(CoverImageTest
 target_include_directories(CoverImageTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/lib/CoverToBmpConverter
+  ${REPO_ROOT}/lib/Epub/Epub
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/GifToBmpConverter
   ${REPO_ROOT}/lib/JpegToBmpConverter
