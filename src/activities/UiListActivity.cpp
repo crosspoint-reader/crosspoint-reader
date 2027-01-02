@@ -213,7 +213,9 @@ void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, c
   props.toggleCheckbox = true;
   props.toggleWidth = 28;
   props.toggleHeight = 28;
-  props.partialTrailingRow = true;
+  // End pages on a full row. A clipped preview splits the next row, or a
+  // section heading from its first row, across two pages.
+  props.partialTrailingRow = false;
   auto& n = activeNav();
   const int prevTop = n.top;
   const bool trusted = n.trusts(listCount());

@@ -36,7 +36,10 @@ int main() {
     fui::ListProps props;
     auto& nav = activity.nav;
     nav.reset(offset);
+    // Shared list screens end on a full row; the sync clears a caller opt-in.
+    props.partialTrailingRow = true;
     activity.syncListViewport(screen, props, offset);
+    assert(!props.partialTrailingRow);
     nav.onListRendered(0, 4, true);
     nav.requestScroll(4);
     activity.syncListViewport(screen, props, offset);
