@@ -1,5 +1,7 @@
 #include "UiAppHost.h"
 
+#include <Logging.h>
+
 #include "UiAppHelpers.h"
 
 namespace fui = freeink::ui;
@@ -35,6 +37,12 @@ void UiAppHost::resetUi() {
 void UiAppHost::renderUi() {
   app.setDevice(uiTarget.deviceContext());
   app.render();
+#if FREEINK_CAP_TOUCH
+  // Both caps drop silently: a dropped handler leaves a control that does
+  // nothing, a dropped interaction leaves rows that ignore taps.
+  if (app.handlerOverflowed()) LOG_ERR("UI", "action handler table full; a control has no handler");
+  if (app.interactionOverflowed()) LOG_ERR("UI", "interaction table full; some touch targets dropped");
+#endif
   uiReady = true;
 }
 

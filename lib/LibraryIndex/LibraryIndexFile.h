@@ -81,6 +81,13 @@ class LibraryIndexFile {
   // the spelling harmonisation visible: neither survives a filename that no
   // longer carries "Title - Author".
   bool readAuthor(const ClixRecord& record, std::string& out);
+  // Bytes that are equal for two records exactly when they are one author's: the
+  // author key, which survives another spelling, or the stored author name when
+  // the key is empty. An empty key covers a missing author but also names with
+  // nothing to key on (initials only, symbols only), so comparing raw keys would
+  // merge them all. Empty output is a valid value: the author is unknown. Only
+  // records with an empty key cost a blob read.
+  bool readAuthorIdentity(const ClixRecord& record, std::string& out);
   bool readTitle(const ClixRecord& record, std::string& out);
   // Cleaned author spelling before the library-wide spelling vote. Empty is a
   // valid value, so success is independent of `out.empty()`.
