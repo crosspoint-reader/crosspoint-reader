@@ -24,6 +24,19 @@ class Activity {
   ActivityResultHandler resultHandler;
   ActivityResult result;
 
+#if FREEINK_CAP_TOUCH
+ private:
+  std::atomic<bool> focusVisible{false};
+
+ protected:
+  bool showFocus() const { return focusVisible.load() || !mappedInput.hasTouch(); }
+  // Takes effect on the next render without scheduling a redraw.
+  void setFocusVisible(bool visible) { focusVisible.store(visible); }
+#else
+  static constexpr bool showFocus() { return true; }
+  static void setFocusVisible(bool) {}
+#endif
+
  public:
   explicit Activity(std::string name, GfxRenderer& renderer, MappedInputManager& mappedInput)
       : name(std::move(name)), renderer(renderer), mappedInput(mappedInput) {}

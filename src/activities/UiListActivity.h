@@ -84,6 +84,8 @@ class UiListActivity : public Activity, protected UiAppHost {
   // SDK resolves fonts, content padding and touch minimum before measuring.
   // selectionOffset reserves leading ring entries such as the tab bar.
   void syncListViewport(UiScreen& screen, freeink::ui::ListProps& props, int selectionOffset = 0);
+  // Apply after syncListViewport has resolved the theme's row styles.
+  void applyListFocus(freeink::ui::ListProps& props) const;
   // Move the selection to index and pull the viewport to it.
   void moveSelectionTo(int index);
 

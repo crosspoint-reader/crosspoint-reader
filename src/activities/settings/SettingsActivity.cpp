@@ -802,6 +802,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = mappedInput.hasTouch() ? screen.theme().bodyText : screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
+  applyListFocus(props);
   screen.list(props);
 }
 

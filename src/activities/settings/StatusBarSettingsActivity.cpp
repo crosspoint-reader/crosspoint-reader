@@ -204,6 +204,7 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;  // also the explicitly-set marker, see SettingsActivity
   syncListViewport(screen, props);
+  applyListFocus(props);
   screen.list(props);
 }
 

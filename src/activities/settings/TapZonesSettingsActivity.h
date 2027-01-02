@@ -20,8 +20,6 @@ class TapZonesSettingsActivity final : public UiListActivity {
 
   freeink::ui::TileGridItem tiles[tap_zones::CELL_COUNT]{};
   OptionPopup optionPopup;
-  // Buttons move a cell highlight; a touch-only user never sees one.
-  bool showSelection = false;
   // The error box is shorter than the picker it replaces, so repaint the screen first.
   bool redrawPopupBackground = false;
 
@@ -33,7 +31,6 @@ class TapZonesSettingsActivity final : public UiListActivity {
   void onEnter() override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
-  void navigateButtons() override;
   void render(RenderLock&&) override;
   void showNeedMenuMessage();
   static void resetActionTrampoline(const freeink::ui::ActionEvent& event, void* user);

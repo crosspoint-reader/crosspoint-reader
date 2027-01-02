@@ -399,6 +399,7 @@ void FileBrowserActivity::showEntryActions() {
   optionPopup.show("", fileNameBuffer.get(), fileActionOptions, isDirectory ? 2 : 3, /*currentIndex=*/0,
                    [this](const int index) {
                      if (index == 0) {
+                       setFocusVisible(mappedInput.wasReleased(MappedInputManager::Button::Confirm));
                        activateSelected();
                      } else if (index == 1) {
                        deleteSelected();
@@ -556,12 +557,14 @@ bool FileBrowserActivity::handleCustomInput() {
 
 bool FileBrowserActivity::handleButtons() {
   if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {
+    setFocusVisible(true);
     app.clearTapFlash();
     showEntryActions();
     return true;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    setFocusVisible(true);
     activateSelected();
     return true;
   }
@@ -673,6 +676,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // 60%-band wrap cap and let both name lines run the full width before it.
   props.balanceWrappedLabelWithValue = false;
   syncListViewport(screen, props);
+  if (mode != Mode::PickFirmware) applyListFocus(props);
   // Prewarm the window at the final viewport (syncListViewport just applied
   // follow/clamping to nav.top) before the list resolves rows through the
   // provider.

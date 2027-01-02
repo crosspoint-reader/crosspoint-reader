@@ -270,6 +270,17 @@ void ActivityManager::loop() {
       // Current activity has requested a new activity to be launched
       RenderLock lock;
 
+#if FREEINK_CAP_TOUCH
+      if (currentActivity && !pendingActivity->isHomeActivity()) {
+        const bool visible = currentActivity->showFocus();
+        pendingActivity->setFocusVisible(visible);
+        // Opening a book replaces the toolbar selection with the featured book.
+        if (pendingAction == PendingAction::Replace &&
+            (currentActivity->isHomeActivity() || pendingActivity->isReaderActivity())) {
+          homeFocusVisible = visible;
+        }
+      }
+#endif
       if (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep) {
         // Destroy the current activity
         exitActivity(lock);
@@ -475,7 +486,13 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
     }
   }
 #endif
-  replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
+  auto home = std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh);
+#if FREEINK_CAP_TOUCH
+  // The reader returns to the featured book, which has no toolbar item.
+  home->setFocusVisible(homeFocusVisible && (initialMenuItem != HomeMenuItem::NONE || isReaderActivity()));
+  homeFocusVisible = false;
+#endif
+  replaceActivity(std::move(home));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
 
