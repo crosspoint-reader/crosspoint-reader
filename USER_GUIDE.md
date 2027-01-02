@@ -354,7 +354,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
   - "Ignore" (default) - Require a long press to turn off the device
   - "Sleep" - A short press puts the device into sleep mode
   - "Page Turn" - A short press in reading mode turns to the next page; a long press turns the device off
-  - "Links and Footnotes" - A short press in reading mode opens link selection. If the page has only one link, it opens directly. After following a link, a short press returns to the previous location.
+  - "Links and Footnotes" - A short press in reading mode opens link selection. If the page has only one link, it opens directly; if it has none, a short message says so. After following a link, a short press returns to the previous location.
   - "Refresh" - A short press triggers a manual full-screen refresh, useful for clearing ghosting
   - "Confirm" / "Back" - On devices where the power button is separate from Confirm, a click acts as that front button; holding still sleeps. See the [Controls guide](docs/controls.md).
 

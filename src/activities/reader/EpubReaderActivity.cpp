@@ -732,7 +732,14 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
 }
 
 void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
-  if (!section || currentPageFootnotes.empty()) return;
+  if (!section) return;
+  if (currentPageFootnotes.empty()) {
+    clippingMessage = StrId::STR_NO_FOOTNOTES;
+    showClippingMessage = true;
+    clippingMessageTime = millis();
+    requestUpdate();
+    return;
+  }
   if (currentPageFootnotes.size() == 1) {
     navigateToHref(currentPageFootnotes[0].href, true);
     return;
@@ -2195,6 +2202,12 @@ void EpubReaderActivity::renderBook() {
 
     currentPageVisibleOffset = p->visibleTextOffset;
     currentPageFootnotes = std::move(p->footnotes);
+    if (clippingMessage == StrId::STR_NO_FOOTNOTES &&
+        (currentSpineIndex != footnotesSpineIndex || section->currentPage != footnotesPage)) {
+      showClippingMessage = false;
+    }
+    footnotesSpineIndex = currentSpineIndex;
+    footnotesPage = section->currentPage;
     currentPageLinks = std::move(p->links);
     currentPageLinkMarginLeft = orientedMarginLeft;
     currentPageLinkMarginTop = orientedMarginTop;
