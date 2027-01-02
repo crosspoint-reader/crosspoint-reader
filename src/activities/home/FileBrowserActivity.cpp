@@ -90,6 +90,7 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
 
 void FileBrowserActivity::loadFiles() {
+  resetMarquee();
   files.clear();
   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
 
@@ -164,8 +165,69 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
       item.value = self->rowExtBuf;
     }
   }
+  if (index == self->marqueeIndex) item.label += self->rowMarqueeOffset;
   item.icon = listIconFor(UITheme::getFileIcon(entry));
   item.actionValue = static_cast<int16_t>(index);
+}
+
+void FileBrowserActivity::resetMarquee() {
+  marquee.reset();
+  marqueeIndex = -1;
+  marqueeWidth = 0;
+  rowMarqueeOffset = 0;
+  marqueeWake = 0;
+}
+
+void FileBrowserActivity::prepareMarquee(UiScreen& screen, const fui::ListProps& props) {
+  const int selected = props.selectedIndex;
+  if (mode != Mode::Books || selected < props.topIndex || selected < 0 || selected >= listCount() ||
+      selected >= props.topIndex + nav.visibleRows || (props.reveal && props.reveal->index == selected)) {
+    resetMarquee();
+    return;
+  }
+  const auto& entry = files[selected];
+  if (!FsHelpers::hasReflowableBookExtension(entry) && !FsHelpers::hasXtcExtension(entry)) {
+    resetMarquee();
+    return;
+  }
+
+  // Match the SDK list's nav-managed row width, including the reserved scroll strip.
+  const int inset = std::max<int>(0, props.rowInset);
+  int rowWidth = screen.contentRect().width - 2 * inset;
+  if (props.scrollIndicator && props.scrollIndicatorWidth > 0) {
+    rowWidth -= std::max<int>(0, props.scrollIndicatorWidth + std::max<int>(0, props.scrollIndicatorInset) + 2 - inset);
+  }
+  if (rowWidth <= 0) {
+    resetMarquee();
+    return;
+  }
+
+  fui::ListItem item;
+  const size_t savedOffset = rowMarqueeOffset;
+  rowMarqueeOffset = 0;
+  provideRow(this, static_cast<uint16_t>(selected), item);
+  rowMarqueeOffset = savedOffset;
+  const auto layout =
+      fui::measureListRow(screen.target(), screen.frame().assets(), static_cast<int16_t>(rowWidth), props, item);
+  const int width = layout.labelWidth;
+  auto style = props.labelText;
+  const int lineHeight = screen.target().lineHeight(style.font);
+  if (width <= 0 || lineHeight <= 0 || style.maxLines != 2) {
+    resetMarquee();
+    return;
+  }
+  if (marqueeIndex != selected || marqueeWidth != width) {
+    resetMarquee();
+    marqueeIndex = selected;
+    marqueeWidth = width;
+  }
+  // Measure one extra line to detect text hidden by the two-line ellipsis.
+  // The animation ends as soon as the remaining suffix fits both lines.
+  style.maxLines = 3;
+  marquee.update(item.label, static_cast<uint32_t>(millis()), [&](const char* text) {
+    return fui::measureWrappedText(screen.target(), text, style, static_cast<int16_t>(width)).height <= 2 * lineHeight;
+  });
+  rowMarqueeOffset = marquee.offset();
 }
 
 // Batch-prewarm the CJK fallback glyphs for a bounded window of display names
@@ -551,6 +613,10 @@ bool FileBrowserActivity::handleCustomInput() {
     return true;
   }
 
+  uint32_t wake = marqueeWake.load();
+  if (FilenameMarquee::due(static_cast<uint32_t>(millis()), wake) && marqueeWake.compare_exchange_strong(wake, 0)) {
+    requestUpdate();
+  }
   return false;
 }
 
@@ -605,8 +671,14 @@ bool FileBrowserActivity::handleButtons() {
 }
 
 void FileBrowserActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  marqueeWake = 0;
+  if (optionPopup.processRender(renderer, mappedInput)) {
+    resetMarquee();
+    return;
+  }
   UiListActivity::render(std::move(lock));
+  marquee.markPainted(static_cast<uint32_t>(millis()));
+  marqueeWake = marquee.deadline();
 }
 
 std::string getFileExtension(const std::string& filename) {
@@ -651,6 +723,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   }
 
   if (files.empty()) {
+    resetMarquee();
     screen.centeredText(mode == Mode::PickFirmware ? tr(STR_NO_BIN_FILES) : tr(STR_NO_FILES_FOUND),
                         screen.theme().bodyText);
     return;
@@ -672,6 +745,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // The trailing value here is just the short extension: skip the balanced
   // 60%-band wrap cap and let both name lines run the full width before it.
   props.balanceWrappedLabelWithValue = false;
+  rowMarqueeOffset = 0;
   syncListViewport(screen, props);
   // Prewarm the window at the final viewport (syncListViewport just applied
   // follow/clamping to nav.top) before the list resolves rows through the
@@ -680,7 +754,9 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif
+  prepareMarquee(screen, props);
   screen.list(props);
+  if (marqueeIndex < nav.top || marqueeIndex >= nav.top + nav.drawnRows) resetMarquee();
 }
 
 void FileBrowserActivity::drawChrome() {

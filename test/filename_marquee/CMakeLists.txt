@@ -1,0 +1,3 @@
+add_executable(FilenameMarqueeTest FilenameMarqueeTest.cpp)
+target_link_libraries(FilenameMarqueeTest PRIVATE crosspoint_test_common)
+add_test(NAME FilenameMarqueeTest COMMAND FilenameMarqueeTest)

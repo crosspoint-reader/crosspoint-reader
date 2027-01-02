@@ -6,6 +6,7 @@
 
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
+#include "util/FilenameMarquee.h"
 
 class FileBrowserActivity final : public UiListActivity {
  public:
@@ -41,6 +42,15 @@ class FileBrowserActivity final : public UiListActivity {
   char rowNameBuf[ROW_NAME_BUF_SIZE]{};
   char rowExtBuf[16]{};
   static void provideRow(void* ctx, uint16_t index, freeink::ui::ListItem& item);
+
+  // Render-owned marquee state; the input loop only requests a timed repaint.
+  FilenameMarquee marquee;
+  int marqueeIndex = -1;
+  int marqueeWidth = 0;
+  size_t rowMarqueeOffset = 0;
+  std::atomic<uint32_t> marqueeWake{0};
+  void resetMarquee();
+  void prepareMarquee(UiScreen& screen, const freeink::ui::ListProps& props);
 
   // CJK fallback glyphs are prewarmed for a bounded window of rows around the
   // viewport (one SD pass per list page, like the reader TOC) instead of the
