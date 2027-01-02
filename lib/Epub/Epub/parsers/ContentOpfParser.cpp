@@ -151,6 +151,7 @@ size_t ContentOpfParser::write(const uint8_t* buffer, const size_t size) {
     if (!buf) {
       LOG_ERR("COF", "Couldn't allocate memory for buffer");
       destroyXmlParser(parser);
+      parseFailed = !(metadataOnly && metadataComplete);
       return 0;
     }
 
@@ -161,6 +162,7 @@ size_t ContentOpfParser::write(const uint8_t* buffer, const size_t size) {
       LOG_DBG("COF", "Parse error at line %lu: %s", XML_GetCurrentLineNumber(parser),
               XML_ErrorString(XML_GetErrorCode(parser)));
       destroyXmlParser(parser);
+      parseFailed = !(metadataOnly && metadataComplete);
       return 0;
     }
 
