@@ -123,6 +123,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_BACK:
           powerBackFrame = true;
           break;
+        case CrossPointSettings::PWR_DICTIONARY:
+          homeAction = HomeButtonAction::Dictionary;
+          break;
       }
     }
   } else {
@@ -143,6 +146,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         break;
       case CrossPointSettings::PWR_BACK:
         powerBackFrame = true;
+        break;
+      case CrossPointSettings::PWR_DICTIONARY:
+        homeAction = HomeButtonAction::Dictionary;
         break;
       default:
         break;

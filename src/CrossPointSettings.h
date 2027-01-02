@@ -173,6 +173,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_READER_MENU = 9,
     PWR_FRONTLIGHT = 10,
     PWR_BACK = 11,
+    PWR_DICTIONARY = 12,
     SHORT_PWRBTN_COUNT
   };
 

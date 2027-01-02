@@ -32,7 +32,7 @@ button is also Confirm. It defaults to Frontlight on X4 Pro and EEGO A4 and to
 Ignore elsewhere. With a double-click action enabled, a single
 click waits up to half a second before its action runs. A double click runs only
 its assigned action. Set Double click to **Ignore** to remove this wait.
-Reader actions such as page turn and footnotes apply while reading. Sleep,
+Reader actions such as page turn, footnotes, and dictionary apply while reading. Sleep,
 screen refresh, Confirm, Back, and the frontlight retain their usual behavior.
 
 **Confirm** and **Back** make a power click act as that front button. They are
