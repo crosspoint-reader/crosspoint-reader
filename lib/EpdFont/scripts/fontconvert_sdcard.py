@@ -265,12 +265,12 @@ def extract_ligature_glyph_indices_fonttools(font_path):
     return overrides
 
 
-def _extract_pairpos_subtable(subtable, glyph_to_cp, raw_kern):
+def _extract_pairpos_subtable(subtable, glyph_to_cp, pairs, covered_left):
     """Extract kerning from a PairPos subtable (Format 1 or 2)."""
     if subtable.Format == 1:
         # Individual pairs
         for i, coverage_glyph in enumerate(subtable.Coverage.glyphs):
-            if coverage_glyph not in glyph_to_cp:
+            if coverage_glyph not in glyph_to_cp or coverage_glyph in covered_left:
                 continue
             pair_set = subtable.PairSet[i]
             for pvr in pair_set.PairValueRecord:
@@ -279,15 +279,15 @@ def _extract_pairpos_subtable(subtable, glyph_to_cp, raw_kern):
                 xa = 0
                 if hasattr(pvr, 'Value1') and pvr.Value1:
                     xa = getattr(pvr.Value1, 'XAdvance', 0) or 0
-                if xa != 0:
-                    key = (coverage_glyph, pvr.SecondGlyph)
-                    raw_kern[key] = raw_kern.get(key, 0) + xa
+                pairs.setdefault((coverage_glyph, pvr.SecondGlyph), xa)
     elif subtable.Format == 2:
         # Class-based pairs — iterate by class, not by glyph, to avoid
         # O(glyphs²) explosion for CJK fonts with many requested glyphs.
         class_def1 = subtable.ClassDef1.classDefs if subtable.ClassDef1 else {}
         class_def2 = subtable.ClassDef2.classDefs if subtable.ClassDef2 else {}
-        coverage_set = set(subtable.Coverage.glyphs)
+        # Class zero matches every unlisted right glyph, even for a zero adjustment.
+        coverage_set = set(subtable.Coverage.glyphs) - covered_left
+        covered_left.update(coverage_set)
 
         # Build reverse mappings: class_id -> list of glyph names
         left_by_class = {}   # only glyphs in coverage AND glyph_to_cp
@@ -316,8 +316,7 @@ def _extract_pairpos_subtable(subtable, glyph_to_cp, raw_kern):
                     continue
                 for lg in left_by_class[c1]:
                     for rg in right_by_class[c2]:
-                        key = (lg, rg)
-                        raw_kern[key] = raw_kern.get(key, 0) + xa
+                        pairs.setdefault((lg, rg), xa)
 
 
 def extract_kerning_fonttools(font_path, codepoints, ppem):
@@ -379,6 +378,9 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
         gpos = font['GPOS'].table
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
+            # First matching subtable wins within a lookup. Separate lookups add.
+            pairs = {}
+            covered_left = set()
             for st in lookup.SubTable:
                 actual = st
                 # Unwrap Extension (lookup type 9) wrappers. After unwrapping,
@@ -399,11 +401,13 @@ def extract_kerning_fonttools(font_path, codepoints, ppem):
                     # type instead of the outer type is what makes those
                     # lookups actually reach the extractor.
                     if effective_type == 2:
-                        _extract_pairpos_subtable(actual, glyph_to_cp, raw_kern)
+                        _extract_pairpos_subtable(actual, glyph_to_cp, pairs, covered_left)
                     else:
                         print(f"  Debug: skipping unsupported GPOS kern lookupType="
                               f"{effective_type} (outer={lookup.LookupType}, Format={actual.Format})",
                               file=sys.stderr)
+            for key, xa in pairs.items():
+                raw_kern[key] = raw_kern.get(key, 0) + xa
 
     font.close()
 
