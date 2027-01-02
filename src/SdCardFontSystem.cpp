@@ -1,6 +1,8 @@
 #include "SdCardFontSystem.h"
 
+#include <BuiltinFonts.h>
 #include <EpdFontFamily.h>
+#include <FlashBlobCache.h>
 #include <Fnv1a.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -137,10 +139,7 @@ void snapFontPointSizeTo(const uint8_t availablePointSize) {
   SETTINGS.saveToFile();
 }
 
-// Built-in UI fonts and their physical point sizes (at 150 DPI, matching the
-// SD-font converter). Each is paired with a same-size SD fallback so UI text
-// in scripts the built-ins lack (CJK, Greek, Cyrillic, ...) matches the
-// surrounding Latin. See SdCardFontSystem::setupUiFallbacks.
+// Both built-in and installed UI families use these scaled point sizes.
 struct UiFontSize {
   int fontId;
   uint8_t pointSize;
@@ -151,24 +150,55 @@ constexpr UiFontSize kUiFontSizes[] = {
     {UI_12_FONT_ID, scaledFontPointSize(12)},
 };
 
-// The size of a bitmap family to load for a UI slot. Bitmap families ship
-// fixed sizes, so a scaled board takes the nearest one (15 pt becomes 14 pt).
-uint8_t bitmapUiSize(const SdCardFontFamilyInfo& family, const uint8_t pointSize) {
+// Scaled boards use the nearest available point size for each UI slot.
+uint8_t convertedUiSize(const SdCardFontFamilyInfo& family, const uint8_t pointSize) {
   if (HalDisplay::UI_SCALE == 1.0f) return pointSize;
   const SdCardFontFileInfo* nearest = family.findNearestSize(pointSize);
   return nearest ? nearest->pointSize : pointSize;
 }
 
+// The renderer keeps pointers to these when an installed UI font falls back to them.
+const EpdFontFamily* builtinUiFonts(const uint8_t index) {
+  using builtinFonts::uiFamily;
+  static_assert(HalDisplay::UI_SCALE == 1.0f ||
+                (scaledFontPointSize(8) == 12 && scaledFontPointSize(10) == 15 && scaledFontPointSize(12) == 18));
+  static uint8_t selected = FIN_NOTO_SANS;
+  static EpdFontFamily current[] = {uiFamily(FIN_NOTO_SANS, kUiFontSizes[0].pointSize),
+                                    uiFamily(FIN_NOTO_SANS, kUiFontSizes[1].pointSize),
+                                    uiFamily(FIN_NOTO_SANS, kUiFontSizes[2].pointSize)};
+  static_assert(std::size(current) == std::size(kUiFontSizes));
+  if (selected != index) {
+    for (size_t i = 0; i < std::size(current); ++i) current[i] = uiFamily(index, kUiFontSizes[i].pointSize);
+    selected = index;
+  }
+  return current;
+}
+
+// The saved UI font if it is an installed family, otherwise "".
+const char* savedInstalledUiFont() {
+  const char* name = SETTINGS.uiFontFamilyName;
+  return CrossPointSettings::builtinFontIndex(name) < 0 ? name : "";
+}
+
 }  // namespace
 
-void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, const EpdFontFamily& ui10,
-                             const EpdFontFamily& ui12) {
-  builtinUiFonts_[0] = &small;
-  builtinUiFonts_[1] = &ui10;
-  builtinUiFonts_[2] = &ui12;
+void SdCardFontSystem::registerReaderFamily(GfxRenderer& renderer) {
+  const uint8_t family = SETTINGS.fontFamily;
+  if (family == readerFamily_ || family >= FIN_FAMILY_COUNT) return;
+  // Keep the default face for plugins and fallbacks, and only register the current book family.
+  for (uint8_t pt = builtinFonts::MIN_POINT_SIZE; pt <= builtinFonts::MAX_POINT_SIZE; ++pt) {
+    if (readerFamily_ != FIN_NOTO_SANS) renderer.removeFont(readerFontId(readerFamily_, pt));
+    if (family != FIN_NOTO_SANS) renderer.insertFont(readerFontId(family, pt), builtinFonts::readerFamily(family, pt));
+  }
+  readerFamily_ = family;
+}
+
+void SdCardFontSystem::begin(GfxRenderer& renderer) {
+  registerReaderFamily(renderer);
+  restoreBuiltinUiFonts(renderer);
   refreshRegistry();
   renderer_ = &renderer;
-  cpfontVariants_.reserve(MAX_CPFONT_VARIANTS);
+  convertedVariants_.reserve(MAX_CONVERTED_VARIANTS);
 #if CROSSPOINT_VECTOR_FONTS
   ttfVariants_.reserve(MAX_TTF_VARIANTS);
   if (auto* fcm = renderer.getFontCacheManager()) {
@@ -211,18 +241,16 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
     if (family) {
 #if CROSSPOINT_VECTOR_FONTS
       if (family->vector) {
-        // Vector (.ttf/.otf) families load through the FreeInkFont path; the
-        // .cpfont manager below rejects them ("Invalid magic bytes") and would
-        // wipe the user's selection on every boot.
+        // Direct font files use the FreeInkFont loader.
         loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, /*setupFallbacks=*/false);
       } else
 #endif
           if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
-        snapFontPointSizeTo(manager_.currentPointSize());
+        if (!registry_.scanIncomplete()) snapFontPointSizeTo(manager_.currentPointSize());
         LOG_DBG("SDFS", "Loaded SD card font family: %s", SETTINGS.sdFontFamilyName);
       } else {
-        LOG_ERR("SDFS", "Failed to load SD font family: %s (clearing)", SETTINGS.sdFontFamilyName);
-        SETTINGS.clearSdFontFamily();
+        LOG_ERR("SDFS", "Failed to load SD font family: %s", SETTINGS.sdFontFamilyName);
+        if (!registry_.scanIncomplete()) SETTINGS.clearSdFontFamily();
       }
     } else {
       handleMissingFamily();
@@ -239,6 +267,7 @@ void SdCardFontSystem::refreshIfDirty() {
 }
 
 void SdCardFontSystem::refreshRegistry() {
+  FlashBlobCache::retryFailedCopies();
 #if CROSSPOINT_VECTOR_FONTS
   scanSavedFamilies(/*automaticRetry=*/false);
 #else
@@ -252,7 +281,7 @@ void SdCardFontSystem::scanSavedFamilies(const bool automaticRetry) {
   readerFontRetrySpent_ = automaticRetry && (readerFontRetrySpent_ || readerFontUnavailable_);
   uiFontRetrySpent_ = automaticRetry && (uiFontRetrySpent_ || uiFontRecoveryPending_);
 
-  SdCardFontRegistry::SavedFamilies saved{SETTINGS.sdFontFamilyName, SETTINGS.uiFontFamilyName,
+  SdCardFontRegistry::SavedFamilies saved{SETTINGS.sdFontFamilyName, savedInstalledUiFont(),
                                           /*retain=*/automaticRetry};
   registry_.discover(&saved);
 
@@ -266,6 +295,10 @@ void SdCardFontSystem::scanSavedFamilies(const bool automaticRetry) {
 #endif
 
 void SdCardFontSystem::handleMissingFamily() const {
+  if (registry_.scanIncomplete()) {
+    LOG_DBG("SDFS", "Low memory during discovery, keeping %s", SETTINGS.sdFontFamilyName);
+    return;
+  }
 #if CROSSPOINT_VECTOR_FONTS
   if (readerFontUnavailable_) {
     LOG_DBG("SDFS", "SD font scan incomplete; keeping selection: %s", SETTINGS.sdFontFamilyName);
@@ -277,6 +310,7 @@ void SdCardFontSystem::handleMissingFamily() const {
 }
 
 void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] const bool retryUnavailable) {
+  registerReaderFamily(renderer);
   // If the web server (or another task) installed/deleted fonts, re-discover.
   // Track whether we just re-discovered so we can force a reload below even
   // when the wanted family/size still maps to the same point size — the file
@@ -289,7 +323,7 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
 
 #if CROSSPOINT_VECTOR_FONTS
   const char* wantedFamily = SETTINGS.sdFontFamilyName;
-  const char* savedUiFamily = SETTINGS.uiFontFamilyName;
+  const char* savedUiFamily = savedInstalledUiFont();
   if (!*savedUiFamily || (uiFontRecoveryPending_ && strcmp(savedUiFamily, activeUiFontName_) == 0)) {
     uiFontRecoveryPending_ = false;
   }
@@ -323,11 +357,11 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
   const char* wantedFamily = SETTINGS.sdFontFamilyName;
 #if CROSSPOINT_VECTOR_FONTS
   // Vector (.ttf/.otf) family selected: route through the FreeInkFont path and
-  // drop any pre-rasterized (.cpfont) font that was loaded.
+  // release the previous converted family.
   if (wantedFamily[0] != '\0') {
     const auto* wantedFam = registry_.findFamily(wantedFamily);
     if (wantedFam && wantedFam->vector) {
-      if (!manager_.currentFamilyName().empty()) unloadCpfonts(renderer);
+      if (!manager_.currentFamilyName().empty()) unloadConvertedFonts(renderer);
       loadTtfFamily(*wantedFam, renderer, registryWasDirty);
       return;
     }
@@ -346,7 +380,7 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
 
   if (wantedFamily[0] == '\0') {
     if (!currentFamily.empty()) {
-      unloadCpfonts(renderer);
+      unloadConvertedFonts(renderer);
     }
     // Back on a built-in family, which exists only at BUILTIN_READER_POINT_SIZES:
     // a size inherited from an SD family has to come back into that set.
@@ -362,7 +396,7 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
   if (familyMatches) {
     const auto* family = registry_.findFamily(wantedFamily);
     if (!family) {
-      unloadCpfonts(renderer);
+      unloadConvertedFonts(renderer);
       handleMissingFamily();
       return;
     }
@@ -370,25 +404,25 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
     const uint8_t wantedPt = selected ? selected->pointSize : 0;
     // Snap before the early return: the wanted size can already be loaded while
     // the setting still names a size this family does not ship.
-    snapFontPointSizeTo(wantedPt);
+    if (!registry_.scanIncomplete()) snapFontPointSizeTo(wantedPt);
     if (!registryWasDirty && wantedPt == manager_.currentPointSize()) return;
     LOG_DBG("SDFS", "Reloading %s: size %u -> %u%s", wantedFamily, manager_.currentPointSize(), wantedPt,
             registryWasDirty ? " [registry dirty]" : "");
   }
 
   if (!currentFamily.empty()) {
-    unloadCpfonts(renderer);
+    unloadConvertedFonts(renderer);
   }
 
   const auto* family = registry_.findFamily(wantedFamily);
   if (family) {
     if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
-      snapFontPointSizeTo(manager_.currentPointSize());
+      if (!registry_.scanIncomplete()) snapFontPointSizeTo(manager_.currentPointSize());
       setupUiFallbacks(renderer);
       LOG_DBG("SDFS", "Loaded SD font family: %s", wantedFamily);
     } else {
-      LOG_ERR("SDFS", "Failed to load SD font family: %s (clearing)", wantedFamily);
-      SETTINGS.clearSdFontFamily();
+      LOG_ERR("SDFS", "Failed to load SD font family: %s", wantedFamily);
+      if (!registry_.scanIncomplete()) SETTINGS.clearSdFontFamily();
     }
   } else {
     handleMissingFamily();
@@ -396,16 +430,17 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
 }
 
 void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
+  // Neural packs share the menu's script coverage. Reader variants use book antialiasing.
   const std::string& familyName = manager_.currentFamilyName();
   if (familyName.empty() || activeUiFontName_[0] != '\0') return;
 
   const auto* family = registry_.findFamily(familyName);
-  if (!family) return;
+  if (!family || family->neural) return;
 
   // Probe the already-loaded reader-size font before paying for the UI sizes:
-  // resolveTextFontId only redirects on codepoints the built-in UI fonts lack,
-  // so a family with no coverage beyond theirs can never act as a fallback and
-  // its UI sizes would be dead weight in RAM.
+  // resolveTextFontId only redirects for codepoints the built-in UI fonts lack
+  // and for Chinese, Japanese and Korean, so for a family with neither the UI
+  // sizes would be dead weight in RAM.
   const auto readerIt = renderer.getFontMap().find(manager_.getFontId(familyName));
   if (readerIt == renderer.getFontMap().end()) return;
   // One representative codepoint per script the built-in fonts may lack,
@@ -446,11 +481,11 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     const auto& ui = kUiFontSizes[i];
     // Use the persisted CSS variant id so UI and reader text share one prewarm set.
-    const uint8_t size = bitmapUiSize(*family, ui.pointSize);
+    const uint8_t size = convertedUiSize(*family, ui.pointSize);
     const int id = variantFontId(manager_.getFontId(familyName), size);
     const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, size, id);
     if (sdFontId != 0) {
-      cpfontUiIds_[i] = sdFontId;
+      convertedUiIds_[i] = sdFontId;
       renderer.setFallbackFont(ui.fontId, sdFontId);
     } else {
       LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, familyName.c_str());
@@ -470,51 +505,51 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   unloadTtf(renderer);
 #endif
-  unloadCpfonts(renderer);
-  applyUiFont(renderer, "");
+  unloadConvertedFonts(renderer);
+  applyUiFont(renderer, CrossPointSettings::builtinFontKey(uiFamily_));
 }
 
-void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {
+void SdCardFontSystem::unloadConvertedFonts(GfxRenderer& renderer) {
   renderer.clearFallbackFonts();
-  std::fill(std::begin(cpfontUiIds_), std::end(cpfontUiIds_), 0);
-  cpfontVariants_.clear();  // the manager owns and frees the fonts themselves
+  std::fill(std::begin(convertedUiIds_), std::end(convertedUiIds_), 0);
+  convertedVariants_.clear();  // the manager owns and frees the fonts themselves
   manager_.unloadAll(renderer);
 }
 
-void SdCardFontSystem::clearCpfontUiFallbacks(GfxRenderer& renderer) {
+void SdCardFontSystem::clearConvertedUiFallbacks(GfxRenderer& renderer) {
   const int readerId = manager_.getFontId(manager_.currentFamilyName());
-  for (int& id : cpfontUiIds_) {
+  for (int& id : convertedUiIds_) {
     if (id != 0 && id != readerId) {
-      std::erase_if(cpfontVariants_, [id](const CpfontVariant& variant) { return variant.fontId == id; });
+      std::erase_if(convertedVariants_, [id](const ConvertedVariant& variant) { return variant.fontId == id; });
       manager_.unloadFont(renderer, id);
     }
     id = 0;
   }
 }
 
-const char* SdCardFontSystem::activeUiFontName() const {
+const char* SdCardFontSystem::activeUiFontKey() const {
 #if CROSSPOINT_VECTOR_FONTS
-  if (uiTtfFailed()) return "";
+  if (uiTtfFailed()) return CrossPointSettings::builtinFontKey(uiFamily_);
 #endif
-  return activeUiFontName_;
+  return *activeUiFontName_ ? activeUiFontName_ : CrossPointSettings::builtinFontKey(uiFamily_);
 }
 
 bool SdCardFontSystem::supportsUiFont(const SdCardFontFamilyInfo& family) {
   if (family.vector) return CROSSPOINT_VECTOR_FONTS;
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
-                     [&](const UiFontSize& ui) { return family.hasSize(bitmapUiSize(family, ui.pointSize)); });
+                     [&](const UiFontSize& ui) { return family.hasSize(convertedUiSize(family, ui.pointSize)); });
 }
 
-bool SdCardFontSystem::loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer) {
+bool SdCardFontSystem::loadUiConvertedFonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer) {
   static constexpr size_t kMinInternalFree = 50 * 1024;
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     const auto& ui = kUiFontSizes[i];
     renderer.removeFont(ui.fontId);
-    if (!uiCpfonts_.loadFamilyVariant(family, renderer, bitmapUiSize(family, ui.pointSize), ui.fontId,
-                                      builtinUiFonts_[i]))
+    if (!uiConvertedFonts_.loadFamilyVariant(family, renderer, convertedUiSize(family, ui.pointSize), ui.fontId,
+                                             &builtinUiFonts(uiFamily_)[i]))
       return false;
     if (HalMemory::getInternalHeap().freeBytes < kMinInternalFree) {
-      LOG_ERR("SDFS", "Not enough internal heap for the UI bitmap font");
+      LOG_ERR("SDFS", "Not enough internal heap for the converted UI font");
       return false;
     }
   }
@@ -526,20 +561,22 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
   unloadUiTtf(renderer);
   uiTtfFailed_.store(false, std::memory_order_relaxed);
 #endif
-  uiCpfonts_.unloadAll(renderer);
+  uiConvertedFonts_.unloadAll(renderer);
   activeUiFontName_[0] = '\0';
-  if (*want) {
+  const int builtin = CrossPointSettings::builtinFontIndex(want);
+  uiFamily_ = builtin >= 0 ? builtin : FIN_NOTO_SANS;
+  if (builtin < 0) {
     const auto* family = registry_.findFamily(want);
     if (family && supportsUiFont(*family)) {
       // An explicit UI family uses the built-ins for missing glyphs. Release
       // reader-based fallbacks first to make room for the new font.
       renderer.clearFallbackFonts();
-      clearCpfontUiFallbacks(renderer);
+      clearConvertedUiFallbacks(renderer);
 #if CROSSPOINT_VECTOR_FONTS
       clearTtfUiFallbacks(renderer);
-      const bool loaded = family->vector ? loadUiTtf(*family, renderer) : loadUiCpfonts(*family, renderer);
+      const bool loaded = family->vector ? loadUiTtf(*family, renderer) : loadUiConvertedFonts(*family, renderer);
 #else
-      const bool loaded = loadUiCpfonts(*family, renderer);
+      const bool loaded = loadUiConvertedFonts(*family, renderer);
 #endif
       if (loaded) {
 #if CROSSPOINT_VECTOR_FONTS
@@ -555,20 +592,20 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
     unloadUiTtf(renderer);
     uiTtfFailed_.store(false, std::memory_order_relaxed);
 #endif
-    uiCpfonts_.unloadAll(renderer);
+    uiConvertedFonts_.unloadAll(renderer);
   }
   restoreBuiltinUiFonts(renderer);
   setupUiFallbacks(renderer);
 #if CROSSPOINT_VECTOR_FONTS
   setupTtfUiFallbacks(renderer);
 #endif
-  return *want == '\0';
+  return builtin >= 0;
 }
 
 void SdCardFontSystem::restoreBuiltinUiFonts(GfxRenderer& renderer) {
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     renderer.removeFont(kUiFontSizes[i].fontId);
-    renderer.insertFont(kUiFontSizes[i].fontId, *builtinUiFonts_[i]);
+    renderer.insertFont(kUiFontSizes[i].fontId, builtinUiFonts(uiFamily_)[i]);
   }
 }
 
@@ -599,19 +636,19 @@ int SdCardFontSystem::resolveVariant(const int fontId, const float scale) {
   if (scale < 1.0f) {
     uint8_t atOrBelow = 0;
     uint8_t smallest = base;
-    for (const auto& file : family->files) {
+    for (const auto& file : family->variants()) {
       if (file.pointSize <= target && file.pointSize > atOrBelow) atOrBelow = file.pointSize;
       smallest = std::min(smallest, file.pointSize);
     }
     chosen = atOrBelow != 0 ? atOrBelow : smallest;
   } else {
-    for (const auto& file : family->files) {
+    for (const auto& file : family->variants()) {
       if (std::fabs(file.pointSize - target) < std::fabs(chosen - target)) chosen = file.pointSize;
     }
   }
   if (chosen == base) return fontId;
   const int id = variantFontId(fontId, chosen);
-  return loadCpfontVariant(*family, chosen, id) ? id : 0;
+  return loadConvertedVariant(*family, chosen, id) ? id : 0;
 }
 
 bool SdCardFontSystem::loadVariant(const int fontId) {
@@ -630,17 +667,17 @@ bool SdCardFontSystem::loadVariant(const int fontId) {
   const auto* family = registry_.findFamily(familyName);
   if (!family) return false;
   const int readerFontId = manager_.getFontId(familyName);
-  for (const auto& file : family->files) {
+  for (const auto& file : family->variants()) {
     if (variantFontId(readerFontId, file.pointSize) == fontId) {
-      return loadCpfontVariant(*family, file.pointSize, fontId);
+      return loadConvertedVariant(*family, file.pointSize, fontId);
     }
   }
   return false;
 }
 
-bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, const uint8_t pointSize,
-                                         const int fontId) {
-  for (auto& variant : cpfontVariants_) {
+bool SdCardFontSystem::loadConvertedVariant(const SdCardFontFamilyInfo& family, const uint8_t pointSize,
+                                            const int fontId) {
+  for (auto& variant : convertedVariants_) {
     if (variant.fontId == fontId) {
       variant.lastUse = ++variantClock_;
       return true;
@@ -656,14 +693,14 @@ bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, con
             static_cast<unsigned>(ESP.getMaxAllocHeap()));
     return false;
   }
-  if (cpfontVariants_.size() >= MAX_CPFONT_VARIANTS) {
-    const auto oldest = std::min_element(cpfontVariants_.begin(), cpfontVariants_.end(),
+  if (convertedVariants_.size() >= MAX_CONVERTED_VARIANTS) {
+    const auto oldest = std::min_element(convertedVariants_.begin(), convertedVariants_.end(),
                                          [](const auto& a, const auto& b) { return a.lastUse < b.lastUse; });
     manager_.unloadFont(*renderer_, oldest->fontId);
-    cpfontVariants_.erase(oldest);
+    convertedVariants_.erase(oldest);
   }
   if (!manager_.loadFamilyVariant(family, *renderer_, pointSize, fontId)) return false;
-  cpfontVariants_.push_back({fontId, ++variantClock_});
+  convertedVariants_.push_back({fontId, ++variantClock_});
   LOG_DBG("SDFS", "Loaded %s %upt variant (heap free %u)", family.name.c_str(), pointSize,
           static_cast<unsigned>(ESP.getFreeHeap()));
   return true;
@@ -671,7 +708,7 @@ bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, con
 
 int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*/) const {
 #if CROSSPOINT_VECTOR_FONTS
-  // A loaded vector (.ttf) family answers first — it isn't in the .cpfont manager.
+  // A loaded vector (.ttf) family answers first — the other manager handles converted families.
   if (ttfFontId_ != 0 && familyName && ttfFamily_ == familyName) return ttfFontId_;
 #endif
   // The manager holds exactly one reader-size font, already selected for
@@ -904,7 +941,7 @@ bool SdCardFontSystem::loadUiTtf(const SdCardFontFamilyInfo& family, GfxRenderer
     const int id = kUiFontSizes[i].fontId;
     renderer.removeFont(id);
     auto font = uiTtf_[i]->family();
-    font.setGlyphFallback(builtinUiFonts_[i]);
+    font.setGlyphFallback(&builtinUiFonts(uiFamily_)[i]);
     font.setGlyphLoadFailureFlag(&uiTtfFailed_);
     renderer.insertFont(id, font);
     renderer.registerTtfFont(id, uiTtf_[i].get());

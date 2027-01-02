@@ -1,3 +1,4 @@
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <SdCardFontRegistry.h>
 #include <gtest/gtest.h>
@@ -39,9 +40,49 @@ std::string pathOf(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo&
 class SdFontRegistryTest : public ::testing::Test {
  protected:
   void SetUp() override { fake::reset(); }
-  void TearDown() override { fake::reset(); }
+  void TearDown() override {
+    HalMemory::available = {200 * 1024, 200 * 1024};
+    fake::reset();
+  }
   SdCardFontRegistry registry;
 };
+
+TEST_F(SdFontRegistryTest, BitmapNamesRequireAPointSizeAndExactExtension) {
+  EXPECT_EQ(SdCardFontRegistry::cpfontPointSize("Family_Name_014.cpfont"), 14);
+  EXPECT_EQ(SdCardFontRegistry::cpfontPointSize("A_255.cpfont"), 255);
+  for (const char* name : {"Family.cpfont", "A_.cpfont", "_10.cpfont", "A_0.cpfont", "A_256.cpfont", "A_+14.cpfont",
+                           "A_14.cpfont.tmp", "A_14.inkpack", "A_14.CPFONT"}) {
+    EXPECT_EQ(SdCardFontRegistry::cpfontPointSize(name), 0) << name;
+  }
+}
+
+TEST_F(SdFontRegistryTest, DuplicateSizesPreferTheCatalogNameInEitherOrder) {
+  fake::add("/fonts/Lora/Lora_014.cpfont");
+  fake::add("/fonts/Lora/Lora_14.cpfont");
+  fake::add("/fonts/Lora/Lora_16.cpfont");
+  fake::add("/fonts/Lora/Other_16.cpfont");
+  ASSERT_TRUE(registry.discover());
+  const auto* family = registry.findFamily("Lora");
+  ASSERT_NE(family, nullptr);
+  ASSERT_EQ(family->files.size(), 2u);
+  for (const auto& file : family->files) EXPECT_EQ(file.name, nullptr);
+}
+
+TEST_F(SdFontRegistryTest, TightHeapSkipsBitmapEntriesAndRescanRecovers) {
+  fake::add("/fonts/Lora/Lora_14.cpfont");
+  fake::add("/fonts/Lora/Other_16.cpfont");
+  HalMemory::available.freeBytes = 1024;
+  EXPECT_FALSE(registry.discover());
+  EXPECT_TRUE(registry.scanIncomplete());
+  HalMemory::available = {200 * 1024, sizeof(SdCardFontFileInfo) - 1};
+  EXPECT_FALSE(registry.discover());
+  EXPECT_TRUE(registry.scanIncomplete());
+  HalMemory::available.largestBlockBytes = 200 * 1024;
+  ASSERT_TRUE(registry.discover());
+  EXPECT_FALSE(registry.scanIncomplete());
+  ASSERT_NE(registry.findFamily("Lora"), nullptr);
+  EXPECT_EQ(registry.findFamily("Lora")->files.size(), 2u);
+}
 
 TEST_F(SdFontRegistryTest, CanonicalNamesStoreNoFileString) {
   fake::add("/.fonts/Bitter/Bitter_12.cpfont");
@@ -58,6 +99,25 @@ TEST_F(SdFontRegistryTest, CanonicalNamesStoreNoFileString) {
   ASSERT_NE(file14, nullptr);
   EXPECT_EQ(pathOf(*family, *file14), "/.fonts/Bitter/Bitter_14.cpfont");
   EXPECT_EQ(pathOf(*family, *family->findFile(12)), "/.fonts/Bitter/Bitter_12.cpfont");
+}
+
+TEST_F(SdFontRegistryTest, NeuralPackOffersEverySizeAndReplacesSizedFiles) {
+  fake::add("/.fonts/Libron/Libron_14.cpfont");
+  fake::add("/.fonts/Libron/Libron.inkpack");
+  fake::add("/.fonts/Bitter/Bitter.inkfont");  // SDK outline files are not neural packs.
+  fake::add("/.fonts/Bitter/Other.inkpack");   // Not named like its folder
+
+  ASSERT_TRUE(registry.discover());
+  EXPECT_EQ(registry.findFamily("Bitter"), nullptr);
+  const auto* family = registry.findFamily("Libron");
+  ASSERT_NE(family, nullptr);
+  EXPECT_TRUE(family->neural);
+  EXPECT_TRUE(family->files.empty());
+  EXPECT_EQ(family->variants().size(), 15u);
+  for (const uint8_t size : {8, 13, 22}) {
+    ASSERT_NE(family->findFile(size), nullptr);
+    EXPECT_EQ(pathOf(*family, *family->findFile(size)), "/.fonts/Libron/Libron.inkpack");
+  }
 }
 
 TEST_F(SdFontRegistryTest, OtherStemsAndZeroPaddedSizesKeepTheirFilename) {
@@ -102,12 +162,17 @@ TEST_F(SdFontRegistryTest, OutOfMemoryNameCopySkipsOnlyThatFile) {
 
   failNextArraySize = sizeof("Bookerly-SD_14.cpfont");
   ASSERT_TRUE(registry.discover());
+  EXPECT_TRUE(registry.scanIncomplete());
   EXPECT_EQ(failNextArraySize, 0u);
   const auto* family = registry.findFamily("Bookerly");
   ASSERT_NE(family, nullptr);
   EXPECT_EQ(family->findFile(14), nullptr);
   ASSERT_NE(family->findFile(16), nullptr);
   EXPECT_EQ(pathOf(*family, *family->findFile(16)), "/.fonts/Bookerly/Bookerly_16.cpfont");
+  ASSERT_TRUE(registry.discover());
+  EXPECT_FALSE(registry.scanIncomplete());
+  ASSERT_NE(registry.findFamily("Bookerly"), nullptr);
+  EXPECT_TRUE(registry.findFamily("Bookerly")->hasSize(14));
 }
 
 TEST_F(SdFontRegistryTest, OverlongPathsAreSkippedAtDiscovery) {

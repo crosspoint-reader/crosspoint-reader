@@ -54,6 +54,15 @@ TEST(TextBlockDisplay, KeepsLogicalAndDisplayTextApart) {
   }
 }
 
+TEST(TextBlockDisplay, ApostropheFlagsCannotHideInvalidFontSlots) {
+  for (const uint8_t bad : {0x05, 0x18, 0x24, 0x48}) {
+    TextBlock block({"’"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+    const uint8_t slots[] = {bad};
+    ASSERT_TRUE(block.setWordFonts(slots, {0, 0, 0}));
+    EXPECT_EQ(roundTrip(block, "invalid-slot.bin"), nullptr) << unsigned(bad);
+  }
+}
+
 TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   const std::vector<std::string> words = {"plain", "line"};
   TextBlock block(words, {0, 40}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {});

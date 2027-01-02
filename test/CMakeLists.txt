@@ -24,6 +24,22 @@ FetchContent_MakeAvailable(googletest)
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(FREEINK_TYPE ${REPO_ROOT}/freeink-type/src/freeinktype/crosspoint)
+set(FONT_EXPORT ${CMAKE_CURRENT_BINARY_DIR}/freeink-type)
+set(FONT_BUILDER ${REPO_ROOT}/lib/EpdFont/scripts/freeink_type.py)
+file(GLOB_RECURSE FONT_INPUTS CONFIGURE_DEPENDS
+    ${FREEINK_TYPE}/common/* ${FREEINK_TYPE}/profiles/small/* ${FREEINK_TYPE}/profiles/regional/*)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${FONT_BUILDER} ${FONT_INPUTS} ${FREEINK_TYPE}/exports.txt ${FREEINK_TYPE}/edges.ecn
+    ${FREEINK_TYPE}/library.py ${FREEINK_TYPE}/embed.py ${FREEINK_TYPE}/compile_edge_model.py)
+execute_process(COMMAND ${Python3_EXECUTABLE} -B ${FONT_BUILDER} build ${FONT_EXPORT}
+    RESULT_VARIABLE export_result)
+if(NOT export_result EQUAL 0)
+  message(FATAL_ERROR "Could not export FreeInkType from the pinned submodule")
+endif()
+add_subdirectory(${FONT_EXPORT}/FreeInkNeural ${FONT_EXPORT}/build)
+
 # lib/OtShaper, the Indic shaping engine, for tests that shape.
 file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
 set(OT_SHAPER_INCLUDE_DIR ${REPO_ROOT}/lib/OtShaper)
@@ -33,6 +49,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Fnv1a
+  ${FONT_EXPORT}/FreeInkNeural/include
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -47,7 +64,7 @@ add_subdirectory(streaming_json_parser)
 add_subdirectory(release_json_parser)
 add_subdirectory(differential_rounding)
 add_subdirectory(scaled_glyph)
-add_subdirectory(font_decompressor)
+add_subdirectory(builtin_fonts)
 add_subdirectory(hyphenation_eval)
 add_subdirectory(utf8_compose)
 add_subdirectory(indic_text)
@@ -103,6 +120,8 @@ add_subdirectory(png_to_bmp)
 add_subdirectory(cover_image)
 
 add_subdirectory(sd_card_font)
+add_subdirectory(ink_font)
+add_subdirectory(packed_plane)
 add_subdirectory(sd_font_registry)
 add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
@@ -120,7 +139,7 @@ add_subdirectory(protected_paths)
 add_subdirectory(ota_version)
 add_subdirectory(edge_light_slide)
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME FreeInkTypeExport COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_freeink_type.py)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
 add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
   "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
@@ -129,6 +148,7 @@ add_test(NAME translation_spacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME RemoteButtonInputIntegration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_remote_button_input.py)
 add_test(NAME SideButtonOrientation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_side_button_orientation.py)
+add_test(NAME i18n_packing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_i18n_packing.py)
 add_test(NAME confirmation_translations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_confirmation_translations.py)
 add_test(NAME BleLearning COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ble_learning.py)
 add_subdirectory(ble_link_note_title)

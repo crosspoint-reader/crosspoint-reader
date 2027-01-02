@@ -75,6 +75,7 @@ class EpubReaderActivity final : public ReaderActivity {
     size_t planeBytes = 0;
     bool valid = false;
     int page = -1;
+    bool packed = false;     // In FontCacheManager::nextPage(), on boards without room for the whole page
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
   };
   PagePrerender pagePrerender;
@@ -86,6 +87,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // chapter, so only a turn inside the chapter can use the prerendered page.
   int8_t pendingTurnDirection = 0;
   bool ensurePrerenderBuffer(size_t planeBytes);
+  // A page can have warm glyphs even if the packed image did not fit.
+  enum class PackResult { Skipped, NoRoom, Warmed, Packed };
+  PackResult packPage(int target, unsigned long limitMs);
+  int pageFontId = 0, pageMarginLeft = 0, pageMarginTop = 0;  // Of the last render
   void prerenderAdjacentPage(int fontId, int marginLeft, int marginTop, int direction, uint8_t* lsb, uint8_t* msb);
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
@@ -311,6 +316,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void beginLoanTimeSync();
   std::string getBookTitle() const override { return epub ? epub->getTitle() : ""; }
   std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
+  std::string getBookLanguage() const override { return epub ? epub->getLanguage() : ""; }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
   // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).

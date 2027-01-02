@@ -11,5 +11,8 @@
 # .cpfont binary format version. Bump when the on-disk struct layout changes.
 CPFONT_VERSION = 4
 
+# .inkpack container version, the last byte of the INKNET signature.
+INKPACK_VERSION = 1
+
 # JSON manifest schema version. Bump when the manifest shape changes.
 FONTS_MANIFEST_VERSION = 1

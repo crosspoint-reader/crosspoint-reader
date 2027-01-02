@@ -92,7 +92,9 @@ void position(const Face& face, const Scale& scale, const Plan& plan, Buffer& bu
   for (unsigned i = 0; i < len; i++) buffer.pos[i].xAdvance = scale.emScaleX(face.advance(buffer.info[i].codepoint));
   // USE zeroes mark advances before GPOS, the default shaper after it.
   const bool adjustOffsets = plan.adjustMarkPositioningWhenZeroing;
-  if (plan.zeroMarks && plan.shaper == ShaperKind::Use) zeroMarkWidths(buffer, adjustOffsets);
+  // The built-in Sinhala tables class spacing vowels as marks. Their real marks have no advance.
+  if (plan.zeroMarks && plan.shaper == ShaperKind::Use && !face.hasPackedLayout())
+    zeroMarkWidths(buffer, adjustOffsets);
   if (plan.applyGpos) applyTable(face, scale, plan, buffer, GPOS);
   if (plan.zeroMarks && plan.shaper == ShaperKind::Default) zeroMarkWidths(buffer, adjustOffsets);
   if (buffer.hasDefaultIgnorables) {

@@ -1,6 +1,7 @@
 #include "BaseTheme.h"
 
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
@@ -147,17 +148,18 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 // Centre hint labels by text height, wrapping to at most two lines.
 void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, const char* label, const int x,
                               const int boxWidth, const int boxTop, const int boxHeight) {
-  constexpr int textPadding = 4;  // keeps a wrapped label off the button's border
-  const int maxTextWidth = boxWidth - (textPadding * 2);
-
   const int textHeight = renderer.getTextHeight(fontId);
   const int textWidth = renderer.getTextWidth(fontId, label);
-  if (textWidth <= maxTextWidth) {
+  constexpr int singleLinePadding = 2;  // One clear pixel inside the border.
+  if (textWidth <= boxWidth - singleLinePadding * 2) {
+    const int inset = std::max(singleLinePadding, (boxWidth - 1 - textWidth) / 2);
     const int textY = boxTop + std::max(1, (boxHeight - textHeight) / 2);
-    renderer.drawText(fontId, x + (boxWidth - 1 - textWidth) / 2, textY, label);
+    renderer.drawText(fontId, x + inset, textY, label);
     return;
   }
 
+  constexpr int wrappedPadding = 4;  // Keep both lines clear of the rounded corners.
+  const int maxTextWidth = boxWidth - wrappedPadding * 2;
   // Spaced by the glyph height, not getLineHeight() — that returns the font's
   // full advanceY (leading included), which stacks two lines taller than the
   // button and clips the second one.
@@ -634,6 +636,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   if (hasContinueReading) {
     const std::string& lastBookTitle = recentBooks[0].title;
     const std::string& lastBookAuthor = recentBooks[0].author;
+    const builtinFonts::LanguageScope language(recentBooks[0].language);
 
     // Invert text colors based on selection state:
     // - With cover: selected = white text on black box, unselected = black text on white box

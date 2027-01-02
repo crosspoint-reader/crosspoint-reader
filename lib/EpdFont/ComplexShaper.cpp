@@ -676,7 +676,7 @@ ComplexShaper::Coverage ComplexShaper::coverage(const indic::ScriptInfo& script)
 }
 
 bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const indic::ScriptInfo& script,
-                                    std::string& out) {
+                                    std::string& out, const GlyphRange range) {
   const uint32_t hash = fnv1a::hash(run, length);
   if (const CacheSlot* hit = memoFind(this, scale26_6_, hash, run, length)) {
     out.append(reinterpret_cast<const char*>(gMemoArena + hit->offset + hit->inLength), hit->outLength);
@@ -728,7 +728,8 @@ bool ComplexShaper::appendShapedRun(const char* run, const size_t length, const 
       const int dy = -roundPixels(pos.yOffset);  // font y grows up, the screen's down
       if (dx != 0 || dy != 0) appendToken(shaping::offsetToken(dx, dy), out);
       const uint32_t gid = glyph <= shaping::GLYPH_TOKEN_MAX_GID ? glyph : 0;
-      appendToken(shaping::glyphToken(gid), out);
+      const auto mapped = range.map(gid);
+      appendToken(shaping::glyphToken(mapped <= shaping::GLYPH_TOKEN_MAX_GID ? mapped : 0), out);
     }
   };
 
@@ -897,10 +898,26 @@ void ComplexShaper::releaseCache() {
   gArenaHead = 0;
 }
 
+namespace {
+// The built-in fonts' shapers, one for each script in use.
+ComplexShaper* gScriptShapers[std::size(indic::SCRIPTS)] = {};
+
+void releaseScriptShapers() {
+  for (auto*& shaper : gScriptShapers) {
+    if (!shaper) continue;
+    shaper->~ComplexShaper();
+    budgetedFree(shaper);
+    shaper = nullptr;
+  }
+}
+}  // namespace
+
 size_t ComplexShaper::releaseAll() {
   std::lock_guard<std::recursive_mutex> lock(shaperMutex());
   const size_t before = gCurrent + gPlanBytes;
   releaseEveryFaceLocked();
+  // An open layout memo refers to shapers by address.
+  if (gMemoDepth == 0) releaseScriptShapers();
   releaseCache();
   releaseBuffer();
   // The layout memo stays until its scope ends: dropping it would let the
@@ -926,4 +943,60 @@ void ComplexShaper::endMemo() {
   std::lock_guard<std::recursive_mutex> lock(shaperMutex());
   if (gMemoDepth == 0 || --gMemoDepth != 0) return;
   memoFree();
+}
+
+// A failed built-in run changes line widths. Kept for each task, so only the one laying out text sees it.
+static thread_local bool groupFailed = false;
+
+bool ComplexShaper::takeGroupFailure() {
+  const bool failed = groupFailed;
+  groupFailed = false;
+  return failed;
+}
+
+bool ComplexShaper::shapeGroup(const uint32_t scale26_6, const char* utf8, std::string& out,
+                               GlyphRange (*prepare)(unsigned, ComplexShaper&), const ScriptFace* faces) {
+  if ((!faces && !prepare) || !containsComplexScript(utf8)) return false;
+  std::lock_guard<std::recursive_mutex> lock(shaperMutex());
+  out.clear();
+  bool shaped = false;
+  const auto* p = reinterpret_cast<const unsigned char*>(utf8);
+  while (*p) {
+    const auto run = scanRun(p);
+    const auto* start = p;
+    if (run.end == p) {
+      utf8NextCodepoint(&p);
+    } else {
+      p = run.end;
+    }
+    const auto* text = reinterpret_cast<const char*>(start);
+    if (!run.script) {
+      out.append(text, p - start);
+      continue;
+    }
+    const unsigned script = indic::indexOf(*run.script);
+    if (faces && !faces[script].shaper) {
+      out.append(text, p - start);
+      continue;
+    }
+    auto* shaper = faces ? faces[script].shaper : gScriptShapers[script];
+    if (!shaper) {
+      void* memory = budgetedMalloc(sizeof(ComplexShaper));
+      if (!memory) {
+        groupFailed = true;
+        return false;
+      }
+      shaper = gScriptShapers[script] = new (memory) ComplexShaper;
+    }
+    const auto range = faces ? faces[script].range : prepare(script, *shaper);
+    shaper->setScale(scale26_6);
+    if (shaper->coverage(*run.script) != Coverage::Covered ||
+        !shaper->appendShapedRun(text, p - start, *run.script, out, range)) {
+      groupFailed = true;
+      LOG_ERR("IND", "Shaping failed for script %u", script);
+      return false;
+    }
+    shaped = true;
+  }
+  return shaped;
 }

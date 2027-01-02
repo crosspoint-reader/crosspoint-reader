@@ -75,6 +75,8 @@ struct FilterRecords {
   const uint8_t* lookupDigests = nullptr;    // one DIGEST_BYTES record per lookup
   Table subtableStarts;                      // per lookup, the index of its first subtable record (u32)
   const uint8_t* subtableDigests = nullptr;  // one DIGEST_BYTES record per subtable
+  // Packed layouts have no subtableDigests. lookupDigests is then a pool, and subtableStarts holds
+  // for each lookup its pool index (u8) and the position of its subtables' indices (u16).
 
   uint32_t firstSubtable(const uint32_t lookupIndex) const { return subtableStarts.u32(4 * lookupIndex); }
 };
@@ -92,6 +94,8 @@ class Face {
   bool nominalGlyph(uint32_t cp, uint32_t* glyph) const;
   // hmtx advance in font units.
   int32_t advance(uint32_t glyph) const;
+  // The built-in fonts' compact form: plain advances, and lookup filters that index a shared pool.
+  bool hasPackedLayout() const { return filters_[GSUB].lookupDigests && !filters_[GSUB].subtableDigests; }
 
   // GDEF.
   bool hasGlyphClasses() const { return !glyphClassDef_.empty(); }

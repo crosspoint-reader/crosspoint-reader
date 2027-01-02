@@ -88,7 +88,6 @@ INTERVAL_PRESETS = {
                     (0x25A0, 0x25FF), (0x2600, 0x26FF), (0x2700, 0x27BF),
                     (0x2900, 0x29FF), (0x2E00, 0x2E7F), (0x3000, 0x303F),
                     (0xFB00, 0xFB06)],
-    # Matches the built-in font intervals from fontconvert.py exactly
     "builtin":     [(0x0000, 0x007F), (0x0080, 0x00FF), (0x0100, 0x017F),
                     (0x01A0, 0x01A1), (0x01AF, 0x01B0), (0x01C4, 0x021F),
                     (0x0300, 0x036F), (0x0400, 0x04FF),
@@ -610,7 +609,7 @@ def _pack_loaded_glyph(slot, data_offset, code_point):
     """Convert FreeType's rendered glyph slot to (GlyphProps, packed 2-bit bitmap)."""
     bitmap = slot.bitmap
 
-    # Build 4-bit greyscale bitmap (same logic as fontconvert.py).
+    # Build 4-bit greyscale bitmap.
     #
     # FreeType returns the buffer with bitmap.pitch as the row stride
     # in bytes, which can be negative when the bitmap is stored
@@ -664,8 +663,7 @@ def _pack_loaded_glyph(slot, data_offset, code_point):
         # Outer parens are for clarity: in Python `*` binds tighter
         # than `<<`, so the original `px << (4 - … % 4) * 2` already
         # evaluates as `px << ((4 - … % 4) * 2)`. Match the explicit
-        # bracketing here so the shift width is obvious at a glance,
-        # mirroring the inner-loop style in fontconvert.py.
+        # bracketing here so the shift width is obvious at a glance.
         px = px << ((4 - (bitmap.width * bitmap.rows) % 4) * 2)
         pixels2b.append(px)
 
@@ -722,7 +720,7 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
     style_label = style_names.get(style_id, str(style_id))
 
     face = freetype.Face(fontfile)
-    # Set font size at 150 DPI (matching fontconvert.py) BEFORE any glyph load.
+    # Set font size at 150 DPI BEFORE any glyph load.
     # load_glyph() with FT_LOAD_RENDER renders at the active size, so calling
     # it before set_char_size() would waste work at the default size and risk
     # Invalid_Size_Handle on some fonts.
@@ -810,7 +808,7 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
             print(f"  [{style_label}] Warning: layout tables exceed {shaping_blob.FLASH_SLOT_BYTES} bytes; "
                   f"boards without PSRAM (X3/X4) keep them in RAM and may not shape", file=sys.stderr)
 
-    # Get font metrics from pipe character (same heuristic as fontconvert.py)
+    # Get font metrics from pipe character
     load_glyph(ord('|'))
 
     advanceY = norm_ceil(face.size.height)

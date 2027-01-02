@@ -148,6 +148,7 @@ class FontDownloadActivity final : public UiListActivity {
   bool fontsSuspended_ = false;
   void suspendFontsForMutation(const char* familyName);
   void downloadFamily(ManifestFamily& family);
+  uint32_t stageFamilyFiles(const ManifestFamily& family);
   void downloadAll();
   void updateAll();
   static bool computeFileCrc32(const char* path, uint32_t& outCrc);

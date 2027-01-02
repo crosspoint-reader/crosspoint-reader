@@ -214,7 +214,8 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
     return;
   }
 
-  if (self->state == IN_METADATA && xmlLocalNameEquals(name, "language")) {
+  // The reader uses one language. Joining repeated tags would turn "ja" and "en" into "jaen".
+  if (self->state == IN_METADATA && self->language.empty() && xmlLocalNameEquals(name, "language")) {
     self->state = IN_BOOK_LANGUAGE;
     self->metadataSpacePending = false;
     return;

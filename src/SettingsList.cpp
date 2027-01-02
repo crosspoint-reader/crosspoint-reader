@@ -168,10 +168,8 @@ constexpr SettingDef SETTINGS_TABLE[] = {
     toggle(StrId::STR_NIGHT_MODE, &S::screenInverted, "screenInverted", StrId::STR_CAT_DISPLAY),
 
     // --- Reader ---
-    // Built-in font-family entry. Replaced per-call with a registry-aware
-    // version when SD fonts are installed.
-    choice(StrId::STR_FONT_FAMILY, &S::fontFamily, LABELS<StrId::STR_NOTO_SANS>, "fontFamily", StrId::STR_CAT_READER,
-           TEXT_SETTINGS),
+    // buildFontFamilySetting supplies both built-in families and SD names.
+    choice(StrId::STR_FONT_FAMILY, nullptr, {}, "fontFamily", StrId::STR_CAT_READER, TEXT_SETTINGS),
     // Placeholder: the selectable sizes depend on the active font family, so
     // UI callers replace this entry with buildFontSizeSetting(). It only
     // fixes the setting's position in the Reader category.
@@ -415,8 +413,8 @@ constexpr bool rowsAreValid() {
   for (const SettingDef& d : SETTINGS_TABLE) {
     if (d.source == Source::Builder) continue;
     // Placeholder rows replaced in forEachSetting() have no field.
-    if (d.source == Source::Field && !d.access.field && d.nameId != StrId::STR_FONT_SIZE &&
-        d.nameId != StrId::STR_PARAGRAPH_INDENTATION) {
+    if (d.source == Source::Field && !d.access.field && d.nameId != StrId::STR_FONT_FAMILY &&
+        d.nameId != StrId::STR_FONT_SIZE && d.nameId != StrId::STR_PARAGRAPH_INDENTATION) {
       return false;
     }
     for (const SettingDef* other = SETTINGS_TABLE; other != &d; ++other) {

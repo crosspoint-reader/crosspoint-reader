@@ -6,60 +6,8 @@
 #include <map>
 #include <vector>
 
+#include "FakeFlash.h"
 #include "FlashBlobCache.h"
-
-// Fake NOR partition for FlashBlobCache's backend: erase sets bytes to 0xFF,
-// writes can only clear bits, and map() hands out pointers into the array.
-// CMake builds this file once per partition size; EXPECTED_SLOTS is how many
-// slots the cache should make of it (0: too small to use).
-namespace fake {
-constexpr uint32_t kSize = FAKE_FLASH_SIZE;
-std::vector<uint8_t> flash(kSize, 0xFF);
-int erases = 0;
-int writes = 0;
-uint32_t nextHandle = 1;
-std::map<uint32_t, uint32_t> maps;  // handle -> offset
-
-void reset() {
-  std::fill(flash.begin(), flash.end(), 0xFF);
-  erases = writes = 0;
-  maps.clear();
-}
-}  // namespace fake
-
-namespace FlashBlobCache::backend {
-bool open(uint32_t* size) {
-  *size = fake::kSize;
-  return true;
-}
-bool read(const uint32_t offset, void* buf, const uint32_t length) {
-  if (offset + length > fake::kSize) return false;
-  std::memcpy(buf, fake::flash.data() + offset, length);
-  return true;
-}
-bool erase(const uint32_t offset, const uint32_t length) {
-  EXPECT_EQ(offset % 4096, 0u);
-  EXPECT_EQ(length % 4096, 0u);
-  if (offset + length > fake::kSize) return false;
-  std::memset(fake::flash.data() + offset, 0xFF, length);
-  fake::erases++;
-  return true;
-}
-bool write(const uint32_t offset, const void* buf, const uint32_t length) {
-  if (offset + length > fake::kSize) return false;
-  const auto* src = static_cast<const uint8_t*>(buf);
-  for (uint32_t i = 0; i < length; i++) fake::flash[offset + i] &= src[i];
-  fake::writes++;
-  return true;
-}
-const uint8_t* map(const uint32_t offset, const uint32_t length, uint32_t* handle) {
-  if (offset + length > fake::kSize) return nullptr;
-  *handle = fake::nextHandle++;
-  fake::maps[*handle] = offset;
-  return fake::flash.data() + offset;
-}
-void unmap(const uint32_t handle) { EXPECT_EQ(fake::maps.erase(handle), 1u); }
-}  // namespace FlashBlobCache::backend
 
 namespace {
 
@@ -93,6 +41,7 @@ class FlashBlobCacheTest : public testing::Test {
  protected:
   void SetUp() override {
     fake::reset();
+    FlashBlobCache::retryFailedCopies();
     gReads = 0;
     gFailReads = false;
   }
@@ -101,15 +50,36 @@ class FlashBlobCacheTest : public testing::Test {
     EXPECT_TRUE(fake::maps.empty());
   }
 
-  const uint8_t* acquire(const std::vector<uint8_t>& blob) {
+  const uint8_t* acquire(const std::vector<uint8_t>& blob, FlashBlobCache::Kind kind = FlashBlobCache::Kind::Shaping) {
     const uint8_t* p = FlashBlobCache::acquire(keyOf(blob), static_cast<uint32_t>(blob.size()), readBlob,
-                                               const_cast<std::vector<uint8_t>*>(&blob));
+                                               const_cast<std::vector<uint8_t>*>(&blob), kind);
     if (p != nullptr) live.push_back(p);
     return p;
   }
   void release(const uint8_t* p) {
     FlashBlobCache::release(const_cast<uint8_t*>(p));
     live.erase(std::find(live.begin(), live.end(), p));
+  }
+
+  void checkScripts() {
+    const unsigned sizes[] = {99196, 39592, 9320, 30156, 31496, 7524, 34472, 45324, 16096, 23324};
+    int afterCold = 0;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+      for (unsigned i = 0; i < std::size(sizes); i += 2) {
+        const auto a = makeBlob(sizes[i], 19);
+        const auto b = makeBlob(sizes[i + 1], 23);
+        const auto* first = acquire(a);
+        const auto* second = acquire(b);
+        ASSERT_NE(first, nullptr);
+        ASSERT_NE(second, nullptr);
+        EXPECT_EQ(std::memcmp(first, a.data(), a.size()), 0);
+        EXPECT_EQ(std::memcmp(second, b.data(), b.size()), 0);
+        release(second);
+        release(first);
+      }
+      if (pass == 0) afterCold = fake::erases;
+      EXPECT_EQ(fake::erases, afterCold);
+    }
   }
 
   std::vector<const uint8_t*> live;
@@ -128,6 +98,87 @@ TEST_F(FlashBlobCacheTest, DeclinesAPartitionTooSmallForTwoSlots) {
 }
 
 #else
+
+TEST_F(FlashBlobCacheTest, SharesALiveSlotUntilTheLastRelease) {
+  const auto blob = makeBlob(6000, 41);
+  const uint8_t* first = acquire(blob);
+  ASSERT_NE(first, nullptr);
+  const int writes = fake::writes;
+  const uint8_t* second = acquire(blob);
+  ASSERT_EQ(second, first);
+  EXPECT_EQ(fake::writes, writes);
+  EXPECT_EQ(fake::maps.size(), 1u);
+  release(first);
+  ASSERT_EQ(fake::maps.size(), 1u);
+  EXPECT_EQ(std::memcmp(second, blob.data(), blob.size()), 0);
+  release(second);
+  EXPECT_TRUE(fake::maps.empty());
+}
+
+TEST_F(FlashBlobCacheTest, IgnoresAStaleDirectoryWhileTheNewCopyIsMapped) {
+  const auto previous = makeBlob(FlashBlobCache::MAX_BLOB_BYTES, 78);
+  const uint8_t* old = acquire(previous);
+  ASSERT_NE(old, nullptr);
+  release(old);
+  for (int i = 1; i < EXPECTED_SLOTS; ++i) {
+    const auto* data = acquire(makeBlob(FlashBlobCache::MAX_BLOB_BYTES, i));
+    ASSERT_NE(data, nullptr);
+    release(data);
+  }
+  // Simulate a failed directory erase while recycling the oldest table.
+  const std::vector<uint8_t> directory(fake::flash.begin(), fake::flash.begin() + 4096);
+  const auto current = makeBlob(FlashBlobCache::MAX_BLOB_BYTES - 128, 48);
+  const uint8_t* fresh = acquire(current);
+  ASSERT_EQ(fresh, old);
+  std::copy(directory.begin(), directory.end(), fake::flash.begin());
+  const int writes = fake::writes;
+  EXPECT_EQ(acquire(current), fresh);
+  EXPECT_EQ(fake::writes, writes);
+  const uint8_t* reopened = acquire(previous);
+  ASSERT_NE(reopened, nullptr);
+  EXPECT_NE(reopened, fresh);
+  EXPECT_EQ(std::memcmp(reopened, previous.data(), previous.size()), 0);
+  EXPECT_EQ(std::memcmp(fresh, current.data(), current.size()), 0);
+}
+
+TEST_F(FlashBlobCacheTest, ReadingWithAnInstalledUiKeepsTenScriptTablesAcrossPasses) {
+  // The indexes in a full reader family and a compact UI family.
+  for (unsigned length : {62032, 131016, 48840, 93232, 130987, 61664, 120490}) {
+    ASSERT_NE(acquire(makeBlob(length, 63), FlashBlobCache::Kind::FontIndex), nullptr);
+  }
+  checkScripts();
+}
+
+TEST_F(FlashBlobCacheTest, SwitchingUiFamiliesLeavesRoomForTheLargestScript) {
+  // Old tables and reused indexes alternate before the full reader family opens.
+  auto discard = [&](unsigned sectors, uint8_t seed) {
+    const auto* p = acquire(makeBlob(sectors * 4096, seed), FlashBlobCache::Kind::FontIndex);
+    ASSERT_NE(p, nullptr);
+    release(p);
+  };
+  discard(24, 1);
+  ASSERT_NE(acquire(makeBlob(120490, 63), FlashBlobCache::Kind::FontIndex), nullptr);
+  discard(24, 2);
+  ASSERT_NE(acquire(makeBlob(61664, 63), FlashBlobCache::Kind::FontIndex), nullptr);
+  discard(23, 3);
+  for (unsigned length : {62032, 131016, 48840, 93232, 130987}) {
+    ASSERT_NE(acquire(makeBlob(length, 63), FlashBlobCache::Kind::FontIndex), nullptr);
+  }
+  checkScripts();
+}
+
+TEST_F(FlashBlobCacheTest, AFailedDirectoryWriteDoesNotExposeOrOverwriteLiveData) {
+  const auto a = makeBlob(9000, 84);
+  const uint8_t* first = acquire(a);
+  ASSERT_NE(first, nullptr);
+  std::fill_n(fake::flash.begin(), 4096, 0xff);
+  const auto b = makeBlob(17000, 32);
+  const uint8_t* second = acquire(b);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(std::memcmp(first, a.data(), a.size()), 0);
+  EXPECT_EQ(std::memcmp(second, b.data(), b.size()), 0);
+  EXPECT_EQ(acquire(a), first);
+}
 
 TEST_F(FlashBlobCacheTest, CopiesOnFirstUseAndMapsTheCopyAfterwards) {
   const auto blob = makeBlob(36736, 1);
@@ -185,23 +236,24 @@ TEST_F(FlashBlobCacheTest, DoesNotRewriteFlashForABlobThatFailsItsHash) {
   EXPECT_EQ(FlashBlobCache::acquire(wrongKey, static_cast<uint32_t>(blob.size()), readBlob,
                                     const_cast<std::vector<uint8_t>*>(&blob)),
             nullptr);
-  EXPECT_EQ(fake::erases, erasesAfterFirst) << "a rejected blob must not erase a slot again";
+  EXPECT_EQ(fake::erases, erasesAfterFirst) << "a rejected blob must not erase flash again";
   EXPECT_EQ(gReads, 0);
 }
 
-TEST_F(FlashBlobCacheTest, RecyclesTheOldestIdleSlotButNeverAMappedOne) {
+TEST_F(FlashBlobCacheTest, RecyclesTheOldestIdleTableButNeverAMappedOne) {
   std::vector<std::vector<uint8_t> > blobs;
-  for (uint8_t i = 0; i <= EXPECTED_SLOTS; i++) blobs.push_back(makeBlob(1000 + i, static_cast<uint8_t>(10 + i)));
+  for (uint8_t i = 0; i <= EXPECTED_SLOTS; i++)
+    blobs.push_back(makeBlob(FlashBlobCache::MAX_BLOB_BYTES - i, static_cast<uint8_t>(10 + i)));
   const uint8_t* pinned = acquire(blobs[0]);  // stays mapped throughout
   ASSERT_NE(pinned, nullptr);
   for (int i = 1; i < EXPECTED_SLOTS; i++) {
     gReads = 0;
     const uint8_t* p = acquire(blobs[i]);
     ASSERT_NE(p, nullptr);
-    EXPECT_GT(gReads, 0) << "blob " << i << " should have been copied into a free slot";
+    EXPECT_GT(gReads, 0) << "blob " << i << " should have been copied into free space";
     release(p);
   }
-  // Every slot is used; the next blob must evict slot 1 (oldest idle), not slot 0.
+  // The next full-size table must evict the oldest idle entry, blobs[1].
   const uint8_t* extra = acquire(blobs[EXPECTED_SLOTS]);
   ASSERT_NE(extra, nullptr);
   EXPECT_EQ(std::memcmp(pinned, blobs[0].data(), blobs[0].size()), 0);
@@ -218,20 +270,23 @@ TEST_F(FlashBlobCacheTest, DeclinesWhatItCannotHold) {
   const auto tooLarge = makeBlob(FlashBlobCache::MAX_BLOB_BYTES + 1, 4);
   EXPECT_TRUE(FlashBlobCache::canHold(keyOf(fits), static_cast<uint32_t>(fits.size())));
   EXPECT_FALSE(FlashBlobCache::canHold(keyOf(tooLarge), static_cast<uint32_t>(tooLarge.size())));
-  EXPECT_NE(acquire(fits), nullptr);      // fills a slot exactly
-  EXPECT_EQ(acquire(tooLarge), nullptr);  // larger than a slot
+  EXPECT_NE(acquire(fits), nullptr);      // fills a full table
+  EXPECT_EQ(acquire(tooLarge), nullptr);  // exceeds the size limit
 
   const auto blob = makeBlob(2000, 5);
   gFailReads = true;
   EXPECT_EQ(acquire(blob), nullptr);  // SD read failed mid-copy
   gFailReads = false;
-  // Each copy erases a slot first, so a failed one is not retried.
+  // Each copy erases sectors first, so a failed one is not retried.
   EXPECT_FALSE(FlashBlobCache::canHold(keyOf(blob), static_cast<uint32_t>(blob.size())));
   const int erases = fake::erases;
   gReads = 0;
   EXPECT_EQ(acquire(blob), nullptr);
   EXPECT_EQ(gReads, 0);
   EXPECT_EQ(fake::erases, erases);
+  FlashBlobCache::retryFailedCopies();
+  ASSERT_NE(acquire(blob), nullptr);
+  EXPECT_GT(gReads, 0);
   // Other blobs still copy.
   EXPECT_NE(acquire(makeBlob(2000, 7)), nullptr);
 }

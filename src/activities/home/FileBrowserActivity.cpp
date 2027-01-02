@@ -9,6 +9,7 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
 
 #include "ClippingStore.h"
@@ -29,6 +30,40 @@ namespace fui = freeink::ui;
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
+
+// Use advances for the search. Measuring exact ink bounds decodes every uncached letter.
+const char* fitPath(const GfxRenderer& renderer, const std::string& path, int width, char (&buffer)[256]) {
+  const auto fits = [&](const char* text) {
+    return renderer.getTextAdvanceX(SMALL_FONT_ID, text, EpdFontFamily::REGULAR) <= width;
+  };
+  if (fits(path.c_str()) && renderer.getTextWidth(SMALL_FONT_ID, path.c_str()) <= width) return path.c_str();
+
+  constexpr char prefix[] = "…";
+  constexpr size_t limit = sizeof(buffer) - sizeof(prefix);
+  memcpy(buffer, prefix, sizeof(prefix));
+  const auto suffix = [&](size_t at) {
+    while (at < path.size() && (path[at] & 0xc0) == 0x80) ++at;
+    memcpy(buffer + sizeof(prefix) - 1, path.c_str() + at, path.size() - at + 1);
+    return at;
+  };
+  size_t first = path.size() > limit ? path.size() - limit : 0;
+  size_t last = path.size();
+  while (first < last) {
+    const auto mid = first + (last - first) / 2;
+    const auto start = suffix(mid);
+    if (fits(buffer)) {
+      last = mid;
+    } else {
+      first = start + 1;
+    }
+  }
+  size_t start = suffix(std::min(first, path.size()));
+  while (renderer.getTextWidth(SMALL_FONT_ID, buffer) > width) {
+    if (start == path.size()) return "";
+    start = suffix(start + 1);
+  }
+  return buffer;
+}
 
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
@@ -630,23 +665,8 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     const int pathY =
         band.y + metrics.verticalSpacing / 2 + (band.height - metrics.verticalSpacing / 2 - pathLineHeight) / 2;
     const int pathMaxWidth = band.width - metrics.contentSidePadding * 2;
-    const char* pathStr = basepath.c_str();
-    const char* pathDisplay = pathStr;
     char leftTruncBuf[256];
-    if (renderer.getTextWidth(SMALL_FONT_ID, pathStr) > pathMaxWidth) {
-      const char ellipsis[] = "\xe2\x80\xa6";  // UTF-8 ellipsis (…)
-      const int ellipsisWidth = renderer.getTextWidth(SMALL_FONT_ID, ellipsis);
-      const int available = pathMaxWidth - ellipsisWidth;
-      // Walk forward from the start until the suffix fits, skipping UTF-8 continuation bytes
-      const char* p = pathStr;
-      while (*p) {
-        if (renderer.getTextWidth(SMALL_FONT_ID, p) <= available) break;
-        ++p;
-        while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
-      }
-      snprintf(leftTruncBuf, sizeof(leftTruncBuf), "%s%s", ellipsis, p);
-      pathDisplay = leftTruncBuf;
-    }
+    const char* pathDisplay = fitPath(renderer, basepath, pathMaxWidth, leftTruncBuf);
     renderer.drawText(SMALL_FONT_ID, band.x + metrics.contentSidePadding, pathY, pathDisplay);
   }
 

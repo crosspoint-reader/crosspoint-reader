@@ -1,5 +1,7 @@
 #include "RecentBooksStore.h"
 
+#include <Epub.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -13,6 +15,8 @@ void RecentBooksStore::toJson(JsonDocument& doc) const {
     obj["title"] = book.title;
     obj["author"] = book.author;
     obj["coverBmpPath"] = book.coverBmpPath;
+    // Left out while it still has to be read
+    if (!languagesMissing || !book.language.empty()) obj["primaryLanguage"] = book.language;
   }
 }
 
@@ -20,6 +24,7 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
   // Tolerate a missing/invalid 'books' key (treat as empty list); only a
   // JSON parse error is fatal. A null JsonArray iterates zero times.
   recentBooks.clear();
+  languagesMissing = false;
   JsonArrayConst arr = doc["books"].as<JsonArrayConst>();
   recentBooks.reserve(std::min(arr.size(), static_cast<size_t>(MAX_RECENT_BOOKS)));
   for (JsonObjectConst obj : arr) {
@@ -29,6 +34,9 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
+    // The old language field could contain several tags joined together.
+    book.language = obj["primaryLanguage"] | "";
+    languagesMissing |= obj["primaryLanguage"].isNull();
     recentBooks.push_back(book);
   }
 
@@ -37,7 +45,7 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
 }
 
 void RecentBooksStore::addBook(const std::string& path, const std::string& title, const std::string& author,
-                               const std::string& coverBmpPath) {
+                               const std::string& coverBmpPath, const std::string& language) {
   // Drop stale entries first so a new add can't evict a valid book in their stead.
   pruneMissing();
 
@@ -52,8 +60,9 @@ void RecentBooksStore::addBook(const std::string& path, const std::string& title
     if (book.title != title) book.title = title;
     if (book.author != author) book.author = author;
     if (book.coverBmpPath != coverBmpPath) book.coverBmpPath = coverBmpPath;
+    if (book.language != language) book.language = language;
   } else {
-    recentBooks.insert(recentBooks.begin(), {path, title, author, coverBmpPath});
+    recentBooks.insert(recentBooks.begin(), {path, title, author, coverBmpPath, language});
     if (recentBooks.size() > MAX_RECENT_BOOKS) {
       recentBooks.resize(MAX_RECENT_BOOKS);
     }
@@ -73,6 +82,18 @@ void RecentBooksStore::updateBook(const std::string& path, const std::string& ti
     book.coverBmpPath = coverBmpPath;
     saveToFile();
   }
+}
+
+void RecentBooksStore::readMissingLanguages() {
+  if (!languagesMissing) return;
+  bool allRead = true;
+  for (auto& book : recentBooks) {
+    if (!book.language.empty() || !FsHelpers::hasEpubExtension(book.path)) continue;
+    std::string title, author;
+    if (!Epub(book.path, "/.crosspoint").loadMetadata(title, author, book.language)) allRead = false;
+  }
+  languagesMissing = !allRead;
+  if (allRead) saveToFile();
 }
 
 bool RecentBooksStore::removeByPath(const std::string& path) {

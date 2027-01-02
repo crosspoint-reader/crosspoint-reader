@@ -32,7 +32,7 @@ fi
 
 # A tracked file can be absent while its deletion is still unstaged.
 git ls-files -z "$git_scope" -- '*.c' '*.cpp' '*.h' '*.hpp' \
-  ':(exclude)lib/EpdFont/builtinFonts/**' ':(exclude)lib/Epub/Epub/hyphenation/generated/**' \
+  ':(exclude)lib/Epub/Epub/hyphenation/generated/**' \
   ':(exclude)lib/uzlib/**' ':(exclude)lib/miniz/third_party/**' |
   while IFS= read -r -d '' file; do
     if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi

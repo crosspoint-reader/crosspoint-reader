@@ -1,6 +1,5 @@
+#include <BuiltinFonts.h>
 #include <EpdFont.h>
-#include <builtinFonts/ubuntu_10_regular.h>
-#include <builtinFonts/ubuntu_12_regular.h>
 #include <gtest/gtest.h>
 
 #include <string>
@@ -12,15 +11,14 @@ namespace fui = freeink::ui;
 namespace {
 class FontTarget final : public fui::DrawTarget {
  public:
+  FontTarget() { EXPECT_TRUE(builtinFonts::begin()); }
   fui::Size measureText(fui::FontId font, const char* text, fui::TextStyle) const override {
     int width = 0;
     int height = 0;
     (font == 0 ? small : body).getTextDimensions(text, &width, &height);
     return {static_cast<int16_t>(width), lineHeight(font)};
   }
-  int16_t lineHeight(fui::FontId font) const override {
-    return font == 0 ? ubuntu_10_regular.advanceY : ubuntu_12_regular.advanceY;
-  }
+  int16_t lineHeight(fui::FontId font) const override { return (font == 0 ? small : body).data->advanceY; }
   void fill(fui::Rect, fui::Paint, uint8_t, uint8_t) override {}
   void stroke(fui::Rect, fui::Paint, uint8_t, uint8_t, uint8_t) override {}
   void line(fui::Point, fui::Point, uint8_t, fui::Paint) override {}
@@ -29,8 +27,8 @@ class FontTarget final : public fui::DrawTarget {
   void bitmap(fui::Rect, fui::BitmapRef, fui::BitmapMode, fui::Paint, fui::Rotation) override {}
 
  private:
-  EpdFont small{&ubuntu_10_regular};
-  EpdFont body{&ubuntu_12_regular};
+  EpdFont small{*builtinFonts::uiFamily(FIN_NOTO_SANS, 10).getFont()};
+  EpdFont body{*builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont()};
 };
 
 fui::ListProps pickerProps() {

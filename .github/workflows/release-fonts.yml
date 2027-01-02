@@ -1,7 +1,8 @@
 name: Build & Publish SD Card Fonts
 
 # Fonts change rarely — run manually when font sources or the conversion
-# pipeline are updated.  Publishes .cpfont files + fonts.json manifest as
+# pipeline are updated.  Publishes .cpfont and .inkpack files, each with a
+# fonts.json manifest, as
 # GitHub Release assets on the crosspoint-fonts repo so font releases don't
 # clutter the firmware releases page.
 #
@@ -16,6 +17,11 @@ env:
 jobs:
   build-fonts:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the bitmap and neural catalogs separate so their family names can overlap.
+        format: [cpfont, inkpack]
 
     steps:
       - uses: actions/checkout@v6
@@ -27,7 +33,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install font tools
-        run: pip install freetype-py fonttools pyyaml
+        run: pip install -r lib/EpdFont/scripts/requirements.txt
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libfreetype6-dev
@@ -36,16 +42,17 @@ jobs:
         id: versions
         run: |
           cd lib/EpdFont/scripts
-          echo "binary=$(python3 -c 'from cpfont_version import CPFONT_VERSION; print(CPFONT_VERSION)')" >> "$GITHUB_OUTPUT"
+          # The bitmap tag must match FONT_MANIFEST_URL in FontDownloadActivity.h.
+          echo "binary=$(FORMAT=${{ matrix.format }} python3 -c 'import os; from cpfont_version import *; print(f"b{CPFONT_VERSION}" if os.environ["FORMAT"] == "cpfont" else f"net{INKPACK_VERSION}")')" >> "$GITHUB_OUTPUT"
           echo "metadata=$(python3 -c 'from cpfont_version import FONTS_MANIFEST_VERSION; print(FONTS_MANIFEST_VERSION)')" >> "$GITHUB_OUTPUT"
 
       - name: Build SD card fonts
-        run: python3 lib/EpdFont/scripts/build-sd-fonts.py --clean --verbose -j 1
+        run: python3 lib/EpdFont/scripts/build-sd-fonts.py --clean --verbose -j 1 --format ${{ matrix.format }}
 
       - name: Flatten output for release assets
         run: |
           mkdir -p dist
-          find lib/EpdFont/scripts/output -name '*.cpfont' -exec cp {} dist/ \;
+          find lib/EpdFont/scripts/output -name '*.${{ matrix.format }}' -exec cp {} dist/ \;
           cp licenses/fonts.txt dist/LICENSE
 
       - name: Compute release tags
@@ -53,7 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.FONTS_REPO_TOKEN }}
         run: |
-          BASE="sd-fonts-m${{ steps.versions.outputs.metadata }}-b${{ steps.versions.outputs.binary }}"
+          BASE="sd-fonts-m${{ steps.versions.outputs.metadata }}-${{ steps.versions.outputs.binary }}"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
           # Find the highest existing revision for this m/b pair
@@ -68,6 +75,7 @@ jobs:
         run: |
           python3 scripts/generate-font-manifest.py \
             --input dist \
+            --format ${{ matrix.format }} \
             --base-url "https://github.com/${{ env.FONTS_REPO }}/releases/download/${{ steps.tags.outputs.base }}/" \
             --output dist/fonts.json \
             --descriptions-from lib/EpdFont/scripts/sd-fonts.yaml
@@ -82,9 +90,9 @@ jobs:
           gh release create "$VERSIONED" dist/* \
             --repo "${{ env.FONTS_REPO }}" \
             --title "$TITLE" \
-            --notes "Pre-built \`.cpfont\` font files for CrossPoint Reader.
+            --notes "Pre-built \`.${{ matrix.format }}\` font files for CrossPoint Reader.
 
-          Download individual files or use **Settings > System > Manage Fonts** on the device.
+          Download individual files or use **Settings > Reader > Manage Fonts** on the device.
 
           See [SD Card Fonts documentation](https://github.com/${{ github.repository }}/blob/main/docs/sd-card-fonts.md) for details."
 
@@ -100,8 +108,8 @@ jobs:
           gh release create "$BASE" dist/* \
             --repo "${{ env.FONTS_REPO }}" \
             --title "SD Card Fonts (${BASE#sd-fonts-})" \
-            --notes "Current font build for manifest v${{ steps.versions.outputs.metadata }}, binary format v${{ steps.versions.outputs.binary }}. Devices with this firmware version download from this release.
+            --notes "Current font build for manifest v${{ steps.versions.outputs.metadata }}, binary format ${{ steps.versions.outputs.binary }}. Devices with this firmware version download from this release.
 
           This is revision **${{ steps.tags.outputs.revision }}** — see [\`${{ steps.tags.outputs.versioned }}\`](https://github.com/${{ env.FONTS_REPO }}/releases/tag/${{ steps.tags.outputs.versioned }}) for the immutable copy.
 
-          Download individual files or use **Settings > System > Manage fonts** on the device."
+          Download individual files or use **Settings > Reader > Manage Fonts** on the device."

@@ -7,7 +7,15 @@ class EpdFont {
 
  public:
   const EpdFontData* data;
-  explicit EpdFont(const EpdFontData* data) : data(data) {}
+  // Built-in styles share metrics and callbacks. Keep their small ID inline.
+  struct FaceId {
+    uint16_t value;
+  };
+  constexpr explicit EpdFont(const EpdFontData* data, FaceId id = {UINT16_MAX}) : data(data), face_(id) {}
+  void* context() const { return face_.value == UINT16_MAX ? data->glyphMissCtx : const_cast<FaceId*>(&face_); }
+  void prewarm(const char* text) const {
+    if (data->prewarmHandler) data->prewarmHandler(context(), text);
+  }
   ~EpdFont() = default;
   void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
                          bool omitMissing = true) const;
@@ -22,6 +30,9 @@ class EpdFont {
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
   /// Synthetic solids return GlyphBitmapSource::SOLID through index.
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
+
+  /// Advance of getGlyphMetrics(), or -1 without a glyph. Never reads an outline from storage.
+  int32_t getAdvance(uint32_t cp) const;
 
   /// Returns true if this font covers `cp`: either via its in-RAM interval
   /// table or, for SD card fonts, via the coverageHandler that consults the
@@ -42,4 +53,7 @@ class EpdFont {
   /// as many following codepoints from text as possible. Returns the
   /// (possibly substituted) codepoint; advances text past consumed chars.
   uint32_t applyLigatures(uint32_t cp, const char*& text) const;
+
+ private:
+  FaceId face_;
 };

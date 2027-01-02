@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
 #include <GfxRenderer/FontVariantProvider.h>
 #include <Utf8.h>
@@ -81,15 +82,18 @@ class GfxRenderer {
   struct LaidOutText {
     const char* text;
     const char* display;
+    bookPunctuation::Edges edges{};
   };
   struct TextDraw {
     int x;
     std::string text;
     EpdFontFamily::Style style;
     BidiUtils::BidiBaseDir direction;
+    bookPunctuation::Edges edges{};
   };
   // Every string drawText received, in order (a laid-out word's display form when it has one).
   mutable std::vector<TextDraw> textDraws;
+  mutable unsigned measuredApostrophes = 0;
   void drawText(int, int x, int, const char* text, bool, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
     textDraws.push_back({x, text, style, direction});
@@ -97,6 +101,7 @@ class GfxRenderer {
   void drawText(int font, int x, int y, const LaidOutText& text, bool black, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const {
     drawText(font, x, y, text.display ? text.display : text.text, black, style, baseDir, tracking);
+    textDraws.back().edges = text.edges;
   }
   int getTextWidth(int font, const char* text, EpdFontFamily::Style style,
                    BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO) const {
@@ -169,6 +174,7 @@ class GfxRenderer {
   int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode mode = TextMeasureMode::Layout) const {
+    if (text.edges.leading || text.edges.trailing) ++measuredApostrophes;
     return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking, baseDir, mode);
   }
   int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {

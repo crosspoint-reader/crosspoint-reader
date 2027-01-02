@@ -59,6 +59,9 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     sdk_revision = git("rev-parse", "HEAD:freeink-sdk")
     if git("-C", "freeink-sdk", "rev-parse", "HEAD") != sdk_revision:
         raise ValueError("The SDK checkout differs from the recorded source revision.")
+    type_revision = git("rev-parse", "HEAD:freeink-type")
+    if git("-C", "freeink-type", "rev-parse", "HEAD") != type_revision:
+        raise ValueError("The FreeInkType checkout differs from the recorded source revision.")
     source_url = f"https://github.com/{repository}"
     text = (
         "CrossPoint Reader firmware licenses\n\n"
@@ -70,9 +73,10 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         f"Source archive: {source_url}/archive/{revision}.tar.gz\n"
         f"Source and patches: {source_url}/tree/{revision}\n"
         f"SDK source: https://github.com/Free-Ink/freeink-sdk/tree/{sdk_revision}\n"
+        f"FreeInkType source: https://github.com/Free-Ink/FreeInkType/tree/{type_revision}\n"
         f"Build instructions: {source_url}/blob/{revision}/licenses/README.md\n\n"
-        "GitHub's source archive omits SDK contents and downloaded libraries.\n"
-        "Use the SDK revision and library source packages listed in this file.\n"
+        "GitHub's source archive omits submodule contents and downloaded libraries.\n"
+        "Use the submodule revisions and library source packages listed in this file.\n"
         "platformio.ini selects the platform, flags, and dependency patch scripts.\n"
     )
     text += section("CrossPoint MIT license", (PROJECT_DIR / "LICENSE").read_text())
@@ -111,6 +115,12 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         "See licenses/README.md for the remaining license questions.",
     )
 
+    fonts = PROJECT_DIR / "freeink-type/src/freeinktype/crosspoint/common"
+    for name in ("LICENSE", "NOTICE.md"):
+        text += section(f"FreeInkType/{name}", (fonts / name).read_text(encoding="utf-8"))
+    for path in sorted((fonts / "licenses").rglob("*.txt")):
+        text += section(f"FreeInkType/{path.relative_to(fonts).as_posix()}", path.read_text(encoding="utf-8"))
+
     sdk = PROJECT_DIR / "freeink-sdk"
     for filename in (
         "LICENSE", "NOTICE", "libs/assets/Icons/lucide/LICENSE",
@@ -118,6 +128,8 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
     ):
         text += section(f"FreeInk SDK/{filename}", (sdk / filename).read_text())
+    for path in sorted((sdk / "libs/font/FreeInkNoto/licenses").glob("*.txt")):
+        text += section(f"Built-in fonts/{path.name}", path.read_text(encoding="utf-8"))
     text += section(
         "FreeType credit",
         "This software is based in part on the work of the FreeType Team.",

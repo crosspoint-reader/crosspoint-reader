@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "lib/EpdFont/EpdFontData.h"
 #include "lib/GfxRenderer/ScaledGlyph.h"
 
 namespace {
@@ -100,4 +101,20 @@ TEST(ScaledGlyph, UpscaledLevelKeepsCoverageAtScaleOne) {
   EXPECT_EQ(scaledGlyph::upscaledLevel(0, 4096), 0);
   EXPECT_EQ(scaledGlyph::upscaledLevel(3 << 16, 4096), 3);
   EXPECT_EQ(scaledGlyph::upscaledLevel(3 << 16, 65535), 3);
+}
+
+// An accent keeps its place over a letter drawn at half size: centered, and as far above it in proportion.
+TEST(ScaledGlyph, MarksShrinkWithTheirLetter) {
+  constexpr scaledGlyph::Box letter{2, 20, 14, 20}, dot{4, 26, 4, 4};
+  constexpr auto smallLetter = scaledGlyph::scaledBox(letter, 1, 2), smallDot = scaledGlyph::scaledBox(dot, 1, 2);
+  EXPECT_EQ(smallDot.width, 2);
+  EXPECT_EQ(smallDot.height, 2);
+  const int x = combiningMark::anchorOver(combiningMark::Anchor::CenterRaised, 100, smallLetter.left, smallLetter.width,
+                                          smallDot.left, smallDot.width) +
+                smallDot.left;
+  EXPECT_EQ(2 * x + smallDot.width, 2 * (100 + smallLetter.left) + smallLetter.width - 1);
+  EXPECT_EQ(combiningMark::raiseAboveBase(combiningMark::Anchor::CenterRaised, smallDot.top, smallDot.height,
+                                          smallLetter.top),
+            0);
+  EXPECT_EQ(scaledGlyph::scaledBox(letter, 1, 1).width, letter.width);
 }

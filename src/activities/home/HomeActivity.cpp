@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <BuiltinFonts.h>
 #include <CoverToBmpConverter.h>
 #include <Epub.h>
 #include <FsHelpers.h>
@@ -42,6 +43,7 @@ int HomeActivity::getMenuItemCount() const {
 
 void HomeActivity::loadRecentBooks(int maxBooks) {
   recentBooks.clear();
+  RECENT_BOOKS.readMissingLanguages();
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 
@@ -98,6 +100,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
       continue;
     if (!index.readTitle(record, book.title) && !index.readName(record, book.title)) continue;
     index.readAuthor(record, book.author);
+    index.readLanguage(record, book.language);
     if (index.ioFailed()) break;
     recentBooks.push_back(std::move(book));
   }
@@ -575,9 +578,12 @@ void HomeActivity::render(RenderLock&&) {
   // homeTopPadding, so the height must shrink by topPadding or the band (and a
   // centered title, e.g. RoundedRaff's book title) sinks into the tile.
   // Home is the stack root: no back button in its header.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
-                 metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr,
-                 nullptr, false);
+  {
+    const bool showTitle = metrics.homeContinueReadingInMenu && !recentBooks.empty();
+    const builtinFonts::LanguageScope language(showTitle ? recentBooks[0].language : std::string_view{});
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
+                   showTitle ? recentBooks[0].title.c_str() : nullptr, nullptr, false);
+  }
 
   // Record the tile rect so storeCoverBuffer (called from the theme) knows
   // which sub-region of the framebuffer to snapshot. ~16 KB in Portrait

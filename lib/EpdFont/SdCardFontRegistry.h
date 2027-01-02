@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "SdCardFontMap.h"
 #include "VectorFontSupport.h"
 
 struct SdCardFontFileInfo {
@@ -15,8 +17,8 @@ struct SdCardFontFileInfo {
   // for the canonical name, so downloaded families keep no per-file heap strings
   // and the entry is two pointers wide (8 bytes on the ESP32-C3).
   std::unique_ptr<char[]> name;
-  uint8_t pointSize;      // parsed from filename: 14 (0 for size-free vector fonts)
-  uint8_t style;          // .cpfont: always 0 (all 4 styles bundled in one file).
+  uint8_t pointSize = 0;  // Zero for direct TTF/OTF files.
+  uint8_t style = 0;      // Converted families keep all styles in the same file.
                           // Vector family: resolved role (0=regular, 1=bold,
                           // 2=italic, 3=bold-italic). A loose file is always role 0.
   uint16_t weight = 400;  // Vector metadata weight (unused for .cpfont).
@@ -36,14 +38,16 @@ struct SdCardFontFamilyInfo {
   // true for TrueType/OpenType files (.ttf/.otf/.ttc) rendered at any size via
   // the FreeInkFont engine (see TtfEpdFont / SdCardFontSystem): `files` holds
   // one entry per style role, each with its filename in `name` and pointSize 0
-  // (size-free). false = a directory of pre-rasterized .cpfont files.
+  // (size-free).
   bool vector = false;
-  bool loose = false;  // vector file directly under `root`, no family directory
+  bool neural = false;  // One <name>.inkpack supplies all sizes. Its path needs no per-file storage.
+  bool loose = false;   // vector file directly under `root`, no family directory
 
-  // Writes the file's SD path, e.g. "/.fonts/NotoSansCJK/NotoSansCJK_14.cpfont".
+  // Writes the file's SD path, e.g. "/.fonts/Libron/Libron.inkpack".
   // Returns false when `outSize` is too small; `out` is then truncated.
   bool filePath(const SdCardFontFileInfo& file, char* out, size_t outSize) const;
 
+  std::span<const SdCardFontFileInfo> variants() const;
   const SdCardFontFileInfo* findFile(uint8_t size, uint8_t style = 0) const;
   // Installed file closest to `pointSize` (ties → smaller). nullptr when the
   // family ships nothing in `style`.
@@ -78,6 +82,9 @@ class SdCardFontRegistry {
   // the two roots exists, otherwise the hidden root.
   static const char* defaultWriteRoot();
 
+  // Returns zero if the file does not name a bitmap size the registry can load.
+  static uint8_t cpfontPointSize(const char* filename);
+
   // Scan SD card, populate families_. Invalidates pointers and references
   // obtained from getFamilies()/findFamily(). Returns true if any families found.
 #if CROSSPOINT_VECTOR_FONTS
@@ -89,6 +96,8 @@ class SdCardFontRegistry {
 
   const std::vector<SdCardFontFamilyInfo>& getFamilies() const { return families_; }
   const SdCardFontFamilyInfo* findFamily(std::string_view name) const;
+  // A partial scan must not overwrite a saved family or point size.
+  bool scanIncomplete() const { return scanIncomplete_; }
   int getFamilyCount() const { return static_cast<int>(families_.size()); }
 
 #if CROSSPOINT_VECTOR_FONTS
@@ -102,9 +111,9 @@ class SdCardFontRegistry {
 #endif
 
  private:
+  bool scanIncomplete_ = false;
   std::vector<SdCardFontFamilyInfo> families_;  // sorted alphabetically
 
-  static bool parseFilename(const char* filename, uint8_t& size, uint8_t& style);
   // True when `filename` is exactly "<family>_<size>.cpfont", the name
   // filePath() rebuilds without a stored string.
   static bool isCanonicalCpfontName(const char* filename, const std::string& family, uint8_t size);
@@ -119,10 +128,10 @@ class SdCardFontRegistry {
   // Rank nearest 400 (unsuffixed italic: regular weight) or regular weight + 300 for bold.
   // Ties prefer heavier, then lexical. No file reuse.
   static bool refineVectorStyles(const char* dirPath, std::vector<SdCardFontFileInfo>& files);
-  static bool scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
+  bool scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
   void scanRoot(const char* rootPath, SavedFamilies* saved);
 #else
-  static void scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
+  void scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
   void scanRoot(const char* rootPath);
 #endif
 };

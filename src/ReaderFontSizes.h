@@ -11,36 +11,24 @@
 
 #include "fontIds.h"
 
-// The built-in Noto Sans family is compiled in at exactly these
-// point sizes (see the global font objects in main.cpp).
-inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {12, 14, 16, 18};
+// The built-in fonts draw at exactly these point sizes. Vector fonts have their own range (BoardFontSizes.h).
+inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
 
 // Selects a built-in size without loading it; returns 0 for other font families.
 inline int builtinReaderFontVariant(const int fontId, const float scale) {
-  static constexpr int FAMILIES[][std::size(BUILTIN_READER_POINT_SIZES)] = {
-      {NOTOSANS_12_FONT_ID, NOTOSANS_14_FONT_ID, NOTOSANS_16_FONT_ID, NOTOSANS_18_FONT_ID},
-  };
-  for (const int* family : FAMILIES) {
-    const int* end = family + std::size(BUILTIN_READER_POINT_SIZES);
-    const int* base = std::find(family, end, fontId);
-    if (base == end) continue;
-    const float target = BUILTIN_READER_POINT_SIZES[base - family] * scale;
-    size_t pick = scale < 1.0f ? 0 : static_cast<size_t>(base - family);
-    for (size_t i = 0; i < std::size(BUILTIN_READER_POINT_SIZES); ++i) {
-      const float points = BUILTIN_READER_POINT_SIZES[i];
-      // Shrinking rounds down; growing takes the nearest available size.
-      if (scale < 1.0f ? points <= target
-                       : std::fabs(points - target) < std::fabs(BUILTIN_READER_POINT_SIZES[pick] - target)) {
-        pick = i;
-      }
-    }
-    return family[pick];
-  }
-  return 0;
+  constexpr float MIN = BUILTIN_READER_POINT_SIZES[0];
+  constexpr float MAX = BUILTIN_READER_POINT_SIZES[std::size(BUILTIN_READER_POINT_SIZES) - 1];
+  const auto family = static_cast<uint8_t>(static_cast<unsigned>(fontId) >> 8);
+  const int points = fontId & 0xFF;
+  if (family >= FIN_FAMILY_COUNT || fontId != readerFontId(family, points) || points < MIN || points > MAX) return 0;
+  const float target = points * scale;
+  // Shrink down, grow to the nearest size with ties going to the smaller one.
+  const float size = scale < 1.0f ? std::floor(target) : std::ceil(target - 0.5f);
+  return readerFontId(family, static_cast<uint8_t>(std::clamp(size, MIN, MAX)));
 }
 
 // Point sizes selectable for the active reader font, ascending: the vector set
-// or installed .cpfont sizes for a known SD family, otherwise the built-in set.
+// or available sizes for a known SD family, otherwise the built-in set.
 // Never returns empty.
 std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, const char* sdFamilyName);
 

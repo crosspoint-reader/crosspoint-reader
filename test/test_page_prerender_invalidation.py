@@ -18,6 +18,7 @@ take_hit = (
 )
 
 harness = r"""
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <memory>
@@ -32,7 +33,17 @@ struct RenderLock {
   RenderLock() {}
   ~RenderLock() {}
 };
+struct PackedPage {
+  size_t bytes = 0;
+  size_t length() const { return bytes; }
+  void clear() { bytes = 0; }
+};
+struct FontCacheManager {
+  PackedPage page;
+  PackedPage& nextPage() { return page; }
+} fontCaches;
 struct Renderer {
+  FontCacheManager* getFontCacheManager() { return &fontCaches; }
   size_t getBufferSize() const { return 100; }
   bool hasFrameBuffer() const { return true; }
 } renderer;
@@ -40,13 +51,17 @@ struct FontSystem { void ensureLoaded(Renderer&) {} } sdFontSystem;
 struct Section { int currentPage = 4, pageCount = 9; };
 struct Page { bool hasImages() const { return false; } };
 
+// With PSRAM the next page is kept as pixels, without it packed.
+template <bool PRERENDER_BUILT>
 struct Reader {
-  static constexpr bool PRERENDER_BUILT = true;
   struct {
     bool valid = false;
     int page = 0, pageCount = 0;
     size_t planeBytes = 0;
+    bool packed = false;
   } pagePrerender;
+  int pageFontId = 7, pageMarginLeft = 5, pageMarginTop = 6;
+  int fontId = 7, orientedMarginLeft = 5, orientedMarginTop = 6;
   int8_t pendingTurnDirection = 0;
   int idlePrewarmOffset = 0;
   std::unique_ptr<Section> section = std::make_unique<Section>();
@@ -66,18 +81,20 @@ struct Reader {
   bool renderTakesPrerender() {
     auto page = std::make_unique<Page>();
 """ + take_hit + r""";
-    return prerenderHit;
+    return PRERENDER_BUILT ? prerenderHit : packedHit;
   }
 
   // What prerenderAdjacentPage() leaves behind, and what a page turn sets.
   void prerenderNextPageAndTurn() {
-    pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize()};
+    pagePrerender = {true, section->currentPage, section->pageCount, renderer.getBufferSize(), !PRERENDER_BUILT};
+    fontCaches.page.bytes = PRERENDER_BUILT ? 0 : renderer.getBufferSize();
     pendingTurnDirection = 1;
   }
 };
 
-int main() {
-  Reader reader;
+template <bool PRERENDER_BUILT>
+void check() {
+  Reader<PRERENDER_BUILT> reader;
   reader.prerenderNextPageAndTurn();
   assert(reader.renderTakesPrerender());
 
@@ -109,7 +126,24 @@ int main() {
   reader.prerenderNextPageAndTurn();
   reader.pendingTurnDirection = 0;
   assert(!reader.renderTakesPrerender());
-  return 0;
+
+  if (PRERENDER_BUILT) return;
+  // Nor does a page that was packed for another font or margin, or only in part.
+  reader.prerenderNextPageAndTurn();
+  reader.fontId = 8;
+  assert(!reader.renderTakesPrerender());
+  assert(fontCaches.page.length() == 0);
+  reader.prerenderNextPageAndTurn();
+  reader.orientedMarginTop = 9;
+  assert(!reader.renderTakesPrerender());
+  reader.prerenderNextPageAndTurn();
+  fontCaches.page.bytes /= 2;
+  assert(!reader.renderTakesPrerender());
+}
+
+int main() {
+  check<true>();
+  check<false>();
 }
 """
 

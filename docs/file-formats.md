@@ -7,10 +7,12 @@ All POD fields are written in the ESP32 little-endian representation used by
 
 ## `book.bin`
 
-### Version 10
+### Version 12
 
 `book.bin` stores EPUB metadata plus lookup tables for spine and TOC entries.
-The current firmware writes this version from `BookMetadataCache`.
+Version 12 keeps the first nonempty language tag when an EPUB lists several.
+Version 11 removed soft hyphens from TOC titles. The reader can still use
+version 11 spine sizes to show progress until it rebuilds the metadata.
 
 ImHex pattern:
 
@@ -19,7 +21,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 10
+#define EXPECTED_VERSION 12
 #define MAX_STRING_LENGTH 65535
 
 struct String {
@@ -91,22 +93,68 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
-### Version 86
+### Version 98
 
-Binary layout unchanged from Version 77. Headings follow the
-`font-weight` of the book's CSS and are bold when it sets none. Older sections rebuild.
+Korean serif text uses a wider advance. For multilingual EPUBs the first
+nonempty language tag determines punctuation and hyphenation. The reader
+rebuilds older completed and partial sections on first use. The binary layout
+is unchanged. Version 97 belongs to the separate outline layout.
+
+### Version 96
+
+Headings follow the book's CSS weight and default to bold. Footnotes stay on
+the page with their reference even when earlier words were hyphenated.
+The reader rebuilds completed and partial sections on first use. The binary
+layout is unchanged.
 
 CSS cache version 24 stores numeric weights above 500 as bold (it was 700 and above) and
 ignores unknown `font-weight` values and numbers outside 1-1000.
 
-### Version 85
-
-Binary layout unchanged from Version 77. Each footnote is stored on the page its
-reference is drawn on; words hyphenated earlier in the paragraph used to put it one page
-too early. Completed and partial sections rebuild.
-
 CSS cache version 23 stores `auto` for an image's `width` or `height` as length unit 5, so it
 replaces the size set by a less specific rule. Older CSS caches and their sections are rebuilt.
+
+### Version 95
+
+Chinese books use a proportional right single quote (’) between Latin letters,
+as in It’s or McDonald’s. Quotation marks still take a full cell. This can
+change line breaks, so the reader rebuilds completed and partial sections.
+The reader preserves the source text and saved progress.
+
+The decision follows the logical text across style changes, ruby annotations
+and CJK breaks with no intervening space. The existing `hasWordFonts` table
+can appear solely to record it. In each slot the low two bits (`0x03`)
+select the font. Bits `0x04` and `0x08` select a proportional U+2019 at the
+start and end of the word, respectively. A token containing only this mark
+can carry both bits. Bit `0x80` still marks small caps. The slot stays one byte.
+
+### Version 89
+
+New family IDs, text advances and ligature support change line breaks. Rebuild
+completed and partial sections on first use. The binary layout is unchanged.
+
+### Version 88
+
+Chinese opening and closing double quotes now occupy a full character cell. Parenthesized
+numbers and additional Cantonese characters also have drawings. The reader rebuilds complete
+and partial sections to account for changed widths. Sync and link lookups ignore indexes
+from older versions while a section awaits rebuilding. The binary layout is unchanged.
+
+### Version 87
+
+The binary layout is unchanged. The reader now measures capital letters from outlines at every
+size. This can change the width reserved for a drop cap. The reader rebuilds completed and
+partial sections so the lines beside the letter wrap at the correct position.
+
+### Version 86
+
+Binary layout unchanged. Chinese and Japanese books have full-width dashes and ellipses, and more
+characters have a drawing. Both change text widths, so completed and partial layouts are rebuilt.
+
+### Version 85
+
+Binary layout unchanged. Built-in fonts are drawn from outlines: new font ids, more sizes for
+headings and small caps, and new widths for kerning and for scripts the old fonts lacked.
+The ids also depend on which fonts are built in, so firmware with other fonts lays books out again.
 
 ### Version 84
 
@@ -484,15 +532,15 @@ superscript, and subscript. The format also includes:
   on-disk order mirrors the in-RAM arena so the firmware reads a whole block
   payload with a single allocation and a single SD read
 
-ImHex pattern for completed Sections. This pattern accepts version 83 only and
-rejects partial Sections marked `0xC7`.
+ImHex pattern for completed Sections. This pattern accepts version 98 only and
+rejects partial Sections marked `0xB8`.
 
 ```c++
 import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 83
+#define EXPECTED_VERSION 98
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -591,7 +639,7 @@ struct TextBlock {
     u8 hasWordFonts;
     if (hasWordFonts != 0) {
         s32 wordFonts[3];
-        u8 wordFontSlot[wordCount] [[comment("0 = block font, n = wordFonts[n - 1]; bit 0x80 = small caps")]];
+        u8 wordFontSlot[wordCount] [[comment("0x03 selects block (0) or wordFonts[n - 1]. 0x04/0x08: proportional leading/trailing U+2019. 0x80: small caps")]];
     }
 };
 
@@ -763,6 +811,14 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## Recent books (`.crosspoint/recent.json`)
+
+`primaryLanguage` stores the first nonempty language tag. An empty string
+means no language was found. When the key is absent, Home or Library reads
+the language from the EPUB. Failed reads stay pending until the next visit
+or until the entry is removed. This also refreshes books whose older
+`language` value could contain several tags joined together.
+
 ## CLX1 — library index (`.crosspoint/library.idx`)
 
 Written by `lib/LibraryIndex/LibraryBuilder.cpp`, read by `LibraryIndexFile`. One
@@ -780,7 +836,7 @@ and is rebuilt; that is the entire migration mechanism.
 | Folders | `folderStart` | length-prefixed paths, one per folder |
 | Records | `recordStart` | `bookCount` × 128-byte `ClixRecord` |
 | Permutations | `permStart` | `bookCount` u16 author order, then `bookCount` u16 arrival order |
-| Name blob | `nameStart` | per record: path hash, name, canonical author, title, source author (see below) |
+| Name blob | `nameStart` | path hash, filename, canonical author, title, source author and language per book |
 
 The arrival permutation runs oldest first, keyed by the record's FAT
 modification time (when the file landed on the card); `firstSeen` — the
@@ -789,7 +845,12 @@ filesystem reports no time. Fold version 3 introduced the timestamp key; a
 fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
-Fold version 6 stores `authorKey` as a hash of all the name's words except initials.
+Two variants used fold version 6. One hashed the author's words except initials
+for `authorKey`. The other added the book's language to the name blob.
+Fold version 7 combines both changes. The reader rebuilds either version 6
+index and preserves `firstSeen`.
+Fold version 8 rereads the first nonempty language tag for book titles
+and preserves `firstSeen`.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -824,6 +885,7 @@ Per record, at `nameStart + nameOff`:
 [u8][author]     display author, one spelling chosen per authorKey across the library
 [u8][title]      the book's own title, or length 0 if it never gave one
 [u8][source]     cleaned author spelling before the library-wide spelling vote
+[u8][language]   EPUB language tag, up to 11 bytes, or length 0 when unavailable
 ```
 
 The filename must stay the first textual field and stay the filename: `readPath`
@@ -841,10 +903,9 @@ book identity. Metadata is reused only when the fingerprint, size, nonzero FAT
 timestamp, fold version, metadata mode, and expected extraction status agree.
 EPUBs with a zero timestamp or a previous extraction failure are parsed again.
 
-If every current record reuses metadata, the old and new counts agree, and no
-unreadable entry was seen, the staging files are discarded and the live index is
-left byte-for-byte unchanged. A normal rebuild action is therefore a freshness
-check, not a forced metadata reread.
+The builder keeps the live index when the fold version and metadata setting
+match, the book count is unchanged, every book reuses its metadata and no
+entry was unreadable. It checks the header even when the library is empty.
 
 ### Header flags
 
@@ -864,7 +925,34 @@ make a real book disappear.
 `selfSize` is the expected file size. Comparing it against the real one is a free
 truncation guard: a build cut short by a power failure cannot pass.
 
+## `.inkpack` families
+
+A neural pack holds a single family with one to four styles. Its maximum
+length is 131,072 bytes. All integers are little endian.
+
+| Offset | Bytes | Value |
+| --- | --- | --- |
+| 0 | 8 | `INKNET`, a zero byte and version 1 |
+| 8 | 4 | Total file length |
+| 12 | 4 | FNV-1a over bytes 16 to the end, with bit zero set |
+| 16 | 1 | Style bits for regular, bold, italic and bold italic. Regular is required |
+| 17 | 1 | 0 for sans or 1 for serif |
+| 18 | 2 | Zero |
+| 20 | 8 | Four unsigned 16-bit space advances in thousandths of an em |
+| 28 | 4 | Length of the `FNE2` model in bytes, a multiple of 32 |
+| 32 | variable | `FNE2` weights and parameters followed by the compact `GPOS` v2 kerning table |
+
+Before replacing a pack, the reader checks its header, checksum, model and
+kerning tables. A failed check leaves the installed file in place. The reader
+also validates both sections when it opens a pack. All sizes share one mapping.
+Generated masks are cached in RAM. Built-in script data stays in the firmware.
+See [Converting custom fonts](sd-card-fonts.md#converting-custom-fonts) to build a pack
+and [the FreeInkType drawing example](https://github.com/Free-Ink/FreeInkType/blob/06a248dce69b97c19551b511607a1e63a6912f0f/docs/reader.md#draw-a-character)
+for the runtime API.
+
 ## `.cpfont` shaping section
+
+CrossPoint reads version 4 `.cpfont` files, one per installed point size.
 
 A style that shapes an Indic script carries a shaping section after every
 style's bitmap data. Its absolute file offset is the style TOC's last `u32`

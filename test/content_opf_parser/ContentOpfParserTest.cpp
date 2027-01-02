@@ -14,6 +14,19 @@ void parse(ContentOpfParser& parser, const std::string& xml) {
 
 }  // namespace
 
+TEST(ContentOpfParserMetadata, UsesTheFirstNonemptyLanguageIncludingSplitText) {
+  const std::string xml = R"(<package xmlns:dc="urn:dc"><metadata>
+      <dc:language>  </dc:language>
+      <dc:language> j&#97;-JP </dc:language>
+      <dc:language>en</dc:language>
+    </metadata></package>)";
+  ContentOpfParser parser("", "", xml.size(), nullptr);
+
+  parse(parser, xml);
+
+  EXPECT_EQ(parser.language, "ja-JP");
+}
+
 TEST(ContentOpfParserMetadata, EntityCallbackDoesNotSplitOneAuthor) {
   const std::string xml =
       R"(<package xmlns:dc="urn:dc"><metadata><dc:creator>&#201;mile Zola</dc:creator></metadata></package>)";

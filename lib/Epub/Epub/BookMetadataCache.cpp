@@ -14,7 +14,7 @@
 #include "FsHelpers.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 11;  // v11: TOC titles stored without soft hyphens
+constexpr uint8_t BOOK_CACHE_VERSION = 12;  // Store the first nonempty language tag.
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
@@ -449,7 +449,8 @@ bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t
   uint8_t version = 0;
   uint32_t lut = 0;
   uint16_t count = 0, toc = 0;
-  if (!serialization::tryReadPod(file, version) || version != BOOK_CACHE_VERSION ||
+  // Version 11 has the same spine sizes. Keep progress visible until the book's language is refreshed.
+  if (!serialization::tryReadPod(file, version) || (version != BOOK_CACHE_VERSION && version != 11) ||
       !serialization::tryReadPod(file, lut) || !serialization::tryReadPod(file, count) ||
       !serialization::tryReadPod(file, toc) || !count || spine > count || lut > size)
     return false;

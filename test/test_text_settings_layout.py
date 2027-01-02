@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,9 +58,8 @@ orientation = "enum Orientation {" + orientation.split("enum Orientation {", 1)[
 harness = r"""
 #include <FreeInkApp.h>
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <EpdFont.h>
-#include <builtinFonts/ubuntu_10_regular.h>
-#include <builtinFonts/ubuntu_12_regular.h>
 #include <components/themes/lyra/LyraTheme.h>
 #include <components/themes/roundedraff/RoundedRaffTheme.h>
 #include <algorithm>
@@ -69,6 +69,9 @@ harness = r"""
 #include <string>
 #include <vector>
 namespace fui = freeink::ui;
+namespace scriptLayout { bool shape(unsigned, const char*, std::string&) { return false; } }
+const EpdFont ui10 = *builtinFonts::uiFamily(FIN_NOTO_SANS, 10).getFont();
+const EpdFont ui12 = *builtinFonts::uiFamily(FIN_NOTO_SANS, 12).getFont();
 using UiScreen = fui::Screen<32>;
 struct GfxRenderer {
 """ + orientation + r"""
@@ -86,12 +89,12 @@ struct GfxRenderer {
   int getScreenHeight() const;
   Orientation getOrientation() const { return orientation; }
   void getOrientedViewableTRBL(int*, int*, int*, int*) const;
-  int getTextHeight(int) const { return ubuntu_10_regular.ascender; }
+  int getTextHeight(int) const { return ui10.data->ascender; }
   void drawText(int, int x, int y, const char* text) const {
-    EpdFont font(&ubuntu_10_regular);
+    const EpdFont& font = ui10;
     int width, height;
     font.getTextDimensions(text, &width, &height);
-    caption = Rect{x, y, width, ubuntu_10_regular.advanceY};
+    caption = Rect{x, y, width, ui10.data->advanceY};
     captionText = text;
   }
   std::array<int, 4> getClipRect() const { return clip; }
@@ -181,13 +184,13 @@ struct Target : fui::GfxRendererTarget {
   fui::Rect clipRect() const override { return clip; }
   bool setClipRect(fui::Rect rect) override { clip = rect; return true; }
   fui::Size measureText(fui::FontId font, const char* text, fui::TextStyle) const override {
-    EpdFont epdFont(font == 0 ? &ubuntu_10_regular : &ubuntu_12_regular);
+    const EpdFont& epdFont = font == 0 ? ui10 : ui12;
     int width, height;
     epdFont.getTextDimensions(text, &width, &height);
     return {static_cast<int16_t>(width), lineHeight(font)};
   }
   int16_t lineHeight(fui::FontId font) const override {
-    return font == 0 ? ubuntu_10_regular.advanceY : ubuntu_12_regular.advanceY;
+    return font == 0 ? ui10.data->advanceY : ui12.data->advanceY;
   }
   void fill(fui::Rect rect, fui::Paint, uint8_t, uint8_t) override { fills.push_back(rect); }
   void stroke(fui::Rect, fui::Paint, uint8_t, uint8_t, uint8_t) override {}
@@ -399,6 +402,7 @@ void checkSharedPartialRows() {
   }
 }
 int main() {
+  assert(builtinFonts::begin());
   using Tab = TextSettingsActivity::Tab;
   for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X3_UC8279,
                               BoardConfig::XTEINK_X4, BoardConfig::XTEINK_X4_CLASSIC})
@@ -422,13 +426,23 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "layout.cpp"
     executable = Path(directory) / "layout"
     cpp.write_text(harness)
+    neural = Path(directory) / "FreeInkNeural"
+    subprocess.run([sys.executable, "-B", ROOT / "lib/EpdFont/scripts/freeink_type.py", "build", directory], check=True)
+    sources = sorted((neural / "src").rglob("*.c"))
+    subprocess.run(["cc", "-std=c11", "-I", neural / "include", "-I", neural / "src",
+                    "-I", directory, "-c", *sources], cwd=directory, check=True)
     subprocess.run([
-        "c++", "-std=c++17", "-DFREEINK_DEVICE_X3=1", "-DFREEINK_DEVICE_X4=1",
+        "c++", "-std=c++20", "-DFREEINK_DEVICE_X3=1", "-DFREEINK_DEVICE_X4=1",
         "-DFREEINK_CAP_TOUCH=1", "-I", str(ROOT / "src"),
         "-I", str(ROOT / "freeink-sdk/libs/hardware/XteinkDetect/test/host/stubs"),
         "-I", str(ROOT / "freeink-sdk/libs/hardware/BoardConfig/include"), "-I",
         str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"),
-        "-I", str(ROOT / "lib/EpdFont"), "-I", str(ROOT / "lib/Utf8"),
+        "-I", str(ROOT / "lib/EpdFont"), "-I", str(ROOT / "lib/Utf8"), "-I", str(ROOT / "lib/Memory"),
+        "-I", str(ROOT / "lib/BuiltinFonts/include"), "-I", str(ROOT / "test/builtin_fonts/stubs"),
+        "-I", str(ROOT / "test/complex_shaper/stubs"),
+        "-I", ROOT / "test/ink_font/stubs",
+        "-I", neural / "include", *sorted(Path(directory).glob("*.o")),
+        str(ROOT / "lib/BuiltinFonts/src/BuiltinFonts.cpp"), str(ROOT / "lib/EpdFont/EpdFontFamily.cpp"),
         str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp"),
         str(ROOT / "lib/EpdFont/EpdFont.cpp"), str(ROOT / "lib/Utf8/Utf8.cpp"),
         str(cpp), "-o", str(executable),

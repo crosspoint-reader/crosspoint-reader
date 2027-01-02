@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "InkRank.h"
+
 // Glyph rasterizer that resolves orientation, clipping and framebuffer
 // addressing once per glyph instead of once per pixel. It has no dependency
 // on GfxRenderer so it can be unit-tested on the host.
@@ -91,9 +93,9 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
 //   both grays, LSB paints dark gray only. 1bpp glyphs paint ink with state on
 //   every plane.
 // Clipping happens before pixel decoding, so fully hidden glyphs cost nothing.
-template <bool paired>
+template <bool paired, bool ranked = false>
 inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                     const Target& target, Clip clip, uint8_t* secondBuffer) {
+                     const Target& target, Clip clip, uint8_t* secondBuffer, inkplane::Rank* rank = nullptr) {
   // Bit n of levels set means source value n is painted.
   uint8_t levels = 0x02;
   bool clearBits = state;
@@ -103,6 +105,10 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
   }
 
   const auto paintPixel = [&](int destination, uint8_t ink) __attribute__((always_inline)) {
+    if constexpr (ranked) {
+      if (ink == 1 || ink == 2) rank->paint(destination, ink);
+      return;
+    }
     paint(target.buffer, destination, ink, levels, clearBits);
     if constexpr (paired) {
       const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
@@ -132,28 +138,34 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
     int destination = rowBit;
     int remaining = clip.right - clip.left;
     if (twoBit) {
-      // Rows are bit-contiguous, not byte-padded. Align after any clipped prefix.
-      while (remaining && (source & 3)) {
-        paintPixel(destination, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3);
-        ++source;
-        destination += stepX;
-        --remaining;
+      // Align to the byte containing the first visible pixel. Zero both clipped ends.
+      const int skip = source & 3;
+      const int end = source + remaining;
+      destination -= skip * stepX;
+      unsigned keep = 255u >> (2 * skip);
+      for (int i = source & ~3; i < end; i += 4, destination += 4 * stepX) {
+        unsigned packed = bitmap[i >> 2] & keep;
+        keep = 255;
+        if (end - i < 4) packed &= 255u << (2 * (4 - (end - i)));
+        if constexpr (ranked) {
+          // Gray pairs (01 and 10) are the only pairs with unequal bits.
+          const unsigned gray = (packed ^ (packed >> 1)) & 0x55;
+          if (!gray) continue;
+          if (gray & 64) rank->paint(destination, packed >> 6);
+          if (gray & 16) rank->paint(destination + stepX, (packed >> 4) & 3);
+          if (gray & 4) rank->paint(destination + 2 * stepX, (packed >> 2) & 3);
+          if (gray & 1) rank->paint(destination + 3 * stepX, packed & 3);
+        } else if (packed) {
+          paintPixel(destination, packed >> 6);
+          paintPixel(destination + stepX, (packed >> 4) & 3);
+          paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
+          paintPixel(destination + 3 * stepX, packed & 3);
+        }
       }
-      while (remaining >= 4) {
-        const uint8_t packed = bitmap[source >> 2];
-        paintPixel(destination, packed >> 6);
-        paintPixel(destination + stepX, (packed >> 4) & 3);
-        paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
-        paintPixel(destination + 3 * stepX, packed & 3);
-        source += 4;
-        destination += 4 * stepX;
-        remaining -= 4;
-      }
+      continue;
     }
-    // One-bit glyphs and the clipped tail use scalar decoding.
     while (remaining--) {
-      const uint8_t ink = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
-                                 : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
+      const uint8_t ink = (bitmap[source >> 3] >> (7 - (source & 7))) & 1;
       paintPixel(destination, ink);
       ++source;
       destination += stepX;
@@ -164,6 +176,12 @@ inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, 
 inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
                  const Target& target, Clip clip) {
   drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
+}
+
+// The gray pixels of a two-bit glyph, packed. Black ones are in the frame already.
+inline void drawRanked(const uint8_t* bitmap, int width, int height, const Target& target, Clip clip,
+                       inkplane::Rank& rank) {
+  drawImpl<false, true>(bitmap, width, height, true, Plane::GrayLSB, true, target, clip, nullptr, &rank);
 }
 
 // Identical geometry and clipping for both planes; decode each source pixel once.

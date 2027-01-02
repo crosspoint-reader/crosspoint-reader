@@ -53,7 +53,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
 
-- **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
+- **Localization** includes 35 menu translations, with built-in CJK and Indic text and support for right-to-left reading.
 
 - **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
 
@@ -156,19 +156,16 @@ See [Development quick start](#development-quick-start) below.
 
 ## Custom SD-card fonts
 
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
-
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
-
-To make `.cpfont` files:
-
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
-
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
+The built-in neural model draws text on demand across ten families. No font
+installation is required. **Settings > Reader > Manage Fonts** downloads
+bitmap families from the `.cpfont` catalog. To add a neural family,
+extract a [sample ZIP](https://font.ink/#families) and copy its folder to
+`/fonts/` on the SD card. For example, FreeInkBook loads from
+`/fonts/FreeInkBook/FreeInkBook.inkpack`. One pack covers all reader sizes from 8 to 22 pt.
+Existing version 4 `.cpfont` files work on every board. Keep one file per size,
+for example `/fonts/Lora/Lora_14.cpfont`. Devices with external RAM can also
+use TTF, OTF and TTC files.
+See the [SD card font guide](./docs/sd-card-fonts.md) for details.
 
 ---
 
@@ -188,7 +185,7 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 ### Prerequisites
 
 - [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.8+
+- Python 3.11+ (CI uses 3.13)
 - `clang-format` 21
 - USB-C cable supporting data transfer
 

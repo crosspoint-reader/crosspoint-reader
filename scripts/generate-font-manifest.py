@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate a fonts.json manifest from a directory of .cpfont files.
+"""Generate a fonts.json manifest from a directory of .cpfont or .inkpack files.
 
-Scans the input directory (flat or nested by family) for .cpfont files, reads
+Scans the input directory (flat or nested by family) for font files, reads
 their binary headers to extract style metadata, and produces a JSON manifest
 suitable for device-initiated font downloads.
 
@@ -11,9 +11,8 @@ Usage:
         --base-url "https://example.com/fonts/" \
         --output dist/fonts.json
 
-The input directory may be flat (all .cpfont files in one dir) or nested
-(family subdirectories). Family names are derived from filenames using the
-convention <FamilyName>_<size>.cpfont.
+Neural catalogs use <FamilyName>.inkpack. Bitmap catalogs use
+<FamilyName>_<size>.cpfont.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from pathlib import Path
 
 # Import canonical version constants from the shared file in lib/EpdFont/scripts/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib" / "EpdFont" / "scripts"))
-from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION
+from cpfont_version import CPFONT_VERSION, FONTS_MANIFEST_VERSION, INKPACK_VERSION
 
 # --- .cpfont binary format constants ---
 # Global header: 8s magic, H version, H flags, B styleCount, 19x reserved
@@ -151,6 +150,20 @@ def parse_filename(filename: str) -> tuple[str, str] | None:
     return family, size_str
 
 
+def read_inkpack_styles(filepath: Path) -> list[str]:
+    """Validate the bounded pack and its checksum using the pinned FreeInkType writer."""
+    from freeink_type import neural_pack
+
+    if INKPACK_VERSION != neural_pack.MAGIC[-1]:
+        raise ValueError("FreeInkType and reader disagree on pack version")
+    with filepath.open("rb") as f:
+        data = f.read(neural_pack.LIMIT + 1)
+    try:
+        return neural_pack.read_header(data)
+    except ValueError as exc:
+        raise ValueError(f"{filepath.name}: {exc}") from exc
+
+
 def compute_crc32(filepath: Path) -> int:
     """Compute CRC32 of a file, matching esp_rom_crc32_le(0xFFFFFFFF, ...) ^ 0xFFFFFFFF."""
     crc = 0
@@ -160,15 +173,15 @@ def compute_crc32(filepath: Path) -> int:
     return crc & 0xFFFFFFFF
 
 
-def scan_cpfont_files(input_dir: Path) -> dict[str, list[Path]]:
-    """Scan input directory for .cpfont files, grouped by family name.
-
-    Handles both flat and nested directory layouts.
-    """
+def scan_font_files(input_dir: Path, font_format: str) -> dict[str, list[Path]]:
+    """Collect just the requested format, even after incremental builds."""
     families: dict[str, list[Path]] = {}
 
-    for path in sorted(input_dir.rglob("*.cpfont")):
+    for path in sorted(input_dir.rglob(f"*.{font_format}")):
         if not path.is_file():
+            continue
+        if font_format == "inkpack":
+            families[path.stem] = [path]
             continue
         parsed = parse_filename(path.name)
         if parsed is None:
@@ -192,7 +205,8 @@ def build_manifest(
 
         # Read styles from the first file (all files in a family have the
         # same styles since they're generated from the same source fonts).
-        styles = read_cpfont_styles(files[0]) if files else []
+        read_styles = read_inkpack_styles if files[0].suffix == ".inkpack" else read_cpfont_styles
+        styles = read_styles(files[0])
 
         # Get description
         description = FAMILY_DESCRIPTIONS.get(family_name)
@@ -205,6 +219,10 @@ def build_manifest(
             description = family_name
 
         scripts = FAMILY_SCRIPTS.get(family_name, [])
+        if files[0].suffix == ".inkpack" and "latin" in scripts:
+            # Catalog packs style Latin. The shared model covers the rest.
+            scripts = ["latin"]
+            description = description.partition(" (")[0]
         used_script_tags.update(scripts)
 
         file_entries = []
@@ -246,12 +264,14 @@ def build_manifest(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate fonts.json manifest from .cpfont files"
+        description="Generate fonts.json from .inkpack or .cpfont families"
     )
+    parser.add_argument("--format", choices=("inkpack", "cpfont"), default="inkpack",
+                        help="File type for this catalog (default: inkpack)")
     parser.add_argument(
         "--input",
         required=True,
-        help="Directory containing .cpfont files (flat or nested by family)",
+        help="Directory containing font files (flat or nested by family)",
     )
     parser.add_argument(
         "--base-url",
@@ -293,11 +313,11 @@ def main():
         else:
             print(f"WARNING: {desc_path} not found, using family names as descriptions", file=sys.stderr)
 
-    print(f"Scanning {input_dir} for .cpfont files...")
-    families = scan_cpfont_files(input_dir)
+    print(f"Scanning {input_dir} for font files...")
+    families = scan_font_files(input_dir, args.format)
 
     if not families:
-        print("ERROR: no .cpfont files found", file=sys.stderr)
+        print("ERROR: no font files found", file=sys.stderr)
         sys.exit(1)
 
     print(f"Found {len(families)} font families:")

@@ -147,6 +147,7 @@ bool TtfEpdFont::load(const uint16_t pointSize, const bool twoBit, const size_t 
     // at a previous size would serve stale metrics — and their bitmaps get
     // overwritten as new-size glyphs refill the arena from offset 0.
     flushFace(f);
+    f.widths.clear();
     f.ligPairCount = 0;                  // re-resolved in initFace; stale pairs must not leak
     for (uint32_t& g : f.ligGid) g = 0;  // across a reload with new sources
   }
@@ -198,6 +199,7 @@ bool TtfEpdFont::loadVariantOf(TtfEpdFont& master, const uint16_t pointSize, con
     f.ready = false;
     f.initFailures = 0;
     flushFace(f);
+    f.widths.clear();
     f.ligPairCount = 0;
     for (uint32_t& g : f.ligGid) g = 0;
   }
@@ -349,6 +351,7 @@ void TtfEpdFont::setupFace(Face& f) {
   f.data.is2Bit = f.twoBit;
   f.data.glyphMissHandler = &TtfEpdFont::missThunk;
   f.data.glyphMissCtx = &f;
+  f.data.advanceHandler = &TtfEpdFont::widthThunk;
   f.data.coverageHandler = &TtfEpdFont::coverageThunk;
   f.data.vectorBitmapHandler = &TtfEpdFont::bitmapThunk;
   // GSUB-derived ligature pairs (resolveLigatures). Empty until this face
@@ -422,6 +425,7 @@ void TtfEpdFont::releaseResidentCaches() {
     freeink::font::PsramVector<uint16_t>().swap(f.slot);
     freeink::font::PsramVector<uint64_t>().swap(f.kernKeys);
     freeink::font::PsramVector<int8_t>().swap(f.kernVals);
+    freeink::font::PsramVector<uint32_t>().swap(f.widths);
     // Keep the regular face's FreeType face live so coverage()/metrics still
     // answer without a reload (mirrors SD keeping its interval table resident).
     // Shed the lazy bold/italic/bold-italic faces entirely; they re-init on the
@@ -439,6 +443,25 @@ void TtfEpdFont::releaseResidentCaches() {
       f.ready = false;
     }
   }
+}
+
+uint16_t TtfEpdFont::widthThunk(void* ctx, const unsigned cp) {
+  static constexpr uint16_t UNKNOWN = 0xFFFF;
+  static constexpr size_t SLOTS = 2048;  // a power of two
+  Face& f = *static_cast<Face*>(ctx);
+  if (!f.ready || cp > 0xFFFF || shaping::isGlyphToken(cp)) return UNKNOWN;
+  uint32_t* known = nullptr;
+  if (!f.widths.empty() || reserveChecked(f.widths, SLOTS, SLOTS, SLOTS)) {
+    if (f.widths.empty()) f.widths.resize(SLOTS, 0);
+    known = &f.widths[(cp * 2654435761u >> 21) & (SLOTS - 1)];
+    if (*known >> 16 == cp) return static_cast<uint16_t>(*known);
+  }
+  const auto gid = f.ft->glyphId(cp);
+  const int32_t advance = gid ? f.ft->advanceGlyph26_6(gid, f.owner->size26_6_) : -1;
+  if (advance < 0) return UNKNOWN;
+  const auto width = static_cast<uint16_t>(fp4::truncate26_6_to_4(advance));
+  if (known) *known = cp << 16 | width;
+  return width;
 }
 
 const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool allowFlush) {
@@ -652,7 +675,7 @@ const EpdGlyph* TtfEpdFont::missThunk(void* ctx, const uint32_t codepoint) {
   Face* f = static_cast<Face*>(ctx);
   return f->owner->faultGlyph(*f, codepoint);
 }
-int8_t TtfEpdFont::kernThunk(void* ctx, const uint32_t leftCp, const uint32_t rightCp) {
+std::optional<int8_t> TtfEpdFont::kernThunk(void* ctx, const uint32_t leftCp, const uint32_t rightCp) {
   Face* f = static_cast<Face*>(ctx);
   return f->owner->faultKern(*f, leftCp, rightCp);
 }

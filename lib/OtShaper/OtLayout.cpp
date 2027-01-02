@@ -212,7 +212,10 @@ bool ApplyContext::applyLookupSubtables(const Table& lookup, const uint8_t* dige
   const uint16_t count = Face::subtableCount(lookup);
   const uint32_t glyph = buffer.cur().codepoint;
   for (uint16_t i = 0; i < count; i++) {
-    if (digests && !digestRecordMayHave(digests + DIGEST_BYTES * i, glyph)) continue;
+    if (digests) {
+      const auto* record = digestPool ? digestPool + DIGEST_BYTES * digests[i] : digests + DIGEST_BYTES * i;
+      if (!digestRecordMayHave(record, glyph)) continue;
+    }
     if (applySubtable(type, lookup.offset16(6 + 2 * i))) return true;
   }
   return false;
@@ -275,6 +278,7 @@ void applyLookup(const Face& face, const Scale& scale, Buffer& buffer, const int
   c.autoZwnj = settings.autoZwnj;
   c.random = settings.random;
   c.perSyllable = settings.perSyllable;
+  c.digestPool = settings.digestPool;
   c.subtableDigests = settings.subtableDigests;
   c.setLookupProps(face.lookupProps(lookup));
 

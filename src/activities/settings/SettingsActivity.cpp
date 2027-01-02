@@ -586,41 +586,51 @@ void SettingsActivity::toggleSelectedSetting() {
       }
 #endif
       case SettingAction::UiFont: {
+        const auto sdPrefix = sdFontLabelPrefix();
         const auto& families = sdFontSystem.registry().getFamilies();
         std::vector<std::string> options;
-        options.reserve(families.size() + 1);
-        options.emplace_back(tr(STR_DEFAULT_VALUE));
+        options.reserve(families.size() + CrossPointSettings::BUILTIN_FONT_COUNT);
         int current = 0;
+        for (uint8_t i = 0; i < CrossPointSettings::BUILTIN_FONT_COUNT; ++i) {
+          options.emplace_back(CrossPointSettings::builtinFontName(i));
+          if (strcmp(CrossPointSettings::builtinFontKey(i), sdFontSystem.activeUiFontKey()) == 0) current = i;
+        }
         for (const auto& fam : families) {
           if (!SdCardFontSystem::supportsUiFont(fam)) continue;
-          if (fam.name == sdFontSystem.activeUiFontName()) current = static_cast<int>(options.size());
-          options.push_back(fam.name);
+          if (fam.name == sdFontSystem.activeUiFontKey()) current = static_cast<int>(options.size());
+          options.emplace_back(sdPrefix + fam.name);
         }
-        optionPopup.show(StrId::STR_UI_FONT, std::move(options), current, [this](const int idx) {
-          const char* name = idx == 0 ? "" : optionPopup.optionLabel(idx);
-          bool applied;
-          {
-            RenderLock lock;
-            if (strcmp(name, sdFontSystem.activeUiFontName()) == 0 && strcmp(name, SETTINGS.uiFontFamilyName) == 0)
-              return;
-            char previous[sizeof(SETTINGS.uiFontFamilyName)];
-            snprintf(previous, sizeof(previous), "%s", sdFontSystem.activeUiFontName());
-            applied = sdFontSystem.applyUiFont(renderer, name);
-            if (!applied && previous[0] != '\0') sdFontSystem.applyUiFont(renderer, previous);
-            resetUi();
-            if (!applied) {
-              const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
-              optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
-              redrawPopupBackground = true;
-            }
-          }
-          if (!applied) return;
-          if (strcmp(name, SETTINGS.uiFontFamilyName) != 0) {
-            snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", name);
-            SETTINGS.saveToFile();
-          }
-          rebuildSettings();
-        });
+        optionPopup.show(
+            StrId::STR_UI_FONT, std::move(options), current, [this, prefixBytes = sdPrefix.size()](const int idx) {
+              if (idx < 0) return;
+              const char* selection = idx < CrossPointSettings::BUILTIN_FONT_COUNT
+                                          ? CrossPointSettings::builtinFontKey(idx)
+                                          : optionPopup.optionLabel(idx) + prefixBytes;
+              char name[sizeof(SETTINGS.uiFontFamilyName)];
+              snprintf(name, sizeof(name), "%s", selection);
+              bool applied;
+              {
+                RenderLock lock;
+                if (strcmp(name, sdFontSystem.activeUiFontKey()) == 0 && strcmp(name, SETTINGS.uiFontFamilyName) == 0)
+                  return;
+                char previous[sizeof(SETTINGS.uiFontFamilyName)];
+                snprintf(previous, sizeof(previous), "%s", sdFontSystem.activeUiFontKey());
+                applied = sdFontSystem.applyUiFont(renderer, name);
+                if (!applied) sdFontSystem.applyUiFont(renderer, previous);
+                resetUi();
+                if (!applied) {
+                  const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
+                  optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
+                  redrawPopupBackground = true;
+                }
+              }
+              if (!applied) return;
+              if (strcmp(name, SETTINGS.uiFontFamilyName) != 0) {
+                snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", name);
+                SETTINGS.saveToFile();
+              }
+              rebuildSettings();
+            });
         requestUpdate();
         return;
       }
@@ -723,8 +733,8 @@ void SettingsActivity::openSleepTimeoutPicker() {
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::UiFont) {
-    const char* name = sdFontSystem.activeUiFontName();
-    return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
+    const char* key = sdFontSystem.activeUiFontKey();
+    return key[0] == '/' ? key + 1 : sdFontLabelPrefix() + key;
   }
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
 #if CROSSPOINT_DESSEN_APPS

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "BookPunctuation.h"
 #include "ShapingTokens.h"
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
@@ -25,7 +26,8 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
+  bookPunctuation::Decoder decoder(data);
+  while ((cp = decoder.next(string))) {
     if (shaped.consume(cp)) continue;
     const bool isShaped = shaping::isGlyphToken(cp);
     const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
@@ -134,7 +136,8 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     return 0;
   }
   if (data->kernHandler) {
-    return data->kernHandler(data->glyphMissCtx, leftCp, rightCp);
+    const auto adjustment = data->kernHandler(context(), leftCp, rightCp);
+    if (adjustment) return *adjustment;
   }
   if (!data->kernMatrix && !data->kernRowOffsets) {
     return 0;
@@ -163,7 +166,10 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     const auto target = static_cast<uint8_t>(rc - 1);
     const uint8_t* cols = data->kernSparseCols;
     for (uint16_t i = begin; i < end; i++) {
-      if (cols[i] == target) return data->kernSparseValues[i];
+      if (cols[i] == target) {
+        const int8_t value = data->kernSparseValues[i];
+        return data->kernMatrix ? data->kernMatrix[static_cast<uint8_t>(value)] : value;
+      }
       if (cols[i] > target) break;  // sorted ascending, so past the target means absent
     }
     return 0;
@@ -202,6 +208,7 @@ uint32_t EpdFont::getLigature(const uint32_t leftCp, const uint32_t rightCp) con
       std::lower_bound(pairs, end, key, [](const EpdLigaturePair& pair, uint32_t value) { return pair.pair < value; });
 
   if (it != end && it->pair == key) {
+    if (data->allowsLigature && !data->allowsLigature(context(), it->ligatureCp)) return 0;
     return it->ligatureCp;
   }
 
@@ -238,6 +245,13 @@ const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallb
   return fallback->hasCodepoint(REPLACEMENT_GLYPH) ? fallback : this;
 }
 
+// First interval beginning after cp.
+static const EpdUnicodeInterval* findInterval(const EpdUnicodeInterval* intervals, const EpdUnicodeInterval* end,
+                                              const uint32_t cp) {
+  return std::upper_bound(intervals, end, cp,
+                          [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+}
+
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
@@ -249,22 +263,23 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
     // upper_bound: range lookup. Finds the first interval with first > cp, so the
     // interval just before it is the last one with first <= cp. That's the only
     // candidate that could contain cp. Then we verify cp <= candidate.last.
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
+    const auto it = findInterval(intervals, end, cp);
 
     if (it != intervals) {
       const auto& interval = *(it - 1);
       if (cp <= interval.last) {
         const uint32_t i = interval.offset + (cp - interval.first);
-        if (index) *index = i;
-        return &data->glyphAt(i, scratch);
+        if (!data->drawnHandler || data->drawnHandler(context(), i)) {
+          if (index) *index = i;
+          return &data->glyphAt(i, scratch, context());
+        }
       }
     }
   }
 
   // Codepoint not in interval table — try on-demand loading (SD card fonts).
   if (data->glyphMissHandler) {
-    const EpdGlyph* loaded = data->glyphMissHandler(data->glyphMissCtx, cp);
+    const EpdGlyph* loaded = data->glyphMissHandler(context(), cp);
     if (loaded) {
       if (index) *index = 0;  // SD/TTF use the returned cache address.
       return loaded;
@@ -285,15 +300,16 @@ bool EpdFont::hasCodepoint(const uint32_t cp) const {
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;
     const auto* end = intervals + count;
-    const auto it = std::upper_bound(
-        intervals, end, cp, [](uint32_t value, const EpdUnicodeInterval& interval) { return value < interval.first; });
-    if (it != intervals && cp <= (it - 1)->last) return true;
+    const auto it = findInterval(intervals, end, cp);
+    if (it != intervals && cp <= (it - 1)->last) {
+      return !data->drawnHandler || data->drawnHandler(context(), (it - 1)->offset + cp - (it - 1)->first);
+    }
   }
 
   // Interval table miss. SD card fonts only keep the current page's glyphs in
   // their interval table — ask their full RAM-resident coverage index instead.
   if (data->coverageHandler) {
-    return data->coverageHandler(data->glyphMissCtx, cp);
+    return data->coverageHandler(context(), cp);
   }
   return false;
 }
@@ -322,4 +338,14 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, u
              0,
              0};
   return &scratch;
+}
+
+int32_t EpdFont::getAdvance(const uint32_t cp) const {
+  if (data->advanceHandler) {
+    const uint16_t advance = data->advanceHandler(context(), cp);
+    if (advance != 0xFFFF) return advance;
+  }
+  EpdGlyph scratch;
+  const EpdGlyph* glyph = getGlyphMetrics(cp, scratch);
+  return glyph ? glyph->advanceX : -1;
 }

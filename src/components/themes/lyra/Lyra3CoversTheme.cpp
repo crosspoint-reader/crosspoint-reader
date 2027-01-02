@@ -1,5 +1,6 @@
 #include "Lyra3CoversTheme.h"
 
+#include <BuiltinFonts.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 
@@ -90,6 +91,7 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
 
       const int maxLineWidth = tileWidth - 2 * hPaddingInSelection;
 
+      const builtinFonts::LanguageScope language(recentBooks[i].language);
       auto titleLines = renderer.wrappedText(SMALL_FONT_ID, recentBooks[i].title.c_str(), maxLineWidth, 3);
 
       const int titleLineHeight = renderer.getLineHeight(SMALL_FONT_ID);

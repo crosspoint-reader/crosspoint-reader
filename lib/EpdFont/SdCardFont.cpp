@@ -35,8 +35,6 @@ namespace {
 
 // .cpfont magic bytes
 constexpr char CPFONT_MAGIC[8] = {'C', 'P', 'F', 'O', 'N', 'T', '\0', '\0'};
-// CPFONT_VERSION is defined as a #define in SdCardFont.h so it can be
-// stringified into FONT_MANIFEST_URL.
 constexpr uint32_t HEADER_SIZE = 32;
 constexpr uint32_t STYLE_TOC_ENTRY_SIZE = 32;
 
@@ -702,7 +700,7 @@ bool SdCardFont::onShape(void* ctx, const char* utf8, std::string* out) {
 
 // --- Compute per-style file offsets from a base data offset ---
 
-void SdCardFont::computeStyleFileOffsets(PerStyle& s, uint32_t baseOffset) {
+void SdCardFont::computeStyleFileOffsets(StyleLayout& s, uint32_t baseOffset) {
   s.intervalsFileOffset = baseOffset;
   s.glyphsFileOffset = s.intervalsFileOffset + s.header.intervalCount * sizeof(EpdUnicodeInterval);
   s.kernLeftFileOffset = s.glyphsFileOffset + s.header.glyphCount * sizeof(EpdGlyph);
@@ -714,6 +712,108 @@ void SdCardFont::computeStyleFileOffsets(PerStyle& s, uint32_t baseOffset) {
 }
 
 // --- Load ---
+
+namespace {
+bool readGlobalHeader(HalFile& file, uint8_t (&headerBuf)[HEADER_SIZE]) {
+  if (file.read(headerBuf, HEADER_SIZE) != HEADER_SIZE) {
+    LOG_ERR("SDCF", "Failed to read header");
+    return false;
+  }
+
+  if (memcmp(headerBuf, CPFONT_MAGIC, 8) != 0) {
+    LOG_ERR("SDCF", "Invalid magic bytes");
+    return false;
+  }
+
+  uint16_t fileVersion = readU16(headerBuf + 8);
+  if (fileVersion != CPFONT_VERSION) {
+    LOG_ERR("SDCF", "Unsupported version: %u (expected %u)", fileVersion, CPFONT_VERSION);
+    return false;
+  }
+
+  const uint8_t styles = headerBuf[12];
+  if (!styles || styles > SdCardFont::MAX_STYLES || file.fileSize() < HEADER_SIZE + styles * STYLE_TOC_ENTRY_SIZE) {
+    LOG_ERR("SDCF", "Invalid style table for %u styles", styles);
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool SdCardFont::readStyleEntry(HalFile& file, const uint8_t* header, uint8_t& seen, uint32_t& hash,
+                                StyleRecord& record) {
+  uint8_t tocBuf[STYLE_TOC_ENTRY_SIZE];
+  if (file.read(tocBuf, STYLE_TOC_ENTRY_SIZE) != STYLE_TOC_ENTRY_SIZE) {
+    LOG_ERR("SDCF", "Failed to read style TOC entry");
+    return false;
+  }
+
+  // Accumulate TOC entry into content hash
+  hash = fnv1a::hash(tocBuf, STYLE_TOC_ENTRY_SIZE, hash);
+
+  uint8_t styleId = tocBuf[0];
+  if (styleId >= MAX_STYLES) {
+    LOG_ERR("SDCF", "Invalid styleId %u in TOC", styleId);
+    return false;
+  }
+
+  if (seen & (1u << styleId)) {
+    LOG_ERR("SDCF", "Duplicate styleId %u in TOC", styleId);
+    return false;
+  }
+  seen |= 1u << styleId;
+  record.id = styleId;
+  auto& s = record.layout;
+  s.header.intervalCount = readU32(tocBuf + 4);
+  s.header.glyphCount = readU32(tocBuf + 8);
+  s.header.advanceY = tocBuf[12];
+  s.header.ascender = readI16(tocBuf + 13);
+  s.header.descender = readI16(tocBuf + 15);
+  s.header.kernLeftEntryCount = readU16(tocBuf + 17);
+  s.header.kernRightEntryCount = readU16(tocBuf + 19);
+  s.header.kernLeftClassCount = tocBuf[21];
+  s.header.kernRightClassCount = tocBuf[22];
+  s.header.ligaturePairCount = tocBuf[23];
+  s.header.is2Bit = (readU16(header + 10) & 1) != 0;
+
+  // Sanity-check counts to reject malformed files before allocating.
+  // Kern class counts are uint8 (bounded by type). Entry counts are uint16
+  // but in practice a sane font has far fewer than 4096 per-side kern entries.
+  static constexpr uint32_t MAX_INTERVALS = 4096;
+  static constexpr uint32_t MAX_GLYPHS = 65536;
+  static constexpr uint32_t MAX_KERN_ENTRIES = 4096;
+  if (!s.header.intervalCount || !s.header.glyphCount || s.header.intervalCount > MAX_INTERVALS ||
+      s.header.glyphCount > MAX_GLYPHS || s.header.kernLeftEntryCount > MAX_KERN_ENTRIES ||
+      s.header.kernRightEntryCount > MAX_KERN_ENTRIES) {
+    LOG_ERR("SDCF", "Style %u: unreasonable counts (iv=%u, gl=%u, kL=%u, kR=%u)", styleId, s.header.intervalCount,
+            s.header.glyphCount, s.header.kernLeftEntryCount, s.header.kernRightEntryCount);
+    return false;
+  }
+
+  uint32_t dataOffset = readU32(tocBuf + 24);
+  computeStyleFileOffsets(s, dataOffset);
+  // Counts above bound the section lengths. A wrap here must end below the start.
+  const auto fileBytes = file.fileSize();
+  if (dataOffset < HEADER_SIZE + header[12] * STYLE_TOC_ENTRY_SIZE || s.bitmapFileOffset < dataOffset ||
+      s.bitmapFileOffset >= fileBytes) {
+    LOG_ERR("SDCF", "Style %u: tables outside font file", styleId);
+    return false;
+  }
+  record.shapingOffset = readU32(tocBuf + 28);
+  return true;
+}
+
+bool SdCardFont::supports(HalFile& file) {
+  uint8_t header[HEADER_SIZE];
+  if (!readGlobalHeader(file, header)) return false;
+  uint8_t seen = 0;
+  uint32_t hash = 0;
+  StyleRecord entry;
+  for (uint8_t i = 0; i < header[12]; ++i) {
+    if (!readStyleEntry(file, header, seen, hash, entry)) return false;
+  }
+  return true;
+}
 
 bool SdCardFont::load(const char* path) {
   freeAll();
@@ -732,35 +832,12 @@ bool SdCardFont::load(const char* path) {
   fileSize_ = static_cast<uint32_t>(file.fileSize());
   corruptGlyphsLogged_ = 0;
 
-  // Read and validate global header
   uint8_t headerBuf[HEADER_SIZE];
-  if (file.read(headerBuf, HEADER_SIZE) != HEADER_SIZE) {
-    LOG_ERR("SDCF", "Failed to read header");
-    return false;
-  }
+  if (!readGlobalHeader(file, headerBuf)) return false;
 
-  if (memcmp(headerBuf, CPFONT_MAGIC, 8) != 0) {
-    LOG_ERR("SDCF", "Invalid magic bytes");
-    return false;
-  }
-
-  uint16_t fileVersion = readU16(headerBuf + 8);
-  if (fileVersion != CPFONT_VERSION) {
-    LOG_ERR("SDCF", "Unsupported version: %u (expected %u)", fileVersion, CPFONT_VERSION);
-    return false;
-  }
-
-  // Begin content hash: accumulate global header
   uint32_t hash = fnv1a::hash(headerBuf, HEADER_SIZE);
-
-  bool is2Bit = (readU16(headerBuf + 10) & 1) != 0;
-
-  uint8_t styleCount = headerBuf[12];
-  if (styleCount == 0 || styleCount > MAX_STYLES) {
-    LOG_ERR("SDCF", "Invalid style count: %u", styleCount);
-    return false;
-  }
-
+  uint8_t seen = 0;
+  const uint8_t styleCount = headerBuf[12];
   styles_ = makeUniqueNoThrow<PerStyle[]>(styleCount);
   if (!styles_) {
     LOG_ERR("SDCF", "Failed to allocate %zu bytes for style records", styleCount * sizeof(PerStyle));
@@ -771,62 +848,14 @@ bool SdCardFont::load(const char* path) {
   // Read style TOC
   uint32_t shapingOffsets[MAX_STYLES] = {};
   for (uint8_t i = 0; i < styleCount; i++) {
-    uint8_t tocBuf[STYLE_TOC_ENTRY_SIZE];
-    if (file.read(tocBuf, STYLE_TOC_ENTRY_SIZE) != STYLE_TOC_ENTRY_SIZE) {
-      LOG_ERR("SDCF", "Failed to read style TOC entry %u", i);
+    StyleRecord entry;
+    if (!readStyleEntry(file, headerBuf, seen, hash, entry)) {
       freeAll();
       return false;
     }
-
-    // Accumulate TOC entry into content hash
-    hash = fnv1a::hash(tocBuf, STYLE_TOC_ENTRY_SIZE, hash);
-
-    uint8_t styleId = tocBuf[0];
-    if (styleId >= MAX_STYLES) {
-      LOG_ERR("SDCF", "Invalid styleId %u in TOC", styleId);
-      file.close();
-      freeAll();
-      return false;
-    }
-
-    if (hasStyle(styleId)) {
-      LOG_ERR("SDCF", "Duplicate styleId %u in TOC", styleId);
-      freeAll();
-      return false;
-    }
-    styleSlots_[styleId] = i + 1;
-    auto& s = styleData(styleId);
-    s.header.intervalCount = readU32(tocBuf + 4);
-    s.header.glyphCount = readU32(tocBuf + 8);
-    s.header.advanceY = tocBuf[12];
-    s.header.ascender = readI16(tocBuf + 13);
-    s.header.descender = readI16(tocBuf + 15);
-    s.header.kernLeftEntryCount = readU16(tocBuf + 17);
-    s.header.kernRightEntryCount = readU16(tocBuf + 19);
-    s.header.kernLeftClassCount = tocBuf[21];
-    s.header.kernRightClassCount = tocBuf[22];
-    s.header.ligaturePairCount = tocBuf[23];
-    s.header.is2Bit = is2Bit;
-
-    // Sanity-check counts to reject malformed files before allocating.
-    // Kern class counts are uint8 (bounded by type). Entry counts are uint16
-    // but in practice a sane font has far fewer than 4096 per-side kern entries.
-    static constexpr uint32_t MAX_INTERVALS = 4096;
-    static constexpr uint32_t MAX_GLYPHS = 65536;
-    static constexpr uint32_t MAX_KERN_ENTRIES = 4096;
-    if (s.header.intervalCount > MAX_INTERVALS || s.header.glyphCount > MAX_GLYPHS ||
-        s.header.kernLeftEntryCount > MAX_KERN_ENTRIES || s.header.kernRightEntryCount > MAX_KERN_ENTRIES) {
-      LOG_ERR("SDCF", "Style %u: unreasonable counts (iv=%u, gl=%u, kL=%u, kR=%u)", styleId, s.header.intervalCount,
-              s.header.glyphCount, s.header.kernLeftEntryCount, s.header.kernRightEntryCount);
-      file.close();
-      freeAll();
-      return false;
-    }
-
-    uint32_t dataOffset = readU32(tocBuf + 24);
-    computeStyleFileOffsets(s, dataOffset);
-    // Formerly reserved: files without shaping data carry zero here.
-    shapingOffsets[styleId] = readU32(tocBuf + 28);
+    styleSlots_[entry.id] = i + 1;
+    static_cast<StyleLayout&>(styles_[i]) = entry.layout;
+    shapingOffsets[entry.id] = entry.shapingOffset;
   }
 
   contentHash_ = hash;

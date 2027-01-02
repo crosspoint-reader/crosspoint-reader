@@ -21,6 +21,15 @@ constexpr int scaledExtent(const int n, const int scaleNum, const int scaleDen) 
   return (n * scaleNum + scaleDen - 1) / scaleDen;
 }
 
+// Placement of a glyph drawn at scaleNum/scaleDen. Marks are placed from the boxes of both glyphs.
+struct Box {
+  int left, top, width, height;
+};
+constexpr Box scaledBox(const Box& box, const int scaleNum, const int scaleDen) {
+  return {box.left * scaleNum / scaleDen, box.top * scaleNum / scaleDen, scaledExtent(box.width, scaleNum, scaleDen),
+          scaledExtent(box.height, scaleNum, scaleDen)};
+}
+
 // 12.4 fixed-point advance of one glyph: halved for SUP/SUB, scaled for a small cap
 // synthesized from the full-size capital. A small cap from the smaller companion font
 // already has its own size, so its advance is kept.

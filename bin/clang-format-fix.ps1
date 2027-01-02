@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Formats all C/C++ source and header files in the repository, excluding
-    generated, vendored, and build directories (freeink-sdk, builtinFonts,
+    generated, vendored, and build directories (freeink-sdk, freeink-type, builtinFonts,
     hyphenation tries, uzlib, .pio, *.generated.h).
 
     The clang-format binary path is resolved once and cached in
@@ -93,6 +93,7 @@ $clangFormat = Resolve-ClangFormat
 
 $exclude = @(
     'freeink-sdk'
+    'freeink-type'
     'lib\EpdFont\builtinFonts'
     'lib\Epub\Epub\hyphenation\generated'
     'lib\uzlib'

@@ -2,6 +2,7 @@
 
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <BuiltinFonts.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
@@ -97,6 +98,9 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+      // The reader keeps its own drawn glyphs from page to page.
+      const bool ui = !isReaderActivity();
+      if (ui) builtinFonts::beginPage();
 #if CROSSPOINT_GRAY_UI
       // Frames this render shows go out as 16-level images.
       const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();
@@ -105,6 +109,7 @@ void ActivityManager::renderTaskLoop() {
 #if CROSSPOINT_GRAY_UI
       if (grayFrame) renderer.endGrayFrame();
 #endif
+      if (ui) builtinFonts::endPage();
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.

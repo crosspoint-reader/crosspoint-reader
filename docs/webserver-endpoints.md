@@ -259,8 +259,9 @@ Example item:
   "name": "Reader Font Size",
   "category": "Reader",
   "type": "enum",
-  "value": 1,
-  "options": ["12 pt", "14 pt", "16 pt", "18 pt"]
+  "value": 6,
+  "options": ["8 pt", "9 pt", "10 pt", "11 pt", "12 pt", "13 pt", "14 pt", "15 pt",
+              "16 pt", "17 pt", "18 pt", "19 pt", "20 pt", "21 pt", "22 pt"]
 }
 ```
 
@@ -270,10 +271,11 @@ section instead. Settings for hardware the board lacks, such as the frontlight
 on an X4, are left out of both the list and `POST /api/settings`.
 
 `value` is always an index into `options`, never the option's text. The
-`fontSize` options depend on the selected family. A `.cpfont` family installed
-at 10/12/14 pt offers those three sizes. TTF/OTF/TTC families offer the
-standard 12/14/16/18 pt sizes. The `fontFamily` and `dictionaryName` options
-also depend on the SD card contents.
+`fontSize` options depend on the selected family. Built-in and `.inkpack` families
+offer every whole size from 8 to 22 pt. Bitmap families offer the installed
+point sizes. TTF/OTF/TTC limits depend on the device.
+Look up each index in `options` before sending a selection. The `fontFamily` and
+`dictionaryName` options also depend on the SD card contents.
 
 Types:
 
@@ -284,7 +286,8 @@ Types:
 | `value` | `value`, `min`, `max`, `step` |
 | `string` | `value` |
 
-The font-family setting includes SD-card font families when they are installed.
+In the font family list, installed families have a localized **SD card /** prefix.
+The prefix is only part of the label. The API still uses the option index.
 
 ### `POST /api/settings`
 
@@ -293,7 +296,7 @@ Applies a partial settings update from a JSON object.
 ```bash
 curl -X POST \
   -H "Content-Type: application/json" \
-  -d '{"fontSize":2,"showHiddenFiles":1}' \
+  -d '{"fontSize":6,"showHiddenFiles":1}' \
   http://crosspoint.local/api/settings
 ```
 
@@ -307,7 +310,8 @@ Applied 2 setting(s)
 
 ### `GET /api/fonts`
 
-Lists installed SD-card font families. On devices that load TTF/OTF/TTC files,
+Lists installed SD-card font families. `uploadHint` describes the allowed uploads in
+the device language, with English as the fallback. On devices that load TTF/OTF/TTC files,
 these families appear with `sizes: [0]`. The `0` means the font supports every whole
 point size in the reader’s selectable range, from 8 pt up to a device-dependent
 maximum.
@@ -322,12 +326,13 @@ Response:
 {
   "maxFamilies": 128,
   "vectorFonts": false,
+  "uploadHint": "Choose one .inkpack or one family’s .cpfont files, one per size.",
   "families": [
     {
       "name": "Literata",
-      "sizes": [12, 14, 16, 18],
+      "sizes": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
       "files": [
-        {"name": "Literata_12.cpfont", "size": 123456}
+        {"name": "Literata.inkpack", "size": 123456}
       ]
     }
   ]
@@ -336,19 +341,23 @@ Response:
 
 ### `POST /api/fonts/upload`
 
-Uploads one font file into a family folder: `.cpfont`, or `.ttf`/`.otf` on devices
-with external RAM (`vectorFonts: true` in `GET /api/fonts`).
+Upload one file per request. Send the `family` field first, then an `.inkpack`
+or a version 4 bitmap named `<family>_<size>.cpfont`. Send each size separately. When `GET /api/fonts` returns `vectorFonts: true`, the endpoint also accepts
+`.ttf` and `.otf` files.
 
 ```bash
 curl -X POST \
   -F "family=Literata" \
-  -F "file=@Literata_12.cpfont" \
+  -F "file=@Literata.inkpack" \
   http://crosspoint.local/api/fonts/upload
 ```
 
-The handler validates the family name, filename extension, and magic bytes
-(`CPFONT`, or a TrueType/OpenType header for `.ttf`/`.otf`) before accepting the
-file.
+The handler checks the family name, filename extension, completed byte count and
+file header. For bitmap files it checks the signature, version, style count and
+space for the style table. For `.inkpack` files it also checks the size, style flags, space
+widths, model length, payload checksum and the structure of both the model
+and kerning tables before replacing `<family>/<family>.inkpack`. A failed check
+returns HTTP 400 and leaves the installed file in place.
 
 Successful response:
 

@@ -5,7 +5,7 @@ This guide helps you build and run CrossPoint locally.
 ## Prerequisites
 
 - [pioarduino Core](https://github.com/pioarduino/platformio-core) (`pio`) or VS Code + [pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide), using the pinned core below
-- Python 3.13 (matches CI)
+- Python 3.11+ (CI uses 3.13)
 - `clang-format` 21+ in your `PATH` (CI uses clang-format 21)
 - USB-C cable
 - A device matching the build profile for hardware testing
@@ -53,6 +53,16 @@ If you already cloned without submodules:
 git submodule update --init --recursive
 ```
 
+PlatformIO and the host tests export the `regional` reader library from the pinned
+[FreeInkType submodule](../../freeink-type) into their build directories.
+The reader enables `--hinted-ui` for scalable monochrome Noto Sans menus.
+The ten families, Japanese variants, Korean serif and menu fit use 791 KB of model data. This excludes decoder code,
+layout tables and caches. The export uses the Python standard library and
+requires no training tools or SD card. The SDK supplies script layout and
+positioning data. Use the [reader conversion script](../sd-card-fonts.md#converting-custom-fonts)
+for optional `.inkpack` families. Run the submodule update
+above after switching branches or changing either dependency.
+
 Enable the repository-managed Git hooks (required once per clone):
 
 ```sh
@@ -88,7 +98,7 @@ python -m pip install --upgrade 'https://github.com/pioarduino/platformio-core/a
 pio --version
 ```
 
-On Windows, create the environment with `py -3.13 -m venv .venv` and activate
+On Windows, create the environment with `py -3 -m venv .venv` and activate
 `.venv/Scripts/activate` in Git Bash, or `.venv\Scripts\Activate.ps1` in PowerShell.
 Use this core in the IDE too; installing the IDE alone does not verify its core
 version. CI also lists the Python dependencies needed for a fresh platform setup.

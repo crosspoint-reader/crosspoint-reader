@@ -1,8 +1,10 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 #include <HalMemory.h>
+#include <SdCardFontMap.h>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +32,9 @@ class TtfEpdFont;
 
 namespace glyphBitmap {
 struct Frame;
+}
+namespace inkplane {
+struct Rank;
 }
 
 // GfxRenderer::drawMask() exists (lets adapters test for it). Only on the
@@ -120,7 +125,7 @@ class GfxRenderer {
   // that holds a const GfxRenderer&) but triggers SD card reads and heap
   // allocation inside the SdCardFont objects. Same pragmatic compromise as
   // fontCacheManager_ below.
-  mutable std::map<int, SdCardFont*> sdCardFonts_;
+  mutable SdCardFontMap sdCardFonts_;
   // TTF (vector) fonts: rebuilt per page by ensureSdCardFontReady(). Mutable for
   // the same reason as sdCardFonts_ (const layout path triggers a rebuild).
   mutable std::map<int, TtfEpdFont*> ttfFonts_;
@@ -145,6 +150,7 @@ class GfxRenderer {
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
   mutable uint8_t* _stripBuf = nullptr;
+  mutable inkplane::Rank* _rank = nullptr;
 #ifdef BOARD_HAS_PSRAM
   mutable uint8_t* _grayPairMsb = nullptr;
 #endif
@@ -179,25 +185,23 @@ class GfxRenderer {
   // a ring from `innerRadius`, 0 = disc) just drawn in `ink` around (cx, cy).
   void grayArcEdge(int radius, int innerRadius, int cx, int cy, int xDir, int yDir, int ink) const;
 #endif
+  bool rejectRank() const;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
   mutable int clipBottom_ = 32767;
 
-  // CJK UI font fallback map: primary (built-in, Latin-only) UI font id -> a
-  // size-matched SD-card font id that carries CJK glyphs. When a string drawn
-  // or measured with a mapped primary font contains a CJK codepoint the primary
-  // cannot render, the whole string is routed to the mapped fallback so it
-  // appears at the same point size as the surrounding UI text. Populated by the
+  // UI font fallback map: built-in UI font id -> a size-matched SD-card font id.
+  // Strings the SD font should draw (useFallbackFont) are routed to it whole, at
+  // the same point size as the surrounding UI text. Populated by the
   // app-level SD font setup when an SD family is loaded. See resolveTextFontId().
   std::map<int, int> fallbackFontMap_;
   std::map<int, int> glyphFallbackIds_;  // see setGlyphFallbackFont
   void relinkGlyphFallbacks();
   FontVariantProvider fontVariantProvider_;
 
-  // If `text` contains a CJK codepoint that `fontId` cannot render and `fontId`
-  // has a registered fallback, returns the fallback id; otherwise returns
-  // fontId unchanged. The whole string is routed as a unit so each draw/measure
+  // Returns the fallback registered for `fontId` if it should draw `text`
+  // (useFallbackFont), otherwise fontId. The whole string is routed as a unit so each draw/measure
   // call stays single-font (consistent bit depth, metrics, wrapping).
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
 
@@ -265,8 +269,8 @@ class GfxRenderer {
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
+  const SdCardFontMap& getSdCardFonts() const { return sdCardFonts_; }
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-  const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
   // ordinary EpdFontFamily (insertFont), plus tracked here so ensureSdCardFontReady()
@@ -361,6 +365,9 @@ class GfxRenderer {
   // after the orientation rotate, so it is orientation-agnostic. Used to render
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
+  // Packs the grays of a text page instead of drawing a plane (InkRank.h). Use GRAYSCALE_LSB.
+  // rank.valid is false afterwards if the page had anything but plain glyphs and black lines.
+  void beginRankTarget(inkplane::Rank& rank) const;
 #ifdef BOARD_HAS_PSRAM
   // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
   void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
@@ -504,6 +511,7 @@ class GfxRenderer {
   struct LaidOutText {
     const char* text;
     const char* display;
+    bookPunctuation::Edges edges{};
   };
   void drawText(int fontId, int x, int y, const LaidOutText& text, bool black = true,
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
@@ -557,9 +565,9 @@ class GfxRenderer {
   // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
-                      EpdFontFamily::Style style, int8_t tracking) const;
+                      EpdFontFamily::Style style, int8_t tracking, bookPunctuation::Edges edges = {}) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
-                        int8_t tracking, TextMeasureMode mode) const;
+                        int8_t tracking, TextMeasureMode mode, bookPunctuation::Edges edges = {}) const;
 
  public:
   int getFontAscenderSize(int fontId) const;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Epub/blocks/TextBlock.h>
+#include <FreeInkNeural.h>
 #include <HalStorage.h>  // HalFile (kept open for streamed TTFs)
 #include <SdCardFontManager.h>
 #include <SdCardFontRegistry.h>
@@ -32,7 +33,7 @@ class SdCardFontSystem {
   SdCardFontSystem(const SdCardFontSystem&) = delete;
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
   /// Discover SD card fonts and load user's saved selection. Call once during setup.
-  void begin(GfxRenderer& renderer, const EpdFontFamily& small, const EpdFontFamily& ui10, const EpdFontFamily& ui12);
+  void begin(GfxRenderer& renderer);
 
   /// Ensure the correct SD font family is loaded for the current settings.
   /// Call before entering the reader or after settings change.
@@ -43,11 +44,12 @@ class SdCardFontSystem {
 
   static bool supportsUiFont(const SdCardFontFamilyInfo& family);
 
-  /// Bind the UI font to an installed family or the built-ins (empty name).
-  /// Returns false on failure, with the built-ins restored. The caller holds
+  /// Bind the UI font to an installed or built-in family (empty name: Sans).
+  /// Returns false on failure, with the built-in Sans restored. The caller holds
   /// RenderLock after startup.
   bool applyUiFont(GfxRenderer& renderer, const char* name);
-  const char* activeUiFontName() const;
+  /// Never empty: names the built-in family when no installed one is active.
+  const char* activeUiFontKey() const;
 #if CROSSPOINT_VECTOR_FONTS
   bool uiTtfFailed() const { return uiTtfFailed_.load(std::memory_order_relaxed); }
   void recoverUiFont(GfxRenderer& renderer);
@@ -76,9 +78,9 @@ class SdCardFontSystem {
   void refreshRegistry();
 
  private:
-  bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
+  bool loadUiConvertedFonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
-  void clearCpfontUiFallbacks(GfxRenderer& renderer);
+  void clearConvertedUiFallbacks(GfxRenderer& renderer);
   void handleMissingFamily() const;
   void ensureReaderFontLoaded(GfxRenderer& renderer, bool registryWasDirty);
 
@@ -101,7 +103,7 @@ class SdCardFontSystem {
   void unloadTtf(GfxRenderer& renderer);
   // Register the loaded TTF at each built-in UI size as a script fallback, so UI
   // text (book titles, list rows, menus, status bar) in scripts the built-in
-  // fonts lack renders in the chosen TTF. Mirrors setupUiFallbacks for .cpfont.
+  // fonts lack renders in the chosen TTF. Mirrors setupUiFallbacks for converted fonts.
   void setupTtfUiFallbacks(GfxRenderer& renderer);
   void clearTtfUiFallbacks(GfxRenderer& renderer);
   // Style source arrays hold 4 entries: 0=regular (required), 1=bold,
@@ -132,25 +134,27 @@ class SdCardFontSystem {
   // eviction or a reboot. Least recently used variants are evicted at the caps below.
   int resolveVariant(int fontId, float scale);
   bool loadVariant(int fontId);
-  bool loadCpfontVariant(const SdCardFontFamilyInfo& family, uint8_t pointSize, int fontId);
-  void unloadCpfonts(GfxRenderer& renderer);
+  bool loadConvertedVariant(const SdCardFontFamilyInfo& family, uint8_t pointSize, int fontId);
+  void unloadConvertedFonts(GfxRenderer& renderer);
   static int variantFontId(int readerFontId, uint8_t pointSize);
 
-  struct CpfontVariant {
+  struct ConvertedVariant {
     int fontId;
     uint32_t lastUse;
   };
-  static constexpr size_t MAX_CPFONT_VARIANTS = TextBlock::MAX_WORD_FONTS + 2;  // Inline, block, and drop-cap fonts.
-  std::vector<CpfontVariant> cpfontVariants_;
+  static constexpr size_t MAX_CONVERTED_VARIANTS = TextBlock::MAX_WORD_FONTS + 2;  // Inline, block, and drop-cap fonts.
+  std::vector<ConvertedVariant> convertedVariants_;
   uint32_t variantClock_ = 0;
   GfxRenderer* renderer_ = nullptr;
 
   SdCardFontRegistry registry_;
   SdCardFontManager manager_;
-  SdCardFontManager uiCpfonts_;
-  int cpfontUiIds_[3] = {};
-  const EpdFontFamily* builtinUiFonts_[3] = {};
-  char activeUiFontName_[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";
+  SdCardFontManager uiConvertedFonts_;
+  int convertedUiIds_[3] = {};
+  void registerReaderFamily(GfxRenderer& renderer);
+  uint8_t readerFamily_ = FIN_NOTO_SANS;
+  uint8_t uiFamily_ = FIN_NOTO_SANS;                                      // Which built-in family menus use
+  char activeUiFontName_[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";  // Empty for a built-in family
   std::atomic<bool> registryDirty_{false};
 
 #if CROSSPOINT_VECTOR_FONTS

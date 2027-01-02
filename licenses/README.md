@@ -14,7 +14,7 @@ Corresponding Source means the source and scripts needed to rebuild the firmware
 GitHub provides a source archive for each release tag.
 That archive contains CrossPoint's code and patches, but it omits submodule contents and downloaded libraries.
 
-The release `LICENSE` identifies the source revision and the SDK revision.
+The release `LICENSE` identifies the reader, SDK and FreeInkType revisions.
 It also lists the source packages for the libraries that PlatformIO downloads.
 Keep these sources and this license file available with the firmware downloads.
 
@@ -22,7 +22,7 @@ To build the same source revision:
 
 1. Clone the repository with `git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader.git`.
 2. Select the release tag with `git checkout <release-tag>`.
-3. Download the matching SDK with `git submodule update --init --recursive`.
+3. Download the matching submodules with `git submodule update --init --recursive`.
 4. Follow `docs/contributing/getting-started.md` for the build tools.
 5. Build the required device with `pio run -e <environment>`.
 
@@ -39,13 +39,15 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | NimBLE-Arduino, PNGdec, and JPEGDEC | Apache-2.0 and the applicable upstream notices. |
 | ArduinoJson, SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. |
 | uzlib | Zlib-style terms in the source files. |
+| FreeInkType | MIT for the runtime. See the notices below for the font data. |
 | FreeInk SDK | MIT, with separate licenses for third-party code and assets. |
 | FreeType | FreeType License in `freeink-sdk/libs/font/FreeInkFont/third_party/freetype/FTL.TXT`. |
 | stb_truetype | MIT or its public-domain alternative. |
 | ESP-IDF | Apache-2.0 and separate terms for some components. |
 | GCC runtime libraries | Their source grants include the GCC Runtime Library Exception. |
 | Copied utilities, browser code, and Unicode data | `borrowed-code.txt`. |
-| Built-in fonts and SD card fonts | `fonts.txt`. |
+| SD card fonts | `fonts.txt`. |
+| Built-in font sources | See `fonts.txt`, `freeink-sdk/libs/font/FreeInkNoto/licenses` and [FreeInkType source notices](https://github.com/Free-Ink/FreeInkType/blob/06a248dce69b97c19551b511607a1e63a6912f0f/src/freeinktype/crosspoint/common/NOTICE.md). |
 | Hyphenation data | `hyphenation.txt`. |
 | Lucide and Feather icons | `freeink-sdk/libs/assets/Icons/lucide/LICENSE`. |
 

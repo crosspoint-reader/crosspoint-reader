@@ -18,6 +18,9 @@ Usage:
     # Generate only specific families
     python3 build-sd-fonts.py --only Literata,IBMPlexMono
 
+    # Bitmap files at fixed sizes
+    python3 build-sd-fonts.py --format cpfont
+
     # Stream child process output for debugging
     python3 build-sd-fonts.py --verbose
 
@@ -39,10 +42,9 @@ import urllib.request
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-import yaml
-
 SCRIPT_DIR = Path(__file__).parent
 FONTCONVERT = SCRIPT_DIR / "fontconvert_sdcard.py"
+INKPACK = SCRIPT_DIR / "inkpack.py"
 EPDFONTS_DIR = SCRIPT_DIR.parent  # lib/EpdFont
 DEFAULT_CONFIG = SCRIPT_DIR / "sd-fonts.yaml"
 DEFAULT_OUTPUT = SCRIPT_DIR / "output"
@@ -200,7 +202,7 @@ def _stream_pipe(pipe, prefix: str, dest: list[str]):
 
 
 def build_family(
-    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600
+    family: dict, output_base: Path, verbose: bool = False, timeout: int = 600, font_format: str = "inkpack"
 ) -> tuple[str, bool, str]:
     """Build a single font family. Returns (name, success, message)."""
     name = family["name"]
@@ -208,13 +210,6 @@ def build_family(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     styles = family.get("styles", {})
-    intervals = family["intervals"]
-
-    error = fallback_style_error(family)
-    if error:
-        return name, False, error
-    sizes = ",".join(str(s) for s in family["sizes"])
-
     # Resolve all font file paths (downloads as needed)
     try:
         resolved_styles = {}
@@ -223,47 +218,35 @@ def build_family(
     except (FileNotFoundError, RuntimeError) as e:
         return name, False, str(e)
 
-    # Per-style fallback fonts fill the code points the main font lacks. The
-    # default (built-in Noto Sans) has no CJK, so a font with gaps in a large
-    # block can set a fuller font here to keep its interval count down.
-    fallback_specs = family.get("fallback", {})
-    try:
-        resolved_fallbacks = {
-            style_name: resolve_font_path(fallback_specs[style_name], name, f"fallback-{style_name}")
-            if style_name in fallback_specs else DEFAULT_FALLBACK_FONT
-            for style_name in resolved_styles
-        }
-    except (FileNotFoundError, RuntimeError) as e:
-        return name, False, str(e)
-
-    # Build the fontconvert_sdcard.py command
-    cmd = [sys.executable, str(FONTCONVERT)]
-
-    multi_style = len(resolved_styles) > 1 or "regular" not in resolved_styles
-    has_any_multi = any(k in resolved_styles for k in ("regular", "bold", "italic", "bolditalic"))
-
-    if has_any_multi and len(resolved_styles) > 1:
-        # Multi-style mode
-        for style_name, font_path in resolved_styles.items():
-            cmd.extend([f"--{style_name}", str(font_path)])
-            cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
+    if font_format == "inkpack":
+        if family.get("neural") not in ("sans", "serif") or "regular" not in resolved_styles:
+            return name, False, "Select a neural family with a regular style"
+        cmd = [sys.executable, str(INKPACK), str(output_dir / f"{name}.inkpack")]
+        if family["neural"] == "serif":
+            cmd.append("--serif")
+        for style, path in resolved_styles.items():
+            cmd.extend([f"--{style}", str(path)])
     else:
-        # Single-style mode
-        style_name = next(iter(resolved_styles))
-        font_path = resolved_styles[style_name]
-        cmd.append(str(font_path))
-        cmd.extend(["--style", style_name])
-        cmd.extend([f"--fallback-{style_name}", str(resolved_fallbacks[style_name])])
+        error = fallback_style_error(family)
+        if error:
+            return name, False, error
+        cmd = [sys.executable, str(FONTCONVERT)]
+        fallback = family.get("fallback", {})
+        for style, path in resolved_styles.items():
+            if len(resolved_styles) == 1:
+                cmd.extend([str(path), "--style", style])
+            else:
+                cmd.extend([f"--{style}", str(path)])
+            try:
+                other = resolve_font_path(fallback[style], name, f"fallback-{style}") if style in fallback else DEFAULT_FALLBACK_FONT
+            except (FileNotFoundError, RuntimeError) as e:
+                return name, False, str(e)
+            cmd.extend([f"--fallback-{style}", str(other)])
+        cmd.extend(["--intervals", family["intervals"], "--sizes", ",".join(map(str, family["sizes"]))])
+        cmd.extend(["--name", name, "--output-dir", str(output_dir) + "/"])
+        if family.get("force_autohint", False):
+            cmd.append("--force-autohint")
 
-    cmd.extend(["--intervals", intervals])
-    cmd.extend(["--sizes", sizes])
-    cmd.extend(["--name", name])
-    cmd.extend(["--output-dir", str(output_dir) + "/"])
-
-    if family.get("force_autohint", False):
-        cmd.append("--force-autohint")
-
-    # Run fontconvert_sdcard.py
     start = time.monotonic()
     try:
         if verbose:
@@ -315,7 +298,7 @@ def build_family(
 
 
 def generate_manifest(
-    config_path: Path, output_base: Path, base_url: str, manifest_path: Path
+    config_path: Path, output_base: Path, base_url: str, manifest_path: Path, font_format: str
 ):
     """Generate fonts.json manifest from config + built output.
 
@@ -330,6 +313,7 @@ def generate_manifest(
     cmd = [
         sys.executable, str(manifest_script),
         "--input", str(output_base),
+        "--format", font_format,
         "--base-url", base_url,
         "--output", str(manifest_path),
     ]
@@ -341,19 +325,22 @@ def generate_manifest(
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"ERROR: Manifest generation failed:\n{result.stderr}", file=sys.stderr)
-        return
+        sys.exit(1)
     print(result.stdout, end="")
     print(f"Manifest written: {manifest_path}")
 
 
 def main():
+    import yaml
+
     parser = argparse.ArgumentParser(description="Build SD card fonts from YAML config")
     parser.add_argument(
         "--config", default=str(DEFAULT_CONFIG), help="Path to font families YAML config"
     )
     parser.add_argument(
-        "--output-dir", default=str(DEFAULT_OUTPUT), help="Output directory for .cpfont files"
+        "--output-dir", default=str(DEFAULT_OUTPUT), help="Output directory for the font files"
     )
+    parser.add_argument("--format", choices=("inkpack", "cpfont"), default="inkpack", help="Kind of font to write")
     parser.add_argument("--only", help="Comma-separated family names to build (default: all)")
     parser.add_argument("--manifest", action="store_true", help="Also generate fonts.json manifest")
     parser.add_argument("--base-url", default="", help="Base URL for manifest (required with --manifest)")
@@ -392,7 +379,11 @@ def main():
         print("ERROR: No families defined in config", file=sys.stderr)
         sys.exit(1)
 
-    if not DEFAULT_FALLBACK_FONT.exists() or not DEFAULT_FALLBACK_FONT.is_file():
+    if args.format == "inkpack":
+        families = [f for f in families if "neural" in f]
+        if not families:
+            parser.error("No neural families in config")
+    elif not DEFAULT_FALLBACK_FONT.is_file():
         print(
             "ERROR: Missing default fallback font: "
             f"{DEFAULT_FALLBACK_FONT}\n"
@@ -423,14 +414,15 @@ def main():
 
     # Download phase (sequential — avoids hammering servers)
     print(f"\n=== Resolving {len(families)} font families ===\n")
-    errors = [f"{f['name']}: {e}" for f in families if (e := fallback_style_error(f))]
+    errors = [f"{f['name']}: {e}" for f in families if args.format == "cpfont" and (e := fallback_style_error(f))]
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
     for family in families:
         specs = list(family.get("styles", {}).items())
-        specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
+        if args.format == "cpfont":
+            specs += [(f"fallback-{k}", v) for k, v in family.get("fallback", {}).items()]
         for style_name, style_spec in specs:
             if "url" in style_spec:
                 try:
@@ -448,7 +440,7 @@ def main():
     failed = []
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         futures = {
-            executor.submit(build_family, family, output_base, verbose, timeout): family["name"]
+            executor.submit(build_family, family, output_base, verbose, timeout, args.format): family["name"]
             for family in families
         }
         for future in as_completed(futures):
@@ -456,18 +448,18 @@ def main():
             if success:
                 # Count output files
                 family_dir = output_base / name
-                count = len(list(family_dir.glob("*.cpfont")))
-                size = sum(f.stat().st_size for f in family_dir.glob("*.cpfont"))
-                print(f"  OK: {name} ({count} files, {size / 1024 / 1024:.1f} MB)")
+                count = len(list(family_dir.glob(f"*.{args.format}")))
+                size = sum(f.stat().st_size for f in family_dir.glob(f"*.{args.format}"))
+                print(f"  OK: {name} ({count} files, {size / 1024:.1f} KiB)")
             else:
                 print(f"  FAILED: {name}: {message}", file=sys.stderr)
                 failed.append(name)
 
     # Summary
     print("\n=== Summary ===\n")
-    total_files = len(list(output_base.rglob("*.cpfont")))
-    total_size = sum(f.stat().st_size for f in output_base.rglob("*.cpfont"))
-    print(f"Total: {total_files} .cpfont files ({total_size / 1024 / 1024:.1f} MB)")
+    total_files = len(list(output_base.rglob(f"*.{args.format}")))
+    total_size = sum(f.stat().st_size for f in output_base.rglob(f"*.{args.format}"))
+    print(f"Total: {total_files} .{args.format} files ({total_size / 1024 / 1024:.1f} MB)")
 
     if failed:
         print(f"\nFailed families: {', '.join(failed)}", file=sys.stderr)
@@ -475,7 +467,7 @@ def main():
     # Manifest
     if args.manifest:
         manifest_path = Path(args.manifest_output) if args.manifest_output else output_base / "fonts.json"
-        generate_manifest(config_path, output_base, args.base_url, manifest_path)
+        generate_manifest(config_path, output_base, args.base_url, manifest_path, args.format)
 
     if failed:
         sys.exit(1)

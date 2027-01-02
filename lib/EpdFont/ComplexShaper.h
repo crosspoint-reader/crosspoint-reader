@@ -6,6 +6,15 @@
 #include <cstdint>
 #include <string>
 
+// Where one script's glyphs sit in a font that keeps several scripts in one table. The glyph `last`
+// was added later and has its own place.
+struct GlyphRange {
+  unsigned base = 0;
+  unsigned last = UINT32_MAX;
+  unsigned extra = 0;
+  unsigned map(unsigned id) const { return id == last ? extra : base + id; }
+};
+
 // OpenType shaping of complex-script runs (the Indic scripts listed in
 // IndicScripts.h) for one font face.
 //
@@ -71,15 +80,28 @@ class ComplexShaper {
   // draws `utf8` as is.
   bool shape(const char* utf8, std::string& out);
 
+  // One layout font per script, indexed by indic::SCRIPTS. Built-in fonts use the shared shapers
+  // through prepare. A card collection owns its shapers and assigns each a separate range of tokens.
+  struct ScriptFace {
+    ComplexShaper* shaper = nullptr;
+    GlyphRange range;
+  };
+  static bool shapeGroup(uint32_t scale26_6, const char* utf8, std::string& out,
+                         GlyphRange (*prepare)(unsigned script, ComplexShaper& shaper),
+                         const ScriptFace* faces = nullptr);
+  // Whether shapeGroup() has failed on this task since the last call. The text was then left
+  // unshaped with the wrong width, so a layout made from it must not be cached.
+  static bool takeGroupFailure();
+
   // Frees the face, its plans and loaded tables. They are rebuilt on demand.
   void release();
 
   // True when `utf8` may contain a run shape() would rewrite: a byte scan
   // for the Indic blocks.
-  static bool containsComplexScript(const char* utf8) { return indic::containsIndic(utf8); }
+  static bool containsComplexScript(const char* utf8) { return indic::containsComplex(utf8); }
   // containsComplexScript() for the UTF-8 sequence at `p`, for callers that
   // scan text for other things too.
-  static bool startsComplexScript(const unsigned char* p) { return indic::startsIndic(p); }
+  static bool startsComplexScript(const unsigned char* p) { return indic::startsComplex(p); }
 
   // The language shaped text is written in (BCP 47, e.g. the book's
   // dc:language; empty = unknown). Fonts can draw a script differently per
@@ -139,7 +161,8 @@ class ComplexShaper {
   Coverage coverage(const indic::ScriptInfo& script);
   // shape() without the layout memo's record of failures.
   bool shapeRuns(const char* utf8, std::string& out);
-  bool appendShapedRun(const char* run, size_t length, const indic::ScriptInfo& script, std::string& out);
+  bool appendShapedRun(const char* run, size_t length, const indic::ScriptInfo& script, std::string& out,
+                       GlyphRange range = {});
   void releaseLocked();
 
   BlobLoader blobLoader_ = nullptr;

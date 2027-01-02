@@ -1,20 +1,21 @@
 #pragma once
 
+#include <BookPunctuation.h>
 #include <EpdFontFamily.h>
+#include <FontScratch.h>
+#include <PackedPlane.h>
+#include <SdCardFontMap.h>
 
 #include <cstdint>
 #include <map>
 
-class FontDecompressor;
 class SdCardFont;
 class TtfEpdFont;
 
 class FontCacheManager {
  public:
-  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const std::map<int, SdCardFont*>& sdCardFonts,
+  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const SdCardFontMap& sdCardFonts,
                    const std::map<int, TtfEpdFont*>& ttfFonts);
-
-  void setFontDecompressor(FontDecompressor* d);
 
   void clearCache();
   // Release every rebuildable font cache while keeping the fonts loaded:
@@ -30,6 +31,8 @@ class FontCacheManager {
     releaseCtx_ = ctx;
   }
   void releaseSdFontCaches();
+  // The page that a turn will show next, drawn while the reader was idle. Freed with the caches above.
+  PackedPlane& nextPage() { return nextPage_; }
   bool prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F, bool accumulate = true);
   // Recommended lookahead depth for idle prewarming. TTF fonts on PSRAM
   // accumulate glyphs across multiple pages; single-page SD fonts use 1.
@@ -37,10 +40,7 @@ class FontCacheManager {
 
   // Scan-mode API: called by GfxRenderer::drawText() during scan pass
   bool isScanning() const;
-  void recordText(const char* text, int fontId, EpdFontFamily::Style style);
-
-  // The FontDecompressor pointer, needed by GfxRenderer::getGlyphBitmap()
-  FontDecompressor* getDecompressor() const { return fontDecompressor_; }
+  void recordText(const char* text, int fontId, EpdFontFamily::Style style, bookPunctuation::Edges edges = {});
 
   // RAII scope for two-pass prewarm pattern
   class PrewarmScope {
@@ -61,21 +61,19 @@ class FontCacheManager {
   PrewarmScope createPrewarmScope(bool accumulate = false);
 
  private:
+  void clearOtherCaches();
+  PackedPlane nextPage_;
   ReleaseCallback releaseCb_ = nullptr;
   void* releaseCtx_ = nullptr;
   const std::map<int, EpdFontFamily>& fontMap_;
-  const std::map<int, SdCardFont*>& sdCardFonts_;
+  const SdCardFontMap& sdCardFonts_;
   // Read only when CROSSPOINT_VECTOR_FONTS is on (PSRAM boards).
   [[maybe_unused]] const std::map<int, TtfEpdFont*>& ttfFonts_;
-  FontDecompressor* fontDecompressor_ = nullptr;
-
-  enum class ScanMode : uint8_t { None, Scanning };
-  ScanMode scanMode_ = ScanMode::None;
 
   // A render pass touches at most a handful of font ids. Codepoints are packed
   // with a compact font slot and resolved style, then grouped for prewarming.
   static constexpr uint8_t MAX_SCAN_FONTS = 4;
-  static constexpr uint16_t MAX_SCAN_CODEPOINTS = 512;
+  static constexpr uint16_t MAX_SCAN_CODEPOINTS = FontScratch::MAX_CODES;
   static constexpr uint8_t SCAN_STYLE_SHIFT = 21;
   static constexpr uint8_t SCAN_FONT_SHIFT = SCAN_STYLE_SHIFT + 2;
   static constexpr uint32_t SCAN_CODEPOINT_MASK = (1U << SCAN_STYLE_SHIFT) - 1;
@@ -83,7 +81,7 @@ class FontCacheManager {
 
   uint8_t resolveScanStyle(int fontId, EpdFontFamily::Style style) const;
   int scanFontIds_[MAX_SCAN_FONTS] = {};
-  uint32_t scanCodepoints_[MAX_SCAN_CODEPOINTS + 1] = {};
+  FontScratch scratch_;
   uint16_t scanGroupCounts_[SCAN_GROUP_COUNT] = {};
   uint16_t scanCodepointCount_ = 0;
   uint8_t scanFontCount_ = 0;

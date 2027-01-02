@@ -31,9 +31,9 @@
 
     <div class="card">
       <h2>Upload Font</h2>
-      <p class="family-meta" style="margin: 0 0 12px;">Choose the folder that contains one font family. The picker selects folders, not single files.</p>
+      <p class="family-meta" id="fontHint" style="margin: 0 0 12px;">.inkpack, .cpfont</p>
       <form class="font-upload-form" id="uploadForm">
-        <input type="file" id="fontFiles" webkitdirectory directory multiple required />
+        <input type="file" id="fontFiles" accept=".inkpack,.cpfont" multiple required />
         <button type="submit" class="btn btn-primary">Upload</button>
       </form>
       <p id="pickedInfo" class="family-meta" style="margin: 8px 0 0;"></p>
@@ -51,13 +51,7 @@
     // PSRAM boards also accept vector (.ttf/.otf) uploads; set from /api/fonts.
     let allowVector = false;
 
-    function fontExtRe() {
-      return allowVector ? /\.(cpfont|ttf|otf)$/i : /\.cpfont$/i;
-    }
-
-    function supportedExts() {
-      return allowVector ? '.cpfont, .ttf or .otf' : '.cpfont';
-    }
+    const fontHint = document.getElementById('fontHint');
 
     async function loadFonts() {
       const el = document.getElementById('families');
@@ -67,6 +61,9 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         allowVector = !!data.vectorFonts;
+        const picker = document.getElementById('fontFiles');
+        picker.accept = allowVector ? '.inkpack,.cpfont,.ttf,.otf' : '.inkpack,.cpfont';
+        fontHint.textContent = data.uploadHint || picker.accept;
         // Build rows with DOM APIs and textContent so on-device family names
         // (which can contain arbitrary characters) cannot break markup or
         // execute script via innerHTML / inline onclick interpolation.
@@ -135,12 +132,11 @@
       await loadFonts();
     }
 
-    // Derive family name from a font filename: take everything before the
-    // last '-' or '_' (that separator precedes the size suffix for .cpfont,
-    // e.g. Bookerly_12.cpfont, or the style token for vector fonts, e.g.
-    // Bookerly-Bold.ttf).
+    // A bitmap file ends in a point size. A neural pack keeps its entire family name.
     function familyFromFilename(name) {
-      const stem = name.replace(/\.(cpfont|ttf|otf)$/i, '');
+      if (/\.inkpack$/i.test(name)) return name.replace(/\.inkpack$/i, '');
+      if (/\.cpfont$/.test(name)) return name.replace(/_\d+\.cpfont$/, '');
+      const stem = name.replace(/\.(ttf|otf)$/i, '');
       const cut = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'));
       return cut > 0 ? stem.slice(0, cut) : stem;
     }
@@ -150,39 +146,48 @@
       return raw.replace(/[^A-Za-z0-9_-]/g, '_');
     }
 
-    function supportedFontFilesOnly(fileList) {
-      return Array.from(fileList).filter(f => fontExtRe().test(f.name));
+    function selectedFamily(fileList) {
+      const files = Array.from(fileList);
+      if (!files.length) return '';
+      const first = files[0].name;
+      const family = sanitizeFamily(familyFromFilename(first));
+      if (/\.inkpack$/i.test(first)) return files.length === 1 ? family : '';
+      const bitmap = first.endsWith('.cpfont');
+      const sizes = new Set();
+      for (const file of files) {
+        if (sanitizeFamily(familyFromFilename(file.name)) !== family) return '';
+        if (bitmap) {
+          const match = file.name.match(/^.+_(\d+)\.cpfont$/);
+          const size = match && Number(match[1]);
+          if (!size || size > 255 || sizes.has(size)) return '';
+          sizes.add(size);
+        } else if (!allowVector || !/\.(ttf|otf)$/i.test(file.name)) {
+          return '';
+        }
+      }
+      return family;
     }
 
     document.getElementById('fontFiles').addEventListener('change', function() {
       const info = document.getElementById('pickedInfo');
-      const files = supportedFontFilesOnly(this.files);
-      if (files.length === 0) {
-        info.textContent = 'No ' + supportedExts() + ' files found in the selected folder.';
+      const files = this.files;
+      const family = selectedFamily(files);
+      if (!family) {
+        info.textContent = fontHint.textContent;
         return;
       }
-      const family = sanitizeFamily(familyFromFilename(files[0].name));
       info.textContent = files.length + ' file' + (files.length === 1 ? '' : 's') +
         ' → family "' + family + '"';
     });
 
     document.getElementById('uploadForm').addEventListener('submit', async function(e) {
       e.preventDefault();
-      const files = supportedFontFilesOnly(document.getElementById('fontFiles').files);
-      if (files.length === 0) {
-        showWebToast('No ' + supportedExts() + ' files selected.', true);
+      const files = Array.from(document.getElementById('fontFiles').files);
+      const family = selectedFamily(files);
+      if (!family) {
+        showWebToast(fontHint.textContent, true);
         return;
       }
-
-      // A directory picker may include files from multiple family subfolders.
-      // Reject that up front — otherwise files[0]'s family is silently reused
-      // for every upload, corrupting the install layout.
-      const families = [...new Set(files.map(f => sanitizeFamily(familyFromFilename(f.name))))];
-      if (families.length !== 1) {
-        showWebToast('Please select files from a single font family.', true);
-        return;
-      }
-      const family = families[0];
 
       let uploaded = 0;
       for (const file of files) {

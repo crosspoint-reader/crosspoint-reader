@@ -14,10 +14,8 @@ struct tinfl_decompressor_tag;
 // Huffman tree bit-by-bit -- several times faster on this CPU -- at the cost
 // of a larger decompressor state (~8KB, transient for the scope of the
 // stream; taken from the lent framebuffer bytes via buildscratch::claim()
-// when a FrameBufferLoan is active, heap otherwise). FontDecompressor
-// intentionally stays on InflateReader:
-// its one-shot flash-resident group decompressions are tiny, and the render
-// path should not carry the extra state allocation.
+// when a FrameBufferLoan is active, heap otherwise). Dictionary chunks stay on
+// InflateReader, whose state is much smaller.
 //
 // Two modes:
 //   init(false) -- one-shot: the destination buffer holds the ENTIRE output,

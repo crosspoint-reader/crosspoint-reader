@@ -22,14 +22,11 @@ class FontInstaller {
   /// Validate a family name: alphanumeric + hyphen + underscore only, no path traversal.
   static bool isValidFamilyName(const char* name);
 
-  /// Validate a .cpfont filename: ends with ".cpfont", no path separators or
-  /// traversal sequences, basename uses only alphanumeric + hyphen + underscore
-  /// + dot (only as the extension separator). Rejects "../foo.cpfont" and
-  /// "evil/foo.cpfont".
-  static bool isValidCpfontFilename(const char* name);
+  /// Check a converted font filename for the enabled formats and reject path separators.
+  static bool isValidFontFilename(const char* name);
 
   /// Validate a vector font filename (.ttf/.otf, case-insensitive extension)
-  /// with the same path-traversal and basename rules as isValidCpfontFilename.
+  /// with the same path-traversal and basename rules as isValidFontFilename.
   static bool isValidVectorFontFilename(const char* name);
 
   /// Ensure /<root>/<family>/ exists, where <root> is /.fonts (preferred) or /fonts.
@@ -37,15 +34,19 @@ class FontInstaller {
   /// creates it under SdCardFontRegistry::defaultWriteRoot().
   bool ensureFamilyDir(const char* familyName);
 
-  /// Validate a .cpfont file on disk (check magic bytes).
-  bool validateCpfontFile(const char* path);
+  /// Whether the file is a neural pack named after its family, e.g. "Libron/Libron.inkpack".
+  static bool isInkPackFilename(const char* name);
+
+  /// Validate the completed transfer before replacing the installed font.
+  static bool supportsFile(const char* temporary, const char* destination);
+  static bool installFile(const char* temporary, const char* destination);
 
   /// Build the full SD path for a font file.
   /// Writes "/<root>/<family>/<filename>" to outBuf, choosing <root> the same
   /// way ensureFamilyDir does (existing install dir, else default-write root).
-  static void buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize);
+  static bool buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize);
 
-  /// Delete a family directory and all .cpfont files in it.
+  /// Delete a family directory and all font files in it.
   /// If the deleted family is the active reader font, clears the setting.
   Error deleteFamily(const char* familyName);
 
@@ -54,7 +55,4 @@ class FontInstaller {
 
  private:
   const SdCardFontRegistry& registry_;
-
-  static constexpr const char* CPFONT_MAGIC = "CPFONT\0";
-  static constexpr size_t CPFONT_MAGIC_LEN = 8;
 };
